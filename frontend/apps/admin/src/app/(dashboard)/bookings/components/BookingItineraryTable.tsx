@@ -70,6 +70,8 @@ interface RowItem {
   vehicleTypeId?: string | null;
   vehicleTypeName?: string | null;
   vehicleQty?: number;
+  /** Hotel (accommodation) items only — rooms the hotel lists in its inventory (null = not known). Notice only, never a limit. */
+  listedRooms?: number | null;
 }
 
 interface DayRow {
@@ -254,6 +256,19 @@ function selectedRoomLabel(h: any): string | undefined {
   return pkgNames.length ? pkgNames.join(", ") : undefined;
 }
 
+/**
+ * Rooms the hotel itself lists in its inventory — the quantity of the inventory the stay was costed from
+ * (the first one when none was picked). Used ONLY for the soft "block holds more rooms than the hotel lists"
+ * notice on block bookings; it never limits anything. null when the hotel has no inventory snapshot.
+ */
+function listedRoomsOf(h: any): number | null {
+  const inventory: any[] = Array.isArray(h?.hotelInventory) ? h.hotelInventory : [];
+  if (inventory.length === 0) return null;
+  const slot = inventory.find((s) => s?.name === h?.selectedInventoryName) ?? inventory[0];
+  const qty = Number(slot?.quantity);
+  return Number.isFinite(qty) && qty > 0 ? qty : null;
+}
+
 /** Build the flattened per-day rows this table renders, from the raw itinerary days. */
 function buildRows(days: any[]): DayRow[] {
   const sorted = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
@@ -278,6 +293,7 @@ function buildRows(days: any[]): DayRow[] {
         name: h.vendorName,
         detail: selectedRoomLabel(h),
         matchKey: `hotel:${day.dayNumber}:${i}`,
+        listedRooms: listedRoomsOf(h),
       })),
       transport: (day?.transportSelections ?? []).map((t: any, i: number) => ({
         name: t.vendorName,
@@ -1192,7 +1208,7 @@ function StatusCell({
   );
 }
 
-function ItemCell({ items }: { items: RowItem[] }) {
+function ItemCell({ items, heldRooms = 0 }: { items: RowItem[]; heldRooms?: number }) {
   if (items.length === 0) return <span className="text-slate-300">—</span>;
   return (
     <div className="flex flex-col gap-2">
@@ -1200,6 +1216,15 @@ function ItemCell({ items }: { items: RowItem[] }) {
         <div key={i} className="leading-tight">
           <div className="font-medium text-slate-700">{it.name}</div>
           {it.detail && <div className="text-[11px] text-slate-400">{it.detail}</div>}
+          {/* Block bookings: a heads-up only — nothing is blocked or disabled because of it. */}
+          {heldRooms > 0 && it.listedRooms != null && it.listedRooms < heldRooms && (
+            <div
+              className="mt-0.5 text-[10.5px] font-medium text-amber-600"
+              title="Notice only — you can still use every feature for this hotel."
+            >
+              Heads-up: this block holds {heldRooms} rooms, the hotel lists {it.listedRooms}.
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -1623,6 +1648,12 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     staleTime: 60_000,
   });
 
+  // Block booking: total rooms the block holds. Only used for the soft "hotel lists fewer rooms" notice in the Stay column.
+  const blockHeldRooms =
+    booking?.bookingType === "block"
+      ? (Number(booking.blockSingleRooms) || 0) + (Number(booking.blockDoubleTwinRooms) || 0) + (Number(booking.blockTourLeaderRooms) || 0)
+      : 0;
+
   // Tasks already assigned from each band (only the ones this user can see) — shown as a count on the button.
   const { data: bookingTasks = [] } = useQuery({
     queryKey: ["booking-tasks", bookingId],
@@ -1660,6 +1691,29 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       .slice(0, 3)
       .map((t) => t.id);
   }, [access.mode, bookingTasks, user]);
+
+  // Edit rights that come from a TASK: the table bands this user was ASSIGNED a task for on this booking
+  // (an open task sent by someone else that names them, or was routed to their department). While the task
+  // is open they may work that band's editable fields — hotel status, vehicle / road captain / transport
+  // status, flight PNR / TTL / ticket / status, guide / guide status — whatever their own department is.
+  // Everyone who could edit before still can; this only ADDS rights. Mirrors useItineraryAccess and the API
+  // (BookingSectionTaskAccessService) — keep the three in step.
+  const taskGrantedSections = useMemo(() => {
+    const out = new Set<SectionKey>();
+    if (readOnly || !user?.id) return out;
+    const departmentId = user.department?.id ?? null;
+    for (const t of bookingTasks) {
+      if (!t.section || !isTaskSection(t.section) || t.section === "operation") continue;
+      if (t.status === "done" || t.status === "cancelled") continue;
+      if (t.authorId === user.id) continue; // sent BY this user, not assigned TO them
+      const routedToMyDepartment = !!departmentId && (t.departmentIds ?? []).includes(departmentId);
+      const namedOnTask = (t.assignees ?? []).some((a) => a.id === user.id) || t.assigneeId === user.id;
+      if (!routedToMyDepartment && !namedOnTask) continue;
+      out.add(accessKeyForTaskSection(t.section));
+    }
+    return out;
+  }, [readOnly, user, bookingTasks]);
+  const taskGrants = (key: SectionKey): boolean => taskGrantedSections.has(key);
 
   // Every guide/staff member in the inventory.
   const {
@@ -1727,6 +1781,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
     const owned = sectionForDepartment(user.department);
     const sectionOfType: Record<string, SectionKey> = { hotel: "stay", transport: "transport", flight: "flight", guide: "guide" };
+    // Assigned a task from this band → may change its lines' status while the task is open.
+    if (taskGrants(sectionOfType[type as string])) return true;
     return !!owned && owned === sectionOfType[type as string];
   };
 
@@ -1779,8 +1835,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     if (!hasHydrated || !user || readOnly) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    if (taskGrantedSections.has("flight")) return true; // assigned a Flight task on this booking
     return sectionForDepartment(user.department) === "flight";
-  }, [hasHydrated, user, isSuperAdmin, readOnly]);
+  }, [hasHydrated, user, isSuperAdmin, readOnly, taskGrantedSections]);
 
   // PNR / TTL live on the Ticketing record of each flight (same data as the Ticketing tab).
   const { data: ticketingData } = useQuery({
@@ -1823,8 +1880,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // admins who are not in the Sales department included.
   const canEditSalesFlightInfo = useMemo(() => {
     if (!hasHydrated || !user || readOnly) return false;
-    return isSalesDepartment(user.department) || operationAccess.canWork;
-  }, [hasHydrated, user, readOnly, operationAccess.canWork]);
+    return isSalesDepartment(user.department) || operationAccess.canWork || taskGrantedSections.has("flight");
+  }, [hasHydrated, user, readOnly, operationAccess.canWork, taskGrantedSections]);
 
   const salesFlightInfoSave = useMutation({
     mutationFn: ({ lineKey, payload }: { lineKey: string; payload: SaveSalesFlightInfoPayload }) =>
@@ -2514,7 +2571,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               // table) or as the LAST columns (department view). See `stayLast`.
               const stayCells = (
                 <>
-                  <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} /></td>
+                  <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} heldRooms={blockHeldRooms} /></td>
                   <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
                 </>
               );
@@ -2598,7 +2655,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
                                       onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
                                       loading={vehiclesLoading}
-                                      disabled={isLocked || salesView}
+                                      disabled={isLocked || (salesView && !taskGrants("transport"))}
                                       allowCustom
                                       loadingText="Loading vehicles…"
                                     />
@@ -2635,7 +2692,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })
                                       }
                                       loading={roadCaptainsLoading}
-                                      disabled={isLocked || salesView}
+                                      disabled={isLocked || (salesView && !taskGrants("transport"))}
                                       loadingText="Loading captains…"
                                     />
                                   </div>
@@ -2894,7 +2951,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     : "No guides found in the inventory"
                                 }
                                 onSelect={(g) => handleSelectGuide(row.dayNumber, i, g)}
-                                disabled={isLocked || salesView}
+                                disabled={isLocked || (salesView && !taskGrants("guide"))}
                                 loading={guidesLoading}
                               />
                             </div>

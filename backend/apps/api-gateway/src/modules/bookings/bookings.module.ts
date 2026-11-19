@@ -35,6 +35,7 @@ import { BookingAgentEmailService } from './services/booking-agent-email.service
 import { BookingBlockWorkflowService } from './services/booking-block-workflow.service';
 import { BookingOperationAccessService } from './services/booking-operation-access.service';
 import { BookingAgentTeamAccessService } from './services/booking-agent-team-access.service';
+import { BookingSectionTaskAccessService } from './services/booking-section-task-access.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -147,7 +148,9 @@ import { NotificationsModule } from '@app/notification';
         BookingOperationAccessService,
         // Agent sales team: every sales member of a booking's agent works on it like its creator (see the service's header).
         BookingAgentTeamAccessService,
+        // Edit rights that come from an open Itinerary-band task assigned to the user (see the service's header).
+        BookingSectionTaskAccessService,
     ],
-    exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService],
+    exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingSectionTaskAccessService],
 })
 export class BookingsModule { }

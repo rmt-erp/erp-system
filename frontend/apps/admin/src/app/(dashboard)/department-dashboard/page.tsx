@@ -90,12 +90,15 @@ function TaskPill({ meta }: { meta: { label: string; bg: string; text: string } 
  * Sits at the top of the dashboard and renders NOTHING while loading, on error, or when there are no tasks.
  */
 function TasksPanel() {
-  const { data: tasks = [] } = useQuery({
+  const { data: allTasks = [] } = useQuery({
     queryKey: ["my-tasks", "list"],
     queryFn: () => myTasksApi.list(),
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   });
+
+  // Resolved tasks drop off the dashboard automatically (the shared query still returns them for other panels).
+  const tasks = useMemo(() => allTasks.filter((t) => t.status !== "done"), [allTasks]);
 
   // Needs-attention first: new activity, then open tasks, then newest.
   const sorted = useMemo(

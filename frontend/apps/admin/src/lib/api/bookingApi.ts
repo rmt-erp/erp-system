@@ -41,6 +41,8 @@ export interface BookingPaxDetail {
   passportNo: string | null;
   passportExpiry: string | null;
   dietaryRestriction: string | null;
+  /** 'single' | 'married' | 'divorced' | 'widowed'. Optional — older bookings don't have it. */
+  maritalStatus?: string | null;
   /**
    * Room type UUID this pax is booked into. Derived/denormalized from
    * whichever BookingRoomAssignment this pax's id appears in — not edited
@@ -50,6 +52,23 @@ export interface BookingPaxDetail {
    */
   roomTypeId: string | null;
   /** Room type display name, sent alongside roomTypeId. */
+  roomTypeName: string | null;
+  /**
+   * Pre-night stay of this pax (block bookings — set at QT Generate). Absent on every other booking.
+   * Pax of the same night with the same `roomNo` share one room — see lib/booking-night-stay.ts.
+   */
+  preNight?: BookingNightStay | null;
+  /** Post-night stay of this pax (block bookings — set at QT Generate). Absent on every other booking. */
+  postNight?: BookingNightStay | null;
+}
+
+/** One pax's stay on the night before (pre-night) or after (post-night) the tour. */
+export interface BookingNightStay {
+  /** true = this pax stays that night. */
+  stay: boolean;
+  /** Room number within that night; pax with the same number share the room. */
+  roomNo: number | null;
+  roomTypeId: string | null;
   roomTypeName: string | null;
 }
 
@@ -750,11 +769,38 @@ export const bookingApi = {
   ) =>
     apiClient.patch<Booking>(`/bookings/${id}`, payload).then((r) => r.data),
 
+  /** May the signed-in user change this booking's Travellers / Rooms counts from the stat cards? */
+  getCountsAccess: (id: string) =>
+    apiClient.get<{ canUpdate: boolean }>(`/bookings/${id}/counts-access`).then((r) => r.data),
+
+  /**
+   * Travellers / Rooms stat cards: change the number of adults / children and, on a block booking, the rooms
+   * held. Only the fields sent change. The server keeps pax size, the traveller list and room assignments in step.
+   */
+  updateCounts: (
+    id: string,
+    payload: {
+      adultsCount?: number;
+      childrenCount?: number;
+      blockSingleRooms?: number;
+      blockDoubleTwinRooms?: number;
+      blockTourLeaderRooms?: number;
+    },
+  ) => apiClient.patch<Booking>(`/bookings/${id}/counts`, payload).then((r) => r.data),
+
   /** The booking's agent + the email address the "Send Email" column's message goes to by default. */
   getAgentContact: (id: string) =>
     apiClient
       .get<{ agentId: string | null; agentName: string | null; contactPerson: string | null; email: string | null }>(
         `/bookings/${id}/agent-contact`,
+      )
+      .then((r) => r.data),
+
+  /** Logo of the company assigned to the booking's agent — used on the invoice letterhead. logoUrl is null when there is none. */
+  getInvoiceLogo: (id: string) =>
+    apiClient
+      .get<{ agentId: string | null; invoicingCompany: string | null; companyName: string | null; logoUrl: string | null }>(
+        `/bookings/${id}/invoice-logo`,
       )
       .then((r) => r.data),
 

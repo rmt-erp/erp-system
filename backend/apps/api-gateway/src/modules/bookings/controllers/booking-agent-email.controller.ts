@@ -19,6 +19,13 @@ export class BookingAgentEmailController {
     return this.service.getContact(id, user ?? undefined);
   }
 
+  @Get(':id/invoice-logo')
+  @ApiOperation({ summary: "Logo of the company assigned to the booking's agent (invoice letterhead)" })
+  @RequirePermission('bookings.view')
+  invoiceLogo(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.service.getInvoiceLogo(id, user ?? undefined);
+  }
+
   @Post(':id/send-agent-email')
   @ApiOperation({ summary: 'Email the itinerary (PDF) and price to the booking\'s agent' })
   // bookings.view (not bookings.edit): department users work from the dashboard and are not booking editors.

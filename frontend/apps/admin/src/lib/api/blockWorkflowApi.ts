@@ -55,7 +55,7 @@ export interface BlockWorkflowState {
     cancelDeparture: boolean;
     /** Open QT Generate (departure confirmed). */
     qtGenerate: boolean;
-    /** QT exists but the departments were not told — send the final tasks again. */
+    /** Legacy — always false now: QT Generate no longer tells the departments, so there is nothing to retry. */
     handover: boolean;
   };
 }
@@ -71,7 +71,7 @@ export interface BlockQtResult {
   bookingNumber: string;
   sent: { section: string; label: string; headline: string; taskId: string }[];
   skipped: { section: string; label: string }[];
-  /** Set when the QT was generated but the departments could not be told — use `handover` to retry. */
+  /** Legacy — always null: QT Generate does not tell the departments any more. */
   handoverError: string | null;
 }
 
@@ -81,8 +81,9 @@ export interface QtGeneratePayload {
   infantsCount: number;
   paxDetails: BookingPaxDetail[];
   roomAssignments: BookingRoomAssignment[];
+  /** Legacy — ignored: no department task is created by QT Generate. */
   note?: string;
-  /** yyyy-MM-dd — due date of the department tasks. */
+  /** Legacy — ignored. */
   dueDate?: string;
 }
 
@@ -115,11 +116,11 @@ export const blockWorkflowApi = {
       .post<BlockWorkflowResult>(`${base(bookingId)}/cancel-departure`, { reason: reason?.trim() || undefined })
       .then((r) => r.data),
 
-  /** Saves pax + rooms, generates the QT ref number, locks the booking, tells every department. */
+  /** Saves pax + rooms + pre/post-night stays, generates the QT ref number and locks the booking. Tells nobody. */
   qtGenerate: (bookingId: string, payload: QtGeneratePayload) =>
     apiClient.post<BlockQtResult>(`${base(bookingId)}/qt-generate`, payload).then((r) => r.data),
 
-  /** Sends the final tasks again when the QT exists but the departments could not be told. */
+  /** Legacy — not used by the app any more (QT Generate no longer tells the departments). */
   handover: (bookingId: string, payload: { note?: string; dueDate?: string } = {}) =>
     apiClient.post<BlockQtResult>(`${base(bookingId)}/handover`, payload).then((r) => r.data),
 };

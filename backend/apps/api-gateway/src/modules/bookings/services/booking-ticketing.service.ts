@@ -21,6 +21,7 @@ import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/ut
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { sectionForDepartment } from '../utils/task-section.util';
 import { BookingOperationAccessService } from './booking-operation-access.service';
+import { BookingSectionTaskAccessService } from './booking-section-task-access.service';
 import { collectAirlineLines, isEmailedSectorClass, type TicketingAirlineLine } from '../utils/ticketing-sector.util';
 import { daysBetween } from '../utils/vendor-final-due.util';
 import { styleBareTables } from '../booking-vendor-email.templates';
@@ -175,6 +176,7 @@ export class BookingTicketingService {
     private readonly gmailCredentialService: UserGmailCredentialService,
     private readonly signatureService: UserEmailSignatureService,
     private readonly operationAccess: BookingOperationAccessService,
+    private readonly sectionTaskAccess: BookingSectionTaskAccessService,
   ) {}
 
   // ── Who may work the ticketing screen ──────────────────────────────────
@@ -194,6 +196,18 @@ export class BookingTicketingService {
     const ctx = await this.context(user);
     if (!this.mayWork(ctx)) throw new ForbiddenException('Only the Ticketing department (or an admin) can update ticketing details');
     return ctx;
+  }
+
+  /**
+   * Like assertMayWork, but ALSO lets through a user who holds an open Flight task for this booking (assigned from the
+   * Flight band of the Itinerary table). Used by the editable cells of that band — PNR, TTL date, ticket file. Emailing
+   * the airline stays behind assertMayWork (Ticketing / Admin only).
+   */
+  private async assertMayEditLine(booking: Booking, user?: RequestUser | null) {
+    const ctx = await this.context(user);
+    if (this.mayWork(ctx)) return ctx;
+    if (await this.sectionTaskAccess.holdsOpenTask(booking.id, user, 'flight')) return ctx;
+    throw new ForbiddenException('Only the Ticketing department, an admin, or someone assigned a Flight task on this booking can update ticketing details');
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────
@@ -344,7 +358,7 @@ export class BookingTicketingService {
   // ── Save PNR / fare / TTL ───────────────────────────────────────────────
 
   async save(booking: Booking, lineKey: string, dto: SaveTicketingLineDto, user?: RequestUser | null): Promise<TicketingLineView> {
-    await this.assertMayWork(user);
+    await this.assertMayEditLine(booking, user);
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');
 
@@ -412,8 +426,12 @@ export class BookingTicketingService {
     user?: RequestUser | null,
   ): Promise<TicketingLineView> {
     const { dept } = await this.context(user);
-    if (!isSalesDepartment(dept) && !(await this.operationAccess.canWork(booking.id, user))) {
-      throw new ForbiddenException('Only the Sales department (or the Operation Team member this booking was handed to) can update arrival and departure details');
+    if (
+      !isSalesDepartment(dept) &&
+      !(await this.operationAccess.canWork(booking.id, user)) &&
+      !(await this.sectionTaskAccess.holdsOpenTask(booking.id, user, 'flight'))
+    ) {
+      throw new ForbiddenException('Only the Sales department (or the Operation Team member this booking was handed to, or someone assigned a Flight task on it) can update arrival and departure details');
     }
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');
@@ -499,7 +517,7 @@ export class BookingTicketingService {
     file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number } | undefined,
     user?: RequestUser | null,
   ): Promise<TicketingLineView> {
-    await this.assertMayWork(user);
+    await this.assertMayEditLine(booking, user);
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');
 
@@ -555,7 +573,7 @@ export class BookingTicketingService {
   }
 
   async removeTicket(booking: Booking, lineKey: string, user?: RequestUser | null): Promise<TicketingLineView> {
-    await this.assertMayWork(user);
+    await this.assertMayEditLine(booking, user);
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');
     const rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });

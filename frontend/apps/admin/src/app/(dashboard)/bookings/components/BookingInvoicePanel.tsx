@@ -2,12 +2,14 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Receipt, CreditCard, Plus, CheckCircle2, Clock, LayoutList, Table2 } from 'lucide-react';
+import { Receipt, CreditCard, Plus, CheckCircle2, Clock, Package, Table2, Users } from 'lucide-react';
 import { Booking, bookingApi } from '@/lib/api/bookingApi';
 import { paymentsApi } from '@/lib/api/paymentsApi';
+import { resolveStaticUrl } from '@/lib/api/companyApi';
 import { Can } from '@/components/can';
 import { useToast } from '@/hooks/use-toast';
 import { BookingInvoiceTableView } from './BookingInvoiceTableView';
+import { useBookingLatestPricing } from './useBookingLatestPricing';
 
 const PAYMENT_METHODS = ['Bank Transfer', 'Credit Card', 'Cash', 'Cheque', 'Online Gateway'] as const;
 
@@ -16,23 +18,35 @@ function money(amount: number, currency: string) {
 }
 
 /**
- * Invoice tab on the booking detail page — the costing this booking was
- * quoted at (booking.costing, frozen at creation the same way
- * itinerarySnapshot is) plus the running payment history recorded against
- * it. Payments are backed by PaymentsController (payments.view/collect
+ * Invoice tab on the booking detail page — the booking's LATEST pricing sheet
+ * (the same one the Cost Breakdown tab and the Edit page's "Updated Pricing
+ * Sheet" show, see useBookingLatestPricing) plus the running payment history
+ * recorded against it. Two views: "Total Invoice" (total + pax size) and
+ * "Product Wise Invoice" (the invoice table, one row per pricing-sheet item). A saved
+ * version (readOnly) has no live sheet, so it shows the costing stored with
+ * that version instead. Payments are backed by PaymentsController (payments.view/collect
  * permissions) via paymentsApi (listing — already used by the CRM funnel
  * timeline) and bookingApi.createPayment (recording a new one).
  */
 export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Booking; readOnly?: boolean }) {
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [view, setView] = useState<'short' | 'table'>('short');
+  const [view, setView] = useState<'package' | 'breakdown'>('package');
   const [showForm, setShowForm] = useState(false);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<string>(PAYMENT_METHODS[0]);
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [referenceNumber, setReferenceNumber] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Invoice letterhead logo = logo of the company assigned to the booking's agent (null → default logo).
+  const { data: invoiceLogo } = useQuery({
+    queryKey: ['booking-invoice-logo', booking.id, booking.agentId],
+    queryFn: () => bookingApi.getInvoiceLogo(booking.id),
+    enabled: !!booking.id && view === 'breakdown',
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
 
   const queryKey = ['booking-payments', booking.id];
   const { data: payments = [], isLoading } = useQuery({
@@ -41,7 +55,13 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
     enabled: !!booking.id,
   });
 
-  const currency = booking.currency;
+  // Latest pricing sheet. Skipped on a saved version (readOnly), which keeps its own stored costing.
+  const latest = useBookingLatestPricing(booking, !readOnly);
+  const useLatest = !readOnly && latest.ready;
+  const currency = useLatest ? latest.currency : booking.currency;
+  const invoiceTotal = useLatest ? latest.total : booking.totalAmount;
+  const invoicePax = useLatest ? latest.paxSize : (booking.paxSize ?? booking.adultsCount);
+  const pricingLoading = !readOnly && latest.isLoading;
 
   async function handleRecordPayment() {
     const amt = Number(amount);
@@ -59,7 +79,7 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
         // unique, not sequential/human-picked.
         paymentNumber: `PMT-${Date.now().toString(36).toUpperCase()}`,
         amount: amt,
-        currency,
+        currency: booking.currency,
         paymentMethod: method,
         paymentDate,
         referenceNumber: referenceNumber.trim() || undefined,
@@ -82,43 +102,62 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
 
   return (
     <div className="space-y-5">
-      {/* Short / Table view toggle */}
+      {/* Total Invoice / Product Wise Invoice toggle */}
       <div className="flex items-center justify-end">
         <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium">
           <button
-            onClick={() => setView('short')}
+            onClick={() => setView('package')}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition-colors ${
-              view === 'short' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-700'
+              view === 'package' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-700'
             }`}
           >
-            <LayoutList className="w-3.5 h-3.5" />
-            Short View
+            <Package className="w-3.5 h-3.5" />
+            Total Invoice
           </button>
           <button
-            onClick={() => setView('table')}
+            onClick={() => setView('breakdown')}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition-colors ${
-              view === 'table' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-700'
+              view === 'breakdown' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-700'
             }`}
           >
             <Table2 className="w-3.5 h-3.5" />
-            Table View
+            Product Wise Invoice
           </button>
         </div>
       </div>
 
-      {view === 'table' ? (
-        <BookingInvoiceTableView booking={booking} />
+      {pricingLoading ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm py-12 text-center">
+          <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
+          <p className="text-sm text-slate-400">Loading latest pricing sheet…</p>
+        </div>
+      ) : view === 'breakdown' ? (
+        <BookingInvoiceTableView
+          booking={booking}
+          logoUrl={invoiceLogo?.logoUrl ? resolveStaticUrl(invoiceLogo.logoUrl) : undefined}
+          {...(useLatest ? { lines: latest.lines, totalAmount: latest.total, currency: latest.currency } : {})}
+        />
       ) : (
-        /* Totals */
+        /* Total Invoice — total from the latest costing sheet + pax size */
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="flex items-center gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
             <Receipt className="w-4 h-4" />
-            <span className="text-xs font-semibold uppercase tracking-wide">Costing Summary</span>
+            <span className="text-xs font-semibold uppercase tracking-wide">Total Invoice</span>
           </div>
 
-          <div className="px-5 py-5">
-            <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-1">Total Cost</p>
-            <p className="text-2xl font-bold text-slate-900">{money(booking.totalAmount, currency)}</p>
+          <div className="px-5 py-5 grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div>
+              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-1">Total Price</p>
+              <p className="text-2xl font-bold text-slate-900">{money(invoiceTotal, currency)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-1">Pax Size</p>
+              <p className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+                <Users className="w-5 h-5 text-slate-400" />
+                {invoicePax}
+                <span className="text-sm font-medium text-slate-400">pax</span>
+              </p>
+            </div>
           </div>
         </div>
       )}
@@ -146,7 +185,7 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
         {showForm && !readOnly && (
           <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
             <div>
-              <label className="text-[10px] text-slate-400 uppercase tracking-wide">Amount ({currency})</label>
+              <label className="text-[10px] text-slate-400 uppercase tracking-wide">Amount ({booking.currency})</label>
               <input
                 type="number" min="0" step="0.01" value={amount}
                 onChange={(e) => setAmount(e.target.value)}

@@ -71,6 +71,30 @@ export class BookingCostingSummaryDto {
   generatedAt?: string;
 }
 
+// ── Nested: one pax's pre-night / post-night stay (block booking QT Generate) ─
+export class BookingNightStayDto {
+  @ApiPropertyOptional({ description: 'true when this pax stays the night' })
+  @IsBoolean()
+  @IsOptional()
+  stay?: boolean;
+
+  @ApiPropertyOptional({ description: 'Room number within that night (pax with the same number share the room)', minimum: 1 })
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  roomNo?: number | null;
+
+  @ApiPropertyOptional({ description: 'Room type UUID selected from inventory' })
+  @IsUUID()
+  @IsOptional()
+  roomTypeId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Room type display name, sent alongside roomTypeId' })
+  @IsString()
+  @IsOptional()
+  roomTypeName?: string | null;
+}
+
 // ── Nested: one pax's travel-document details ───────────────────────────────
 export class BookingPaxDetailDto {
   @ApiPropertyOptional({ description: 'Client-generated id linking this pax to a room assignment' })
@@ -131,6 +155,23 @@ export class BookingPaxDetailDto {
   @IsString()
   @IsOptional()
   dietaryRestriction?: string;
+
+  @ApiPropertyOptional({ description: 'single | married | divorced | widowed' })
+  @IsString()
+  @IsOptional()
+  maritalStatus?: string;
+
+  @ApiPropertyOptional({ type: () => BookingNightStayDto, description: 'Pre-night stay (block booking)' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => BookingNightStayDto)
+  preNight?: BookingNightStayDto | null;
+
+  @ApiPropertyOptional({ type: () => BookingNightStayDto, description: 'Post-night stay (block booking)' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => BookingNightStayDto)
+  postNight?: BookingNightStayDto | null;
 }
 
 // ── Nested: a room booked for the trip + which pax are sharing it ───────────

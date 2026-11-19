@@ -33,6 +33,7 @@ import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartmen
 import { collectVendorLines, itineraryIdsOf, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
+import { buildStayRoomDetailsXlsx, stayRoomDetailsFilename } from '../utils/stay-room-details-excel.util';
 import {
   AMENDMENT_NOTE_MARKER,
   defaultVendorTemplate,
@@ -603,6 +604,31 @@ export class BookingVendorEmailService {
       attachments.push({ filename: `${v.voucherNumber}.pdf`, content, contentType: 'application/pdf' });
     }
     const voucherNumbers = vouchers.map((v) => v.voucherNumber);
+
+    // Final booking of a HOTEL: the room-details Excel (pax, marital status, passport no., room per pax) goes along
+    // with the PDF. Other sections are unchanged.
+    if (dto.kind === VendorEmailKind.FINAL && dto.section === 'stay') {
+      try {
+        const checkIns = lines.map((l) => l.date).filter((d): d is string => !!d).sort();
+        const checkOuts = lines.map((l) => stayCheckOutOf(l) ?? l.date).filter((d): d is string => !!d).sort();
+        const qtRef = await this.qtRefFor(booking);
+        const content = buildStayRoomDetailsXlsx(booking, {
+          vendorName: vendorInfo.name,
+          bookingReference: qtRef || booking.bookingNumber || '',
+          guests: this.guestsText(booking),
+          checkIn: checkIns[0] ?? null,
+          checkOut: checkOuts[checkOuts.length - 1] ?? null,
+        });
+        attachments.push({
+          filename: stayRoomDetailsFilename(booking.bookingFileName?.trim() || booking.bookingNumber || '', vendorInfo.name),
+          content,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+      } catch (err: any) {
+        // Nothing has been sent yet, so fail loudly rather than send a final email without its Excel.
+        throw new BadRequestException(`Could not create the room-details Excel: ${err?.message ?? 'unknown error'}`);
+      }
+    }
 
     // 2) Merge once more (resolves {{voucherNumbers}} and any placeholder the sender typed in by hand).
     const [qtRefNo, agentCompany, hasSignatureImage, pnr] = await Promise.all([

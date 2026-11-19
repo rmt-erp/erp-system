@@ -3,12 +3,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  FileText, Send, CheckCircle2, XCircle, Download, Loader2, Info, AlertTriangle, ClipboardCheck,
+  FileText, CheckCircle2, XCircle, Download, Loader2, Info, ClipboardCheck,
 } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { blockWorkflowApi, type BlockStage, type BlockWorkflowTarget } from '@/lib/api/blockWorkflowApi';
 import { sectionForDepartment } from '@/lib/task-sections';
 import { BlockQtGenerateDialog } from './BlockQtGenerateDialog';
+import { NightStaySummary } from './NightStaySummary';
 import { buildCustomHotelWorkbookModel, downloadCustomHotelBookingsExcel } from '@/lib/export/HotelBookingsExcel';
 import { collectSectors, buildFlightSheetModel, downloadFlightBookingsExcel } from '@/lib/export/FlightBookingsExcel';
 import { useAuthStore } from '@/store/auth.store';
@@ -25,10 +26,10 @@ import {
 //   1  Confirm or cancel  Sales decides whether the departure goes ahead — this is the FIRST step.
 //        Cancel  → every department that was given a task for this block booking is told to cancel its bookings.
 //        Confirm → on to QT Generate.
-//   2  QT Generate       Pax details + room types: generates the QT ref number, locks the booking and sends each
-//                        department its task + e-mail ("Hotels confirmed" → Reservation, "Flights confirmed" →
-//                        Ticketing …). If the e-mails fail the QT is kept and "Send to departments" tries again.
-//   3  Handed over       Every department has its task and e-mail.
+//   2  QT Generate       Pax details, room types and each pax's pre-night / post-night stay: generates the QT
+//                        ref number and locks the booking. Nothing else happens — no department is given a
+//                        task, notification or e-mail by QT Generate.
+//   3  QT generated      Done. The pre-night / post-night rooms are summarised here.
 //
 // Giving a department a task is NOT a step and is not done here: Sales does it from All Bookings →
 // Block Booking → the itinerary → "Assign Task" (the same form as the Itinerary table's Assign Task). Each
@@ -47,10 +48,11 @@ const errMsg = (e: any, fallback: string) =>
     : e?.message || fallback;
 
 // 'tasks_assigned' only exists on older bookings (assigned under the previous flow) — it is the same step.
+// 'handed_over' only exists on older bookings whose QT also told the departments — it is the same final step.
 const STEPS: { key: BlockStage[]; label: string }[] = [
   { key: ['created', 'tasks_assigned'], label: 'Confirm or cancel' },
-  { key: ['departure_confirmed', 'qt_generated'], label: 'QT Generate' },
-  { key: ['handed_over'], label: 'Handed over' },
+  { key: ['departure_confirmed'], label: 'QT Generate' },
+  { key: ['qt_generated', 'handed_over'], label: 'QT generated' },
 ];
 
 function Stepper({ stage }: { stage: BlockStage }) {
@@ -59,8 +61,9 @@ function Stepper({ stage }: { stage: BlockStage }) {
   return (
     <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold">
       {STEPS.map((s, i) => {
-        const done = !cancelled && (i < active || stage === 'handed_over');
-        const current = !cancelled && i === active && stage !== 'handed_over';
+        const isLast = i === STEPS.length - 1;
+        const done = !cancelled && (i < active || (i === active && isLast));
+        const current = !cancelled && i === active && !isLast;
         return (
           <li key={s.label} className="flex items-center gap-2">
             <span
@@ -147,21 +150,6 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
       });
     },
     onError: (e) => toast({ title: 'Could not cancel the departure', description: errMsg(e, 'Please try again.'), variant: 'destructive' }),
-  });
-
-  const handover = useMutation({
-    mutationFn: () => blockWorkflowApi.handover(bookingId),
-    onSuccess: (r) => {
-      refresh();
-      toast({
-        title: 'Departments told',
-        description: `Task and e-mail sent: ${r.sent.map((s) => `${s.label} (${s.headline})`).join(', ')}.`,
-      });
-    },
-    onError: (e) => {
-      refresh();
-      toast({ title: 'Could not tell the departments', description: errMsg(e, 'Please try again.'), variant: 'destructive' });
-    },
   });
 
   const downloadHotels = async () => {
@@ -270,7 +258,7 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
         {stage === 'departure_confirmed' && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3">
             <p className="text-xs text-emerald-800 flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Departure confirmed. Next: QT Generate — add the pax details and room types.
+              <CheckCircle2 className="w-3.5 h-3.5" /> Departure confirmed. Next: QT Generate — add the pax details, room types and pre-night / post-night stays.
             </p>
             {canEdit && state.can.qtGenerate ? (
               <Button size="sm" onClick={() => setQtOpen(true)}>
@@ -282,34 +270,18 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
           </div>
         )}
 
-        {/* QT exists, but the departments could not be told */}
-        {stage === 'qt_generated' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3">
-            <p className="text-xs text-amber-800 flex items-start gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+        {/* QT generated (older bookings may say 'handed_over' — same thing for the user) */}
+        {(stage === 'qt_generated' || stage === 'handed_over') && (
+          <>
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-800 flex items-start gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />
               <span>
-                QT <span className="font-semibold">{state.bookingNumber}</span> is generated and the booking is locked, but the departments have not been told yet.
+                {state.bookingNumber ? <>QT <span className="font-semibold">{state.bookingNumber}</span> generated. </> : null}
+                The booking is locked.
               </span>
-            </p>
-            {canEdit && state.can.handover ? (
-              <Button size="sm" onClick={() => handover.mutate()} disabled={handover.isPending}>
-                {handover.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                Send to departments
-              </Button>
-            ) : (
-              <span className="text-[11px] text-amber-700">Waiting for Sales to send the final tasks.</span>
-            )}
-          </div>
-        )}
-
-        {stage === 'handed_over' && (
-          <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-800 flex items-start gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span>
-              {state.bookingNumber ? <>QT <span className="font-semibold">{state.bookingNumber}</span> generated. </> : null}
-              The booking is locked and every department has its task and e-mail for further process.
-            </span>
-          </div>
+            </div>
+            <NightStaySummary pax={booking.paxDetails ?? []} />
+          </>
         )}
 
         {stage === 'cancelled' && (
@@ -325,7 +297,7 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
 
       {/* QT Generate — mounted only while open, so every opening starts from the live booking */}
       {qtOpen && (
-        <BlockQtGenerateDialog booking={booking} finalTargets={state.finalTargets} open={qtOpen} onClose={() => setQtOpen(false)} />
+        <BlockQtGenerateDialog booking={booking} open={qtOpen} onClose={() => setQtOpen(false)} />
       )}
 
       {/* Confirm */}
