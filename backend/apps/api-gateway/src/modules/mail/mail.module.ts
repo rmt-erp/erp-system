@@ -13,6 +13,7 @@ import { EmailTemplate } from './entities/email-template.entity';
 import { EmailLog } from './entities/email-log.entity';
 import { UserGmailCredential } from './entities/user-gmail-credential.entity';
 import { UserEmailSignature } from './entities/user-email-signature.entity';
+import { MailThread } from './entities/mail-thread.entity';
 
 /**
  * Global so MailService/EmailLogService can be injected anywhere
@@ -42,10 +43,13 @@ import { UserEmailSignature } from './entities/user-email-signature.entity';
  * page — EmailSignatureController) -- each user's own signature image.
  * UserEmailSignatureService is exported so the email flows can look a
  * sender's signature up.
+ *
+ * Also owns mail_threads (see MailThread) — MailService uses it to keep every e-mail to the same
+ * address in ONE conversation.
  */
 @Global()
 @Module({
-  imports: [TypeOrmModule.forFeature([EmailTemplate, EmailLog, UserGmailCredential, UserEmailSignature])],
+  imports: [TypeOrmModule.forFeature([EmailTemplate, EmailLog, UserGmailCredential, UserEmailSignature, MailThread])],
   controllers: [EmailTemplateController, EmailLogController, GmailSettingsController, EmailSignatureController],
   providers: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService, UserEmailSignatureService],
   exports: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService, UserEmailSignatureService],

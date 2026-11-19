@@ -25,12 +25,14 @@ import { TASK_SECTION_CHIP, type TaskSection } from "@/lib/task-sections";
 import { AssignSectionTaskButton, type BlockTaskTarget } from "./AssignSectionTaskButton";
 
 /**
- * The departments Sales can hand block bookings to. Same four as the All Bookings row menu
+ * The departments Sales can hand block bookings to. Same list as the All Bookings row menu
  * (AssignBookingTaskMenu): each maps to the Itinerary-table section that department owns, so the request is
  * routed exactly like the "Assign Task" button on a booking's Itinerary tab (the server derives the
- * department from the section).
+ * department from the section). The Operation Team comes first: its task covers the WHOLE block booking and
+ * lets Sales name the Operation people who should take it (the dialog's "Only selected people").
  */
 const ASSIGN_TARGETS: { section: TaskSection; label: string }[] = [
+  { section: "operation", label: "Operation Team" },
   { section: "stay", label: "Reservation" },
   { section: "flight", label: "Ticketing" },
   { section: "transport", label: "Transport" },

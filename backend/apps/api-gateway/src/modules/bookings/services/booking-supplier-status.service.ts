@@ -12,6 +12,7 @@ import { Booking } from '../entities/booking.entity';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { BookingStatus } from '../entities/booking.entity';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
+import { BookingSectionTaskAccessService } from './booking-section-task-access.service';
 import { sectionOfSupplierType } from '../utils/vendor-invoice-lock.util';
 import { describeMissingVehicle, findMissingVehicleNumbers, missingVehicleSlots, vehicleQty } from '../utils/booking-vehicle.util';
 
@@ -25,6 +26,7 @@ export class BookingSupplierStatusService {
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly invoices: BookingVendorInvoiceService,
+    private readonly sectionTaskAccess: BookingSectionTaskAccessService,
   ) {}
 
   /** Which Itinerary-table section (and so which department) owns each kind of supplier line. */
@@ -39,7 +41,9 @@ export class BookingSupplierStatusService {
    * A supplier line's STATUS (Pending / Confirmed / Cancelled) may only be changed by the
    * department that owns that kind of supplier — e.g. hotel lines by Reservation, transport
    * lines by Transport. Admin-tier roles (Super Admin / Admin) keep an override. The booking's
-   * creator (Sales) can no longer change it. Throws 403 otherwise.
+   * creator (Sales) can no longer change it. A user who holds an OPEN task assigned from that
+   * section's band of the booking's Itinerary table may change it too (for as long as the task is
+   * open). Throws 403 otherwise.
    */
   async assertMayChangeStatus(
     bookingId: string,
@@ -54,6 +58,8 @@ export class BookingSupplierStatusService {
     const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
     const dept = dbUser?.department ?? null;
     if (dept && departmentOwnsSection(dept, section)) return;
+    // Assigned a task from this band of the Itinerary table → may work this band's lines on this booking.
+    if (await this.sectionTaskAccess.holdsOpenTask(bookingId, user, section)) return;
 
     throw new ForbiddenException(
       `Only the ${TASK_SECTION_LABEL[section]} department can change the status of this line`,

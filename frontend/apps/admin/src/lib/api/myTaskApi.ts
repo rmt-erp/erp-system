@@ -24,6 +24,13 @@ export interface MyTask {
   bookingId: string;
   bookingNumber: string | null;
   customerName: string | null;
+  /** 'block' = room block held for an agent; 'standard' = normal booking. Optional so an older API response still type-checks. */
+  bookingType?: 'standard' | 'block' | null;
+  /** The booking's file name (bookingNumber is the QT number once it exists). */
+  bookingFileName?: string | null;
+  /** The booking's primary itinerary and its (combined) title. */
+  bookingItineraryId?: string | null;
+  bookingItineraryTitle?: string | null;
   title: string;
   description: string | null;
   status: BookingTaskStatus;
@@ -72,3 +79,29 @@ export const myTasksApi = {
  */
 export const taskHref = (t: Pick<MyTask, 'bookingId' | 'id' | 'section'>) =>
   isTaskSection(t.section) ? sectionTaskHref(t.bookingId, t.section, t.id) : communicationTaskHref(t.bookingId, t.id);
+
+/**
+ * The itinerary a task belongs to, for tasks about block bookings: the one the request was sent for (multi-itinerary
+ * blocks), otherwise the booking's own itinerary. Null when the booking was built without one.
+ */
+export const taskItinerary = (t: Pick<MyTask, 'itineraryId' | 'itineraryTitle' | 'bookingItineraryId' | 'bookingItineraryTitle'>) => ({
+  id: t.itineraryId ?? t.bookingItineraryId ?? null,
+  title: t.itineraryTitle ?? t.bookingItineraryTitle ?? null,
+});
+
+/**
+ * Where clicking a task in My Tasks goes: the Bookings TABLE of the kind of booking the task is about —
+ * a block booking opens the Block Booking table (straight to its itinerary's block bookings when known),
+ * a normal booking opens the Confirm Booking table, anything else the All Bookings table.
+ * (The list page reads ?view=all|confirm|block and ?itinerary=<id>.)
+ */
+export const taskTableHref = (
+  t: Pick<MyTask, 'bookingType' | 'itineraryId' | 'itineraryTitle' | 'bookingItineraryId' | 'bookingItineraryTitle'>,
+) => {
+  if (t.bookingType === 'block') {
+    const itinerary = taskItinerary(t).id;
+    return itinerary ? `/bookings?view=block&itinerary=${encodeURIComponent(itinerary)}` : '/bookings?view=block';
+  }
+  if (t.bookingType === 'standard') return '/bookings?view=confirm';
+  return '/bookings?view=all';
+};

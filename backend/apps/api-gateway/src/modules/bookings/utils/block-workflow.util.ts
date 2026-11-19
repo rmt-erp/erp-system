@@ -107,6 +107,16 @@ export interface QtPax {
   passportNo?: string | null;
   passportExpiry?: string | null;
   dietaryRestriction?: string | null;
+  /** Pre-night / post-night stay (block bookings). Optional — a pax with none simply does not stay. */
+  preNight?: QtNightStay | null;
+  postNight?: QtNightStay | null;
+}
+
+export interface QtNightStay {
+  stay?: boolean | null;
+  roomNo?: number | null;
+  roomTypeId?: string | null;
+  roomTypeName?: string | null;
 }
 
 export interface QtRoom {
@@ -134,6 +144,35 @@ export function qtCompletenessProblems(pax: QtPax[], rooms: QtRoom[], paxSize: n
   if (typeless.length) out.push(`Choose a room type for room ${typeless.join(', ')}.`);
   const empty = rooms.map((r, i) => ((r.paxIds ?? []).length ? null : i + 1)).filter((n): n is number => n !== null);
   if (empty.length) out.push(`Room ${empty.join(', ')} has nobody in it — tick its pax or remove the room.`);
+  out.push(...nightStayProblems(pax));
+  return out;
+}
+
+/**
+ * Pre-night / post-night rules. A pax that stays the night needs a room type and a room number, and every pax who
+ * shares a room number on the same night must have been given the same room type. Nobody staying = no problem.
+ */
+export function nightStayProblems(pax: QtPax[]): string[] {
+  const out: string[] = [];
+  const numbered = pax.map((p, i) => ({ p, no: (p.label ?? '').toString().trim() || String(i + 1) }));
+  for (const [key, title] of [['preNight', 'pre-night'], ['postNight', 'post-night']] as const) {
+    const staying = numbered.filter(({ p }) => p[key]?.stay === true);
+    if (!staying.length) continue;
+    const noType = staying.filter(({ p }) => !p[key]?.roomTypeId).map(({ no }) => no);
+    if (noType.length) out.push(`Choose a ${title} room type for pax ${noType.join(', ')}.`);
+    const noRoom = staying.filter(({ p }) => !(Number(p[key]?.roomNo) >= 1)).map(({ no }) => no);
+    if (noRoom.length) out.push(`Choose a ${title} room number for pax ${noRoom.join(', ')}.`);
+    const typeByRoom = new Map<number, Set<string>>();
+    for (const { p } of staying) {
+      const n = Number(p[key]?.roomNo);
+      const t = p[key]?.roomTypeId;
+      if (!(n >= 1) || !t) continue;
+      if (!typeByRoom.has(n)) typeByRoom.set(n, new Set());
+      typeByRoom.get(n)!.add(t);
+    }
+    const mixed = [...typeByRoom.entries()].filter(([, types]) => types.size > 1).map(([n]) => n);
+    if (mixed.length) out.push(`${title[0].toUpperCase()}${title.slice(1)} room ${mixed.join(', ')} has pax with different room types — a room has one type.`);
+  }
   return out;
 }
 

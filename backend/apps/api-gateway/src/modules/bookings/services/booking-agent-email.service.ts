@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Agent } from '../../inventory/entities/inventory.entity';
+import { Company } from '@app/settings';
 import { BookingsService } from './bookings.service';
 import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
@@ -36,6 +37,7 @@ const ymd = (d: unknown): string => {
 export class BookingAgentEmailService {
   constructor(
     @InjectRepository(Agent) private readonly agentRepository: Repository<Agent>,
+    @InjectRepository(Company) private readonly companyRepository: Repository<Company>,
     private readonly bookingsService: BookingsService,
     private readonly mailService: MailService,
     private readonly gmailCredentialService: UserGmailCredentialService,
@@ -53,6 +55,34 @@ export class BookingAgentEmailService {
       agentName: agent?.name ?? booking.agentName ?? null,
       contactPerson: agent?.contactPerson ?? null,
       email: agent?.emailId || agent?.invoicingEmailId || null,
+    };
+  }
+
+  /**
+   * Logo for the booking's invoice letterhead: the booking's agent → the agent's "Invoicing Company"
+   * (stored on the agent as the company's legal name) → that company's logo.
+   * Every field is null when the booking has no agent, the agent has no invoicing company, or the
+   * company has no logo — the invoice then keeps showing its default logo.
+   */
+  async getInvoiceLogo(bookingId: string, currentUser?: RequestUser) {
+    const booking = await this.bookingsService.findOne(bookingId, currentUser);
+    const agent = booking.agentId
+      ? await this.agentRepository.findOne({ where: { id: booking.agentId } })
+      : null;
+    const invoicingCompany = agent?.invoicingCompany?.trim() || null;
+
+    let company: Company | null = null;
+    if (invoicingCompany) {
+      const wanted = invoicingCompany.toLowerCase();
+      const companies = await this.companyRepository.find();
+      company = companies.find((c) => c.legalName?.trim().toLowerCase() === wanted) ?? null;
+    }
+
+    return {
+      agentId: booking.agentId ?? null,
+      invoicingCompany,
+      companyName: company?.legalName ?? null,
+      logoUrl: company?.logoUrl?.trim() || null,
     };
   }
 

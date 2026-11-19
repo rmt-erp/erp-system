@@ -14,6 +14,7 @@ import {
 import { BookingSupplierStatusService } from '../bookings/services/booking-supplier-status.service';
 import { BookingTaskService, prettyStatus } from '../bookings/services/booking-task.service';
 import { BookingHotelFinalTaskService } from '../bookings/services/booking-hotel-final-task.service';
+import { BookingSectionTaskAccessService } from '../bookings/services/booking-section-task-access.service';
 import { SECTION_BY_DASHBOARD_CODE } from '../bookings/utils/task-section.util';
 import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
@@ -282,6 +283,7 @@ export class DepartmentDashboardService {
     private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly bookingTaskService: BookingTaskService,
     private readonly hotelFinalTasks: BookingHotelFinalTaskService,
+    private readonly sectionTaskAccess: BookingSectionTaskAccessService,
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
     private readonly emailTemplateService: EmailTemplateService,
@@ -591,7 +593,12 @@ export class DepartmentDashboardService {
       const ownDepartment = await this.resolveOwnDepartment(currentUser);
       const ownCode = ownDepartment?.code?.toUpperCase();
       if (!ownCode || ownCode !== code) {
-        throw new ForbiddenException('You can only update rows on your own department\'s dashboard');
+        // A task assigned from this band of the booking's Itinerary table also lets the assignee set its rows' status.
+        const section = SECTION_BY_DASHBOARD_CODE[code];
+        const viaTask = !!section && (await this.sectionTaskAccess.holdsOpenTask(bookingId, currentUser, section));
+        if (!viaTask) {
+          throw new ForbiddenException('You can only update rows on your own department\'s dashboard');
+        }
       }
     }
 

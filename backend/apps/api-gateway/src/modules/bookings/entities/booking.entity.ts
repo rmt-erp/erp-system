@@ -46,9 +46,26 @@ export interface BookingPaxDetail {
     passportNo: string | null;
     passportExpiry: string | null;
     dietaryRestriction: string | null;
+    /** 'single' | 'married' | 'divorced' | 'widowed' — optional, older bookings don't have it. */
+    maritalStatus?: string | null;
     /** Room type UUID this pax is booked into, selected from inventory. */
     roomTypeId: string | null;
     /** Room type display name, sent alongside roomTypeId. */
+    roomTypeName: string | null;
+    /** Pre-night stay of this pax (block bookings, set at QT Generate). Absent on every other booking. */
+    preNight?: BookingNightStay | null;
+    /** Post-night stay of this pax (block bookings, set at QT Generate). Absent on every other booking. */
+    postNight?: BookingNightStay | null;
+}
+
+/**
+ * One pax's stay on the night before (pre-night) or after (post-night) the tour. Pax of the same night with the
+ * same `roomNo` share one room, so the room count and who sleeps where can be worked out from the pax list alone.
+ */
+export interface BookingNightStay {
+    stay: boolean;
+    roomNo: number | null;
+    roomTypeId: string | null;
     roomTypeName: string | null;
 }
 

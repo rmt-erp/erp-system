@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotificationsModule as SharedNotificationsModule } from '@app/notification';
 import { User } from '@app/auth';
+import { BookingTask } from '../bookings/entities/booking-task.entity';
 import { NotificationsController } from './notifications.controller';
 
 @Module({
@@ -10,7 +11,8 @@ import { NotificationsController } from './notifications.controller';
   // living here in api-gateway rather than inside @app/notification avoids
   // a circular lib dependency (libs/auth already depends on
   // @app/notification via UsersService's welcome-email flow).
-  imports: [SharedNotificationsModule, TypeOrmModule.forFeature([User])],
+  // BookingTask is read-only here: the feed hides notifications of tasks that are already resolved.
+  imports: [SharedNotificationsModule, TypeOrmModule.forFeature([User, BookingTask])],
   controllers: [NotificationsController],
 })
 export class NotificationsFeedModule {}

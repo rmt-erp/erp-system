@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Booking } from '@/lib/api/bookingApi';
 
 /**
@@ -119,23 +120,57 @@ const valueCell: React.CSSProperties = {
   padding: '4px 8px', color: '#0F172A',
 };
 
+/** One invoice row. Matches both the saved booking costing lines and the latest pricing-sheet lines. */
+export interface InvoiceTableLine {
+  category?: string;
+  label: string;
+  dayNumber?: number | null;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+const CATEGORY_LABEL: Record<string, string> = {
+  hotel: 'Accommodation',
+  transport: 'Transport',
+  airline: 'Flight',
+  guide: 'Guide / Staff',
+  permit: 'Permit',
+  activity: 'Activity',
+  custom: 'Tour Leader',
+};
+
 export function BookingInvoiceTableView({
   booking,
   company = DEFAULT_COMPANY,
   bank = DEFAULT_BANK,
+  lines: linesProp,
+  totalAmount: totalAmountProp,
+  currency: currencyProp,
+  logoUrl: logoUrlProp,
 }: {
   booking: Booking;
   company?: InvoiceCompanyInfo;
   bank?: InvoiceBankInfo;
+  /** Latest pricing-sheet lines. When omitted (e.g. a saved revision) the booking's stored costing is shown. */
+  lines?: InvoiceTableLine[];
+  /** Total matching `lines`. Defaults to the booking's stored total. */
+  totalAmount?: number;
+  currency?: string;
+  /** Letterhead logo (the booking agent's company logo). Falls back to company.logoUrl, then the default mark. */
+  logoUrl?: string;
 }) {
-  const currency = booking.currency;
-  const lines = booking.costing?.lines ?? [];
+  const logoSrc = logoUrlProp || company.logoUrl;
+  const [logoFailed, setLogoFailed] = useState(false);
+  useEffect(() => setLogoFailed(false), [logoSrc]);
+  const currency = currencyProp ?? booking.currency;
+  const lines: InvoiceTableLine[] = linesProp ?? booking.costing?.lines ?? [];
   const tripCode = booking.bookingNumber ?? booking.itineraryId?.slice(0, 8).toUpperCase();
   const invoiceNo = booking.bookingNumber;
   const invoiceDate = formatDate(booking.createdAt);
   const arrivalDate = formatDate(booking.departureDate);
   const departureDate = formatDate(booking.returnDate);
-  const totalAmount = booking.totalAmount ?? 0;
+  const totalAmount = totalAmountProp ?? booking.totalAmount ?? 0;
   const amountInWords = `${currency} ${numberToWords(totalAmount)} Only`;
 
   const metaRows: [string, string][] = [
@@ -150,9 +185,9 @@ export function BookingInvoiceTableView({
     <div style={{ background: '#fff', border: '1px solid #E2E8F0', borderRadius: 8, padding: 24, fontFamily: 'Arial, Helvetica, sans-serif', color: '#0F172A' }}>
       {/* Logo + company address */}
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
-        {company.logoUrl ? (
+        {logoSrc && !logoFailed ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={company.logoUrl} alt={company.name} style={{ height: 56, objectFit: 'contain' }} />
+          <img src={logoSrc} alt={company.name} onError={() => setLogoFailed(true)} style={{ height: 56, objectFit: 'contain' }} />
         ) : (
           <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
             <circle cx="26" cy="26" r="25" fill="#1B4F91" />
@@ -251,7 +286,7 @@ export function BookingInvoiceTableView({
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{i + 1}</td>
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}></td>
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{l.label}</td>
-                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{l.dayNumber ? `Day ${l.dayNumber}` : ''}</td>
+                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{l.dayNumber ? `Day ${l.dayNumber}` : (l.category ? CATEGORY_LABEL[l.category] ?? '' : '')}</td>
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{l.quantity}</td>
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(l.unitPrice)}</td>
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(l.total)}</td>

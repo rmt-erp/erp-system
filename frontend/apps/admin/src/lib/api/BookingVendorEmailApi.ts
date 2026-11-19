@@ -17,7 +17,7 @@ export const VENDOR_EMAIL_KIND_LABEL: Record<VendorEmailKind, string> = {
 export const VENDOR_EMAIL_KIND_HINT: Record<VendorEmailKind, string> = {
   preliminary: 'Ask the vendor to hold / confirm the services. Sets Sales’ request to On going.',
   amendment: 'Tell the vendor something changed after the preliminary email.',
-  final: 'Confirm the booking (about 15 days before arrival). Hotel and transport vouchers are attached automatically.',
+  final: 'Confirm the booking (about 15 days before arrival). Hotel and transport vouchers are attached automatically; hotels also get the room-details Excel.',
 };
 
 export const VENDOR_EMAIL_SECTION_LABEL: Record<VendorEmailSection, string> = {

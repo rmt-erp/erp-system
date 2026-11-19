@@ -23,6 +23,19 @@ export interface TripPax {
   passportNo: string | null;
   passportExpiry: string | null;
   dietaryRestriction: string | null;
+  /** Optional — only present when set, so older pax keep exactly the same shape. */
+  maritalStatus?: string | null;
+  roomTypeId: string | null;
+  roomTypeName: string | null;
+  /** Block bookings only (QT Generate). Left out entirely when the pax has none, so other bookings are unchanged. */
+  preNight?: TripNightStay | null;
+  postNight?: TripNightStay | null;
+}
+
+/** One pax's pre-night / post-night stay. Same `roomNo` on the same night = the same room. */
+export interface TripNightStay {
+  stay: boolean;
+  roomNo: number | null;
   roomTypeId: string | null;
   roomTypeName: string | null;
 }
@@ -136,7 +149,23 @@ const str = (v: unknown): string | null => {
   return s === '' ? null : s;
 };
 
+function normalizeNight(raw: any): TripNightStay | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const n = Number(raw.roomNo);
+  return {
+    stay: raw.stay === true,
+    roomNo: Number.isInteger(n) && n >= 1 ? n : null,
+    roomTypeId: str(raw.roomTypeId),
+    roomTypeName: str(raw.roomTypeName),
+  };
+}
+
+const nightEqual = (a?: TripNightStay | null, b?: TripNightStay | null): boolean =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 function normalizePax(raw: any, fallbackLabel: string): TripPax {
+  const preNight = normalizeNight(raw?.preNight);
+  const postNight = normalizeNight(raw?.postNight);
   return {
     id: String(raw?.id ?? '').trim(),
     label: str(raw?.label) ?? fallbackLabel,
@@ -150,6 +179,10 @@ function normalizePax(raw: any, fallbackLabel: string): TripPax {
     dietaryRestriction: str(raw?.dietaryRestriction),
     roomTypeId: str(raw?.roomTypeId),
     roomTypeName: str(raw?.roomTypeName),
+    // Only present when sent, so a booking that never had them keeps exactly the same pax shape as before.
+    ...(str(raw?.maritalStatus) ? { maritalStatus: str(raw?.maritalStatus) } : {}),
+    ...(preNight ? { preNight } : {}),
+    ...(postNight ? { postNight } : {}),
   };
 }
 
@@ -157,7 +190,8 @@ function paxEqual(a: TripPax, b: TripPax): boolean {
   return (
     a.paxName === b.paxName && a.email === b.email && a.nationality === b.nationality && a.gender === b.gender &&
     a.dob === b.dob && a.passportNo === b.passportNo && a.passportExpiry === b.passportExpiry &&
-    a.dietaryRestriction === b.dietaryRestriction
+    a.dietaryRestriction === b.dietaryRestriction && (a.maritalStatus ?? null) === (b.maritalStatus ?? null) &&
+    nightEqual(a.preNight, b.preNight) && nightEqual(a.postNight, b.postNight)
   );
 }
 

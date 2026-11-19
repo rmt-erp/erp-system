@@ -1,5 +1,18 @@
 import { BadGatewayException, BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { createHash } from 'crypto';
 import * as nodemailer from 'nodemailer';
+import { MailThread } from '../entities/mail-thread.entity';
+
+/** Gmail stops grouping at 100 messages per conversation — start a fresh thread a little before that. */
+const THREAD_MAX_MESSAGES = 90;
+/** How many Message-IDs a thread remembers for the References header (the root is always kept). */
+const THREAD_MAX_REFERENCES = 15;
+
+const stripRe = (subject: string) => subject.replace(/^(\s*(re|fwd?)\s*:\s*)+/i, '').trim();
+const withRe = (subject: string) => `Re: ${stripRe(subject)}`;
+const normAddress = (a: string) => a.trim().toLowerCase();
 
 export interface MailAttachment {
   filename: string;
@@ -50,6 +63,11 @@ export interface SendMailOptions {
   fromName?: string;
   /** Reply-To address — replies go here instead of to the shared mailbox. */
   replyTo?: string;
+  /**
+   * Send this e-mail on its own instead of inside the running conversation with the recipient(s).
+   * By default every e-mail to the same address (from the same mailbox) is threaded — see MailService#send.
+   */
+  noThread?: boolean;
 }
 
 @Injectable()
@@ -75,7 +93,10 @@ export class MailService {
    *  - certificate checking is off by default, like the notification mailer — set
    *    SMTP_TLS_REJECT_UNAUTHORIZED=true to switch it on.
    */
-  constructor() {
+  constructor(
+    @InjectRepository(MailThread)
+    private readonly threadRepo: Repository<MailThread>,
+  ) {
     const host = process.env.SMTP_HOST || 'smtp.gmail.com';
     const port = Number(process.env.SMTP_PORT ?? 587);
     const secure = process.env.SMTP_SECURE === 'true';
@@ -119,6 +140,75 @@ export class MailService {
     });
   }
 
+  /** Threading is on unless MAIL_THREAD_BY_RECIPIENT=false. */
+  private threadingEnabled(options: SendMailOptions): boolean {
+    return process.env.MAIL_THREAD_BY_RECIPIENT !== 'false' && !options.noThread && options.to.length > 0;
+  }
+
+  private threadKeyOf(fromEmail: string | undefined, to: string[]) {
+    const sender = normAddress(fromEmail ?? '');
+    const recipients = [...new Set(to.map(normAddress).filter(Boolean))].sort().join(',');
+    return {
+      sender,
+      recipients,
+      key: createHash('sha1').update(`${sender}|${recipients}`).digest('hex'),
+    };
+  }
+
+  /** The running conversation with these recipients, or null. Never throws — mail must go out even if this fails. */
+  private async findThread(key: string): Promise<MailThread | null> {
+    try {
+      const thread = await this.threadRepo.findOne({ where: { threadKey: key } });
+      return thread && thread.messageCount < THREAD_MAX_MESSAGES ? thread : null;
+    } catch (err: any) {
+      this.logger.warn(`Mail threading lookup failed (is the mail_threads table created?): ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
+  /** Remembers a sent e-mail as part of its conversation. Never throws. */
+  private async rememberInThread(
+    keyInfo: { sender: string; recipients: string; key: string },
+    existing: MailThread | null,
+    subject: string,
+    messageId: string | undefined,
+  ): Promise<void> {
+    if (!messageId) return;
+    try {
+      if (existing) {
+        const ids = existing.messageIds.split(' ').filter(Boolean);
+        if (!ids.includes(messageId)) ids.push(messageId);
+        const kept = ids.length > THREAD_MAX_REFERENCES ? [ids[0], ...ids.slice(-(THREAD_MAX_REFERENCES - 1))] : ids;
+        existing.messageIds = kept.join(' ');
+        existing.messageCount = (existing.messageCount ?? 1) + 1;
+        await this.threadRepo.save(existing);
+        return;
+      }
+      // No usable thread yet (none, or the old one is full): this e-mail starts a new conversation.
+      await this.threadRepo.delete({ threadKey: keyInfo.key });
+      await this.threadRepo.insert({
+        threadKey: keyInfo.key,
+        senderEmail: keyInfo.sender.slice(0, 255),
+        recipientEmails: keyInfo.recipients.slice(0, 1000),
+        rootSubject: stripRe(subject).slice(0, 998) || subject.slice(0, 998),
+        messageIds: messageId,
+        messageCount: 1,
+      });
+    } catch (err: any) {
+      this.logger.warn(`Mail threading update failed: ${err?.message ?? err}`);
+    }
+  }
+
+  /**
+   * Sends one e-mail.
+   *
+   * CONVERSATION THREADING: every e-mail to the same recipient(s) from the same mailbox goes out as a reply
+   * inside one conversation, so the recipient sees the whole history in a single thread. The first e-mail
+   * keeps its own subject; every later one reuses that subject ("Re: …") and carries In-Reply-To /
+   * References — mail clients (Gmail in particular) only group messages whose subject matches. An e-mail
+   * that already sets `inReplyTo` itself (the vendor Final booking email) keeps that parent. Set
+   * `noThread: true` on a call — or MAIL_THREAD_BY_RECIPIENT=false in the environment — to switch it off.
+   */
   async send(options: SendMailOptions): Promise<{ messageId: string }> {
     const sender = options.senderOverride;
     const transporter = sender ? this.buildGmailTransporter(sender) : this.defaultTransporter;
@@ -130,6 +220,15 @@ export class MailService {
     const fromEmail =
       sender?.gmailAddress ?? process.env.MAIL_FROM_EMAIL ?? process.env.SMTP_FROM_EMAIL ?? process.env.SMTP_USER;
 
+    // Conversation threading (see above). `thread` stays null when there is no earlier e-mail to reply into.
+    const threading = this.threadingEnabled(options);
+    const keyInfo = this.threadKeyOf(fromEmail, options.to);
+    const thread = threading ? await this.findThread(keyInfo.key) : null;
+    const threadIds = thread ? thread.messageIds.split(' ').filter(Boolean) : [];
+    const subject = thread ? withRe(thread.rootSubject) : options.subject;
+    const inReplyTo = options.inReplyTo ?? (threadIds.length ? threadIds[threadIds.length - 1] : undefined);
+    const references = [...new Set([...threadIds, ...(options.inReplyTo ? [options.inReplyTo] : [])])];
+
     try {
       const info = await transporter.sendMail({
         from: `"${fromName}" <${fromEmail}>`,
@@ -138,8 +237,8 @@ export class MailService {
         cc: options.cc?.join(','),
         bcc: options.bcc?.join(','),
         ...(options.messageId ? { messageId: options.messageId } : {}),
-        ...(options.inReplyTo ? { inReplyTo: options.inReplyTo, references: options.inReplyTo } : {}),
-        subject: options.subject,
+        ...(inReplyTo ? { inReplyTo, references: references.length ? references : [inReplyTo] } : {}),
+        subject,
         html: options.html,
         attachments: options.attachments?.map((a) => ({
           filename: a.filename,
@@ -151,6 +250,7 @@ export class MailService {
       this.logger.log(
         `Mail sent${sender ? ` (via ${sender.gmailAddress})` : ''}: ${info.messageId} -> ${options.to.join(', ')}`,
       );
+      if (threading) await this.rememberInThread(keyInfo, thread, options.subject, info.messageId);
       return { messageId: info.messageId };
     } catch (err: any) {
       this.logger.error(

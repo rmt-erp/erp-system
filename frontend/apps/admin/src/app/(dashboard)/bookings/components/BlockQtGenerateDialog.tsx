@@ -2,13 +2,15 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, BedDouble, CalendarDays, CheckCircle2, Loader2, Send, Ticket } from 'lucide-react';
+import { BedDouble, CalendarDays, FileText, Loader2, Ticket } from 'lucide-react';
 import { bookingApi, type Booking, type BookingPaxDetail, type BookingRoomAssignment } from '@/lib/api/bookingApi';
 import { inventoryApi, type InventoryRoomTypeItem } from '@/lib/api/vendorApi';
-import { blockWorkflowApi, type BlockFinalTarget, type BlockQtResult } from '@/lib/api/blockWorkflowApi';
+import { blockWorkflowApi, type BlockQtResult } from '@/lib/api/blockWorkflowApi';
 import { Modal } from '@/components/ui/modal';
 import { toast } from '@/hooks/use-toast';
 import { removePaxByIds, relabelPax, paxHasDetails } from '@/lib/booking-pax';
+import { nightStayProblems } from '@/lib/booking-night-stay';
+import { NightStaySummary } from './NightStaySummary';
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from '../new/[itineraryId]/components/PaxDetailsForm';
 import { PaxSizeField, PaxRemovalDialog } from '../new/[itineraryId]/components/PaxRemoval';
 import {
@@ -24,8 +26,9 @@ import {
 //   • pax size (adults / children / infants),
 //   • one details form per traveller,
 //   • room types (pick a type, tick the pax sharing it),
-// and then ONE button: it generates the QT ref number, locks the booking and sends each department
-// its task + e-mail ("Hotels confirmed" → Reservation, "Flights confirmed" → Ticketing …).
+//   • each pax's pre-night / post-night stay (room type + room number, at the bottom of the pax's card),
+// and then ONE button: it generates the QT ref number and locks the booking. That is all — no department
+// is given a task or an e-mail here.
 //
 // The dates are not editable here — the departure has just been confirmed. A later date change goes
 // through Amend → Trip details like any other locked booking.
@@ -51,7 +54,6 @@ const inputStyle: React.CSSProperties = {
   padding: '0 10px 0 34px', fontSize: 12.5, color: '#0F172A', outline: 'none',
   boxSizing: 'border-box', background: '#fff',
 };
-const plainInput: React.CSSProperties = { ...inputStyle, padding: '0 10px' };
 const labelCls = 'block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1.5';
 
 /**
@@ -72,6 +74,7 @@ function qtProblems(pax: BookingPaxDetail[], rooms: BookingRoomAssignment[], pax
   if (typeless.length) out.push(`Choose a room type for room ${typeless.join(', ')}.`);
   const empty = rooms.map((r, i) => (r.paxIds.length ? null : i + 1)).filter((n): n is number => n !== null);
   if (empty.length) out.push(`Room ${empty.join(', ')} has nobody in it — tick its pax or remove the room.`);
+  out.push(...nightStayProblems(pax));
   return out;
 }
 
@@ -79,13 +82,10 @@ type PendingRemoval = { field: 'adults' | 'children'; value: number; targetSize:
 
 export function BlockQtGenerateDialog({
   booking,
-  finalTargets,
   open,
   onClose,
 }: {
   booking: Booking;
-  /** Who will be told, from the workflow state — shown so Sales knows what the button does. */
-  finalTargets: BlockFinalTarget[];
   open: boolean;
   onClose: () => void;
 }) {
@@ -113,8 +113,6 @@ export function BlockQtGenerateDialog({
   const [roomTypes, setRoomTypes] = useState<InventoryRoomTypeItem[]>([]);
   const [refPreview, setRefPreview] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingRemoval | null>(null);
-  const [note, setNote] = useState('');
-  const [dueDate, setDueDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -193,8 +191,7 @@ export function BlockQtGenerateDialog({
   };
 
   const problems = useMemo(() => qtProblems(stampedPax, rooms, paxSize), [stampedPax, rooms, paxSize]);
-  const missingDept = finalTargets.filter((t) => t.required && !t.ready);
-  const canSubmit = problems.length === 0 && missingDept.length === 0 && !saving;
+  const canSubmit = problems.length === 0 && !saving;
 
   const finish = (r: BlockQtResult) => {
     void queryClient.invalidateQueries({ queryKey: ['block-workflow', booking.id] });
@@ -202,21 +199,7 @@ export function BlockQtGenerateDialog({
     void queryClient.invalidateQueries({
       predicate: (q) => ['booking', 'bookings', 'booking-revisions'].includes(String(q.queryKey?.[0])),
     });
-    if (r.handoverError) {
-      toast({
-        title: `QT ${r.bookingNumber} generated — departments not told yet`,
-        description: `${r.handoverError} Use "Send to departments" on the block booking page to try again.`,
-        variant: 'destructive',
-      });
-    } else {
-      toast({
-        title: `QT ${r.bookingNumber} generated`,
-        description:
-          r.sent.length > 0
-            ? `Task and e-mail sent: ${r.sent.map((s) => `${s.label} (${s.headline})`).join(', ')}.`
-            : 'The booking is locked.',
-      });
-    }
+    toast({ title: `QT ${r.bookingNumber} generated`, description: 'The booking is locked.' });
     onClose();
   };
 
@@ -231,8 +214,6 @@ export function BlockQtGenerateDialog({
         infantsCount: infants,
         paxDetails: relabelPax(stampedPax),
         roomAssignments: rooms,
-        note: note.trim() || undefined,
-        dueDate: dueDate || undefined,
       });
       finish(result);
     } catch (e: any) {
@@ -251,7 +232,7 @@ export function BlockQtGenerateDialog({
         }}
         size="xl"
         title="QT Generate"
-        description="Add the pax details and room types. Generating the QT creates the booking ref number, locks the booking and sends each department its task and e-mail."
+        description="Add the pax details, room types and pre-night / post-night stays. Generating the QT creates the booking ref number and locks the booking."
       >
         <div className="space-y-5 max-h-[68vh] overflow-y-auto pr-1">
           {/* QT ref number */}
@@ -307,7 +288,12 @@ export function BlockQtGenerateDialog({
           {/* Travellers */}
           <section>
             <h3 className="text-xs font-semibold text-slate-800 mb-2">Traveller details ({pax.length} pax)</h3>
-            <PaxDetailsForm paxList={pax} onChange={setPax} roomLabelForPax={roomLabelForPax} />
+            <PaxDetailsForm
+              paxList={pax}
+              onChange={setPax}
+              roomLabelForPax={roomLabelForPax}
+              nightStays={{ roomTypes, disabled: saving }}
+            />
           </section>
 
           {/* Room types */}
@@ -325,46 +311,8 @@ export function BlockQtGenerateDialog({
             <RoomAssignmentSection paxList={pax} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
           </section>
 
-          {/* Who is told */}
-          <section className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-            <h3 className="text-xs font-semibold text-slate-800 mb-2 flex items-center gap-1.5">
-              <Send className="w-3.5 h-3.5 text-slate-500" /> When you generate, each department gets a task and an e-mail
-            </h3>
-            <ul className="space-y-1">
-              {finalTargets.map((t) => (
-                <li key={t.section} className="flex items-center gap-2 text-xs text-slate-700">
-                  {t.ready ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  )}
-                  <span className="font-semibold">{t.label}</span>
-                  <span className="text-slate-500">— “{t.headline}”</span>
-                  {!t.ready && (
-                    <span className="text-amber-700">{t.required ? 'no active department — add one in Settings → Departments' : 'no active department — will be skipped'}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-              <div>
-                <label className={labelCls} htmlFor="qt-note">Note for the departments (optional)</label>
-                <textarea
-                  id="qt-note"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  rows={2}
-                  maxLength={2000}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-400"
-                  placeholder="Anything they should know…"
-                />
-              </div>
-              <div>
-                <label className={labelCls} htmlFor="qt-due">Due date (optional)</label>
-                <input id="qt-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} style={plainInput} />
-              </div>
-            </div>
-          </section>
+          {/* Pre-night / post-night: total rooms and who stays */}
+          <NightStaySummary pax={stampedPax} showWhenEmpty />
 
           {problems.length > 0 && (
             <ul className="space-y-0.5 text-xs text-rose-600">
@@ -372,11 +320,6 @@ export function BlockQtGenerateDialog({
                 <li key={p}>• {p}</li>
               ))}
             </ul>
-          )}
-          {missingDept.length > 0 && (
-            <p className="text-xs text-rose-600">
-              Add an active {missingDept.map((t) => t.label).join(' and ')} department under Settings → Departments first.
-            </p>
           )}
           {error && <p className="text-xs text-rose-600">{error}</p>}
         </div>
@@ -396,8 +339,8 @@ export function BlockQtGenerateDialog({
             onClick={submit}
             className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
           >
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-            Generate QT &amp; send to departments
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+            Generate QT
           </button>
         </div>
       </Modal>

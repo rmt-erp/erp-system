@@ -140,7 +140,7 @@ const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
 ];
 
 /**
- * Where a block booking is in its workflow (Confirm / Cancel → QT Generate → Handed over).
+ * Where a block booking is in its workflow (Confirm / Cancel → QT Generate → QT generated).
  * Shown under the booking status in the Block Booking view so Sales can see what is waiting for them.
  */
 const BLOCK_STAGE_CHIP: Record<string, { label: string; className: string }> = {
@@ -148,7 +148,7 @@ const BLOCK_STAGE_CHIP: Record<string, { label: string; className: string }> = {
   // Older bookings assigned under the previous flow — same step as "created".
   tasks_assigned: { label: 'Step 1 · Confirm or cancel', className: 'bg-orange-50 text-orange-700 border-orange-200' },
   departure_confirmed: { label: 'Step 2 · QT Generate', className: 'bg-sky-50 text-sky-700 border-sky-200' },
-  qt_generated: { label: 'QT done · tell departments', className: 'bg-amber-50 text-amber-700 border-amber-200' },
+  qt_generated: { label: 'QT generated', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   handed_over: { label: 'Handed over', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   cancelled: { label: 'Departure cancelled', className: 'bg-rose-50 text-rose-600 border-rose-200' },
 };
@@ -547,6 +547,37 @@ export function BookingsListSection({
   // While searching, `total` is the number of matches — the header should keep showing all bookings.
   useEffect(() => { if (total !== undefined && !debouncedSearch) onTotalChange?.(total); }, [total, onTotalChange, debouncedSearch]);
 
+  // Same pagination controls above and below the table.
+  const paginationBar = (
+    data && data.meta.totalPages > 1 ? (
+        <div className="flex items-center justify-between">
+          <p className="text-xs text-slate-400">
+            Page {page} of {data.meta.totalPages} · {data.meta.total} results
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => p - 1)}
+              className="h-8 px-3 border-slate-200"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= data.meta.totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="h-8 px-3 border-slate-200"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </Button>
+          </div>
+        </div>
+      ) : null
+  );
+
   return (
     <>
       <div className="space-y-5">
@@ -577,6 +608,9 @@ export function BookingsListSection({
           ))}
         </div>
       </div>
+
+      {/* Pagination (top) */}
+      {paginationBar}
 
       {/* Table card */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -794,34 +828,8 @@ export function BookingsListSection({
         )}
       </div>
 
-      {/* Pagination */}
-      {data && data.meta.totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <p className="text-xs text-slate-400">
-            Page {page} of {data.meta.totalPages} · {data.meta.total} results
-          </p>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-              className="h-8 px-3 border-slate-200"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page >= data.meta.totalPages}
-              onClick={() => setPage((p) => p + 1)}
-              className="h-8 px-3 border-slate-200"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </Button>
-          </div>
-        </div>
-      )}
+      {/* Pagination (bottom) */}
+      {paginationBar}
       </div>
 
     </>
