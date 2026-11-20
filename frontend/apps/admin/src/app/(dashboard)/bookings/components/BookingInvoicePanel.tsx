@@ -9,6 +9,8 @@ import { resolveStaticUrl } from '@/lib/api/companyApi';
 import { Can } from '@/components/can';
 import { useToast } from '@/hooks/use-toast';
 import { BookingInvoiceTableView } from './BookingInvoiceTableView';
+import { BookingTotalInvoiceDocument } from './BookingTotalInvoiceDocument';
+import { inventoryApi } from '@/lib/api/vendorApi';
 import { useBookingLatestPricing } from './useBookingLatestPricing';
 
 const PAYMENT_METHODS = ['Bank Transfer', 'Credit Card', 'Cash', 'Cheque', 'Online Gateway'] as const;
@@ -43,7 +45,16 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
   const { data: invoiceLogo } = useQuery({
     queryKey: ['booking-invoice-logo', booking.id, booking.agentId],
     queryFn: () => bookingApi.getInvoiceLogo(booking.id),
-    enabled: !!booking.id && view === 'breakdown',
+    enabled: !!booking.id,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
+  // Client address for the Total Invoice document = the booking agent's agency address.
+  const { data: invoiceAgent } = useQuery({
+    queryKey: ['booking-invoice-agent', booking.agentId],
+    queryFn: () => inventoryApi.getAgent(booking.agentId as string),
+    enabled: !!booking.agentId && view === 'package',
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
@@ -158,6 +169,20 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
                 <span className="text-sm font-medium text-slate-400">pax</span>
               </p>
             </div>
+          </div>
+
+          {/* Invoice — shown right after the total */}
+          <div className="border-t border-slate-100 px-5 py-5">
+            <BookingTotalInvoiceDocument
+              booking={booking}
+              lines={useLatest ? latest.lines : (booking.costing?.lines ?? [])}
+              currency={currency}
+              logoUrl={invoiceLogo?.logoUrl ? resolveStaticUrl(invoiceLogo.logoUrl) : undefined}
+              clientAddress={invoiceAgent?.agencyAddress}
+              itinerary={useLatest ? latest.itinerary : null}
+              nprPerUsd={latest.nprPerUsd}
+              agentNames={latest.agentNames}
+            />
           </div>
         </div>
       )}

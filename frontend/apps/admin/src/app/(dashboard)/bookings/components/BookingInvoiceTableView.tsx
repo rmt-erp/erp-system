@@ -14,9 +14,9 @@ import { Booking } from '@/lib/api/bookingApi';
  * row, an amount-in-words row, and the vendor payment banking details box.
  */
 
-const BORDER = '1px solid #8DB4E2';
-const LABEL_BG = '#DCE6F1';
-const BANNER_RED = '#FF0000';
+export const BORDER = '1px solid #8DB4E2';
+export const LABEL_BG = '#DCE6F1';
+export const BANNER_RED = '#FF0000';
 
 export interface InvoiceCompanyInfo {
   name: string;
@@ -75,7 +75,7 @@ function threeDigitsToWords(n: number): string {
 }
 
 /** Converts a positive number (up to 999,999,999.99) into English words, e.g. "One Thousand Two Hundred Fifty". */
-function numberToWords(amount: number): string {
+export function numberToWords(amount: number): string {
   const whole = Math.floor(Math.abs(amount));
   const cents = Math.round((Math.abs(amount) - whole) * 100);
 
@@ -104,7 +104,7 @@ function money(amount: number | null | undefined) {
   return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function formatDate(value: string | null | undefined) {
+export function formatDate(value: string | null | undefined) {
   if (!value) return '';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
@@ -195,15 +195,6 @@ export function BookingInvoiceTableView({
             <path d="M20 34 L23 28 L26 34 Z" fill="#C8102E" />
           </svg>
         )}
-        <div>
-          <div style={{ fontSize: 15, fontWeight: 800, color: '#1B4F91', lineHeight: 1.1 }}>
-            {company.name.split(' ').slice(0, 2).join(' ')}
-          </div>
-          <div style={{ fontSize: 15, fontWeight: 800, color: '#1B4F91', lineHeight: 1.1 }}>
-            {company.name.split(' ').slice(2).join(' ') || 'TRAVEL'}
-          </div>
-          <div style={{ fontSize: 9, fontWeight: 700, color: '#C8102E', letterSpacing: '0.08em' }}>NEPAL</div>
-        </div>
       </div>
       <div style={{ fontSize: 10, color: '#0F172A', lineHeight: 1.5, marginBottom: 12 }}>
         <div>{company.poBox}, {company.address}</div>
