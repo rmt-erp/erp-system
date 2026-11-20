@@ -268,20 +268,6 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays 
               />
             </Field>
 
-            <Field icon={User} label="Marital Status">
-              <select
-                style={inputStyle}
-                value={pax.maritalStatus ?? ""}
-                onChange={(e) => updatePax(i, { maritalStatus: e.target.value || null })}
-              >
-                <option value="">Select…</option>
-                <option value="single">Single</option>
-                <option value="married">Married</option>
-                <option value="divorced">Divorced</option>
-                <option value="widowed">Widowed</option>
-              </select>
-            </Field>
-
             <div style={{ gridColumn: "1 / -1" }}>
               <Field icon={BedDouble} label="Room">
                 {(() => {
