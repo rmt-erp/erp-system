@@ -157,10 +157,10 @@ export function BookingInvoiceTableView({
   /** Total matching `lines`. Defaults to the booking's stored total. */
   totalAmount?: number;
   currency?: string;
-  /** Letterhead logo (the booking agent's company logo). Falls back to company.logoUrl, then the default mark. */
+  /** Letterhead logo (the booking agent's company logo). Only this dynamic logo is shown; nothing static is used as a fallback. */
   logoUrl?: string;
 }) {
-  const logoSrc = logoUrlProp || company.logoUrl;
+  const logoSrc = logoUrlProp;
   const [logoFailed, setLogoFailed] = useState(false);
   useEffect(() => setLogoFailed(false), [logoSrc]);
   const currency = currencyProp ?? booking.currency;
@@ -188,13 +188,7 @@ export function BookingInvoiceTableView({
         {logoSrc && !logoFailed ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={logoSrc} alt={company.name} onError={() => setLogoFailed(true)} style={{ height: 56, objectFit: 'contain' }} />
-        ) : (
-          <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
-            <circle cx="26" cy="26" r="25" fill="#1B4F91" />
-            <path d="M8 34 L20 16 L27 26 L32 19 L44 34 Z" fill="#fff" />
-            <path d="M20 34 L23 28 L26 34 Z" fill="#C8102E" />
-          </svg>
-        )}
+        ) : null}
       </div>
       <div style={{ fontSize: 10, color: '#0F172A', lineHeight: 1.5, marginBottom: 12 }}>
         <div>{company.poBox}, {company.address}</div>
