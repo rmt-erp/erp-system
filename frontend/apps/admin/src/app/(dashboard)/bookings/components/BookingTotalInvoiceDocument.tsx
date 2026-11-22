@@ -84,7 +84,7 @@ export function BookingTotalInvoiceDocument({
   /** Group-total costing lines (latest pricing sheet, or the booking's stored costing on a saved version). */
   lines: InvoiceTableLine[];
   currency: string;
-  /** Letterhead logo (the booking agent's company logo). Falls back to a plain mark. */
+  /** Letterhead logo (the booking agent's company logo). Only this dynamic logo is shown; no static fallback. */
   logoUrl?: string;
   /** Agent's address, shown in the client box. */
   clientAddress?: string | null;
@@ -194,13 +194,7 @@ export function BookingTotalInvoiceDocument({
         {logoUrl && !logoFailed ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={logoUrl} alt={COMPANY.name} onError={() => setLogoFailed(true)} style={{ height: 64, objectFit: 'contain' }} />
-        ) : (
-          <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
-            <circle cx="26" cy="26" r="25" fill="#1B4F91" />
-            <path d="M8 34 L20 16 L27 26 L32 19 L44 34 Z" fill="#fff" />
-            <path d="M20 34 L23 28 L26 34 Z" fill="#C8102E" />
-          </svg>
-        )}
+        ) : null}
       </div>
       <div style={{ fontSize: 10, lineHeight: 1.5, marginBottom: 10 }}>
         <div>{COMPANY.poBox}, {COMPANY.address}</div>
