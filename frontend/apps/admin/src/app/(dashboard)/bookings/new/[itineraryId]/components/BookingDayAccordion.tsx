@@ -93,7 +93,7 @@ export function getDayItems(day: any): DisplayItem[] {
     items.push({ type: "activity", name: ac.activityName, sourcePackageTitle: ac._sourcePackageTitle });
   }
   for (const s of day?.activitySupplierSelections ?? []) {
-    items.push({ type: "activitySupplier", name: s.vendorName, detail: s.activityName ?? undefined, sourcePackageTitle: s._sourcePackageTitle });
+    items.push({ type: "activitySupplier", name: s.vendorName, detail: s._isPartnerInbound === true ? "Partner Inbound" : (s.activityName ?? undefined), sourcePackageTitle: s._sourcePackageTitle });
   }
   for (const act of day?.activities ?? []) {
     // Hotel-package day activities (see lib/package-days.ts) are listed in

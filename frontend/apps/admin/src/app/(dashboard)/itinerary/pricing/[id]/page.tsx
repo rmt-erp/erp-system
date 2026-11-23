@@ -233,6 +233,41 @@ export default function PricingPage() {
     }
   }, [id, itinerary, nprPerUsd, agentNames]);
 
+  // Partner Inbound rows: set — or, with `null`, clear — the final per-person
+  // price of one pax column. Stored as `_pricingOverrides` (parallel to the pax
+  // columns) on the Partner Inbound selection in `activitySupplierSelections`;
+  // the shared costPerPax() / buildPartnerInboundPricing() honour it, so the
+  // sheet, totals, booking costing and the land-package PDF all agree. Partner
+  // Inbound rows are never merged, so each row maps to exactly one selection.
+  // The sheet only offers this edit to Super Admin.
+  const handleSetPartnerInboundCellPrice = useCallback(async (item: LineItem, paxIdx: number, value: number | null) => {
+    if (!itinerary) return;
+    if (item._dayIndex === undefined || item._selIndex === undefined) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const sel = newDays[item._dayIndex]?.activitySupplierSelections?.[item._selIndex];
+    if (!sel || sel._isPartnerInbound !== true) return;
+    if (!Array.isArray(sel._pricingOverrides)) sel._pricingOverrides = [];
+    sel._pricingOverrides[paxIdx] = value === null ? null : Math.round(value * 100) / 100;
+    // Drop the array entirely once no column is overridden any more.
+    if (sel._pricingOverrides.every((o: number | null | undefined) => o === null || o === undefined)) {
+      delete sel._pricingOverrides;
+    }
+
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to save partner inbound price", e);
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
   // Remove a guide TRANSPORT row from the itinerary (Super Admin only — the
   // sheet only offers the button to them). For a merged multi-day row this
   // removes every underlying day entry. Indexes are spliced highest-first per
@@ -595,6 +630,7 @@ export default function PricingPage() {
           onDeleteGuideCell={handleDeleteGuideCell}
           onSetGuideCellPrice={handleSetGuideCellPrice}
           onSetTransportCellPrice={handleSetTransportCellPrice}
+          onSetPartnerInboundCellPrice={handleSetPartnerInboundCellPrice}
           onRemoveGuide={handleRemoveGuide}
           guideTransportById={guideTransportById}
           onDeleteAirlineCell={handleDeleteAirlineCell}

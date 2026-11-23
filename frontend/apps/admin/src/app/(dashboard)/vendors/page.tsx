@@ -50,6 +50,7 @@ const CATEGORY_EMOJI: Record<string, string> = {
   'Guide / Staff':   '🧭',
   'DMC / Receptive': '🌐',
   'Activity Supplier':        '🎯',
+  'Partner Inbound': '🤝',
   'Miscellaneous':   '📦',
 };
 

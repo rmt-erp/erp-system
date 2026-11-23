@@ -18,6 +18,8 @@ interface DeleteBookingDialogProps {
   variant?: 'icon' | 'button';
   /** Called after a successful delete — e.g. to navigate away from the detail page. */
   onDeleted?: () => void;
+  /** True when the booking is confirmed (or beyond) — adds a heads-up line to the confirmation. */
+  locked?: boolean;
 }
 
 /**
@@ -25,7 +27,7 @@ interface DeleteBookingDialogProps {
  * or permanently deleted from the Trash page). Invalidates the bookings list
  * and this booking's detail query so both surfaces stay in sync.
  */
-export function DeleteBookingDialog({ bookingId, bookingNumber, variant = 'icon', onDeleted }: DeleteBookingDialogProps) {
+export function DeleteBookingDialog({ bookingId, bookingNumber, variant = 'icon', onDeleted, locked = false }: DeleteBookingDialogProps) {
   const [open, setOpen] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -79,6 +81,11 @@ export function DeleteBookingDialog({ bookingId, bookingNumber, variant = 'icon'
           <DialogDescription>
             The booking is hidden from All Bookings and moved to the Trash. Nothing is lost — you can restore it
             from the Trash at any time, or delete it permanently from there.
+            {locked && (
+              <span className="block mt-2 font-medium text-amber-700">
+                This booking is confirmed. Moving it to the Trash hides it everywhere until it is restored.
+              </span>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

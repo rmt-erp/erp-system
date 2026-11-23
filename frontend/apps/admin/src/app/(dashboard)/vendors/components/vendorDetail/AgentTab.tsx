@@ -738,7 +738,7 @@ export function AgentTab({
   const catName      = vendor.category?.name ?? '';
 
   // ── Activity Supplier ────────────────────────────────────────────────────────
-  if (catName === 'Activity Supplier') {
+  if (catName === 'Activity Supplier' || catName === 'Partner Inbound') {
     const rates = ((vendor as any).activityVendorRates ?? []) as any[];
     const activityPkgs = (((vendor as any).additionalProducts ?? []) as any[])
       .filter((p: any) => p.unit === '__package__' && Array.isArray(p.pricing) && p.pricing.length > 0);

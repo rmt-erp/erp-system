@@ -12,6 +12,7 @@ import {
 } from "./types";
 import { RoomAssignmentEditor } from "./RoomAssignmentEditor";
 import { PackageSelectionEditor } from "./PackageSelectionEditor";
+import { PartnerInboundEditor } from "./PartnerInboundEditor";
 import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor, AirlineFareEditor } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
@@ -493,6 +494,7 @@ export function DayItemRow({
 
   const hasSubEditor =
     hasRoomEditor || hasPackageEditor || hasMealsEditor || hasActivityPackageEditor ||
+    item.type === "partnerInbound" ||
     item.type === "transport" ||
     item.type === "guide" ||
     isInternationalAirline;
@@ -841,6 +843,14 @@ export function DayItemRow({
                 />
               )}
             </>
+          )}
+          {/* Partner Inbound: margin (Super Admin editable), price per pax size, single supplement */}
+          {item.type === "partnerInbound" && (
+            <PartnerInboundEditor
+              sel={sel}
+              groupSize={groupSize}
+              onUpdate={(patch) => onUpdateSelection(patch)}
+            />
           )}
           {/* Activity Supplier: package dropdown */}
           {item.type === "activitySupplier" && hasActivityPackageEditor && (

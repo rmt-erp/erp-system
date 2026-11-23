@@ -146,12 +146,13 @@ export const CATEGORY_META: Record<string, { icon: React.ComponentType<any>; acc
   'Guide / Staff':   { icon: Compass,    accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'DMC / Receptive': { icon: Globe,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'Activity Supplier':        { icon: Activity,   accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Partner Inbound': { icon: Users,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'Miscellaneous':   { icon: Layers,     accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
 };
 
 export const PREFIXES: Record<string, string> = {
   'Hotel / Lodge': 'HTL', 'Transport': 'TRN', 'Airline': 'AIR',
-  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity Supplier': 'ACT', 'Miscellaneous': 'MSC',
+  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity Supplier': 'ACT', 'Partner Inbound': 'PIN', 'Miscellaneous': 'MSC',
 };
 
 export const VEHICLE_TYPES = [
@@ -625,10 +626,13 @@ export function PricingTable({
 // ── STEP 1 ────────────────────────────────────────────────────────────────────
 export function Step1({
   categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport, isAirline, isActivities,
+  hidePartnerGroup,
 }: {
   categories: VendorCategory[]; catId: string; onCatSelect: (id: string) => void;
   partnerGroups: PartnerGroup[]; partnerGrpId: string; onGroupSelect: (id: string) => void;
   isTransport?: boolean; isAirline?: boolean; isActivities?: boolean;
+  /** Partner Inbound vendors don't belong to a partner group — hides the picker. */
+  hidePartnerGroup?: boolean;
 }) {
   return (
     <div className="space-y-5">
@@ -665,7 +669,7 @@ export function Step1({
         </div>
       </Sec>
 
-        {partnerGroups.length > 0 && !isTransport && !isAirline && (
+        {partnerGroups.length > 0 && !isTransport && !isAirline && !hidePartnerGroup && (
         <Sec title="Partner Group" subtitle={isActivities ? "Groups define the markup % applied to activity pricing" : "Groups define the FIT & GIT margin structure applied to this vendor"} icon={<Users className="w-4 h-4" />}>
           <div className="space-y-2">
             {[...partnerGroups].sort((a, b) => {
