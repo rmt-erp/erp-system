@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
-import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
+import { DeleteBookingDialog } from '../components/DeleteBookingDialog';
 import { EditBookingNumberDialog } from '../components/EditBookingNumberDialog';
 // Office Sheet / Client Sheet tabs are temporarily disabled — imports kept commented out so they can be restored.
 // import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientItinerary';
@@ -43,6 +43,7 @@ import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
 import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
 import { useIsSales } from '@/hooks/use-is-sales';
+import { useIsAdmin } from '@/hooks/use-is-admin';
 import { useIsOperation, useOperationBookingAccess } from '@/hooks/use-operation-access';
 import { useItineraryAccess } from '@/hooks/use-itinerary-access';
 import { BookingTicketingPanel } from '../components/BookingTicketingPanel';
@@ -119,6 +120,8 @@ export default function BookingDetailPage() {
   // Sales: edit their own booking until it is confirmed, then amend it. The itinerary table stays view-only for
   // them, and they get no Ticketing / Vendor Invoices sections.
   const isSales = useIsSales();
+  // Super Admin / Admin may move a booking to the Trash from here (the same action as the list's trash icon).
+  const isAdmin = useIsAdmin();
   // Operation Team = Sales' assistants: same restricted view as Sales (no Ticketing / Vendor Invoices sections).
   const isOperation = useIsOperation();
   const operationAccess = useOperationBookingAccess(bookingId);
@@ -288,6 +291,16 @@ export default function BookingDetailPage() {
             )}
             {/* A block booking is confirmed through its own steps (Block booking — next steps), not this button. */}
             {!isBlock && <ConfirmBookingButton booking={booking} />}
+            {/* Move to Trash (soft delete, restorable) — Super Admin / Admin only; the dialog also checks bookings.delete. */}
+            {isAdmin && (
+              <DeleteBookingDialog
+                bookingId={booking.id}
+                bookingNumber={booking.bookingNumber}
+                variant="button"
+                locked={locked}
+                onDeleted={() => router.push('/bookings')}
+              />
+            )}
             {/* An Operation member may send the PDF only while an Operation task for this booking is open. */}
             {!isReservation && (!isOperation || canEditBooking) && <SendItineraryPdfDialog booking={booking} />}
           </div>

@@ -21,6 +21,7 @@ const CATEGORY_ICON: Record<string, React.ElementType> = {
   'Guide / Staff':   Compass,
   'DMC / Receptive': Globe,
   'Activity Supplier':        Zap,
+  'Partner Inbound': Globe,
   'Miscellaneous':   Package,
 };
 

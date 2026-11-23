@@ -120,6 +120,8 @@ export function Step4Activity({
   onPackagesEnabledChange,
   inventoryPackageBases = [],
   mealPlanCodes = [],
+  marginEditable = false,
+  onMarginChange,
 }: {
   rates:     ActivityVendorRate[];
   onChange:  (next: ActivityVendorRate[]) => void;
@@ -135,8 +137,19 @@ export function Step4Activity({
   onPackagesEnabledChange?:  (next: boolean) => void;
   inventoryPackageBases?:    { id: string; name: string }[];
   mealPlanCodes?:            { code: string; name: string; items?: string[] }[];
+  /**
+   * Partner Inbound vendors have no partner group, so instead of reading the
+   * markup from a group they enter a margin % here. When true, an editable
+   * "Margin (%)" field replaces the read-only partner-group markup hint and
+   * `markupPct` is the value the parent holds for it (via `onMarginChange`).
+   */
+  marginEditable?: boolean;
+  onMarginChange?: (next: number) => void;
 }) {
   const [input, setInput] = useState<InputState>(EMPTY_INPUT);
+  const [marginText, setMarginText] = useState<string>(markupPct ? String(markupPct) : '');
+  const marginIsEditable = marginEditable && !!onMarginChange;
+  const markupLabel = marginIsEditable ? 'margin' : 'partner group markup';
   const [error, setError] = useState<string | null>(null);
   const { toUsd } = useCurrencyConverter(currency, usdRate);
   const packagesSupported = !!onPackagesChange && !!onPackagesEnabledChange;
@@ -183,6 +196,21 @@ export function Step4Activity({
 
   const handleRemove = (key: string) => onChange(rates.filter(r => r._key !== key));
 
+  // ── Margin (Partner Inbound only) ────────────────────────────────────────────
+  // Re-prices every existing row so the table always matches the margin shown.
+
+  const handleMarginChange = (raw: string) => {
+    const cleaned = raw.replace(/[^0-9.]/g, '');
+    setMarginText(cleaned);
+    const parsed = parseFloat(cleaned);
+    const next = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), 100) : 0;
+    onMarginChange?.(next);
+    onChange(rates.map(r => {
+      const { sellingRate, totalUsd } = calcRates(r.baseRate, next, usdRate, currency);
+      return { ...r, sellingRate, totalUsd, markup: next };
+    }));
+  };
+
   // ── Key handler ───────────────────────────────────────────────────────────────
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -195,12 +223,54 @@ export function Step4Activity({
 
   // ── Render ────────────────────────────────────────────────────────────────────
 
+  // Partner Inbound: no activity fields at all — just a single Margin field,
+  // followed by the Agent section (unchanged).
+  if (marginIsEditable) {
+    return (
+      <div className="space-y-6">
+        <Sec
+          title="Margin"
+          subtitle="Enter the margin % for this partner."
+          icon={<Tag className="w-4 h-4" />}
+        >
+          <div className="flex items-center gap-3 px-3 py-3 bg-violet-50 border border-violet-100 rounded-lg">
+            <Tag className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <label className="text-[10px] font-semibold uppercase tracking-widest text-violet-700">
+                Margin (%)
+              </label>
+            </div>
+            <div className="relative w-28 shrink-0">
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0"
+                value={marginText}
+                onChange={e => handleMarginChange(e.target.value)}
+                className="w-full pl-3 pr-7 py-2 rounded-lg border border-violet-200 bg-white text-sm tabular-nums text-right placeholder:text-stone-300 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 transition-all"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
+            </div>
+          </div>
+        </Sec>
+
+        {/* ── Agent section ── */}
+        {onAgentPricingChange && (
+          <ActivityAgentSection
+            data={agentPricing ?? []}
+            onChange={onAgentPricingChange}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* ── Input panel ── */}
       <Sec
         title="Add Activity"
-        subtitle="Enter each activity offered by this vendor. Selling price is auto-calculated from the partner group markup."
+        subtitle={`Enter each activity offered by this vendor. Selling price is auto-calculated from the ${markupLabel}.`}
         icon={<Activity className="w-4 h-4" />}
       >
         {/* No USD rate warning */}
@@ -213,7 +283,36 @@ export function Step4Activity({
           </div>
         )}
 
+        {/* Margin field (Partner Inbound) — replaces the partner-group markup hint */}
+        {marginIsEditable && (
+          <div className="mb-4 flex items-center gap-3 px-3 py-3 bg-violet-50 border border-violet-100 rounded-lg">
+            <Tag className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <label className="text-[10px] font-semibold uppercase tracking-widest text-violet-700">
+                Margin (%)
+              </label>
+              <p className="text-xs text-violet-700 mt-0.5">
+                {markupPct > 0
+                  ? `Selling price = base price + ${markupPct}% of base price.`
+                  : 'No margin applied — selling price equals base price.'}
+              </p>
+            </div>
+            <div className="relative w-28 shrink-0">
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0"
+                value={marginText}
+                onChange={e => handleMarginChange(e.target.value)}
+                className="w-full pl-3 pr-7 py-2 rounded-lg border border-violet-200 bg-white text-sm tabular-nums text-right placeholder:text-stone-300 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 transition-all"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
+            </div>
+          </div>
+        )}
+
         {/* Markup hint */}
+        {!marginIsEditable && (
         <div className="mb-4 flex items-center gap-2 px-3 py-2 bg-violet-50 border border-violet-100 rounded-lg">
           <Tag className="w-3.5 h-3.5 text-violet-500 shrink-0" />
           <p className="text-xs text-violet-700">
@@ -223,6 +322,7 @@ export function Step4Activity({
               : ' No markup applied — selling price equals base price.'}
           </p>
         </div>
+        )}
 
         {/* Input row */}
         <div className="grid grid-cols-[1fr_140px_150px_150px_auto] gap-3 items-end">
@@ -359,7 +459,7 @@ export function Step4Activity({
       {rates.length > 0 && (
         <Sec
           title="Activity Pricing"
-          subtitle={`${rates.length} activit${rates.length !== 1 ? 'ies' : 'y'} added. Selling price includes the ${markupPct}% partner group markup.`}
+          subtitle={`${rates.length} activit${rates.length !== 1 ? 'ies' : 'y'} added. Selling price includes the ${markupPct}% ${markupLabel}.`}
           icon={<DollarSign className="w-4 h-4" />}
         >
           <div className="border border-stone-200 rounded-xl overflow-hidden">

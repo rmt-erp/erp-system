@@ -4,7 +4,7 @@
 
 export type SectionKey = "overview" | "itinerary" | "edit-pdf";
 export type StatusKey   = "draft" | "confirmed" | "cancelled";
-export type AddItemType = "hotel" | "transport" | "airline" | "guide" | "permit" | "activity" | "activitySupplier";
+export type AddItemType = "hotel" | "transport" | "airline" | "guide" | "permit" | "activity" | "activitySupplier" | "partnerInbound";
 
 export interface SelectOption {
   id: string;
@@ -227,6 +227,7 @@ export const TYPE_META: Record<AddItemType, { label: string; bg: string; text: s
   permit:    { label: "Permit",    bg: "#FFF1F2", text: "#E11D48", accent: "#F43F5E" },
   activity:  { label: "Activity",  bg: "#F5F3FF", text: "#7C3AED", accent: "#8B5CF6" },
   activitySupplier: { label: "Activity Supplier", bg: "#ECFEFF", text: "#0E7490", accent: "#06B6D4" },
+  partnerInbound: { label: "Partner Inbound", bg: "#F1F5F9", text: "#334155", accent: "#64748B" },
 };
 
 export const DAY_COLORS = [

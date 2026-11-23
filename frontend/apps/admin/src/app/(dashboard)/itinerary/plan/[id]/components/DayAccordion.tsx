@@ -36,7 +36,13 @@ import {
   extractActivitySupplierRates,
 } from "./planHelpers";
 import { EditableDayTitle, DayItemRow } from "./DayItemRow";
+import {
+  buildPartnerInboundSelection,
+  applyPartnerInboundPatch,
+  getEffectiveMarginPct,
+} from "./PartnerInbound";
 import { TypePickerModal, ItemSearchModal, ActivitySupplierRateModal } from "./Modals";
+import { GlobalItemSearchModal } from "./GlobalItemSearchModal";
 import { CommentPopover } from "../../../components/CommentPopover";
 // Shows the package's own title + activities for a day created by a multi-day
 // hotel package (see lib/package-days.ts). Renders nothing for any other day.
@@ -112,6 +118,13 @@ interface DayAccordionProps {
   onAddPackage?: (day: ItineraryDay) => void;
   /** Hides "Add images" without adding anything in its place. */
   hideAddImages?: boolean;
+  /**
+   * Shows a search icon in the "Add item" type picker that opens a single
+   * search across all item types (vendors, services, package names).
+   * Off by default so other screens that reuse DayAccordion (booking pages)
+   * are unchanged; the itinerary plan page turns it on.
+   */
+  enableItemSearch?: boolean;
 }
 
 export function DayAccordion({
@@ -136,11 +149,13 @@ export function DayAccordion({
   deleteConfirmMessage,
   onAddPackage,
   hideAddImages = false,
+  enableItemSearch = false,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
   const [showTypePicker, setShowTypePicker] = useState(false);
-  const [addingType, setAddingType] = useState<AddItemType | null>(null);
+  const [addingTypeState, setAddingType] = useState<AddItemType | null>(null);
+  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
   // Holds a just-picked Activity Supplier vendor that has MORE THAN ONE
   // configured activity, while the user chooses which one(s) to add via
   // ActivitySupplierRateModal. Null the rest of the time.
@@ -281,7 +296,13 @@ export function DayAccordion({
         : rateKey != null
         ? `as-${sup.vendorId}-${rateKey}`
         : `as-${sup.vendorId}`;
-      items.push({ id: itemId, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup });
+      // Partner Inbound items share this array (so every booking / PDF /
+      // amend pipeline that walks it keeps working) but show as their own type.
+      if ((sup as any)._isPartnerInbound === true) {
+        items.push({ id: itemId, type: "partnerInbound", name: sup.vendorName, summary: `Partner Inbound · ${getEffectiveMarginPct(sup)}% margin`, selectionData: sup });
+      } else {
+        items.push({ id: itemId, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup })
+      };
     }
 
     const savedOrder: string[] | null | undefined = (day as any)._itemOrder;
@@ -336,7 +357,7 @@ export function DayAccordion({
     if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g !== item.selectionData);
     if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p !== item.selectionData);
     if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a !== item.selectionData);
-    if (item.type === "activitySupplier") {
+    if (item.type === "activitySupplier" || item.type === "partnerInbound") {
       updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s: any) => s !== item.selectionData);
     }
     const prevOrder: string[] = (day as any)._itemOrder ?? [];
@@ -390,6 +411,13 @@ export function DayAccordion({
       updatedDay.activitySupplierSelections = (day.activitySupplierSelections ?? []).map((s: any) =>
         s === item.selectionData ? merged : s,
       );
+    } else if (item.type === "partnerInbound") {
+      // Per-item margin / per-pax prices / single supplement. Stays on this
+      // day item only — never written back to the vendor.
+      const merged = applyPartnerInboundPatch(item.selectionData, updated, groupSize);
+      updatedDay.activitySupplierSelections = (day.activitySupplierSelections ?? []).map((s: any) =>
+        s === item.selectionData ? merged : s,
+      );
     } else if (item.type === "airline") {
       // International fare edits arrive with `_manualPricePerPerson` and a
       // fully-formed `_pricing` already built by AirlineFareEditor/DayItemRow
@@ -438,7 +466,10 @@ export function DayAccordion({
     onUpdateDay({ ...day, _itemOrder: newOrder } as any);
   }, [day, onUpdateDay]);
 
-  const handleItemSelected = async (opt: any) => {
+  // `typeOverride` is used by the global search, which already knows each
+  // result's type; the per-type picker omits it and falls back to the state.
+  const handleItemSelected = async (opt: any, typeOverride?: AddItemType) => {
+    const addingType = typeOverride ?? addingTypeState;
     setAddingType(null);
     let updated = { ...day };
 
@@ -951,6 +982,26 @@ export function DayAccordion({
       }
     }
 
+    if (addingType === "partnerInbound") {
+      let vendor: any = opt.raw ?? null;
+      try {
+        // Always read the vendor record so the margin is the saved one.
+        const res = await apiClient.get<any>(`/vendors/${opt.id}`);
+        vendor = res.data ?? vendor;
+      } catch {
+        /* fall back to the list row (opt.raw) — margin may then be 0 */
+      }
+      const piSel = buildPartnerInboundSelection({
+        vendor,
+        vendorId: opt.id,
+        vendorName: opt.label,
+        instanceKey: genInstanceKey(),
+        groupSize,
+        nprPerUsd,
+      });
+      updated.activitySupplierSelections = [...(day.activitySupplierSelections ?? []), piSel];
+    }
+
     // Append the new item's ID to _itemOrder so insertion order is preserved.
     // Without this, items are grouped by type (all hotels, then all transports…).
     // Read back the just-added selection's _instanceKey (set above) so the
@@ -963,10 +1014,11 @@ export function DayAccordion({
       addingType === "permit"    ? updated.permitSelections?.[updated.permitSelections.length - 1] :
       addingType === "activity"  ? updated.activitySelections?.[updated.activitySelections.length - 1] :
       addingType === "activitySupplier" ? updated.activitySupplierSelections?.[updated.activitySupplierSelections.length - 1] :
+      addingType === "partnerInbound" ? updated.activitySupplierSelections?.[updated.activitySupplierSelections.length - 1] :
       null;
     const newItemId =
       lastAdded?._instanceKey
-        ? { hotel: "h", transport: "t", airline: "a", guide: "g", permit: "p", activity: "ac", activitySupplier: "as" }[addingType as string] + `-${lastAdded._instanceKey}`
+        ? { hotel: "h", transport: "t", airline: "a", guide: "g", permit: "p", activity: "ac", activitySupplier: "as", partnerInbound: "as" }[addingType as string] + `-${lastAdded._instanceKey}`
         : null;
     if (newItemId) {
       const prevOrder: string[] = (day as any)._itemOrder ?? [];
@@ -1414,11 +1466,28 @@ export function DayAccordion({
         <TypePickerModal
           onSelect={(t) => { setAddingType(t); setShowTypePicker(false); }}
           onClose={() => setShowTypePicker(false)}
+          onSearch={
+            enableItemSearch
+              ? () => { setShowTypePicker(false); setShowGlobalSearch(true); }
+              : undefined
+          }
         />
       )}
-      {addingType && (
+      {enableItemSearch && showGlobalSearch && (
+        <GlobalItemSearchModal
+          onSelect={(opt, t) => { setShowGlobalSearch(false); handleItemSelected(opt, t); }}
+          onBack={() => { setShowGlobalSearch(false); setShowTypePicker(true); }}
+          onClose={() => setShowGlobalSearch(false)}
+          gitFitType={gitFitType}
+          hasAgent={itinerary.hasAgentPricing}
+          groupSize={groupSize}
+          inventoryRoomTypes={inventoryRoomTypes}
+          selectedAgentIds={itinerary.selectedAgentIds ?? []}
+        />
+      )}
+      {addingTypeState && (
         <ItemSearchModal
-          type={addingType}
+          type={addingTypeState}
           onSelect={handleItemSelected}
           onBack={() => { setAddingType(null); setShowTypePicker(true); }}
           onClose={() => setAddingType(null)}

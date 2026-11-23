@@ -80,6 +80,9 @@ const ACTIVITY_TABS: readonly Tab[] = [
   { id: 'change-logs',     label: 'Change Logs',      icon: History         },
 ];
 
+// Partner Inbound: same as Activity Supplier, but no Packages tab.
+const PARTNER_INBOUND_TABS: readonly Tab[] = ACTIVITY_TABS.filter(t => t.id !== 'packages');
+
 const DEFAULT_TABS: readonly Tab[] = [
   { id: 'dashboard',   label: 'Dashboard',  icon: LayoutDashboard },
   { id: 'meals',       label: 'Services',   icon: Utensils        },
@@ -97,6 +100,7 @@ const SALES_HIDDEN_TABS: Record<string, readonly AnyTabId[]> = {
   'Transport':         ['dashboard', 'financial', 'policies', 'docs'],
   'Airline':           ['dashboard', 'financial', 'docs'],
   'Activity Supplier': ['dashboard', 'financial', 'docs'],   // Financial = tax reg + bank details; Documents = KYC
+  'Partner Inbound':   ['dashboard', 'financial', 'docs'],
 };
 
 // Change Logs are visible to Super Admin only (every vendor category).
@@ -110,6 +114,7 @@ function getTabsForCategory(name: string): readonly Tab[] {
   if (name === 'Transport')     return TRANSPORT_TABS;
   if (name === 'Airline')       return AIRLINE_TABS;
   if (name === 'Activity Supplier')    return ACTIVITY_TABS;   // ← ADD
+  if (name === 'Partner Inbound')      return PARTNER_INBOUND_TABS;
   return DEFAULT_TABS;
 }
 

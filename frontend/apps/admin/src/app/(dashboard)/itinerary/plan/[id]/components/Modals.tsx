@@ -26,6 +26,7 @@ import {
   fetchGuideServices,
   fetchActivityGroups,
   fetchActivitySupplierVendors,
+  fetchPartnerInboundVendors,
   fetchAirlinePartnerGroups,
 } from "./planHelpers";
 
@@ -36,9 +37,12 @@ import {
 export function TypePickerModal({
   onSelect,
   onClose,
+  onSearch,
 }: {
   onSelect: (t: AddItemType) => void;
   onClose: () => void;
+  /** When provided, shows a search icon that opens the global item search. */
+  onSearch?: () => void;
 }) {
   return (
     <div
@@ -71,9 +75,26 @@ export function TypePickerModal({
             borderBottom: "1px solid #F1F5F9",
           }}
         >
-          <span style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+          <span style={{ fontSize: 15, fontWeight: 700, color: "#0F172A", flex: 1 }}>
             Add item to day
           </span>
+          {onSearch && (
+            <button
+              onClick={onSearch}
+              title="Search all items"
+              aria-label="Search all items"
+              style={{
+                border: "none",
+                background: "none",
+                cursor: "pointer",
+                color: "#94A3B8",
+                display: "flex",
+                marginRight: 12,
+              }}
+            >
+              <Search size={18} />
+            </button>
+          )}
           <button
             onClick={onClose}
             style={{
@@ -458,6 +479,8 @@ export function ItemSearchModal({
             result = await fetchServicesByCategory("permit", q, 1, PAGE_SIZE);
           else if (type === "activitySupplier")
             result = await fetchActivitySupplierVendors(q, 1, PAGE_SIZE);
+          else if (type === "partnerInbound")
+            result = await fetchPartnerInboundVendors(q, 1, PAGE_SIZE);
           setItems(result.items);
           setTotalCount(result.total);
           setHasMore(result.items.length < result.total);
@@ -507,6 +530,8 @@ export function ItemSearchModal({
         result = await fetchServicesByCategory("permit", query, nextPage, PAGE_SIZE);
       else if (type === "activitySupplier")
         result = await fetchActivitySupplierVendors(query, nextPage, PAGE_SIZE);
+      else if (type === "partnerInbound")
+        result = await fetchPartnerInboundVendors(query, nextPage, PAGE_SIZE);
       setItems((prev) => {
         const existingIds = new Set(prev.map((i) => i.id));
         return [...prev, ...result.items.filter((i) => !existingIds.has(i.id))];

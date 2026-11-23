@@ -1,3 +1,12 @@
+// Partner Inbound day-item pricing (per-pax-size base price × (1 + margin %)).
+// Pure helpers with no imports of their own, so no circular dependency.
+import {
+  isPartnerInboundSelection,
+  getPaxPrice,
+  getSingleSupplement,
+  buildPartnerInboundPricing,
+} from "../plan/[id]/components/PartnerInbound";
+
 export function toUSD(
   value: number,
   currency?: string | null,
@@ -1029,7 +1038,11 @@ export function costPerPax(
     case "guide":     return guideCostPerPax(pricing, sel, pax, selectedAgentNames);
     case "permit":    return permitCostPerPax(pricing, selectedAgentNames);
     case "activity":  return pricing.pricePerPerson;
-    case "activitySupplier": return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
+    case "activitySupplier":
+      // Partner Inbound: price depends on the pax column (price entered for
+      // that pax size, plus this item's margin %). No agent pricing applies.
+      if (isPartnerInboundSelection(sel)) return getPaxPrice(sel, pax);
+      return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
   }
 }
 
@@ -1496,6 +1509,13 @@ export function materializeDaysPricing(
     // ── Activity Supplier ────────────────────────────────────────────────────
     newDay.activitySupplierSelections = (day.activitySupplierSelections ?? []).map((sup: any) => {
       if (!sup.vendorId) return sup;
+      // Partner Inbound: price comes from the per-pax prices + margin entered
+      // on this item — refresh the snapshot for the current group size and
+      // never fall through to the vendor-rate logic below.
+      if (isPartnerInboundSelection(sup)) {
+        const piPricing = buildPartnerInboundPricing(sup, size);
+        return { ...sup, _pricing: piPricing, totalUsd: round2(piPricing.pricePerPerson * size) };
+      }
       // Package-priced supplier: refresh the package snapshot for the current
       // group size / rate, then total it exactly like a rate-priced row.
       if (hasPricedActivityPackages(sup)) {
@@ -2638,6 +2658,8 @@ export interface SingleSupplementBreakdown {
   calculatedDoubleTotal: number;
   /** One row per hotel selection on the itinerary — both included and left-out. */
   rows: SingleSupplementBreakdownRow[];
+  /** Sum of the single supplements entered on Partner Inbound day items (already included in `total`). */
+  partnerInboundTotal: number;
 }
 
 /**
@@ -2655,8 +2677,15 @@ export function buildSingleSupplementBreakdown(
   let predefinedTotal = 0;
   let calculatedSingleTotal = 0;
   let calculatedDoubleTotal = 0;
+  let partnerInboundTotal = 0;
 
   days.forEach((day, dayIndex) => {
+    // Partner Inbound items carry their own single supplement amount, added
+    // as entered (no margin). Kept out of `rows` so the hotel Compare popover
+    // is unaffected.
+    (day.activitySupplierSelections ?? []).forEach((sup: any) => {
+      if (sup?.vendorId && isPartnerInboundSelection(sup)) partnerInboundTotal += getSingleSupplement(sup);
+    });
     (day.hotelSelections ?? []).forEach((h: any, selIndex: number) => {
       const r = computeHotelSingleSupplementContribution(h, nprPerUsd, gitFitType, selectedAgentNames);
       rows.push({
@@ -2682,8 +2711,8 @@ export function buildSingleSupplementBreakdown(
   // calculated: sum of single prices minus sum of double/2 prices — floored
   // ONCE across every calculated hotel combined, not hotel-by-hotel (see
   // SingleSupplementHotelResult.contribution doc comment above).
-  const total = predefinedTotal + Math.max(calculatedSingleTotal - calculatedDoubleTotal, 0);
-  return { total, predefinedTotal, calculatedSingleTotal, calculatedDoubleTotal, rows };
+  const total = predefinedTotal + Math.max(calculatedSingleTotal - calculatedDoubleTotal, 0) + partnerInboundTotal;
+  return { total, predefinedTotal, calculatedSingleTotal, calculatedDoubleTotal, rows, partnerInboundTotal };
 }
 
 /**
@@ -3136,13 +3165,18 @@ export function computeTourLeaderItemsCosting(
         unitPrice = activitySupplierPackageParts(sup, refPax, selectedAgentNames, null)
           .reduce((sum, part) => sum + part.cost, 0);
       }
+      // Partner Inbound: same figure the main sheet shows in its last pax column.
+      if (isPartnerInboundSelection(sup)) {
+        const refPaxPi = paxList.length ? Math.max(...paxList) : 1;
+        unitPrice = getPaxPrice(sup, refPaxPi);
+      }
       if (sup._tourLeaderZeroed) unitPrice = 0;
       if (unitPrice <= 0 && !sup._tourLeaderZeroed && (sup._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
       const totalUsd = unitPrice * tourLeaderCount;
       lines.push({
         dayNumber: day.dayNumber,
         category: "Activity Supplier",
-        label: sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName,
+        label: isPartnerInboundSelection(sup) ? `${sup.vendorName} – Partner Inbound` : sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName,
         unitPrice,
         totalUsd,
         costs: buildTourLeaderColumnCosts(sup, totalUsd, paxList),

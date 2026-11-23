@@ -47,6 +47,8 @@ export default function AddVendorPage() {
   const [activityAgentPricing, setActivityAgentPricing] = useState<import('../components/ActivityStep4').ActivityAgentPricing[]>([]);
   const [activityPackages, setActivityPackages] = useState<import('../components/vendorShared').VendorPackage[]>([]);
   const [activityPackagesEnabled, setActivityPackagesEnabled] = useState(false);
+  // Partner Inbound: margin % entered on the Products & Rates step (no partner group).
+  const [partnerMargin, setPartnerMargin] = useState(0);
   const [transportRates, setTransportRates] = useState<import('../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../components/TransportStep4').TransportServiceOption[]>([]);
@@ -65,11 +67,14 @@ export default function AddVendorPage() {
   const isTransport  = selectedCat?.name === 'Transport';
   const isAirline    = selectedCat?.name === 'Airline';
   const isHotel      = selectedCat?.name === 'Hotel / Lodge';
-  const isActivities = selectedCat?.name === 'Activity Supplier';
+  // Partner Inbound reuses the Activity Supplier flow (rates + agent pricing),
+  // but has no partner group and no packages, and takes a margin % instead.
+  const isPartnerInbound = selectedCat?.name === 'Partner Inbound';
+  const isActivities = selectedCat?.name === 'Activity Supplier' || isPartnerInbound;
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
   const fitMargin  = selectedGroup?.fitMargin  ?? 0;
   const gitMargin  = selectedGroup?.gitMargin  ?? 0;
-  const markupPct  = selectedGroup?.markupPercentage ?? 0;
+  const markupPct  = isPartnerInbound ? partnerMargin : (selectedGroup?.markupPercentage ?? 0);
 
   useEffect(() => {
     Promise.all([
@@ -86,7 +91,7 @@ export default function AddVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, rcs, vcs]) => {
-      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier'];
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier', 'Partner Inbound'];
       setCategories((cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name)));
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (policy?.tdsRate) setS3(prev => ({ ...prev, tdsFromPolicy: policy.tdsRate }));
@@ -176,6 +181,15 @@ export default function AddVendorPage() {
       // Attach activity rates for Activities vendors
       if (isActivities && activityRates.length > 0) {
         (payload as any).activityVendorRates = activityRates;
+      } else if (isPartnerInbound && partnerMargin > 0) {
+        // Partner Inbound has no activities — keep the margin as a single
+        // margin-only entry so it is saved (and re-hydrated on edit).
+        (payload as any).activityVendorRates = [{
+          name: s2.name.trim() || 'Margin',
+          validFrom: '', validTo: '',
+          baseRate: 0, sellingRate: 0, totalUsd: 0,
+          markup: partnerMargin,
+        }];
       }
       if (isActivities && activityAgentPricing.length > 0) {
         (payload as any).agentPricing = activityAgentPricing
@@ -183,7 +197,7 @@ export default function AddVendorPage() {
           .map(({ id: _id, ...rest }) => rest);
       }
       // Activity packages (only when the Packages toggle is on)
-      if (isActivities && activityPackagesEnabled) {
+      if (isActivities && !isPartnerInbound && activityPackagesEnabled) {
         const pkgs = serializeActivityPackages(activityPackages);
         if (pkgs.length > 0) (payload as any).additionalProducts = pkgs;
       }
@@ -247,6 +261,7 @@ export default function AddVendorPage() {
             partnerGroups={partnerGroups} partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
             isTransport={isTransport} isAirline={isAirline} isActivities={isActivities}
+            hidePartnerGroup={isPartnerInbound}
           />
         )}
 
@@ -285,12 +300,14 @@ export default function AddVendorPage() {
               markupPct={markupPct}
               agentPricing={activityAgentPricing}
               onAgentPricingChange={setActivityAgentPricing}
-              packages={activityPackages}
-              onPackagesChange={setActivityPackages}
-              packagesEnabled={activityPackagesEnabled}
-              onPackagesEnabledChange={setActivityPackagesEnabled}
+              packages={isPartnerInbound ? undefined : activityPackages}
+              onPackagesChange={isPartnerInbound ? undefined : setActivityPackages}
+              packagesEnabled={isPartnerInbound ? false : activityPackagesEnabled}
+              onPackagesEnabledChange={isPartnerInbound ? undefined : setActivityPackagesEnabled}
               inventoryPackageBases={inventoryPackageBases}
               mealPlanCodes={mealPlanCodes}
+              marginEditable={isPartnerInbound}
+              onMarginChange={isPartnerInbound ? setPartnerMargin : undefined}
             />
           ) : (
             <Step4Hotel data={s4Hotel}
