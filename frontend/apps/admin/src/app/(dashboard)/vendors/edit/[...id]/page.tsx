@@ -226,6 +226,8 @@ export default function EditVendorPage() {
   const [activityAgentPricing, setActivityAgentPricing] = useState<import('../../components/ActivityStep4').ActivityAgentPricing[]>([]);
   const [activityPackages, setActivityPackages] = useState<VendorPackage[]>([]);
   const [activityPackagesEnabled, setActivityPackagesEnabled] = useState(false);
+  // Partner Inbound: margin % (no partner group). Hydrated from the saved rates.
+  const [partnerMargin, setPartnerMargin] = useState(0);
   const [transportRates, setTransportRates] = useState<import('../../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../components/TransportStep4').TransportServiceOption[]>([]);
@@ -257,7 +259,7 @@ export default function EditVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, tRates, rcs, vcs]) => {
-      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier'];
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier', 'Partner Inbound'];
       const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name));
       setCategories(activeCats);
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
@@ -331,10 +333,12 @@ export default function EditVendorPage() {
           commissionPct: Number((vendor as any).commissionPct ?? 0),
           additionalProducts: hydrateAirlineAdditionalProducts(rawAdditional),
         });
-      } else if (catName === 'Activity Supplier') {
+      } else if (catName === 'Activity Supplier' || catName === 'Partner Inbound') {
         // Hydrate existing activity rates
         const savedRates: ActivityVendorRate[] = (vendor as any).activityVendorRates ?? [];
         setActivityRates(savedRates);
+        // Partner Inbound has no partner group: the margin lives on each saved rate.
+        if (catName === 'Partner Inbound') setPartnerMargin(Number(savedRates[0]?.markup ?? 0));
         setActivityAgentPricing(hydrateAgentPricing((vendor as any).agentPricing ?? []));
         const savedPackages = hydrateActivityPackages(rawAdditional);
         setActivityPackages(savedPackages);
@@ -397,10 +401,13 @@ export default function EditVendorPage() {
   const isTransport   = selectedCat?.name === 'Transport';
   const isAirline     = selectedCat?.name === 'Airline';
   const isHotel       = selectedCat?.name === 'Hotel / Lodge';
-  const isActivities  = selectedCat?.name === 'Activity Supplier';
+  // Partner Inbound reuses the Activity Supplier flow (rates + agent pricing),
+  // but has no partner group and no packages, and takes a margin % instead.
+  const isPartnerInbound = selectedCat?.name === 'Partner Inbound';
+  const isActivities  = selectedCat?.name === 'Activity Supplier' || isPartnerInbound;
   const fitMargin     = selectedGroup?.fitMargin  ?? 0;
   const gitMargin     = selectedGroup?.gitMargin  ?? 0;
-  const markupPct     = selectedGroup?.markupPercentage ?? 0;
+  const markupPct     = isPartnerInbound ? partnerMargin : (selectedGroup?.markupPercentage ?? 0);
 
   useEffect(() => {
     if (!catId) { setPartnerGroups([]); setPartnerGrpId(''); return; }
@@ -471,13 +478,22 @@ export default function EditVendorPage() {
       });
       if (isActivities && activityRates.length > 0) {
         (payload as any).activityVendorRates = activityRates;
+      } else if (isPartnerInbound && partnerMargin > 0) {
+        // Partner Inbound has no activities — keep the margin as a single
+        // margin-only entry so it is saved (and re-hydrated on edit).
+        (payload as any).activityVendorRates = [{
+          name: s2.name.trim() || 'Margin',
+          validFrom: '', validTo: '',
+          baseRate: 0, sellingRate: 0, totalUsd: 0,
+          markup: partnerMargin,
+        }];
       }
       if (isActivities) {
         (payload as any).agentPricing = activityAgentPricing
           .filter(a => a.agent.trim())
           .map(({ id: _id, ...rest }) => rest);
         // Always send an array so removing/disabling packages actually clears them
-        (payload as any).additionalProducts = activityPackagesEnabled
+        (payload as any).additionalProducts = activityPackagesEnabled && !isPartnerInbound
           ? serializeActivityPackages(activityPackages)
           : [];
       }
@@ -576,6 +592,7 @@ export default function EditVendorPage() {
             partnerGroups={partnerGroups} partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
             isTransport={isTransport} isAirline={isAirline} isActivities={isActivities}
+            hidePartnerGroup={isPartnerInbound}
           />
         )}
 
@@ -614,12 +631,14 @@ export default function EditVendorPage() {
               markupPct={markupPct}
               agentPricing={activityAgentPricing}
               onAgentPricingChange={setActivityAgentPricing}
-              packages={activityPackages}
-              onPackagesChange={setActivityPackages}
-              packagesEnabled={activityPackagesEnabled}
-              onPackagesEnabledChange={setActivityPackagesEnabled}
+              packages={isPartnerInbound ? undefined : activityPackages}
+              onPackagesChange={isPartnerInbound ? undefined : setActivityPackages}
+              packagesEnabled={isPartnerInbound ? false : activityPackagesEnabled}
+              onPackagesEnabledChange={isPartnerInbound ? undefined : setActivityPackagesEnabled}
               inventoryPackageBases={inventoryPackageBases}
               mealPlanCodes={mealPlanCodes}
+              marginEditable={isPartnerInbound}
+              onMarginChange={isPartnerInbound ? setPartnerMargin : undefined}
             />
           ) : (
             <Step4Hotel data={s4Hotel}

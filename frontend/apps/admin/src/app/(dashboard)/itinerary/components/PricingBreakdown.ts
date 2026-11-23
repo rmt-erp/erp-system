@@ -39,6 +39,13 @@ import {
   type HotelCostPart,
 } from "./ResolvePricing";
 import { fmtUSD } from "./PricingSheet";
+import {
+  isPartnerInboundSelection,
+  getBasePriceForPax,
+  getEffectiveMarginPct,
+  getPriceWithMargin,
+  getPriceOverrideForPax,
+} from "../plan/[id]/components/PartnerInbound";
 import { resolveAgentMarkup } from "./PricingUtils";
 
 /**
@@ -74,6 +81,17 @@ export function buildCostBreakdown(
     case "activity":
       return [`Flat activity selling price: ${fmtUSD(pricing.pricePerPerson)} per person (same for every pax column).`];
     case "activitySupplier":
+      if (isPartnerInboundSelection(sel)) {
+        const manual = getPriceOverrideForPax(sel, pax);
+        if (manual !== null) {
+          return [`Manually set to ${fmtUSD(manual)} per person for ${pax} pax (Super Admin) — replaces the entered price + margin for this column.`];
+        }
+        const base = getBasePriceForPax(sel, pax);
+        const margin = getEffectiveMarginPct(sel);
+        return base > 0
+          ? [`Partner Inbound price for ${pax} pax: ${fmtUSD(base)} + ${margin}% margin = ${fmtUSD(getPriceWithMargin(sel, pax))} per person.`]
+          : [`Partner Inbound: no price entered for ${pax} pax — enter it on the day item.`];
+      }
       return breakdownActivitySupplier(pricing, sel, selectedAgentNames);
     default:
       return [];

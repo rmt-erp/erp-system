@@ -811,16 +811,77 @@ export async function fetchActivitySupplierVendors(
     currentPage++;
   }
 
+  // Partner Inbound vendors also carry `activityVendorRates` (their margin is
+  // stored there), so they must be excluded here or they would leak into the
+  // Activity Supplier list.
   const filtered = allVendors.filter(
     (v: any) =>
-      v.category?.name?.toLowerCase().includes("activit") ||
-      (Array.isArray(v.activityVendorRates) && v.activityVendorRates.length > 0),
+      !isPartnerInboundVendor(v) &&
+      (v.category?.name?.toLowerCase().includes("activit") ||
+        (Array.isArray(v.activityVendorRates) && v.activityVendorRates.length > 0)),
   );
 
   return {
     items: filtered.map(mapVendor),
     total: filtered.length,
   };
+}
+
+function isPartnerInboundVendor(v: any): boolean {
+  return String(v?.category?.name ?? "").toLowerCase().includes("partner inbound");
+}
+
+/**
+ * Vendors in the "Partner Inbound" category, for the Add Item picker.
+ * The subtitle shows the vendor's saved margin (activityVendorRates[0].markup).
+ */
+export async function fetchPartnerInboundVendors(
+  search = "",
+  page = 1,
+  limit = PAGE_SIZE,
+): Promise<{ items: SelectOption[]; total: number }> {
+  const mapVendor = (v: any): SelectOption => {
+    const margin = Number((v.activityVendorRates ?? [])[0]?.markup ?? 0);
+    return {
+      id: v.id,
+      label: v.name,
+      badge: v.code,
+      subtitle: margin > 0 ? `Margin ${margin}%` : undefined,
+      raw: v,
+    };
+  };
+
+  const categoryId = await resolveVendorCategoryId("partner inbound");
+  if (categoryId) {
+    const params: Record<string, any> = { page, limit, categoryId };
+    if (search) params.search = search;
+    const res = await apiClient.get<any>("/vendors", { params });
+    const raw = res.data;
+    const all = unwrapList<any>(raw);
+    const total: number = raw?.total ?? all.length;
+    return { items: all.map(mapVendor), total };
+  }
+
+  // Category couldn't be resolved — scan vendors and keep only those whose
+  // category is Partner Inbound (never guess from activityVendorRates).
+  const BATCH = 100;
+  let currentPage = 1;
+  let totalFetched = 0;
+  const allVendors: any[] = [];
+  while (true) {
+    const params: Record<string, any> = { page: currentPage, limit: BATCH };
+    if (search) params.search = search;
+    const res = await apiClient.get<any>("/vendors", { params });
+    const raw = res.data;
+    const batch = unwrapList<any>(raw);
+    const grandTotal: number = raw?.total ?? batch.length;
+    allVendors.push(...batch);
+    totalFetched += batch.length;
+    if (totalFetched >= grandTotal || batch.length === 0) break;
+    currentPage++;
+  }
+  const filtered = allVendors.filter(isPartnerInboundVendor);
+  return { items: filtered.map(mapVendor), total: filtered.length };
 }
 
 export async function fetchInventoryVehicleTypes(): Promise<any[]> {

@@ -38,6 +38,18 @@ import {
   lockDeclinedHtml, lockDeclinedText,
 } from '../itinerary-verification.templates';
 
+// ── Who is E-MAILED about Verify & Lock ───────────────────────────────────────
+// The "Verify & Lock requested" e-mail goes only to: Super Admin, Admin /
+// Administrator, Sales Admin, and any role that holds itinerary.unlock (see
+// ItineraryService#findLockRequestEmailRecipients). Ordinary users — including
+// the itinerary's creator and the person who clicked "Request Verify & Lock" —
+// are never e-mailed about a request.
+
+// The "approved" / "declined" e-mail that used to go back to whoever requested
+// the lock. Off: the requester (a normal user, usually the creator) still gets
+// the in-app notification, just no e-mail. Set to true to bring the e-mail back.
+const EMAIL_REQUESTER_ON_LOCK_DECISION = false;
+
 // ── Dashboard "Verify & Lock Requests" feed ────────────────────────────────────
 // Lightweight projection of an Itinerary for the dashboard widget — see
 // ItineraryService#listLockRequests. Deliberately not the full Itinerary
@@ -485,6 +497,9 @@ export class ItineraryService {
       });
     } catch { /* in-app feed is best-effort */ }
 
+    // In-app notification above is always sent; the e-mail is opt-in (see EMAIL_REQUESTER_ON_LOCK_DECISION).
+    if (!EMAIL_REQUESTER_ON_LOCK_DECISION) return;
+
     const requester = await this.userRepo.findOne({ where: { id: itinerary.lockRequestedBy } });
     if (!requester?.email) return;
 
@@ -622,14 +637,60 @@ export class ItineraryService {
   }
 
   /**
+   * Who gets the "Verify & Lock requested" E-MAIL — every active user whose role is:
+   *   • Super Admin, Admin or Administrator (isAdminTierRole),
+   *   • Sales Admin (isSalesAdminRole), or
+   *   • any role that holds the itinerary.unlock permission in the DB (custom roles).
+   * Minus anyone in `excludeUserIds` — the itinerary's creator and the person who
+   * made the request are never e-mailed about their own request. Users without an
+   * e-mail address are skipped. (`_manager` roles are NOT e-mailed unless they hold
+   * itinerary.unlock; the in-app bell still goes to the wider findLockReviewers() pool.)
+   */
+  private async findLockRequestEmailRecipients(
+    excludeUserIds: Array<string | null | undefined>,
+  ): Promise<User[]> {
+    const allRoles = await this.roleRepo.find();
+
+    const unlockPermission = await this.permissionRepo.findOne({
+      where: { name: ITINERARY_UNLOCK_PERMISSION },
+    });
+    const unlockRoleIds = new Set<string>();
+    if (unlockPermission) {
+      const grants = await this.rolePermissionRepo.find({
+        where: { permissionId: unlockPermission.id },
+      });
+      for (const g of grants) unlockRoleIds.add(g.roleId);
+    }
+
+    const roleIds = allRoles
+      .filter((r) =>
+        isAdminTierRole(r.name)
+        || isSalesAdminRole(r.name)
+        || unlockRoleIds.has(r.id),
+      )
+      .map((r) => r.id);
+    if (roleIds.length === 0) return [];
+
+    const excluded = new Set(excludeUserIds.filter((x): x is string => !!x));
+    const userRoles = await this.userRoleRepo.find({ where: { roleId: In(roleIds) } });
+    const userIds = [...new Set(userRoles.map((ur) => ur.userId))].filter((uid) => !excluded.has(uid));
+    if (userIds.length === 0) return [];
+
+    const users = await this.userRepo.find({ where: { id: In(userIds), isActive: true } });
+    return users.filter((u) => !!u.email);
+  }
+
+  /**
    * "Request Verify & Lock" — the button Sales/the Travel Consultant sees
    * instead of an actionable Lock button (they hold itinerary.edit but not
    * itinerary.unlock, so they have no permission to lock the itinerary
    * themselves). Notifies every reviewer (Super Admin, Admin, and every
-   * *_manager role — see findLockReviewers) both in-app (bell icon) and by
-   * email so one of them can review the itinerary, resolve/confirm any
-   * open comment threads, and lock it — see lockItinerary above for the
-   * actual gate.
+   * *_manager role — see findLockReviewers) in-app (bell icon). The E-MAIL
+   * goes only to Super Admin, Admin/Administrator, Sales Admin and roles holding
+   * itinerary.unlock (see findLockRequestEmailRecipients), never to the
+   * itinerary's creator or the requester. A reviewer can then review
+   * the itinerary, resolve/confirm any open comment threads, and lock it —
+   * see lockItinerary above for the actual gate.
    */
   async requestLock(id: string, currentUser?: RequestUser): Promise<{ requested: true; notifiedCount: number; openIssueCount: number }> {
     const itinerary = await this.findOne(id, currentUser);
@@ -656,9 +717,8 @@ export class ItineraryService {
     itinerary.lockRequestDeclineReason = null;
     await this.repo.save(itinerary);
 
-    // Best-effort per reviewer — one bad email address or transport hiccup
-    // shouldn't stop the rest of the reviewer team from being notified,
-    // nor make the whole "request" action fail from the caller's view.
+    // In-app bell: unchanged — every reviewer is told. Best-effort per
+    // reviewer, so one failure never stops the others or fails the request.
     await Promise.all(reviewers.map(async (admin) => {
       try {
         await this.notificationService.notifyUser({
@@ -670,28 +730,37 @@ export class ItineraryService {
             : `${itinerary.numberOfDays} days · ${itinerary.groupSize} PAX`,
           link: `/itinerary/plan/${itinerary.id}`,
         });
-      } catch { /* in-app feed is best-effort; email attempt below is independent */ }
+      } catch { /* in-app feed is best-effort */ }
+    }));
 
-      if (admin.email) {
-        try {
-          const params = {
-            recipientName: admin.fullName || admin.firstName,
-            requestedByName,
-            itineraryTitle: itinerary.title,
-            destination: itinerary.destination,
-            groupSize: itinerary.groupSize,
-            numberOfDays: itinerary.numberOfDays,
-            openIssueCount,
-            itineraryUrl,
-          };
-          await this.notificationService.sendEmail(
-            admin.email,
-            `Verify & Lock requested: ${itinerary.title}`,
-            lockRequestHtml(params),
-            lockRequestText(params),
-          );
-        } catch { /* best-effort — other reviewers still get notified */ }
-      }
+    // E-mail: Super Admin / Admin / Sales Admin / itinerary.unlock holders only, and
+    // never the itinerary's creator or the requester. Lookup is best-effort too — a failure here must not fail the
+    // request (it is already saved above).
+    let emailRecipients: User[] = [];
+    try {
+      emailRecipients = await this.findLockRequestEmailRecipients([itinerary.createdBy, currentUser?.id]);
+    } catch { /* no e-mails if the lookup fails; the request and bell notifications stand */ }
+
+    await Promise.all(emailRecipients.map(async (recipient) => {
+      if (!recipient.email) return;
+      try {
+        const params = {
+          recipientName: recipient.fullName || recipient.firstName,
+          requestedByName,
+          itineraryTitle: itinerary.title,
+          destination: itinerary.destination,
+          groupSize: itinerary.groupSize,
+          numberOfDays: itinerary.numberOfDays,
+          openIssueCount,
+          itineraryUrl,
+        };
+        await this.notificationService.sendEmail(
+          recipient.email,
+          `Verify & Lock requested: ${itinerary.title}`,
+          lockRequestHtml(params),
+          lockRequestText(params),
+        );
+      } catch { /* best-effort — other recipients still get the e-mail */ }
     }));
 
     return { requested: true, notifiedCount: reviewers.length, openIssueCount };

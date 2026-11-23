@@ -56,6 +56,7 @@ import {
 import { CommentPopover } from "../components/CommentPopover";
 import type { ItineraryCommentItemType } from "@/lib/api/itineraryCommentApi";
 import { buildCostBreakdown, buildHotelPartBreakdown } from "./PricingBreakdown";
+import { getPriceOverrideForPax } from "../plan/[id]/components/PartnerInbound";
 import { useAuthStore } from "@/store/auth.store";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -224,6 +225,13 @@ export interface LineItem {
    * transport. `_editedCols` (above) flags the columns holding an override.
    */
   _localTransport?: boolean;
+  /**
+   * Partner Inbound rows only: this row is a single Partner Inbound day item
+   * (never merged with another). A Super Admin can click any pax cell to
+   * set that column's price; `_editedCols` flags the columns holding an
+   * override and `_dayIndex` / `_selIndex` locate the selection to update.
+   */
+  _partnerInbound?: boolean;
   // Optional identity key used by consolidateItems() to decide what counts as
   // "the same item" for merging/×N purposes. When omitted, the display label
   // itself is used (existing behavior for hotels/transport/permits/etc).
@@ -349,6 +357,12 @@ export interface PricingData {
   additionalAirlines: LineItem[];
   activities: LineItem[];
   activitySuppliers: LineItem[];
+  /**
+   * Partner Inbound day items. They are stored in `activitySupplierSelections`
+   * (flagged `_isPartnerInbound`) but get their own section / rows here so
+   * they no longer show up under Activity Suppliers. One row per day item.
+   */
+  partnerInbound: LineItem[];
   paxList: number[];
 }
 
@@ -595,6 +609,7 @@ export function buildPricing(
   const domesticTicketCount = new Map<string, number>();
   const activities: LineItem[] = [];
   const activitySuppliers: LineItem[] = [];
+  const partnerInbound: LineItem[] = [];
 
   days.forEach((day, dayIndex) => {
     (day.transportSelections ?? []).forEach((t: any, selIndex: number) => {
@@ -1003,6 +1018,24 @@ export function buildPricing(
       }
 
       const pricing = sup._pricing as SelectionPricing;
+      // Partner Inbound: one price per pax column (entered price + margin %).
+      // No Verify icon — there is no vendor rate card to compare against.
+      // Shown in its own "Partner Inbound" section (not under Activity
+      // Suppliers). One row per day item — never merged — so a Super Admin's
+      // per-column price edit maps to exactly one selection. costPerPax()
+      // already honours the `_pricingOverrides` a Super Admin typed here.
+      if (sup._isPartnerInbound === true) {
+        partnerInbound.push({
+          label: `${sup.vendorName} – Partner Inbound`,
+          costs: paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames)),
+          breakdowns: paxList.map(pax => buildCostBreakdown(pricing, sup, pax, gitFitType, resolvedAgentNames)),
+          _dayIndex: dayIndex,
+          _selIndex: selIndex,
+          _partnerInbound: true,
+          _editedCols: paxList.map(pax => getPriceOverrideForPax(sup, pax) !== null),
+        });
+        return;
+      }
       const label = sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName;
       const usedCosts = paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames));
       activitySuppliers.push({
@@ -1044,6 +1077,7 @@ export function buildPricing(
   };
   const numberedAirlines = numberDuplicateLabels(airlines);
   const numberedAdditionalAirlines = numberDuplicateLabels(additionalAirlines);
+  const numberedPartnerInbound = numberDuplicateLabels(partnerInbound);
 
   return {
     transport: consolidateItems(transport),
@@ -1054,6 +1088,7 @@ export function buildPricing(
     additionalAirlines: consolidateItems(numberedAdditionalAirlines),
     activities: consolidateItems(activities),
     activitySuppliers: consolidateItems(activitySuppliers),
+    partnerInbound: numberedPartnerInbound,
     paxList,
   };
 }
@@ -2385,7 +2420,7 @@ function SectionHeader({
    * used on every data row below it — so a reviewer can raise/discuss an
    * issue with the section as a whole, not just one line item in it.
    */
-  comment?: { itineraryId: string; itemType: ItineraryCommentItemType; itemLabel: string; readOnly?: boolean };
+  comment?: { itineraryId: string; itemType: ItineraryCommentItemType; itemLabel: string; readOnly?: boolean; itemKey?: string };
 }) {
   return (
     <tr>
@@ -2412,7 +2447,7 @@ function SectionHeader({
               target={{
                 targetType: "costing_item",
                 itemType: comment.itemType,
-                itemKey: SECTION_COMMENT_KEY,
+                itemKey: comment.itemKey ?? SECTION_COMMENT_KEY,
                 itemLabel: comment.itemLabel,
               }}
             />
@@ -2455,6 +2490,11 @@ export interface PricingSheetProps {
    * price of one pax column. Only offered on an editable (non-readOnly) sheet.
    */
   onSetTransportCellPrice?: (item: LineItem, paxIdx: number, value: number | null) => void;
+  /**
+   * Partner Inbound rows: set (or, with `null`, clear) the manual price of one pax column.
+   * Only offered to Super Admin on an editable (non-readOnly) sheet.
+   */
+  onSetPartnerInboundCellPrice?: (item: LineItem, paxIdx: number, value: number | null) => void;
   /** Live guide-transport flag per guide service id — see buildPricing's `guideTransportById`. */
   guideTransportById?: Record<string, boolean>;
   /** Flights: hover a cost and click ✕ to set that pax column to $0 (persisted as `_pricingOverrides` on the airline selection). */
@@ -2500,7 +2540,7 @@ export interface PricingSheetProps {
   onSetTourLeaderRoomPrice?: (line: TourLeaderHotelLine, value: number | null) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, onSetTransportCellPrice, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, onSetTransportCellPrice, onSetPartnerInboundCellPrice, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
   const isAdminTier = useIsAdminTier();
   const isSuperAdmin = useIsSuperAdmin();
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
@@ -2559,7 +2599,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     sectionTotal(pricing.guides, i) +
     sectionTotal(pricing.permits, i) +
     sectionTotal(pricing.activities, i) +
-    sectionTotal(pricing.activitySuppliers, i)
+    sectionTotal(pricing.activitySuppliers, i) +
+    sectionTotal(pricing.partnerInbound, i)
   );
 
   const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
@@ -2649,6 +2690,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
         ...pricing.permits,
         ...pricing.activities,
         ...pricing.activitySuppliers,
+        ...pricing.partnerInbound,
       ].flatMap((item) => item.verify ?? []).concat(singleSupVerifyEntries),
     [pricing, singleSupVerifyEntries],
   );
@@ -2661,7 +2703,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   const hasPermits = pricing.permits.length > 0;
   const hasActivities = pricing.activities.length > 0;
   const hasActivitySuppliers = pricing.activitySuppliers.length > 0;
-  const hasAny = hasTransport || hasAirlines || hasAdditionalAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers;
+  const hasPartnerInbound = pricing.partnerInbound.length > 0;
+  const hasAny = hasTransport || hasAirlines || hasAdditionalAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers || hasPartnerInbound;
 
   // Admin-only "Action" column (remove a flight ticket). Never shown on a
   // read-only sheet (booking pages, locked itineraries) or to non-admins, and
@@ -2703,6 +2746,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     ...pricing.permits.map(i => i.label),
     ...pricing.activities.map(i => i.label),
     ...pricing.activitySuppliers.map(i => i.label),
+    ...pricing.partnerInbound.map(i => i.label),
     ...tourLeaderHotelLines.map(l => `Day ${l.dayNumber} — ${l.vendorName}`),
     ...tourLeaderItemLines.map(l => `Day ${l.dayNumber} — [${l.category}] ${l.label} (${fmtUSD(l.unitPrice)} × ${itinerary.tourLeaderCount ?? 0})`),
     "Sub Total",
@@ -2719,6 +2763,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     "Total Permits – Per Person",
     "Total Activities Charge – Per Person",
     "Total Activity Suppliers – Per Person",
+    "Total Partner Inbound – Per Person",
   ]);
 
   return (
@@ -3003,6 +3048,44 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     />
                   ))}
                   <TotalRow label="Total Activity Suppliers – Per Person" items={pricing.activitySuppliers} paxList={paxList} extraCols={extraCols} />
+                </>
+              )}
+
+              {hasPartnerInbound && (
+                <>
+                  {/* The comment API has no dedicated item type for Partner
+                      Inbound, so this reuses "activity_supplier" with its own
+                      itemKey — a separate thread from the Activity Suppliers
+                      header. Row comments below use the same type. */}
+                  <SectionHeader
+                    label="Partner Inbound"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "activity_supplier", itemLabel: "Partner Inbound", itemKey: "__section_total__:partner_inbound" }}
+                  />
+                  {pricing.partnerInbound.map((item, i) => {
+                    // Super Admin only: every pax cell is click-to-edit (final
+                    // price per person for that column). Everyone else sees the
+                    // normal read-only cell with its breakdown tooltip.
+                    const canEditPartnerInbound = !readOnly && isSuperAdmin && !!onSetPartnerInboundCellPrice;
+                    return (
+                      <DataRow
+                        key={i}
+                        label={item.label}
+                        costs={item.costs}
+                        breakdowns={item.breakdowns}
+                        paxList={paxList}
+                        alt={i % 2 === 1}
+                        indent
+                        extraCols={extraCols}
+                        onEditCell={canEditPartnerInbound ? (paxIdx, value) => onSetPartnerInboundCellPrice!(item, paxIdx, value) : undefined}
+                        editedCols={item._editedCols}
+                        editNoun="Partner Inbound"
+                        comment={{ itineraryId: itinerary.id, itemType: "activity_supplier", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      />
+                    );
+                  })}
+                  <TotalRow label="Total Partner Inbound – Per Person" items={pricing.partnerInbound} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
 
@@ -3325,7 +3408,8 @@ export function grandTotalForPax(
     sectionTotal(pricing.guides, effectivePaxIdx) +
     sectionTotal(pricing.permits, effectivePaxIdx) +
     sectionTotal(pricing.activities, effectivePaxIdx) +
-    sectionTotal(pricing.activitySuppliers, effectivePaxIdx);
+    sectionTotal(pricing.activitySuppliers, effectivePaxIdx) +
+    sectionTotal(pricing.partnerInbound, effectivePaxIdx);
 
   const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
   const gitFitType: GitFitType =
@@ -3417,6 +3501,7 @@ export function buildCostingLinesFromPricing(
   addSection(pricing.permits, 'permit');
   addSection(pricing.activities, 'activity');
   addSection(pricing.activitySuppliers, 'activity');
+  addSection(pricing.partnerInbound, 'activity');
 
   // Tour Leader costing (hotel + item lines) — same source grandTotalForPax
   // adds on top of the section subtotal — folded in as 'custom' lines so the

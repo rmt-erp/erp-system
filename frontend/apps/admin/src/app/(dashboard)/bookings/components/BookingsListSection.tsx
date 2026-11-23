@@ -8,7 +8,8 @@ import { inventoryApi } from '@/lib/api/vendorApi';
 import { itineraryApi } from '@/lib/api/itineraryApi';
 import { useFinancialPolicy } from '@/lib/api/financial-policy';
 import { grandTotalForPax } from '../../itinerary/components/PricingSheet';
-import { DeleteBookingDialog } from './DeleteBookingDailog';
+import { DeleteBookingDialog } from './DeleteBookingDialog';
+import { isBookingLocked } from '@/lib/booking-lock';
 import { getConfirmBlockers } from './booking-confirm-readiness';
 import { SendAgentEmailButton } from './SendAgentEmailDialog';
 import { AssignBookingTaskMenu } from './AssignBookingTaskMenu';
@@ -815,7 +816,7 @@ export function BookingsListSection({
                             <AssignBookingTaskMenu bookingId={b.id} bookingNumber={b.bookingNumber} handoffOnly={isOperation} />
                           )}
                           {isAdmin && (
-                            <DeleteBookingDialog bookingId={b.id} bookingNumber={b.bookingNumber} variant="icon" />
+                            <DeleteBookingDialog bookingId={b.id} bookingNumber={b.bookingNumber} variant="icon" locked={isBookingLocked(b)} />
                           )}
                         </div>
                       </td>

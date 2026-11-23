@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { hasBookingEditorRole, hasSuperAdminRole, User } from '@app/auth';
+import { hasAdminTierRole, hasBookingEditorRole, hasSuperAdminRole, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingPaxDetail, BookingStatus } from '../entities/booking.entity';
@@ -469,11 +469,15 @@ export class BookingsService {
   // from the list, detail page, dashboards and schedulers without touching
   // any of those. The booking keeps its number (still reserved by the UNIQUE
   // constraint), so a restore can never collide with a number issued meanwhile.
-  // The same rules as before apply: a confirmed / locked booking cannot be deleted.
+  // A confirmed / locked booking cannot be deleted by ordinary users. Super Admin / Admin /
+  // Administrator may still move one to the Trash: it is a soft delete, so nothing is lost and
+  // it can be restored from the Trash page. (Before this, assertNotLocked blocked admins too,
+  // so they got a 403 "confirmed and locked" error on every confirmed booking.)
 
   async remove(id: string, currentUser?: RequestUser): Promise<{ success: true }> {
     const booking = await this.findOne(id, currentUser);
-    this.assertNotLocked(booking);
+    const isAdminTier = !!currentUser && hasAdminTierRole(currentUser.roles);
+    if (!isAdminTier) this.assertNotLocked(booking);
 
     let deletedByName: string | null = null;
     if (currentUser?.id) {

@@ -22,6 +22,7 @@ const CATEGORY_PREFIXES: Record<string, string> = {
   'Guide / Staff':   'GDE',
   'DMC / Receptive': 'DMC',
   'Activity Supplier':        'ACT',
+  'Partner Inbound': 'PIN',
   'Miscellaneous':   'MSC',
 };
 

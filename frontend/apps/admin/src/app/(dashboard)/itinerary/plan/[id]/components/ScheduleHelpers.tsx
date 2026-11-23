@@ -110,7 +110,11 @@ export function buildDayScheduleItems(day: ItineraryDay): DayScheduleItem[] {
       : rateKey != null
       ? `as-${sup.vendorId}-${rateKey}`
       : `as-${sup.vendorId}`;
-    items.push({ id: itemId, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier" });
+    if ((sup as any)._isPartnerInbound === true) {
+      items.push({ id: itemId, type: "partnerInbound", name: sup.vendorName, summary: "Partner Inbound" });
+    } else {
+      items.push({ id: itemId, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier" });
+    }
   }
 
   // Respect the same manual drag-order used by DayAccordion, when present.

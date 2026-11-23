@@ -1191,6 +1191,7 @@ export default function PlanItineraryPage() {
                           .map(a => a.name)}
                         canDelete={canDeleteDay && !itinerary.isLocked && days.length > 1 && deletingDay === null}
                         onDeleteDay={handleDeleteDay}
+                        enableItemSearch
                       />
                     ))}
                   </div>
