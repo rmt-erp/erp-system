@@ -2619,6 +2619,16 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     [itinerary, nprPerUsd, gitFitType, agentKey],
   );
   const singleSup = singleSupBreakdown.total;
+  // Partner Inbound day items carry their own single supplement (entered in the
+  // item's dropdown). `singleSup` is the GRAND total (hotels + Partner Inbound) —
+  // the same figure the invoice / PDF use. The sheet shows it as three rows:
+  //   Single Supplement                    → hotels only
+  //   Partner Inbound Single Supplement    → sum of the Partner Inbound items
+  //   Total Single Supplement              → the two added together
+  // The two extra rows only appear when a Partner Inbound item contributes.
+  const partnerInboundSingleSup = Math.round((singleSupBreakdown.partnerInboundTotal || 0) * 100) / 100;
+  const hotelSingleSup = Math.round((singleSup - partnerInboundSingleSup) * 100) / 100;
+  const hasPartnerInboundSingleSup = partnerInboundSingleSup > 0;
   const singleSupVerifyEntries = useMemo(
     () => buildSingleSupplementVerifyEntries(itinerary.days ?? [], singleSupBreakdown, nprPerUsd, gitFitType, agentNames),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2756,6 +2766,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     "Trip Total (All Pax)",
     "Total Tour Leader Cost (Per Person)",
     "Single Supplement",
+    "Partner Inbound Single Supplement",
+    "Total Single Supplement",
     "Total Transportation Charge – Per Person",
     "Total Flight Charge – Per Person",
     "Total Accommodation Charge – Per Person",
@@ -3315,11 +3327,38 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                   </div>
                 </td>
                 <td style={{ height: ROW_H, padding: "0 5px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #D0D0D0", textAlign: "right", verticalAlign: "middle" }}>
-                  ${singleSup.toFixed(2)}
+                  ${hotelSingleSup.toFixed(2)}
                 </td>
                 <td colSpan={Math.max(colCount - 1, 1) + extraCols} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
                 </td>
               </tr>
+
+              {/* Partner Inbound single supplement(s) — entered per day item in the item's dropdown —
+                  followed by the total single supplement (hotels + Partner Inbound). */}
+              {hasPartnerInboundSingleSup && (
+                <>
+                  <tr>
+                    <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                      <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Partner Inbound Single Supplement</span>
+                    </td>
+                    <td style={{ height: ROW_H, padding: "0 5px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #D0D0D0", textAlign: "right", verticalAlign: "middle" }}>
+                      ${partnerInboundSingleSup.toFixed(2)}
+                    </td>
+                    <td colSpan={Math.max(colCount - 1, 1) + extraCols} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle" }}>
+                      <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Total Single Supplement</span>
+                    </td>
+                    <td style={{ height: ROW_H, padding: "0 5px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, textAlign: "right", verticalAlign: "middle" }}>
+                      ${singleSup.toFixed(2)}
+                    </td>
+                    <td colSpan={Math.max(colCount - 1, 1) + extraCols} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                    </td>
+                  </tr>
+                </>
+              )}
 
               {/* Blank trailing rows so the sheet always fills out to a normal-looking spreadsheet, no matter how few cost lines this itinerary has. */}
               {Array.from({ length: FILLER_ROW_COUNT }).map((_, i) => (
@@ -3354,7 +3393,13 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                   ["Pricing Type", groupSize > 6 ? "GIT" : "FIT"],
                   ["Group Size", `${groupSize} PAX`],
                   ["Duration", `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
-                  ["Single Supplement", `$${singleSup.toFixed(2)}`],
+                  ["Single Supplement", `$${hotelSingleSup.toFixed(2)}`],
+                  ...(hasPartnerInboundSingleSup
+                    ? [
+                        ["Partner Inbound Single Supplement", `$${partnerInboundSingleSup.toFixed(2)}`],
+                        ["Total Single Supplement", `$${singleSup.toFixed(2)}`],
+                      ]
+                    : []),
                   ...(hasTourLeader || hasTourLeaderCount
                     ? [
                         ["Tour Leaders", `${itinerary.tourLeaderCount ?? 0}`],

@@ -175,7 +175,8 @@ export function BookingTotalInvoiceDocument({
 
   const clientName = booking.agentName || booking.customerName || '';
   const groupName = booking.bookingFileName || booking.itineraryTitle || '';
-  const tripCode = booking.bookingNumber ?? booking.itineraryId?.slice(0, 8).toUpperCase() ?? '';
+  // Trip Code shows the booking file name (not the QT / booking number).
+  const tripCode = booking.bookingFileName || '';
 
   const metaRows: [string, string, boolean?][] = [
     ['Invoice No', booking.bookingNumber || '-', true],

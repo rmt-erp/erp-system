@@ -125,6 +125,11 @@ interface DayAccordionProps {
    * are unchanged; the itinerary plan page turns it on.
    */
   enableItemSearch?: boolean;
+  /**
+   * Opened from a notification: the `_instanceKey` of the day item to expand and
+   * scroll to (e.g. a Partner Inbound margin request). Only set on the matching day.
+   */
+  focusItemKey?: string | null;
 }
 
 export function DayAccordion({
@@ -150,6 +155,7 @@ export function DayAccordion({
   onAddPackage,
   hideAddImages = false,
   enableItemSearch = false,
+  focusItemKey = null,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -1290,6 +1296,10 @@ export function DayAccordion({
                 selectedAgentNames={selectedAgentNames}
                 tourLeaderCount={itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0}
                 nprPerUsd={nprPerUsd}
+                // Margin-change requests exist only on the itinerary plan page (the one that
+                // turns item search on) — every other screen reusing this accordion is unchanged.
+                marginRequestContext={enableItemSearch ? { itineraryId: itinerary.id, dayNumber: day.dayNumber } : null}
+                autoExpand={!!focusItemKey && (item.selectionData as any)?._instanceKey === focusItemKey}
               />
             ))}
 

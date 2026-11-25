@@ -85,7 +85,10 @@ type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_
 const BLOCK_HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
 // Once QT Generate has run (ref number + pax details + room types saved) the Pax Detail tab comes back, like on
 // a normal booking. A block booking still has no costing, so the costing / invoice / ledger tabs stay hidden.
-const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>(['Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
+const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>(['Cost Breakdown', VENDOR_INVOICES_TAB, FINANCE_TAB]);
+// As soon as Sales confirms the departure date (before QT Generate) the Invoice tab appears; Pax Detail still
+// waits for QT Generate.
+const BLOCK_HIDDEN_TABS_AFTER_DEPARTURE: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', VENDOR_INVOICES_TAB, FINANCE_TAB]);
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -135,11 +138,19 @@ export default function BookingDetailPage() {
   // Admin or Sales Admin. Once the booking is confirmed it is locked — they can
   // still open Edit, but every field there is read-only.
   const canEditBooking = useCanEditBooking(booking);
-  // Block bookings (room blocks) hide Pax Detail, Cost Breakdown, Invoice, Vendor Invoices and Finance.
+  // Block bookings (room blocks) hide Pax Detail, Cost Breakdown, Invoice, Vendor Invoices and Finance until the
+  // departure is confirmed (Invoice then appears).
   const isBlock = booking?.bookingType === 'block';
   // QT Generate done: the block booking has its ref number (and the pax details + room types saved with it).
   const blockQtDone = isBlock && hasBookingRef(booking);
-  const blockHiddenTabs = blockQtDone ? BLOCK_HIDDEN_TABS_AFTER_QT : BLOCK_HIDDEN_TABS;
+  // Departure date confirmed (Confirm departure pressed, or QT already generated).
+  const blockDepartureConfirmed =
+    isBlock && (['departure_confirmed', 'qt_generated', 'handed_over'].includes(booking?.blockStage ?? '') || blockQtDone);
+  const blockHiddenTabs = blockQtDone
+    ? BLOCK_HIDDEN_TABS_AFTER_QT
+    : blockDepartureConfirmed
+      ? BLOCK_HIDDEN_TABS_AFTER_DEPARTURE
+      : BLOCK_HIDDEN_TABS;
   // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
   const isReservation = useIsReservation();
   // Ticketing staff (and Admins) get a Ticketing tab on every booking — never Sales.
