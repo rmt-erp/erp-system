@@ -422,6 +422,10 @@ interface DayItemRowProps {
   tourLeaderCount?: number;
   /** NPR per USD — used to show activity-package rates in USD. */
   nprPerUsd?: number | null;
+  /** Plan page only — lets a Partner Inbound item send / show margin-change requests. */
+  marginRequestContext?: { itineraryId: string; dayNumber: number } | null;
+  /** Opened from a notification (e.g. a margin request): expand this item, scroll to it and outline it. */
+  autoExpand?: boolean;
 }
 
 export function DayItemRow({
@@ -437,8 +441,18 @@ export function DayItemRow({
   selectedAgentNames,
   tourLeaderCount = 0,
   nprPerUsd,
+  marginRequestContext = null,
+  autoExpand = false,
 }: DayItemRowProps) {
   const [expanded, setExpanded] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  // Deep link from a notification: open this item and bring it into view.
+  useEffect(() => {
+    if (!autoExpand) return;
+    setExpanded(true);
+    const t = setTimeout(() => rowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 250);
+    return () => clearTimeout(t);
+  }, [autoExpand]);
   const meta = TYPE_META[item.type];
   const sel = item.selectionData;
   const isDraggingThis = dragState.draggingId === item.id;
@@ -539,6 +553,7 @@ export function DayItemRow({
 
   return (
     <div
+      ref={rowRef}
       draggable
       onDragStart={(e) => {
         e.stopPropagation();
@@ -850,6 +865,8 @@ export function DayItemRow({
               sel={sel}
               groupSize={groupSize}
               onUpdate={(patch) => onUpdateSelection(patch)}
+              marginRequestContext={marginRequestContext}
+              highlight={autoExpand}
             />
           )}
           {/* Activity Supplier: package dropdown */}

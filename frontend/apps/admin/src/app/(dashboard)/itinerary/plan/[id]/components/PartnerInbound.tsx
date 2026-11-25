@@ -139,7 +139,11 @@ export function buildPartnerInboundPricing(sel: any, groupSize: number) {
  */
 export function applyPartnerInboundPatch(sel: any, patch: PartnerInboundFields, groupSize: number): any {
   const size = Math.max(1, Math.floor(groupSize || 1));
-  const merged: any = { ...sel, ...patch, _isPartnerInbound: true };
+  // `_vendorMarginPct` is a read-only snapshot of the vendor's margin taken when
+  // the item was added. A Super Admin's margin edit only ever touches `_marginPct`
+  // on THIS itinerary's item — a patch can never overwrite the vendor reference.
+  const { _vendorMarginPct: _ignoredVendorMargin, ...safePatch } = patch;
+  const merged: any = { ...sel, ...safePatch, _isPartnerInbound: true };
   merged._paxBasePrices = normalizePaxBasePrices(merged._paxBasePrices, size);
   merged._pricing = buildPartnerInboundPricing(merged, size);
   merged.totalUsd = round2(merged._pricing.pricePerPerson * size);

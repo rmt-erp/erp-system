@@ -21,6 +21,9 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
       'itinerary_lock_requested',
       'itinerary_lock_approved',
       'itinerary_lock_declined',
+      // Partner Inbound margin change: Sales asks, Super Admin decides.
+      'itinerary_margin_requested',
+      'itinerary_margin_decided',
       // Reservation: send the final booking email + vouchers to a vendor (15 days before arrival).
       'booking_vendor_final_due',
       // Automatic Reservation task: send the hotel's final booking email + voucher (15 days before check-in).
@@ -101,6 +104,8 @@ export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
   itinerary_lock_requested: 'bg-amber-500',
   itinerary_lock_approved: 'bg-emerald-500',
   itinerary_lock_declined: 'bg-rose-500',
+  itinerary_margin_requested: 'bg-amber-500',
+  itinerary_margin_decided: 'bg-emerald-500',
   itinerary_comment_commented: 'bg-blue-500',
   itinerary_comment_resolved: 'bg-emerald-500',
   itinerary_comment_reopened: 'bg-amber-500',

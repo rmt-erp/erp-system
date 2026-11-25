@@ -10,6 +10,7 @@ import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingAp
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { myTasksApi, taskHref, taskItinerary, taskTableHref, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
+import { MarginRequestsPanel } from "./MarginRequestsPanel";
 import { isFinalBookingTask, isTaskSection, sectionTaskHeadline, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from "@/lib/task-sections";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -51,6 +52,14 @@ const RELATION_LABEL: Record<MyTask["relation"], string> = {
 };
 
 const isOpen = (t: MyTask) => t.status !== "done" && t.status !== "cancelled";
+
+/**
+ * Where clicking a task card goes. A task Sales handed to the Operation Team opens the task itself (its chat on
+ * the booking's Communication tab) — not the Bookings table or the Itinerary. Every other task keeps opening
+ * the Bookings table of its kind, as before.
+ */
+const cardHref = (t: MyTask) =>
+  t.section === "operation" && t.relation !== "assigned_by_me" ? taskHref(t) : taskTableHref(t);
 
 type FilterKey = "all" | "open" | "unseen";
 
@@ -159,9 +168,9 @@ function TaskRow({ task }: { task: MyTask }) {
         task.unseen ? "border-orange-300 bg-orange-50/40" : "border-border",
       )}
     >
-    {/* Opens the Bookings table for this kind of booking (Block / Confirm / All). */}
+    {/* Opens the Bookings table for this kind of booking (Block / Confirm / All) — except a task handed to the Operation Team, which opens the task itself. */}
     <Link
-      href={taskTableHref(task)}
+      href={cardHref(task)}
       prefetch={false}
       onClick={() => markSeen([task])}
       className="flex gap-3 p-4"
@@ -282,7 +291,7 @@ function TaskGroupCard({ tasks }: { tasks: MyTask[] }) {
       )}
     >
       <Link
-        href={taskTableHref(head)}
+        href={cardHref(head)}
         prefetch={false}
         onClick={() => markSeen(tasks)}
         className="flex gap-3 p-4 pb-2"
@@ -430,6 +439,9 @@ export default function MyTasksPage() {
           file) opens that booking&apos;s own task.
         </p>
       </div>
+
+      {/* Partner Inbound margin-change requests (renders nothing when there are none). */}
+      <MarginRequestsPanel />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">

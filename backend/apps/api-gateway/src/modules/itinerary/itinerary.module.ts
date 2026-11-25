@@ -3,11 +3,14 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Itinerary } from './entities/itinerary.entity';
 import { ItineraryPdfImage } from './entities/itinerary-pdf-image.entity';
 import { ItineraryComment } from './entities/itinerary-comment.entity';
+import { ItineraryMarginRequest } from './entities/itinerary-margin-request.entity';
 import { ItineraryController } from './controllers/itinerary.controller';
 import { ItineraryCommentController } from './controllers/itinerary-comment.controller';
+import { ItineraryMarginRequestController, ItineraryMarginRequestInboxController } from './controllers/itinerary-margin-request.controller';
 import { ItineraryService } from './services/itinerary.service';
 import { ItineraryPdfService } from './services/itinerary-pdf.service';
 import { ItineraryCommentService } from './services/itinerary-comment.service';
+import { ItineraryMarginRequestService } from './services/itinerary-margin-request.service';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import { Service } from '../services/entities/service.entity';
 import { Activity, Agent, SalesPerson } from '../inventory/entities/inventory.entity';
@@ -23,14 +26,14 @@ import { NotificationsModule } from '@app/notification';
   
   imports: [
     TypeOrmModule.forFeature([
-      Itinerary, ItineraryPdfImage, ItineraryComment, Vendor, Service, Activity,
+      Itinerary, ItineraryPdfImage, ItineraryComment, ItineraryMarginRequest, Vendor, Service, Activity,
       Agent, SalesPerson, FinancialPolicy, Currency, FiscalYear, ExchangeRate,
       User, Role, UserRole, Permission, RolePermission,
     ]),
     AiSettingsModule, MailModule, CrmModule, NotificationsModule,
   ],
-  controllers: [ItineraryController, ItineraryCommentController],
-  providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService, ItineraryCommentService],
+  controllers: [ItineraryController, ItineraryCommentController, ItineraryMarginRequestController, ItineraryMarginRequestInboxController],
+  providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService, ItineraryCommentService, ItineraryMarginRequestService],
   exports:     [ItineraryService, ItineraryCommentService],
 })
 export class ItineraryModule {}
