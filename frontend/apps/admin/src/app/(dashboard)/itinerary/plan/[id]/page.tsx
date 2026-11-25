@@ -799,6 +799,25 @@ export default function PlanItineraryPage() {
     setTimeout(() => dayRefs.current[num]?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }, []);
 
+  // Deep link from a notification / My Tasks, e.g. a Partner Inbound margin request:
+  //   /itinerary/plan/<id>?day=3&item=<instanceKey>&marginRequest=<requestId>
+  // Opens that day's accordion and expands + outlines the item. Read once, after the
+  // itinerary has loaded (window.location, so no Suspense boundary is needed).
+  const [deepLink, setDeepLink] = useState<{ day: number; item: string | null } | null>(null);
+  const deepLinkHandled = useRef(false);
+  useEffect(() => {
+    if (deepLinkHandled.current || loading || !itinerary) return;
+    deepLinkHandled.current = true;
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const day = Number(q.get("day"));
+      if (!Number.isInteger(day) || day < 1) return;
+      setSection("itinerary");
+      setDeepLink({ day, item: q.get("item") });
+      scrollToDay(day);
+    } catch { /* a malformed link just opens the itinerary normally */ }
+  }, [loading, itinerary, scrollToDay]);
+
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
@@ -1192,6 +1211,7 @@ export default function PlanItineraryPage() {
                         canDelete={canDeleteDay && !itinerary.isLocked && days.length > 1 && deletingDay === null}
                         onDeleteDay={handleDeleteDay}
                         enableItemSearch
+                        focusItemKey={deepLink?.day === day.dayNumber ? deepLink.item : null}
                       />
                     ))}
                   </div>

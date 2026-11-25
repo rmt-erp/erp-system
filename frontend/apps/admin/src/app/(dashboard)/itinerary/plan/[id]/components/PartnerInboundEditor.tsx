@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
+import {
+  itineraryMarginRequestApi,
+  MARGIN_REQUESTS_KEY,
+  type ItineraryMarginRequest,
+} from "@/lib/api/itineraryMarginRequestApi";
 import {
   getEffectiveMarginPct,
   getBasePriceForPax,
@@ -18,6 +24,9 @@ import {
 // to THIS day item only — nothing is written back to the vendor.
 //
 //   • Margin %   — pulled from the vendor; only Super Admin can change it.
+//                  Everyone else can REQUEST a change: the Super Admin is notified
+//                  (bell + My Tasks), the notification opens this item, and
+//                  setting the margin here closes the request.
 //   • Price/pax  — one field per pax size (a 5-pax itinerary gets 5 fields).
 //   • Single supplement — one amount, added as entered on the pricing sheet.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -33,6 +42,14 @@ interface PartnerInboundEditorProps {
     _paxBasePrices?: Array<number | null>;
     _singleSupplement?: number;
   }) => void;
+  /**
+   * Itinerary plan page only. Lets this item send / show margin-change requests.
+   * Omitted on every other screen that reuses the day accordion → no request UI,
+   * behaviour is exactly as before.
+   */
+  marginRequestContext?: { itineraryId: string; dayNumber: number } | null;
+  /** True when the item was opened from a margin-request notification — outlines the editor. */
+  highlight?: boolean;
 }
 
 const labelStyle: React.CSSProperties = {
@@ -62,9 +79,43 @@ function parseDraft(raw: string): number | null {
 }
 
 const fmt = (n: number) => `$${n.toFixed(2)}`;
+const fmtPct = (n: number) => `${Number(Number(n).toFixed(2))}%`;
 
-export function PartnerInboundEditor({ sel, groupSize, onUpdate }: PartnerInboundEditorProps) {
+function timeAgo(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+function apiErrorMessage(e: any, fallback: string): string {
+  const m = e?.response?.data?.message;
+  if (Array.isArray(m)) return m.join(", ");
+  return (typeof m === "string" && m) || e?.message || fallback;
+}
+
+const smallBtn = (bg: string, color: string, border: string): React.CSSProperties => ({
+  fontSize: 11.5,
+  fontWeight: 700,
+  padding: "5px 11px",
+  borderRadius: 7,
+  border: `1px solid ${border}`,
+  background: bg,
+  color,
+  cursor: "pointer",
+});
+
+export function PartnerInboundEditor({
+  sel,
+  groupSize,
+  onUpdate,
+  marginRequestContext = null,
+  highlight = false,
+}: PartnerInboundEditorProps) {
   const isSuperAdmin = useIsSuperAdmin();
+  const qc = useQueryClient();
   const size = Math.max(1, Math.floor(groupSize || 1));
 
   const effectiveMargin = getEffectiveMarginPct(sel);
@@ -94,6 +145,85 @@ export function PartnerInboundEditor({ sel, groupSize, onUpdate }: PartnerInboun
     setSsDraft(storedSs ? String(storedSs) : "");
   }, [storedSs]);
 
+  // ── Margin change requests (plan page only) ───────────────────────────────
+  const itemKey: string | null = sel?._instanceKey ?? null;
+  const ctx = marginRequestContext && itemKey ? marginRequestContext : null;
+
+  const { data: itineraryRequests = [] } = useQuery({
+    queryKey: [...MARGIN_REQUESTS_KEY, "itinerary", ctx?.itineraryId ?? null],
+    queryFn: () => itineraryMarginRequestApi.listForItinerary(ctx!.itineraryId),
+    enabled: !!ctx,
+    staleTime: 10_000,
+  });
+  // Newest first (the API sorts that way). Only this day item's requests.
+  const itemRequests: ItineraryMarginRequest[] = ctx
+    ? itineraryRequests.filter((r) => r.itemKey === itemKey && r.dayNumber === ctx.dayNumber)
+    : [];
+  const pendingRequest = itemRequests.find((r) => r.status === "pending") ?? null;
+  const lastDecision = pendingRequest
+    ? null
+    : itemRequests.find((r) => r.status === "approved" || r.status === "declined") ?? null;
+
+  const [showRequestForm, setShowRequestForm] = useState(false);
+  const [requestDraft, setRequestDraft] = useState("");
+  const [noteDraft, setNoteDraft] = useState("");
+  const [requestError, setRequestError] = useState<string | null>(null);
+
+  const refreshRequests = () => qc.invalidateQueries({ queryKey: MARGIN_REQUESTS_KEY });
+
+  const createRequest = useMutation({
+    mutationFn: (payload: { requestedMarginPct: number; note?: string }) =>
+      itineraryMarginRequestApi.create(ctx!.itineraryId, {
+        dayNumber: ctx!.dayNumber,
+        itemKey: itemKey!,
+        vendorId: sel?.vendorId ?? undefined,
+        vendorName: sel?.vendorName ?? undefined,
+        currentMarginPct: effectiveMargin,
+        requestedMarginPct: payload.requestedMarginPct,
+        note: payload.note,
+      }),
+    onSuccess: () => {
+      setShowRequestForm(false);
+      setRequestDraft("");
+      setNoteDraft("");
+      setRequestError(null);
+      refreshRequests();
+    },
+    onError: (e: any) => setRequestError(apiErrorMessage(e, "Couldn't send the request. Please try again.")),
+  });
+
+  const resolveRequest = useMutation({
+    mutationFn: (payload: { id: string; decision: "approved" | "declined"; appliedMarginPct?: number }) =>
+      itineraryMarginRequestApi.resolve(payload.id, {
+        decision: payload.decision,
+        appliedMarginPct: payload.appliedMarginPct,
+      }),
+    onSuccess: refreshRequests,
+    onError: (e: any) => setRequestError(apiErrorMessage(e, "Couldn't update the request.")),
+  });
+
+  const submitRequest = () => {
+    const v = parseDraft(requestDraft);
+    if (v == null) {
+      setRequestError("Enter the margin % you need (0 or more).");
+      return;
+    }
+    if (Math.abs(v - effectiveMargin) < 0.005) {
+      setRequestError("That is the same as the current margin.");
+      return;
+    }
+    setRequestError(null);
+    createRequest.mutate({ requestedMarginPct: v, note: noteDraft.trim() || undefined });
+  };
+
+  /** Super Admin sets the margin on this item; a pending request for it is closed as approved. */
+  const applyMargin = (next: number) => {
+    onUpdate({ _marginPct: next });
+    if (pendingRequest) {
+      resolveRequest.mutate({ id: pendingRequest.id, decision: "approved", appliedMarginPct: next });
+    }
+  };
+
   const commitPrices = (next: string[]) => {
     onUpdate({ _paxBasePrices: next.map((d) => parseDraft(d)) });
   };
@@ -104,7 +234,7 @@ export function PartnerInboundEditor({ sel, groupSize, onUpdate }: PartnerInboun
     // Empty / invalid → fall back to the vendor's margin for this item.
     const next = v == null ? vendorMargin : v;
     setMarginDraft(String(next));
-    if (next !== effectiveMargin) onUpdate({ _marginPct: next });
+    if (next !== effectiveMargin) applyMargin(next);
   };
 
   const commitSs = () => {
@@ -126,7 +256,8 @@ export function PartnerInboundEditor({ sel, groupSize, onUpdate }: PartnerInboun
         padding: "10px 12px",
         background: "#F8FAFC",
         borderRadius: 10,
-        border: "1px solid #E2E8F0",
+        border: highlight ? "1.5px solid #F59E0B" : "1px solid #E2E8F0",
+        boxShadow: highlight ? "0 0 0 3px rgba(245,158,11,0.18)" : undefined,
       }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -161,7 +292,7 @@ export function PartnerInboundEditor({ sel, groupSize, onUpdate }: PartnerInboun
             type="button"
             onClick={() => {
               setMarginDraft(String(vendorMargin));
-              onUpdate({ _marginPct: vendorMargin });
+              applyMargin(vendorMargin);
             }}
             style={{
               fontSize: 11,
@@ -178,6 +309,163 @@ export function PartnerInboundEditor({ sel, groupSize, onUpdate }: PartnerInboun
           </button>
         )}
       </div>
+
+      {/* Margin change request — Super Admin: decide it. Everyone else: send / track it. */}
+      {ctx && isSuperAdmin && pendingRequest && (
+        <div
+          style={{
+            marginTop: 8,
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "#FFFBEB",
+            border: "1px solid #FDE68A",
+            fontSize: 12,
+            color: "#78350F",
+          }}
+        >
+          <div style={{ fontWeight: 700 }}>
+            {pendingRequest.requestedByName ?? "A team member"} requested a margin of{" "}
+            {fmtPct(pendingRequest.requestedMarginPct)}{" "}
+            <span style={{ fontWeight: 500 }}>
+              (currently {fmtPct(effectiveMargin)}) · {timeAgo(pendingRequest.createdAt)}
+            </span>
+          </div>
+          {pendingRequest.note && <div style={{ marginTop: 3, fontStyle: "italic" }}>“{pendingRequest.note}”</div>}
+          <div style={{ marginTop: 3, fontSize: 11, color: "#92400E" }}>
+            Type a margin in the field above, or use the buttons. Setting the margin closes this request.
+          </div>
+          <div style={{ marginTop: 6, display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              disabled={resolveRequest.isPending}
+              onClick={() => {
+                setMarginDraft(String(pendingRequest.requestedMarginPct));
+                applyMargin(pendingRequest.requestedMarginPct);
+              }}
+              style={smallBtn("#F59E0B", "#fff", "#D97706")}
+            >
+              Set margin to {fmtPct(pendingRequest.requestedMarginPct)}
+            </button>
+            <button
+              type="button"
+              disabled={resolveRequest.isPending}
+              onClick={() => resolveRequest.mutate({ id: pendingRequest.id, decision: "declined" })}
+              style={smallBtn("#fff", "#B91C1C", "#FECACA")}
+            >
+              Decline
+            </button>
+          </div>
+          {requestError && <div style={{ marginTop: 5, fontSize: 11, color: "#B91C1C" }}>{requestError}</div>}
+        </div>
+      )}
+
+      {ctx && !isSuperAdmin && (
+        <div style={{ marginTop: 8 }}>
+          {pendingRequest && (
+            <div
+              style={{
+                padding: "7px 10px",
+                borderRadius: 8,
+                background: "#FFFBEB",
+                border: "1px solid #FDE68A",
+                fontSize: 12,
+                color: "#78350F",
+              }}
+            >
+              <strong>Margin change requested: {fmtPct(pendingRequest.requestedMarginPct)}</strong> — waiting for Super
+              Admin ({timeAgo(pendingRequest.createdAt)}).
+            </div>
+          )}
+          {!pendingRequest && lastDecision && (
+            <div
+              style={{
+                padding: "7px 10px",
+                borderRadius: 8,
+                background: lastDecision.status === "approved" ? "#ECFDF5" : "#FEF2F2",
+                border: `1px solid ${lastDecision.status === "approved" ? "#A7F3D0" : "#FECACA"}`,
+                fontSize: 12,
+                color: lastDecision.status === "approved" ? "#065F46" : "#991B1B",
+              }}
+            >
+              {lastDecision.status === "approved"
+                ? `Super Admin set the margin to ${fmtPct(lastDecision.appliedMarginPct ?? lastDecision.requestedMarginPct)} (you asked for ${fmtPct(lastDecision.requestedMarginPct)}).`
+                : `Super Admin declined your request for ${fmtPct(lastDecision.requestedMarginPct)}.`}
+            </div>
+          )}
+
+          {!showRequestForm ? (
+            <button
+              type="button"
+              onClick={() => {
+                setRequestError(null);
+                setRequestDraft(pendingRequest ? String(pendingRequest.requestedMarginPct) : "");
+                setShowRequestForm(true);
+              }}
+              style={{ ...smallBtn("#fff", "#0E7490", "#A5F3FC"), marginTop: pendingRequest || lastDecision ? 6 : 0 }}
+            >
+              {pendingRequest ? "Send a different margin" : "Request margin change"}
+            </button>
+          ) : (
+            <div
+              style={{
+                marginTop: pendingRequest || lastDecision ? 6 : 0,
+                padding: "8px 10px",
+                borderRadius: 8,
+                background: "#fff",
+                border: "1px solid #E2E8F0",
+              }}
+            >
+              <div style={{ ...labelStyle, marginBottom: 5 }}>New margin you need</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={requestDraft}
+                  autoFocus
+                  placeholder={String(effectiveMargin)}
+                  onChange={(e) => setRequestDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") submitRequest();
+                  }}
+                  style={{ ...inputStyle, width: 90 }}
+                />
+                <span style={{ fontSize: 12, color: "#334155", fontWeight: 600 }}>%</span>
+                <span style={{ fontSize: 11, color: "#64748B" }}>(now {fmtPct(effectiveMargin)})</span>
+              </div>
+              <input
+                type="text"
+                value={noteDraft}
+                maxLength={1000}
+                placeholder="Reason (optional)"
+                onChange={(e) => setNoteDraft(e.target.value)}
+                style={{ ...inputStyle, marginTop: 6 }}
+              />
+              {requestError && <div style={{ marginTop: 5, fontSize: 11, color: "#B91C1C" }}>{requestError}</div>}
+              <div style={{ marginTop: 7, display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  disabled={createRequest.isPending}
+                  onClick={submitRequest}
+                  style={smallBtn("#0E7490", "#fff", "#0E7490")}
+                >
+                  {createRequest.isPending ? "Sending…" : "Send to Super Admin"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRequestForm(false);
+                    setRequestError(null);
+                  }}
+                  style={smallBtn("#fff", "#475569", "#E2E8F0")}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Price per pax size */}
       <div style={{ ...labelStyle, marginTop: 12, marginBottom: 6 }}>
