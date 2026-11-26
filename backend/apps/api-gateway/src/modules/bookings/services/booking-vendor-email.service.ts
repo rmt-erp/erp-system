@@ -72,6 +72,14 @@ const TASK_SECTIONS_FOR: Record<VendorEmailSection, TaskSection[]> = {
 const vendorMessageId = (rowId: string) =>
   `<vendor-email-${rowId}@${process.env.MAIL_MESSAGE_ID_DOMAIN ?? 'travel-erp.local'}>`;
 
+/**
+ * One e-mail conversation per vendor per section of ONE booking: every preliminary / amendment / final email to
+ * the hotel (or transport / airline / supplier) of this booking goes out in the same thread, and the vendor's
+ * replies join it. The same vendor on another booking gets its own thread.
+ */
+const vendorThreadScope = (bookingId: string, vendorId: string, section: VendorEmailSection) =>
+  `booking:${bookingId}:vendor:${vendorId}:${section}`;
+
 const withRe = (subject: string) => (/^\s*re\s*:/i.test(subject) ? subject.trim() : `Re: ${subject.trim()}`);
 
 /** Shown in the compose draft until the vouchers exist — replaced with the real numbers when the email is sent. */
@@ -119,7 +127,7 @@ export interface VendorEmailCompose {
   itineraryTitles: string[];
   /** Final booking only. `supported` = this section produces vouchers (hotels / transport). */
   vouchers: { supported: boolean; existing: { id: string; voucherNumber: string; dayNumber: number | null }[] };
-  /** Final booking only: the preliminary email this one will be sent as a reply to (null = none sent yet). */
+  /** The latest email already sent to this vendor on this booking — this one joins its thread (null = first email, starts a new thread). */
   replyTo: { sentAt: string; subject: string } | null;
   /** Earlier sends of any kind to this vendor on this booking, newest first. */
   previous: { kind: VendorEmailKind; sentAt: string; sentByName: string | null }[];
@@ -331,24 +339,22 @@ export class BookingVendorEmailService {
       .join(' + ');
   }
 
-  /** The latest preliminary email already sent to this vendor for these services (the thread a final email replies to). */
-  private async latestPreliminary(
+  /**
+   * The email thread of this vendor on this booking: the first email sent (its subject is the thread's subject) and the
+   * latest one (the message the next email replies to). Any kind counts — preliminary, amendment or final.
+   * null when nothing has been sent yet, i.e. the next email starts the thread.
+   */
+  private async vendorThread(
     bookingId: string,
     vendorId: string,
     section: VendorEmailSection,
-    lines: VendorEmailLine[],
-  ): Promise<BookingVendorEmail | null> {
-    const mine = itineraryIdsOf(lines);
-    const rows = await this.repo.find({
-      where: { bookingId, vendorId, section, kind: VendorEmailKind.PRELIMINARY, status: 'sent' },
-      order: { sentAt: 'DESC' },
-      take: 20,
-    });
-    return (
-      rows.find(
-        (r) => mine.length === 0 || (r.itineraryIds ?? []).length === 0 || r.itineraryIds.some((id) => mine.includes(id)),
-      ) ?? null
-    );
+  ): Promise<{ first: BookingVendorEmail; last: BookingVendorEmail } | null> {
+    const where = { bookingId, vendorId, section, status: 'sent' as const };
+    const [first, last] = await Promise.all([
+      this.repo.findOne({ where, order: { sentAt: 'ASC' } }),
+      this.repo.findOne({ where, order: { sentAt: 'DESC' } }),
+    ]);
+    return first && last ? { first, last } : null;
   }
 
   private mergeFields(
@@ -526,12 +532,10 @@ export class BookingVendorEmailService {
       }),
     ]);
 
-    // Final booking = a reply in the preliminary email's thread: same subject with "Re: " in front
-    // (unless the sender picked a saved template, which brings its own subject).
-    const preliminary =
-      q.kind === VendorEmailKind.FINAL ? await this.latestPreliminary(booking.id, q.vendorId, q.section, lines) : null;
-    const subject =
-      preliminary && !chosen ? withRe(preliminary.subject) : mergeVendorSubject(subjectSrc, fields);
+    // Every email after the first one is a reply in the same thread (same subject with "Re: " in front — mail
+    // clients only group messages with a matching subject), whatever its kind or saved template.
+    const thread = await this.vendorThread(booking.id, q.vendorId, q.section);
+    const subject = thread ? withRe(thread.first.subject) : mergeVendorSubject(subjectSrc, fields);
 
     return {
       kind: q.kind,
@@ -556,7 +560,7 @@ export class BookingVendorEmailService {
         supported: q.section === 'stay' || q.section === 'transport',
         existing: existingVouchers,
       },
-      replyTo: preliminary ? { sentAt: new Date(preliminary.sentAt).toISOString(), subject: preliminary.subject } : null,
+      replyTo: thread ? { sentAt: new Date(thread.last.sentAt).toISOString(), subject: thread.last.subject } : null,
       previous: previous.map((p) => ({ kind: p.kind, sentAt: new Date(p.sentAt).toISOString(), sentByName: p.sentByName })),
     };
   }
@@ -642,10 +646,10 @@ export class BookingVendorEmailService {
       pnr,
       agentCompanyPan,
     });
-    const subject = mergeVendorSubject(dto.subject, fields);
+    const mergedSubject = mergeVendorSubject(dto.subject, fields);
     const mergedBody = mergeVendorBody(dto.bodyHtml, fields, dto.kind);
 
-    const leftovers = [...leftoverPlaceholders(subject), ...leftoverPlaceholders(mergedBody)];
+    const leftovers = [...leftoverPlaceholders(mergedSubject), ...leftoverPlaceholders(mergedBody)];
     if (leftovers.length) {
       throw new BadRequestException(`Replace or remove these merge fields before sending: ${[...new Set(leftovers)].join(', ')}`);
     }
@@ -658,6 +662,12 @@ export class BookingVendorEmailService {
     const design = template?.design ?? DEFAULT_EMAIL_DESIGN_KEY;
     // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
     const signature = await this.signatureService.prepareForSend(user?.id, dto.includeSignature);
+    // Every email after the first replies into this vendor's thread of this booking (see vendorThread).
+    const thread = await this.vendorThread(booking.id, dto.vendorId, dto.section);
+    const replyTarget = thread?.last ?? null;
+    // Same subject as the thread's first email ("Re: …") — the subject the compose screen showed.
+    const subject = thread ? withRe(thread.first.subject) : mergedSubject;
+
     const styledBody = styleBareTables(mergedBody);
     const html = renderDesignedEmailHtml({ design, subjectLine: subject, bodyHtml: signature ? signature.appendTo(styledBody) : styledBody });
     const cc = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
@@ -665,10 +675,6 @@ export class BookingVendorEmailService {
     const sentByName = fullName(user);
 
     const rowId = randomUUID();
-    // A final email replies into the preliminary email's thread (same vendor, same services).
-    const replyTarget =
-      dto.kind === VendorEmailKind.FINAL ? await this.latestPreliminary(booking.id, dto.vendorId, dto.section, lines) : null;
-
     const base = {
       id: rowId,
       bookingId: booking.id,
@@ -704,12 +710,16 @@ export class BookingVendorEmailService {
       recipientName: vendorInfo.name,
     };
 
+    let sentSubject = subject;
     try {
-      await this.mailService.send({
+      const sent = await this.mailService.send({
         to: dto.to,
         cc: cc.length ? cc : undefined,
         bcc: bcc.length ? bcc : undefined,
         messageId: vendorMessageId(rowId),
+        // One thread per vendor per booking: MailService replies to the newest message of that thread; this is the
+        // fallback parent (the last email we know of) for a thread that has no stored Message-IDs yet.
+        threadScope: vendorThreadScope(booking.id, dto.vendorId, dto.section),
         inReplyTo: replyTarget ? vendorMessageId(replyTarget.id) : undefined,
         subject,
         html,
@@ -718,6 +728,8 @@ export class BookingVendorEmailService {
         senderOverride: credential ? { ...credential, displayName: sentByName ?? undefined } : undefined,
         ...sharedSenderIdentity(user, !!credential),
       });
+      // The subject that really went out (the thread's subject), so the history and the log show it.
+      sentSubject = sent.subject || subject;
     } catch (err: any) {
       const failedLog = await this.emailLogService
         .record({ ...logBase, status: EmailLogStatus.FAILED, errorMessage: err?.message ?? 'Failed to send email' })
@@ -728,7 +740,7 @@ export class BookingVendorEmailService {
       throw err;
     }
 
-    const log = await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT }).catch(() => null);
+    const log = await this.emailLogService.record({ ...logBase, subject: sentSubject, status: EmailLogStatus.SENT }).catch(() => null);
 
     // 4) Everything below is best-effort — the email is already out.
     let movedTaskIds: string[] = [];
@@ -754,7 +766,7 @@ export class BookingVendorEmailService {
     }
 
     const row = await this.repo.save(
-      this.repo.create({ ...base, status: 'sent', taskIds: movedTaskIds, emailLogId: log?.id ?? null }),
+      this.repo.create({ ...base, subject: sentSubject, status: 'sent', taskIds: movedTaskIds, emailLogId: log?.id ?? null }),
     );
 
     return {

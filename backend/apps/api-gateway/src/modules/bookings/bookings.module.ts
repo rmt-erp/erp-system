@@ -36,6 +36,7 @@ import { BookingBlockWorkflowService } from './services/booking-block-workflow.s
 import { BookingOperationAccessService } from './services/booking-operation-access.service';
 import { BookingAgentTeamAccessService } from './services/booking-agent-team-access.service';
 import { BookingSectionTaskAccessService } from './services/booking-section-task-access.service';
+import { BookingTablePermissionService } from './services/booking-table-permission.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -150,6 +151,8 @@ import { NotificationsModule } from '@app/notification';
         BookingAgentTeamAccessService,
         // Edit rights that come from an open Itinerary-band task assigned to the user (see the service's header).
         BookingSectionTaskAccessService,
+        // The "bookings.itinerary_update" permission: work the Itinerary table's editable cells without bookings.edit.
+        BookingTablePermissionService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingSectionTaskAccessService],
 })

@@ -249,10 +249,60 @@ export function describeNotice(n: AmendLineNotice): string {
 
 // ── Dashboard per-row overrides (bookings.line_statuses) ────────────────────
 
+/** Stored in `bookings.line_statuses` for a line that an amendment sent back to "needs confirming". */
+export const PENDING_LINE_STATUS = 'pending';
+
+/** Line kinds whose confirmation an amendment resets: Hotel, Transport, Ticketing (flights), Guide, Permit. */
+export const PENDING_TRACKED_CODES: ReadonlySet<string> = new Set(['HOTEL', 'TRANSPORT', 'TICKETING', 'GUIDE', 'PERMIT']);
+
+/** Overrides that mean "this line is NOT confirmed" on purpose — an amendment never overwrites them. */
+const KEEP_OVERRIDES = new Set(['cancelled', 'not_available', 'wait_listed']);
+
+/**
+ * Trip-detail changes (see TripChangeLine.field) that affect every booked service, so all of them have to be
+ * confirmed again: the travel dates, the number of travellers (adults / children / infants / total), a traveller
+ * added or removed, and the room sharing. Correcting a traveller's details (spelling, passport …) does not.
+ */
+const STATUS_RESETTING_TRIP_FIELDS = new Set([
+  'departureDate', 'returnDate', 'adultsCount', 'childrenCount', 'infantsCount', 'paxSize', 'paxAdded', 'paxRemoved', 'roomAssignments',
+]);
+
+export function tripChangeResetsStatuses(trip: { field: string }[] | null | undefined): boolean {
+  return (trip ?? []).some((t) => STATUS_RESETTING_TRIP_FIELDS.has(t.field));
+}
+
+/**
+ * The `line_statuses` map with EVERY hotel, transport, flight, guide and permit line of the booking set to
+ * 'pending' — except lines deliberately marked cancelled / not available / wait listed, which stay as they are.
+ * Returns null when nothing would change (so the caller leaves the column alone).
+ */
+export function pendingOverridesForAllLines(
+  current: Record<string, string> | null | undefined,
+  days: any[] | null | undefined,
+): Record<string, string> | null {
+  const base: Record<string, string> = { ...(current ?? {}) };
+  const next: Record<string, string> = { ...base };
+  for (const day of asList(days)) {
+    const dayNumber = Number(day?.dayNumber);
+    if (!Number.isInteger(dayNumber)) continue;
+    for (const spec of AMEND_LINE_SPECS) {
+      if (!PENDING_TRACKED_CODES.has(spec.code)) continue;
+      asList(day?.[spec.selectionKey]).forEach((_, i) => {
+        const key = `${spec.code}:${dayNumber}:${i}`;
+        if (KEEP_OVERRIDES.has(next[key])) return;
+        next[key] = PENDING_LINE_STATUS;
+      });
+    }
+  }
+  const same = Object.keys(base).length === Object.keys(next).length && Object.keys(base).every((k) => base[k] === next[k]);
+  return same ? null : next;
+}
+
 /**
  * `bookings.line_statuses` is keyed `<CODE>:<day>:<index>` (e.g. `HOTEL:2:0`), so when lines are
  * added / removed / reordered the overrides have to move with their lines. Untouched lines keep their
- * override at their new position; updated, added and removed lines lose theirs. Returns null when
+ * override at their new position; removed lines lose theirs; updated and new Hotel / Transport / Flight /
+ * Guide / Permit lines are marked 'pending' (they have to be confirmed again). Returns null when
  * nothing about the overrides changes (so the caller leaves the column alone).
  */
 export function remapLineStatuses(
@@ -275,6 +325,10 @@ export function remapLineStatuses(
     for (const slot of plan.slots) {
       if (slot.state === 'same' && slot.oldIndex !== null && previous.has(slot.oldIndex)) {
         next[`${prefix}${slot.newIndex}`] = previous.get(slot.oldIndex)!;
+      } else if (slot.state !== 'same' && PENDING_TRACKED_CODES.has(plan.spec.code)) {
+        // An updated / new line must be confirmed again. Writing 'pending' (instead of just dropping the override)
+        // matters for flights and permits, which otherwise fall back to the booking's own Confirmed status.
+        next[`${prefix}${slot.newIndex}`] = PENDING_LINE_STATUS;
       }
     }
   }

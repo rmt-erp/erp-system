@@ -7,6 +7,15 @@ import { bookingTasksApi } from '@/lib/api/bookingTasksApi';
 import { departmentHandlesAllVendors, isTaskSection, sectionForDepartment, type TaskSection } from '@/lib/task-sections';
 import { isSalesDepartment } from '@/hooks/use-is-sales';
 
+/**
+ * Permission (Settings → Roles) that lets a department user work the editable cells of THEIR OWN department's band of
+ * the Itinerary table on every booking, without bookings.edit and without waiting for a task. Mirrors
+ * ITINERARY_UPDATE_PERMISSION in backend/.../bookings/services/booking-table-permission.service.ts.
+ */
+export const ITINERARY_UPDATE_PERMISSION = 'bookings.itinerary_update';
+/** The bands that permission opens: Reservation → Stay, Transport, Ticketing → Flight, Guide. */
+const TABLE_PERMISSION_SECTIONS: readonly TaskSection[] = ['stay', 'transport', 'flight', 'guide'];
+
 const normalizeRoleName = (role: string) => (role ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 // Roles that always get the full, editable itinerary (same set the table has always used).
@@ -29,6 +38,10 @@ const FULL_ACCESS_ROLE_KEYS = new Set([
  *               task from the Itinerary ("Assign Task") is open for them, and then only Date, Program
  *               and the column group(s) the task was assigned from (`sections`).
  *   • none    — a work-department user with no open section task: no access to the Itinerary.
+ *
+ * A work-department user whose role holds the `bookings.itinerary_update` permission is never "none": they always
+ * get their own department's band (Reservation → Stay, Transport → Transport, Ticketing → Flight, Guide → Guide),
+ * on top of any band a task was assigned to them for.
  */
 export type ItineraryAccessMode = 'loading' | 'full' | 'sales' | 'task' | 'none';
 
@@ -51,6 +64,7 @@ export interface ItineraryAccess {
 export function useItineraryAccess(bookingId: string | undefined): ItineraryAccess {
   const hydrated = useAuthStore((s) => s._hasHydrated);
   const user = useAuthStore((s) => s.user);
+  const hasTablePermission = useAuthStore((s) => s.hasPermission(ITINERARY_UPDATE_PERMISSION));
 
   const roles = user?.roles ?? [];
   const isFullRole = roles.some((r) => FULL_ACCESS_ROLE_KEYS.has(normalizeRoleName(r)));
@@ -62,6 +76,9 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
   const ownSection = user ? sectionForDepartment(user.department) : null;
   // Only a work-department user who isn't Sales / admin-tier / Travel Consultant is task-gated.
   const taskGated = hydrated && !!user && !isFullRole && !isSales && !isTravelConsultant && !!ownSection;
+  // The band this user's role may always work (null without the permission, or for departments the permission doesn't cover).
+  const permissionSection: TaskSection | null =
+    taskGated && hasTablePermission && ownSection && TABLE_PERMISSION_SECTIONS.includes(ownSection) ? ownSection : null;
 
   const { data: tasks, isLoading, isError } = useQuery({
     queryKey: ['booking-tasks', bookingId],
@@ -80,11 +97,13 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
     if (isSales || isOperation) return { mode: 'sales', sections: [], hydrated };
     if (!taskGated) return { mode: 'full', sections: [], hydrated };
 
-    if (isLoading) return { mode: 'loading', sections: [], hydrated };
-    if (isError || !tasks) return { mode: 'none', sections: [], hydrated };
+    // With the permission the user's own band is theirs straight away — no need to wait for the task list.
+    if (isLoading && !permissionSection) return { mode: 'loading', sections: [], hydrated };
+    if ((isError || !tasks) && !permissionSection) return { mode: 'none', sections: [], hydrated };
 
     const found = new Set<TaskSection>();
-    for (const t of tasks) {
+    if (permissionSection) found.add(permissionSection);
+    for (const t of tasks ?? []) {
       if (!t.section || !isTaskSection(t.section)) continue;
       if (t.status === 'done' || t.status === 'cancelled') continue;
       if (userId && t.authorId === userId) continue; // sent BY this user, not assigned TO them
@@ -99,5 +118,5 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
     return sections.length > 0
       ? { mode: 'task', sections, hydrated }
       : { mode: 'none', sections: [], hydrated };
-  }, [hydrated, user, userId, departmentId, isFullRole, isSales, isOperation, taskGated, isLoading, isError, tasks]);
+  }, [hydrated, user, userId, departmentId, isFullRole, isSales, isOperation, taskGated, permissionSection, isLoading, isError, tasks]);
 }

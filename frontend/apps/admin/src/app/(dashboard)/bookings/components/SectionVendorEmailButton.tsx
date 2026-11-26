@@ -560,13 +560,13 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
 
               {vendorId && compose && (
                 <div className="space-y-3">
-                  {kind === "final" && (
+                  {(compose.replyTo || kind === "final") && (
                     <div className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs text-sky-800">
                       <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
                         {compose.replyTo
-                          ? `Sent as a reply in the preliminary email thread (${fmtWhen(compose.replyTo.sentAt)}).`
-                          : "No preliminary email was sent to this vendor yet, so this goes out as a new email."}
+                          ? `Sent in the same email thread as your earlier emails to this vendor for this booking (last one ${fmtWhen(compose.replyTo.sentAt)}).`
+                          : "No earlier email was sent to this vendor for this booking, so this goes out as a new email."}
                       </span>
                     </div>
                   )}
@@ -591,7 +591,13 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                   <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
                     <div className="space-y-1">
                       <Label className="text-xs">Subject</Label>
-                      <Input value={subject} onChange={(e) => setSubject(e.target.value)} className="h-9 text-sm" />
+                      <Input
+                        value={subject}
+                        onChange={(e) => setSubject(e.target.value)}
+                        disabled={!!compose.replyTo}
+                        title={compose.replyTo ? "Replies keep the subject of the thread's first email" : undefined}
+                        className="h-9 text-sm"
+                      />
                     </div>
                     <div className="space-y-1">
                       <Label className="text-xs">Template</Label>

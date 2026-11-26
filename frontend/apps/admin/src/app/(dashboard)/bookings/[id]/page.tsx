@@ -28,6 +28,7 @@ import { BookingLockedBanner } from '../components/BookingLockedBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
 import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
+import { BookingAmendmentLogs } from '../components/BookingAmendmentLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { hasBookingRef } from '@/lib/booking-ref';
@@ -73,13 +74,15 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
 const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communication'] as const;
 // Only shown once the booking has been amended (see the revisions query below).
 const AMENDMENTS_TAB = 'Amendments' as const;
+// Amendment Logs: what every amendment changed, before → after. Visible to everyone, on every booking.
+const AMENDMENT_LOGS_TAB = 'Amendment Logs' as const;
 // Reservation's invoice verification — only shown to people who may record or approve vendor invoices.
 const VENDOR_INVOICES_TAB = 'Vendor Invoices' as const;
 // Ticketing (Airline / Flight) department — PNR, actual fare, time limit and the airline email.
 const TICKETING_TAB = 'Ticketing' as const;
 // What the accounting ledger holds for this booking — only for people with finance.journal.view.
 const FINANCE_TAB = 'Finance' as const;
-type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB | typeof FINANCE_TAB;
+type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof AMENDMENT_LOGS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB | typeof FINANCE_TAB;
 // A Block booking (a room block held for an agent) has no traveller details, costing, invoices or ledger
 // while it is only a block, so none of these tabs exist for it.
 const BLOCK_HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
@@ -104,6 +107,7 @@ export default function BookingDetailPage() {
       : linkedTab === 'vendor-invoices' ? VENDOR_INVOICES_TAB
       : linkedTab === 'ticketing' ? TICKETING_TAB
       : linkedTab === 'finance' ? FINANCE_TAB
+      : linkedTab === 'amendment-logs' ? AMENDMENT_LOGS_TAB
       : null;
   const [activeTab, setActiveTab] = useState<Tab>(linkedTabName ?? 'Pax Detail');
   useEffect(() => {
@@ -241,6 +245,7 @@ export default function BookingDetailPage() {
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
     ...(canViewFinance && !isBlock ? [FINANCE_TAB] : []),
     ...(revisions.length > 0 ? [AMENDMENTS_TAB] : []),
+    AMENDMENT_LOGS_TAB,
   ];
 
   const sc = STATUS_CONFIG[booking.status];
@@ -619,6 +624,14 @@ export default function BookingDetailPage() {
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Amendments</h1>
             <p className="text-slate-500 text-sm mb-6">Every version of this booking: who changed what, and when. This page always shows the latest version.</p>
             <BookingRevisionHistory bookingId={booking.id} revisions={revisions} />
+          </div>
+        )}
+
+        {currentTab === AMENDMENT_LOGS_TAB && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Amendment Logs</h1>
+            <p className="text-slate-500 text-sm mb-6">Every amendment of this booking, latest first: what was changed — itinerary, pax details, travel dates or pricing — what it was before and what it is now.</p>
+            <BookingAmendmentLogs bookingId={booking.id} />
           </div>
         )}
 

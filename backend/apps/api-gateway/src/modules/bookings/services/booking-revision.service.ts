@@ -29,10 +29,13 @@ import {
   alignRowsToItems,
   needsRestamp,
   noticesFromPlans,
+  pendingOverridesForAllLines,
   planAmendedLines,
   remapLineStatuses,
   seedFieldsFor,
+  tripChangeResetsStatuses,
 } from '../utils/booking-amend-lines.util';
+import { AmendmentLogEntry, buildAmendmentLog } from '../utils/booking-amendment-log.util';
 
 const isoDate = (d: Date | string | null | undefined): string | null => {
   if (!d) return null;
@@ -97,6 +100,26 @@ export class BookingRevisionService {
       order: { revisionNumber: 'DESC' },
       select: SUMMARY_COLUMNS,
     });
+  }
+
+  /**
+   * The Amendment Logs of a booking, newest amendment first. Each entry compares the booking as it was right
+   * before that amendment (the previous revision's snapshot) with the booking right after it, as readable
+   * before → after rows: itinerary, travel dates, pax details, pricing. Read-only; empty until the first amendment.
+   */
+  async amendmentLogs(bookingId: string): Promise<AmendmentLogEntry[]> {
+    const rows = await this.repo.find({ where: { bookingId }, order: { revisionNumber: 'ASC' } });
+    const entries: AmendmentLogEntry[] = [];
+    rows.forEach((rev, i) => {
+      if (rev.kind !== 'amendment') return;
+      try {
+        entries.push(buildAmendmentLog(rev, i > 0 ? rows[i - 1] : null));
+      } catch (e: any) {
+        // One unreadable old revision must never hide the rest of the history.
+        this.logger.warn(`Amendment log for revision ${rev.revisionNumber} of ${bookingId} could not be built: ${e?.message ?? e}`);
+      }
+    });
+    return entries.reverse();
   }
 
   async get(bookingId: string, revisionNumber: number): Promise<BookingRevision> {
@@ -454,6 +477,19 @@ export class BookingRevisionService {
 
     const { booking, revision, supplierDatesShifted, datesMoved } = result;
 
+    // Dates / group size / travellers / rooms changed → every hotel, transport, flight, guide and permit line has to
+    // be confirmed again. Best effort and after the commit, like the day amendment above: the amendment is already
+    // saved and this must never undo or fail it.
+    let statusesReset = false;
+    if (tripChangeResetsStatuses(revision.changes?.trip)) {
+      try {
+        await this.resetAllLineStatuses(bookingId, user?.id ?? null);
+        statusesReset = true;
+      } catch (e: any) {
+        this.logger.warn(`Status reset failed after trip amendment on ${bookingId}: ${e?.message ?? e}`);
+      }
+    }
+
     // Hotel dates live in the itinerary, so a moved departure changes the PDF too. Best effort, as for day amendments.
     let latest = booking;
     if (datesMoved) {
@@ -472,7 +508,36 @@ export class BookingRevisionService {
       // Dates / pax size do not reprice the booking; the invoice is amended separately.
       priceUnchanged: true,
       pdfBodyStale: datesMoved && !!latest.pdfBodyHtml,
+      // True when every hotel / transport / flight / guide / permit line was sent back to Pending.
+      statusesReset,
     };
+  }
+
+  /**
+   * After a change of dates / group size / travellers / rooms: every booked service has to be confirmed again.
+   *   • Hotel / Transport / Flight / Guide status rows that were Confirmed go back to Pending
+   *     (Cancelled rows are left alone).
+   *   • The per-line overrides of every hotel, transport, flight, guide and permit line are set to 'pending'
+   *     — that is what flights and permits (which have no status row of their own) show; lines deliberately
+   *     marked cancelled / not available / wait listed keep that.
+   * One transaction, so it is all or nothing.
+   */
+  private async resetAllLineStatuses(bookingId: string, userId: string | null): Promise<void> {
+    await this.repo.manager.transaction(async (em) => {
+      const booking = await em.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
+      if (!booking) return;
+
+      await em
+        .createQueryBuilder()
+        .update(BookingSupplierStatus)
+        .set({ status: SupplierBookingStatusValue.PENDING, confirmedAt: null, updatedBy: userId })
+        .where('booking_id = :bookingId AND status = :confirmed', { bookingId, confirmed: SupplierBookingStatusValue.CONFIRMED })
+        .execute();
+
+      const days = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+      const next = pendingOverridesForAllLines(booking.lineStatuses, days);
+      if (next) await em.update(Booking, { id: bookingId }, { lineStatuses: next });
+    });
   }
 
   private async applyTripInTransaction(em: EntityManager, bookingId: string, dto: CreateTripRevisionDto, user?: RequestUser | null) {

@@ -11,7 +11,7 @@ import { SECTION_BY_SUPPLIER_TYPE_VALUE } from '../utils/task-section.util';
 import { BookingVendorEmailService } from '../services/booking-vendor-email.service';
 import { BookingGuideEmailService } from '../services/booking-guide-email.service';
 import { BookingVendorInvoiceService } from '../services/booking-vendor-invoice.service';
-import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
+import { CreateSupplierStatusDto, UpdateItineraryTableLineDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
 import {
@@ -103,6 +103,19 @@ export class BookingFulfillmentController {
     if (dto.status !== undefined) {
       await this.supplierStatusService.assertMayChangeStatus(bookingId, id, user);
     }
+    return this.saveSupplierUpdate(bookingId, id, dto, user);
+  }
+
+  /**
+   * Saves a supplier-line update and, when the status changed, tells the people on the request (best-effort).
+   * Shared by the full editor route above and the Itinerary-table route below — the callers do the access checks.
+   */
+  private async saveSupplierUpdate(
+    bookingId: string,
+    id: string,
+    dto: UpdateSupplierStatusDto,
+    user: RequestUser | null,
+  ) {
     // Remember the status BEFORE the change so the change can be reported to the people on the request.
     const before = dto.status !== undefined ? await this.supplierStatusService.findLine(bookingId, id) : null;
     const saved = await this.supplierStatusService.update(bookingId, id, dto, user?.id, { enforceVehicleNumbers: true });
@@ -121,6 +134,29 @@ export class BookingFulfillmentController {
       );
     }
     return saved;
+  }
+
+  @Patch('itinerary-table/suppliers/:id')
+  @ApiOperation({
+    summary:
+      'Itinerary table cells only: change a line\'s status, a transport line\'s vehicle number / road captain, or a guide line\'s guide — ' +
+      'for a user holding bookings.itinerary_update (or bookings.edit) who works that band',
+  })
+  // Route-level gate: the full editor (bookings.edit) OR the table-only permission. The real rule — only the
+  // department that owns the band (or an admin / an open task of that band) — is enforced for EVERY cell below.
+  @RequirePermission('bookings.edit', 'bookings.itinerary_update')
+  async updateSupplierFromTable(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateItineraryTableLineDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    this.bookingsService.assertNotLocked(booking);
+    // Approved vendor invoice → this vendor's lines are frozen (Admin can still change them).
+    await this.supplierStatusService.assertRowUnlocked(bookingId, id, user);
+    await this.supplierStatusService.assertMayWorkTableLine(bookingId, id, dto, user);
+    return this.saveSupplierUpdate(bookingId, id, dto, user);
   }
 
   @Delete('suppliers/:id')
