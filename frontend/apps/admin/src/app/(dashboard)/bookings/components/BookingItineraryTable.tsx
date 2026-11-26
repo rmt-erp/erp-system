@@ -38,7 +38,7 @@ import {
 import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/departmentDashboardApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
-import { useItineraryAccess } from "@/hooks/use-itinerary-access";
+import { useItineraryAccess, ITINERARY_UPDATE_PERMISSION } from "@/hooks/use-itinerary-access";
 import { useOperationBookingAccess } from "@/hooks/use-operation-access";
 import { isSalesDepartment } from "@/hooks/use-is-sales";
 import { departmentHandlesAllVendors, isTaskSection, OPERATION_HANDOFF_SECTIONS, type TaskSection } from "@/lib/task-sections";
@@ -808,6 +808,7 @@ const FLIGHT_STATUS_CLASS: Record<DashboardLineStatus | "unset", string> = {
   not_available: "bg-slate-100 text-slate-600 border-slate-300",
   unset: "bg-white text-slate-400 border-slate-200",
 };
+const FLIGHT_PENDING_CLASS = "bg-amber-50 text-amber-600 border-amber-200";
 const FLIGHT_STATUS_ORDER: DashboardLineStatus[] = ["confirmed", "issued", "wait_listed", "cancelled", "not_available"];
 
 /**
@@ -821,19 +822,20 @@ function FlightStatusCell({
   disabled,
   onChange,
 }: {
-  status: DashboardLineStatus | "";
+  // "pending" is set by an amendment (the flight has to be confirmed again); it is shown, never picked.
+  status: DashboardLineStatus | "pending" | "";
   canEdit: boolean;
   disabled: boolean;
   onChange: (next: DashboardLineStatus) => void;
 }) {
-  const cls = FLIGHT_STATUS_CLASS[status || "unset"];
+  const cls = status === "pending" ? FLIGHT_PENDING_CLASS : FLIGHT_STATUS_CLASS[status || "unset"];
   if (!canEdit) {
     return (
       <span
         title="Only the Ticketing department (or an Admin) can change this status"
         className={`inline-flex h-7 items-center px-3 text-[11px] font-semibold rounded-full border ${cls}`}
       >
-        {status ? FLIGHT_STATUS_LABEL[status] : "—"}
+        {status === "pending" ? "Pending" : status ? FLIGHT_STATUS_LABEL[status] : "—"}
       </span>
     );
   }
@@ -843,6 +845,11 @@ function FlightStatusCell({
         <SelectValue placeholder="Select status" />
       </SelectTrigger>
       <SelectContent>
+        {status === "pending" && (
+          <SelectItem value="pending" disabled className="text-xs">
+            Pending
+          </SelectItem>
+        )}
         {FLIGHT_STATUS_ORDER.map((s) => (
           <SelectItem key={s} value={s} className="text-xs">
             {FLIGHT_STATUS_LABEL[s]}
@@ -1507,6 +1514,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const operationAccess = useOperationBookingAccess(bookingId);
   const [roleFilter, setRoleFilter] = useState<string>(ALL_ROLES);
   const canAssignTasks = usePermission("bookings.edit");
+  // Lets a department user work their own band of this table without bookings.edit (see useItineraryAccess).
+  const hasItineraryTablePermission = usePermission(ITINERARY_UPDATE_PERMISSION);
 
   // Arriving from a task notification / My Tasks card:
   //   /bookings/<id>?tab=itinerary&section=<band>&task=<taskId>
@@ -1801,7 +1810,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   const updateMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: SupplierBookingStatusValue }) =>
-      bookingApi.updateSupplier(bookingId, id, { status }),
+      bookingApi.updateItineraryTableLine(bookingId, id, { status }),
     onSuccess: invalidate,
     onError: (e: any) =>
       toast({ title: "Could not update status", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
@@ -1812,7 +1821,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // same date drop the guide immediately, and rolled back if the save fails.
   const assignGuideMutation = useMutation({
     mutationFn: ({ id, guideName }: { id: string; guideName: string }) =>
-      bookingApi.updateSupplier(bookingId, id, { supplierName: guideName }),
+      bookingApi.updateItineraryTableLine(bookingId, id, { supplierName: guideName }),
     onMutate: async ({ id, guideName }) => {
       await qc.cancelQueries({ queryKey: ["booking-suppliers", bookingId] });
       const previous = qc.getQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId]);
@@ -1880,8 +1889,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // admins who are not in the Sales department included.
   const canEditSalesFlightInfo = useMemo(() => {
     if (!hasHydrated || !user || readOnly) return false;
-    return isSalesDepartment(user.department) || operationAccess.canWork || taskGrantedSections.has("flight");
-  }, [hasHydrated, user, readOnly, operationAccess.canWork, taskGrantedSections]);
+    // Ticketing staff whose role holds "bookings.itinerary_update" work the whole Flight band, Arrival / Departure included.
+    const ticketingWithTablePermission = hasItineraryTablePermission && sectionForDepartment(user.department) === "flight";
+    return (
+      isSalesDepartment(user.department) ||
+      operationAccess.canWork ||
+      taskGrantedSections.has("flight") ||
+      ticketingWithTablePermission
+    );
+  }, [hasHydrated, user, readOnly, operationAccess.canWork, taskGrantedSections, hasItineraryTablePermission]);
 
   const salesFlightInfoSave = useMutation({
     mutationFn: ({ lineKey, payload }: { lineKey: string; payload: SaveSalesFlightInfoPayload }) =>
@@ -1943,11 +1959,13 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   });
 
   /** Mirrors the dashboard's rule: a Confirmed / Cancelled itinerary row wins, then the row's own status, then the booking's. */
-  const flightStatusOf = (dayNumber: number, i: number): DashboardLineStatus | "" => {
+  const flightStatusOf = (dayNumber: number, i: number): DashboardLineStatus | "pending" | "" => {
     const sup = supplierFor("flight" as SupplierType, dayNumber, i);
     if (sup?.status === "confirmed") return "confirmed";
     if (sup?.status === "cancelled") return "cancelled";
     const stored = (booking as any)?.lineStatuses?.[`TICKETING:${dayNumber}:${i}`];
+    // An amendment sent this flight back to Pending — it must not fall back to the booking's own Confirmed below.
+    if (stored === "pending") return "pending";
     if (stored && (FLIGHT_STATUS_ORDER as string[]).includes(stored)) return stored as DashboardLineStatus;
     const b = (booking as any)?.status as string | undefined;
     if (b && ["confirmed", "partially_paid", "fully_paid", "in_progress", "completed"].includes(b)) return "confirmed";
@@ -1959,7 +1977,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // vehicleAssignments (whole array is sent). Optimistic, rolled back on failure.
   const vehicleMutation = useMutation({
     mutationFn: ({ id, assignments }: { id: string; assignments: VehicleAssignment[] }) =>
-      bookingApi.updateSupplier(bookingId, id, { vehicleAssignments: assignments }),
+      bookingApi.updateItineraryTableLine(bookingId, id, { vehicleAssignments: assignments }),
     onMutate: async ({ id, assignments }) => {
       await qc.cancelQueries({ queryKey: ["booking-suppliers", bookingId] });
       const previous = qc.getQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId]);

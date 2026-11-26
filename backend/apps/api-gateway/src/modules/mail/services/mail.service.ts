@@ -68,6 +68,13 @@ export interface SendMailOptions {
    * By default every e-mail to the same address (from the same mailbox) is threaded — see MailService#send.
    */
   noThread?: boolean;
+  /**
+   * Keep this e-mail in a conversation identified by THIS key instead of the default "same mailbox + same
+   * recipients". Every e-mail sent with the same `threadScope` lands in one thread no matter who sent it or
+   * who is in To/CC — e.g. `booking:<id>:vendor:<id>:stay` = one thread per hotel per booking, so the same
+   * hotel on another booking gets its own thread. Without it, behaviour is unchanged.
+   */
+  threadScope?: string;
 }
 
 @Injectable()
@@ -145,14 +152,25 @@ export class MailService {
     return process.env.MAIL_THREAD_BY_RECIPIENT !== 'false' && !options.noThread && options.to.length > 0;
   }
 
-  private threadKeyOf(fromEmail: string | undefined, to: string[]) {
+  private threadKeyOf(fromEmail: string | undefined, to: string[], scope?: string) {
     const sender = normAddress(fromEmail ?? '');
     const recipients = [...new Set(to.map(normAddress).filter(Boolean))].sort().join(',');
-    return {
-      sender,
-      recipients,
-      key: createHash('sha1').update(`${sender}|${recipients}`).digest('hex'),
-    };
+    // A scoped thread is identified by its scope alone (the "scope:" prefix keeps it apart from the
+    // sender|recipients keys, so the two kinds can never collide).
+    const key = scope
+      ? createHash('sha1').update(`scope:${scope}`).digest('hex')
+      : createHash('sha1').update(`${sender}|${recipients}`).digest('hex');
+    return { sender, recipients, key };
+  }
+
+  /**
+   * Subject the next e-mail of this scoped conversation will go out with ("Re: <first subject>"), or null when
+   * the conversation has not started yet. Lets a compose screen show the subject that will really be sent.
+   */
+  async threadSubjectFor(scope: string): Promise<string | null> {
+    if (process.env.MAIL_THREAD_BY_RECIPIENT === 'false') return null;
+    const thread = await this.findThread(this.threadKeyOf(undefined, [], scope).key);
+    return thread ? withRe(thread.rootSubject) : null;
   }
 
   /** The running conversation with these recipients, or null. Never throws — mail must go out even if this fails. */
@@ -172,6 +190,8 @@ export class MailService {
     existing: MailThread | null,
     subject: string,
     messageId: string | undefined,
+    /** A scoped thread that starts as a reply to an e-mail sent before the thread existed: keep that e-mail as the root. */
+    anchorId?: string,
   ): Promise<void> {
     if (!messageId) return;
     try {
@@ -191,8 +211,8 @@ export class MailService {
         senderEmail: keyInfo.sender.slice(0, 255),
         recipientEmails: keyInfo.recipients.slice(0, 1000),
         rootSubject: stripRe(subject).slice(0, 998) || subject.slice(0, 998),
-        messageIds: messageId,
-        messageCount: 1,
+        messageIds: anchorId && anchorId !== messageId ? `${anchorId} ${messageId}` : messageId,
+        messageCount: anchorId && anchorId !== messageId ? 2 : 1,
       });
     } catch (err: any) {
       this.logger.warn(`Mail threading update failed: ${err?.message ?? err}`);
@@ -209,7 +229,7 @@ export class MailService {
    * that already sets `inReplyTo` itself (the vendor Final booking email) keeps that parent. Set
    * `noThread: true` on a call — or MAIL_THREAD_BY_RECIPIENT=false in the environment — to switch it off.
    */
-  async send(options: SendMailOptions): Promise<{ messageId: string }> {
+  async send(options: SendMailOptions): Promise<{ messageId: string; subject: string }> {
     const sender = options.senderOverride;
     const transporter = sender ? this.buildGmailTransporter(sender) : this.defaultTransporter;
 
@@ -222,11 +242,14 @@ export class MailService {
 
     // Conversation threading (see above). `thread` stays null when there is no earlier e-mail to reply into.
     const threading = this.threadingEnabled(options);
-    const keyInfo = this.threadKeyOf(fromEmail, options.to);
+    const keyInfo = this.threadKeyOf(fromEmail, options.to, options.threadScope);
     const thread = threading ? await this.findThread(keyInfo.key) : null;
     const threadIds = thread ? thread.messageIds.split(' ').filter(Boolean) : [];
     const subject = thread ? withRe(thread.rootSubject) : options.subject;
-    const inReplyTo = options.inReplyTo ?? (threadIds.length ? threadIds[threadIds.length - 1] : undefined);
+    // A scoped conversation always replies to its newest message; otherwise an explicit parent wins.
+    const lastThreadId = threadIds.length ? threadIds[threadIds.length - 1] : undefined;
+    const inReplyTo =
+      options.threadScope && lastThreadId ? lastThreadId : (options.inReplyTo ?? lastThreadId);
     const references = [...new Set([...threadIds, ...(options.inReplyTo ? [options.inReplyTo] : [])])];
 
     try {
@@ -250,8 +273,16 @@ export class MailService {
       this.logger.log(
         `Mail sent${sender ? ` (via ${sender.gmailAddress})` : ''}: ${info.messageId} -> ${options.to.join(', ')}`,
       );
-      if (threading) await this.rememberInThread(keyInfo, thread, options.subject, info.messageId);
-      return { messageId: info.messageId };
+      if (threading) {
+        await this.rememberInThread(
+          keyInfo,
+          thread,
+          options.subject,
+          info.messageId,
+          options.threadScope ? options.inReplyTo : undefined,
+        );
+      }
+      return { messageId: info.messageId, subject };
     } catch (err: any) {
       this.logger.error(
         `Failed to send mail to ${options.to.join(', ')}${sender ? ` via ${sender.gmailAddress}` : ` via shared mailbox ${this.smtpLabel}`}: ` +

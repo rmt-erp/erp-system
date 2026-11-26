@@ -54,7 +54,7 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
       {taskView && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
           <Filter className="w-4 h-4 shrink-0" />
-          <span>Showing only the part of the itinerary a task was assigned to you for.</span>
+          <span>Showing only the part of the itinerary you work on — your department&apos;s columns and any part a task was assigned to you for.</span>
         </div>
       )}
 

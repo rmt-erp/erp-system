@@ -67,6 +67,29 @@ export class BookingSupplierStatusService {
   }
 
   /**
+   * Itinerary-table edits (PATCH …/itinerary-table/suppliers/:id). A line may be worked only by the department
+   * that owns its section, an admin-tier role, or someone holding an open task of that band — the same rule as a
+   * status change, applied to EVERY cell this route can touch (status, vehicle / road captain, guide) — and only
+   * the cell that belongs to the line's kind: vehicles on a transport line, the guide on a guide line.
+   */
+  async assertMayWorkTableLine(
+    bookingId: string,
+    id: string,
+    dto: { status?: unknown; supplierName?: unknown; vehicleAssignments?: unknown },
+    user?: { id?: string; roles?: string[] } | null,
+  ): Promise<void> {
+    await this.assertMayChangeStatus(bookingId, id, user);
+    const row = await this.repo.findOne({ where: { id, bookingId } });
+    if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+    if (dto.vehicleAssignments !== undefined && row.supplierType !== SupplierType.TRANSPORT) {
+      throw new BadRequestException('Vehicle numbers can only be set on a transport line');
+    }
+    if (dto.supplierName !== undefined && row.supplierType !== SupplierType.GUIDE) {
+      throw new BadRequestException('The guide can only be changed on a guide line');
+    }
+  }
+
+  /**
    * Once the Reservation Manager approves a vendor's invoice, that vendor's lines on the booking
    * are frozen: no status, PNR, TTL, vehicle, note or name edits, and no deleting. Admin and
    * Super Admin pass. Guide lines have no vendor invoice and are never locked.
