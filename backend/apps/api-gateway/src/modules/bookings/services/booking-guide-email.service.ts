@@ -20,6 +20,9 @@ import { styleBareTables } from '../booking-vendor-email.templates';
 import { buildGuideEmailBody, buildGuideEmailSubject } from '../booking-guide-email.templates';
 import { SendBookingGuideEmailDto } from '../dto/booking-guide-email.dto';
 
+/** One e-mail conversation per guide per booking — every email to that guide about this booking goes in the same thread. */
+const guideThreadScope = (bookingId: string, guideId: string) => `booking:${bookingId}:guide:${guideId}`;
+
 const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
   (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || u?.email || null;
 
@@ -128,7 +131,8 @@ export class BookingGuideEmailService {
       to: email ? [email] : [],
       cc: [],
       bcc: [],
-      subject: buildGuideEmailSubject(booking),
+      // Later emails to this guide on this booking reply into the first one's thread ("Re: …").
+      subject: (await this.mailService.threadSubjectFor(guideThreadScope(booking.id, guideId))) ?? buildGuideEmailSubject(booking),
       bodyHtml: body,
       dayNumbers: [...new Set(a.days.map((d) => d.dayNumber))].sort((x, y) => x - y),
     };
@@ -179,6 +183,7 @@ export class BookingGuideEmailService {
         to: dto.to,
         cc: cc.length ? cc : undefined,
         bcc: bcc.length ? bcc : undefined,
+        threadScope: guideThreadScope(booking.id, dto.guideId),
         subject,
         html,
         attachments: signature ? [signature.attachment] : undefined,

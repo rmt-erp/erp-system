@@ -531,6 +531,37 @@ export interface RevisionTripChange {
   newValue: string | number | null;
 }
 
+/** One before → after row of an amendment log. `null` = nothing there (added / removed). */
+export interface AmendmentLogChange {
+  label: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface AmendmentLogGroup {
+  title: string;
+  changes: AmendmentLogChange[];
+}
+
+export interface AmendmentLogSection {
+  area: 'itinerary' | 'dates' | 'pax' | 'pricing' | 'other';
+  title: string;
+  groups: AmendmentLogGroup[];
+}
+
+/** One amendment of the booking, with what it changed (see GET /bookings/:id/revisions/logs). */
+export interface AmendmentLogEntry {
+  id: string;
+  revisionNumber: number;
+  previousRevisionNumber: number | null;
+  createdAt: string;
+  createdByName: string | null;
+  reason: string | null;
+  /** "Itinerary updated", "Travel dates and pax details updated" … */
+  headline: string;
+  sections: AmendmentLogSection[];
+}
+
 /** A revision as shown in the history list (no snapshot). */
 export interface BookingRevisionSummary {
   id: string;
@@ -949,6 +980,19 @@ export const bookingApi = {
   updateSupplier: (bookingId: string, id: string, payload: UpdateSupplierStatusPayload) =>
     apiClient.patch<BookingSupplierStatus>(`/bookings/${bookingId}/suppliers/${id}`, payload).then((r) => r.data),
 
+  /**
+   * Itinerary table cells only (status, vehicle number / road captain, guide). Needs bookings.edit OR the
+   * bookings.itinerary_update permission — the API still limits each line to the department that owns its band.
+   */
+  updateItineraryTableLine: (
+    bookingId: string,
+    id: string,
+    payload: Pick<UpdateSupplierStatusPayload, 'status' | 'supplierName' | 'vehicleAssignments'>,
+  ) =>
+    apiClient
+      .patch<BookingSupplierStatus>(`/bookings/${bookingId}/itinerary-table/suppliers/${id}`, payload)
+      .then((r) => r.data),
+
   removeSupplier: (bookingId: string, id: string) =>
     apiClient.delete(`/bookings/${bookingId}/suppliers/${id}`).then((r) => r.data),
 
@@ -994,6 +1038,9 @@ export const bookingApi = {
 
   listRevisions: (bookingId: string) =>
     apiClient.get<BookingRevisionSummary[]>(`/bookings/${bookingId}/revisions`).then((r) => r.data),
+
+  listAmendmentLogs: (bookingId: string) =>
+    apiClient.get<AmendmentLogEntry[]>(`/bookings/${bookingId}/revisions/logs`).then((r) => r.data),
 
   getRevision: (bookingId: string, revisionNumber: number) =>
     apiClient.get<BookingRevision>(`/bookings/${bookingId}/revisions/${revisionNumber}`).then((r) => r.data),

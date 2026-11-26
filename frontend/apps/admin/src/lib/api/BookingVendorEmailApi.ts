@@ -122,7 +122,7 @@ export interface VendorEmailCompose {
     supported: boolean;
     existing: { id: string; voucherNumber: string; dayNumber: number | null }[];
   };
-  /** Final booking only: the preliminary email this one replies to (null = none sent yet). */
+  /** The latest email already sent to this vendor on this booking — this one joins its thread (null = first email). */
   replyTo: { sentAt: string; subject: string } | null;
   previous: { kind: VendorEmailKind; sentAt: string; sentByName: string | null }[];
 }

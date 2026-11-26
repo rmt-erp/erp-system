@@ -64,6 +64,8 @@ interface NotifyOpts {
   title?: string;
   /** Section 'assigned' notifications: replaces "You have a new task" (also the e-mail subject). */
   headline?: string;
+  /** 'line_amended' notifications: the booking version the amendment created. */
+  revision?: number;
 }
 
 /**
@@ -1308,7 +1310,7 @@ export class BookingTaskService {
         if (lines.length === 0) continue;
 
         const summary = lines.map(describeNotice).join('; ');
-        await this.addSystemLine(task, `${actor} amended this booking (version ${p.revisionNumber}): ${summary}`, user);
+        await this.addSystemLine(task, `AMENDMENT (version ${p.revisionNumber}) — ${actor} amended this booking: ${summary}`, user);
 
         // Who to tell: creator + named people, or the whole department when nobody is named.
         const named = [...(task.assignees ?? []).map((a) => a.id), ...(task.assigneeId ? [task.assigneeId] : [])];
@@ -1325,6 +1327,7 @@ export class BookingTaskService {
           allowDepartment: true,
           excerpt: excerpt(summary, 240),
           exclude: told,
+          revision: p.revisionNumber,
         });
         ids.forEach((id) => told.add(id));
       }
@@ -1458,8 +1461,8 @@ export class BookingTaskService {
       // 'status_changed' notification type so it shows in the bell, Task Updates and My Tasks like any other task update.
       line_amended: {
         type: 'booking_task_status_changed',
-        title: `Booking file ${bookingRef} was amended — please review ${sectionLabel && task.section !== 'operation' ? `the ${sectionLabel} section` : 'the changes'}`,
-        message: `${actorName} · ${opts.excerpt ?? dept}`,
+        title: `Amendment${opts.revision ? ` (version ${opts.revision})` : ''} · Booking file ${bookingRef} — please review ${sectionLabel && task.section !== 'operation' ? `the ${sectionLabel} section` : 'the changes'}`,
+        message: `${actorName} amended: ${opts.excerpt ?? dept}`,
       },
     };
     const { type, title, message } = copy[kind];

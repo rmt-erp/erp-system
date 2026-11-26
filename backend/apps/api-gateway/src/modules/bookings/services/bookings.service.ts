@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { hasAdminTierRole, hasBookingEditorRole, hasSuperAdminRole, User } from '@app/auth';
+import { hasAdminTierRole, hasBookingEditorRole, hasSuperAdminRole, normalizeRoleName, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingPaxDetail, BookingStatus } from '../entities/booking.entity';
@@ -1316,14 +1316,26 @@ export class BookingsService {
    * (creator, agent sales team, Super Admin / Admin / Sales Admin, an Operation member holding the booking)
    * PLUS anyone assigned to it — named on an open task of the booking, or in a department an open task is
    * routed to (see BookingOperationAccessService#isAssigned). Calls with no user context are allowed.
+   *
+   * EXCEPTION — manager roles ("Reservation Manager", "Sales Manager" …): a manager is NOT let in through a task
+   * assignment, a department routing or an Operation task. Those paths made every manager of a department
+   * that merely had an open task on a booking able to change other people's bookings. A manager can change
+   * the counts only of a booking they created (or as a sales member of its agent), and, like before, when they
+   * also hold an admin-tier / Sales Admin role.
    */
   private async canUpdateCounts(booking: Booking, user?: RequestUser | null): Promise<boolean> {
     if (!user) return true;
     if (hasBookingEditorRole(user.roles)) return true;
     if (booking.createdBy && booking.createdBy === user.id) return true;
     if (await this.agentTeamAccess.isTeamMember(booking, user)) return true;
+    if (BookingsService.hasManagerRole(user)) return false;
     if (await this.operationAccess.canWork(booking.id, user)) return true;
     return this.operationAccess.isAssigned(booking.id, user);
+  }
+
+  /** Holds a manager role (matched on the normalised role name, like the task board's department-head rule). */
+  private static hasManagerRole(user?: RequestUser | null): boolean {
+    return (user?.roles ?? []).some((r) => normalizeRoleName(r).includes('manager'));
   }
 
   /** Lets the booking page know whether to show the pencil on the Travellers / Rooms cards. */
@@ -1347,7 +1359,7 @@ export class BookingsService {
     const booking = await this.findOne(id, currentUser);
     if (!(await this.canUpdateCounts(booking, currentUser))) {
       throw new ForbiddenException(
-        'Only the booking creator, a sales member of its agent, someone assigned to this booking (or their department), a super admin, admin or sales admin can change these counts',
+        'Only the booking creator, a sales member of its agent, someone assigned to this booking (or their department) who is not a manager, a super admin, admin or sales admin can change these counts',
       );
     }
     this.assertNotLocked(booking);

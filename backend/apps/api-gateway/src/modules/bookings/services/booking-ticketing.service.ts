@@ -22,6 +22,7 @@ import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { sectionForDepartment } from '../utils/task-section.util';
 import { BookingOperationAccessService } from './booking-operation-access.service';
 import { BookingSectionTaskAccessService } from './booking-section-task-access.service';
+import { BookingTablePermissionService } from './booking-table-permission.service';
 import { collectAirlineLines, isEmailedSectorClass, type TicketingAirlineLine } from '../utils/ticketing-sector.util';
 import { daysBetween } from '../utils/vendor-final-due.util';
 import { styleBareTables } from '../booking-vendor-email.templates';
@@ -177,6 +178,7 @@ export class BookingTicketingService {
     private readonly signatureService: UserEmailSignatureService,
     private readonly operationAccess: BookingOperationAccessService,
     private readonly sectionTaskAccess: BookingSectionTaskAccessService,
+    private readonly tablePermission: BookingTablePermissionService,
   ) {}
 
   // ── Who may work the ticketing screen ──────────────────────────────────
@@ -429,9 +431,11 @@ export class BookingTicketingService {
     if (
       !isSalesDepartment(dept) &&
       !(await this.operationAccess.canWork(booking.id, user)) &&
-      !(await this.sectionTaskAccess.holdsOpenTask(booking.id, user, 'flight'))
+      !(await this.sectionTaskAccess.holdsOpenTask(booking.id, user, 'flight')) &&
+      // Ticketing staff whose role holds "bookings.itinerary_update" work the whole Flight band, Arrival / Departure included.
+      !(sectionForDepartment(dept) === 'flight' && (await this.tablePermission.holdsItineraryTable(user?.id)))
     ) {
-      throw new ForbiddenException('Only the Sales department (or the Operation Team member this booking was handed to, or someone assigned a Flight task on it) can update arrival and departure details');
+      throw new ForbiddenException('Only the Sales department (or the Operation Team member this booking was handed to, someone assigned a Flight task on it, or Ticketing staff with the itinerary-table permission) can update arrival and departure details');
     }
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');

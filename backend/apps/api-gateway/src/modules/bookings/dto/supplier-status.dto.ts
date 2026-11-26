@@ -80,3 +80,29 @@ export class UpdateSupplierStatusDto {
   @Type(() => VehicleAssignmentDto)
   vehicleAssignments?: VehicleAssignmentDto[] | null;
 }
+
+/**
+ * PATCH bookings/:bookingId/itinerary-table/suppliers/:id — ONLY what the Itinerary table's editable cells change:
+ * the line status (Stay / Transport / Guide statuses), the vehicle number + road captain of a transport line,
+ * and the guide of a guide line. Nothing else on the line (notes, confirmation number, TTL …) can be sent here.
+ */
+export class UpdateItineraryTableLineDto {
+  @ApiPropertyOptional({ enum: SupplierBookingStatusValue })
+  @IsOptional()
+  @IsEnum(SupplierBookingStatusValue)
+  status?: SupplierBookingStatusValue;
+
+  /** Guide lines only — the chosen guide's name. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  supplierName?: string;
+
+  /** Transport lines only — vehicle number + road captain per booked vehicle (whole array). */
+  @ApiPropertyOptional({ type: [VehicleAssignmentDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => VehicleAssignmentDto)
+  vehicleAssignments?: VehicleAssignmentDto[] | null;
+}

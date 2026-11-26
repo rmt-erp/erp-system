@@ -549,7 +549,9 @@ export class DepartmentDashboardService {
     if (itineraryStatus === SupplierBookingStatusValue.CONFIRMED) return 'confirmed';
     if (itineraryStatus === SupplierBookingStatusValue.CANCELLED) return 'cancelled';
     const stored = booking.lineStatuses?.[lineKey];
-    if (stored && (DASHBOARD_LINE_STATUSES as readonly string[]).includes(stored)) return stored;
+    // 'pending' is written only by an amendment (the line has to be confirmed again) — it is not a status
+    // anyone can pick, so it is not in DASHBOARD_LINE_STATUSES.
+    if (stored && ((DASHBOARD_LINE_STATUSES as readonly string[]).includes(stored) || stored === 'pending')) return stored;
     switch (booking.status) {
       case BookingStatus.CONFIRMED:
       case BookingStatus.PARTIALLY_PAID:

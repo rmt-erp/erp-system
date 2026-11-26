@@ -31,6 +31,15 @@ export class BookingRevisionsController {
     return this.revisionService.list(bookingId);
   }
 
+  // Declared BEFORE ':revisionNumber' so 'logs' is never read as a version number.
+  @Get('logs')
+  @ApiOperation({ summary: 'Amendment logs: every amendment, newest first, with what it changed as before → after rows' })
+  @RequirePermission('bookings.view')
+  async logs(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.revisionService.amendmentLogs(bookingId);
+  }
+
   @Get(':revisionNumber')
   @ApiOperation({ summary: 'One revision including its full snapshot (for viewing / comparing an older version)' })
   @RequirePermission('bookings.view')
