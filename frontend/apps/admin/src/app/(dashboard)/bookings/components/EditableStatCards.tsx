@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BedDouble, Check, Loader2, Pencil, Users, X } from 'lucide-react';
 import { bookingApi, type Booking } from '@/lib/api/bookingApi';
+import { roomTypeLines } from '@/lib/booking-pax';
 import { useToast } from '@/hooks/use-toast';
 
 /**
@@ -46,6 +47,10 @@ function useSaveCounts(booking: Booking, onDone: () => void) {
       qc.setQueryData<Booking>(['booking', booking.id], (prev) => (prev ? { ...prev, ...res } : prev));
       qc.invalidateQueries({ queryKey: ['booking', booking.id] });
       qc.invalidateQueries({ queryKey: ['bookings'] });
+      // A different number of travellers sends confirmed services back to Pending (server side), so the
+      // itinerary's status columns have to be re-read too.
+      qc.invalidateQueries({ queryKey: ['booking-suppliers', booking.id] });
+      qc.invalidateQueries({ queryKey: ['department-dashboard'] });
       toast({ title: 'Booking updated' });
       onDone();
     },
@@ -188,6 +193,8 @@ export function EditableRoomsStat({ booking, locked }: { booking: Booking; locke
   const save = useSaveCounts(booking, () => setEditing(false));
 
   const text = `${single} single · ${doubleTwin} double/twin · ${leader} tour leader`;
+  // The room types the pax were actually put in (Edit / Amend → Room types).
+  const assignedLines = roomTypeLines(booking.roomAssignments);
 
   const s = toInt(singleIn);
   const d = toInt(doubleIn);
@@ -222,10 +229,15 @@ export function EditableRoomsStat({ booking, locked }: { booking: Booking; locke
             />
           </div>
         ) : (
-          <p className="text-sm font-semibold text-slate-800">
-            {text}
-            {canUpdate && <PencilButton onClick={open} label="Change the number of rooms blocked" />}
-          </p>
+          <>
+            <p className="text-sm font-semibold text-slate-800">
+              {text}
+              {canUpdate && <PencilButton onClick={open} label="Change the number of rooms blocked" />}
+            </p>
+            {assignedLines.length > 0 && (
+              <p className="mt-0.5 text-[11px] font-medium text-slate-500">Assigned: {assignedLines.join(' · ')}</p>
+            )}
+          </>
         )}
       </div>
     </div>

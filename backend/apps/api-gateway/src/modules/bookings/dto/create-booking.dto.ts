@@ -10,6 +10,7 @@ import {
   IsBoolean,
   IsInt,
   Min,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -160,6 +161,24 @@ export class BookingPaxDetailDto {
   @IsString()
   @IsOptional()
   maritalStatus?: string;
+
+  @ApiPropertyOptional({ description: "This traveller's flight date, YYYY-MM-DD" })
+  @IsString()
+  @MaxLength(20)
+  @IsOptional()
+  flightDate?: string | null;
+
+  @ApiPropertyOptional({ description: "This traveller's flight time, HH:mm (24-hour)" })
+  @IsString()
+  @MaxLength(10)
+  @IsOptional()
+  flightTime?: string | null;
+
+  @ApiPropertyOptional({ description: "This traveller's flight number, e.g. QR 647" })
+  @IsString()
+  @MaxLength(30)
+  @IsOptional()
+  flightNumber?: string | null;
 
   @ApiPropertyOptional({ type: () => BookingNightStayDto, description: 'Pre-night stay (block booking)' })
   @IsOptional()

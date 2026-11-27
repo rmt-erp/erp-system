@@ -4,6 +4,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingPaxDetail, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
+import { BookingSupplierStatus, SupplierBookingStatusValue } from '../entities/booking-supplier-status.entity';
+import { pendingOverridesForAllLines } from '../utils/booking-amend-lines.util';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
@@ -919,6 +921,9 @@ export class BookingsService {
           passportExpiry: p.passportExpiry ?? null,
           dietaryRestriction: p.dietaryRestriction ?? null,
           maritalStatus: p.maritalStatus ?? null,
+          flightDate: p.flightDate ?? null,
+          flightTime: p.flightTime ?? null,
+          flightNumber: p.flightNumber ?? null,
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1073,6 +1078,9 @@ export class BookingsService {
           passportExpiry: p.passportExpiry ?? null,
           dietaryRestriction: p.dietaryRestriction ?? null,
           maritalStatus: p.maritalStatus ?? null,
+          flightDate: p.flightDate ?? null,
+          flightTime: p.flightTime ?? null,
+          flightNumber: p.flightNumber ?? null,
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1304,9 +1312,86 @@ export class BookingsService {
       delete (restDto as any).blockTourLeaderRooms;
     }
 
+    // Who travels / who shares which room, before this save — compared afterwards to see whether every
+    // booked service has to be confirmed again (see resetConfirmedStatusesAfterPaxChange).
+    const paxRoomBefore = BookingsService.paxRoomSnapshot(booking);
+
     Object.assign(booking, restDto);
     const saved = await this.bookingRepository.save(booking);
+
+    if (BookingsService.paxRoomChanged(paxRoomBefore, BookingsService.paxRoomSnapshot(saved))) {
+      await this.resetConfirmedStatusesAfterPaxChange(saved, currentUser?.id ?? null);
+    }
     return arrangementRebuilt ? this.regeneratePdfHtml(saved.id, currentUser) : saved;
+  }
+
+  // ── Pax / room changes → every confirmed service goes back to Pending ───────
+
+  /** Pax size, the ids of the travellers and which of them share which room type. Used to detect a pax change. */
+  private static paxRoomSnapshot(b: Pick<Booking, 'paxSize' | 'paxDetails' | 'roomAssignments'>): {
+    size: number;
+    ids: string[];
+    rooms: string[];
+  } {
+    return {
+      size: Number(b.paxSize) || 0,
+      ids: (b.paxDetails ?? []).map((p) => String(p?.id ?? '')).filter(Boolean).sort(),
+      rooms: (b.roomAssignments ?? [])
+        .filter((r) => (r?.paxIds ?? []).length > 0)
+        .map((r) => JSON.stringify({ t: r.roomTypeId ?? r.roomTypeName ?? null, p: [...(r.paxIds ?? [])].map(String).sort() }))
+        .sort(),
+    };
+  }
+
+  /**
+   * True when the group really changed: a different pax size, travellers added / removed, or different room sharing.
+   * A booking that had no traveller list or no pax size yet is not "changed" just because one is filled in.
+   * Correcting a traveller's details (spelling, passport …) is not a change either.
+   */
+  private static paxRoomChanged(
+    a: { size: number; ids: string[]; rooms: string[] },
+    b: { size: number; ids: string[]; rooms: string[] },
+  ): boolean {
+    if (a.size > 0 && a.size !== b.size) return true;
+    if (a.ids.length > 0 && JSON.stringify(a.ids) !== JSON.stringify(b.ids)) return true;
+    return JSON.stringify(a.rooms) !== JSON.stringify(b.rooms);
+  }
+
+  /**
+   * After the pax size / travellers / room sharing of a booking changed, every booked service has to be confirmed
+   * again — same rule as a trip-details amendment on a locked booking:
+   *   • Hotel / Transport / Guide / Flight status rows that were Confirmed go back to Pending (Cancelled stays).
+   *   • The per-line overrides of every hotel, transport, flight, guide and permit line become 'pending'
+   *     (lines deliberately cancelled / not available / wait listed keep that).
+   * Best effort and AFTER the booking was saved: it never undoes or fails the save. The `booking` object passed in
+   * gets the refreshed lineStatuses so the response the page receives is already up to date.
+   */
+  private async resetConfirmedStatusesAfterPaxChange(booking: Booking, userId?: string | null): Promise<void> {
+    try {
+      await this.bookingRepository.manager.transaction(async (em) => {
+        const fresh = await em.findOne(Booking, { where: { id: booking.id }, lock: { mode: 'pessimistic_write' } });
+        if (!fresh) return;
+
+        await em
+          .createQueryBuilder()
+          .update(BookingSupplierStatus)
+          .set({ status: SupplierBookingStatusValue.PENDING, confirmedAt: null, updatedBy: userId ?? null })
+          .where('booking_id = :bookingId AND status = :confirmed', {
+            bookingId: booking.id,
+            confirmed: SupplierBookingStatusValue.CONFIRMED,
+          })
+          .execute();
+
+        const days = Array.isArray(fresh.itinerarySnapshot) ? fresh.itinerarySnapshot : [];
+        const next = pendingOverridesForAllLines(fresh.lineStatuses, days);
+        if (next) {
+          await em.update(Booking, { id: booking.id }, { lineStatuses: next });
+          booking.lineStatuses = next;
+        }
+      });
+    } catch (e: any) {
+      this.logger.warn(`Status reset failed after a pax change on ${booking.id}: ${e?.message ?? e}`);
+    }
   }
 
   // ── Travellers / Rooms stat cards (booking page) ────────────────────────────
@@ -1363,6 +1448,7 @@ export class BookingsService {
       );
     }
     this.assertNotLocked(booking);
+    const paxRoomBefore = BookingsService.paxRoomSnapshot(booking);
 
     // ── Travellers ──
     if (dto.adultsCount !== undefined || dto.childrenCount !== undefined) {
@@ -1445,7 +1531,12 @@ export class BookingsService {
       booking.blockTourLeaderRooms = leader;
     }
 
-    return this.bookingRepository.save(booking);
+    const savedCounts = await this.bookingRepository.save(booking);
+    // A different number of travellers → every confirmed hotel / transport / flight / guide / permit goes back to Pending.
+    if (BookingsService.paxRoomChanged(paxRoomBefore, BookingsService.paxRoomSnapshot(savedCounts))) {
+      await this.resetConfirmedStatusesAfterPaxChange(savedCounts, currentUser?.id ?? null);
+    }
+    return savedCounts;
   }
 
   /** True when anything beyond the blank defaults was entered for this traveller. */
@@ -1460,6 +1551,9 @@ export class BookingsService {
       p.dietaryRestriction?.trim() ||
       p.maritalStatus?.trim() ||
       p.email?.trim() ||
+      p.flightDate ||
+      p.flightTime ||
+      p.flightNumber?.trim() ||
       p.preNight?.stay ||
       p.postNight?.stay
     );

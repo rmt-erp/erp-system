@@ -1046,3 +1046,183 @@ export function GuideAssignmentEditor({
   // runs and keeps the real (unseen) qty correct.
   return null;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TransportFlightFields
+//
+// Optional flight details (date, 24-hour time, flight number) attached to a
+// transport item. Stored on the transport selection itself as
+//   flightDate   "yyyy-MM-dd"   (or null)
+//   flightTime   "HH:mm" 24h    (or null)
+//   flightNumber "AB 123"       (or null)
+// so they save with the day exactly like every other selection field.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface TransportFlightPatch {
+  flightDate?: string | null;
+  flightTime?: string | null;
+  flightNumber?: string | null;
+}
+
+interface TransportFlightFieldsProps {
+  flightDate?: string | null;
+  flightTime?: string | null;
+  flightNumber?: string | null;
+  onUpdate: (patch: TransportFlightPatch) => void;
+}
+
+const FLIGHT_HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
+const FLIGHT_MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
+
+function splitFlightTime(t?: string | null): { hh: string; mm: string } {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(t ?? "").trim());
+  if (!m) return { hh: "", mm: "" };
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!(h >= 0 && h <= 23 && min >= 0 && min <= 59)) return { hh: "", mm: "" };
+  return { hh: String(h).padStart(2, "0"), mm: String(min).padStart(2, "0") };
+}
+
+export function TransportFlightFields({
+  flightDate,
+  flightTime,
+  flightNumber,
+  onUpdate,
+}: TransportFlightFieldsProps) {
+  const { hh, mm } = splitFlightTime(flightTime);
+  const savedNumber = flightNumber ?? "";
+  const [numberDraft, setNumberDraft] = useState(savedNumber);
+
+  // Keep the draft in step if the saved value changes from elsewhere.
+  useEffect(() => {
+    setNumberDraft(savedNumber);
+  }, [savedNumber]);
+
+  const commitNumber = () => {
+    const next = numberDraft.trim().replace(/\s+/g, " ").toUpperCase();
+    setNumberDraft(next);
+    if (next === savedNumber) return;
+    onUpdate({ flightNumber: next || null });
+  };
+
+  // Hour and minute are picked separately. Picking one while the other is
+  // still empty fills the other with "00" so a complete 24h time is always
+  // what gets saved; choosing "--" on either clears the time.
+  const setHour = (value: string) => {
+    if (!value) return onUpdate({ flightTime: null });
+    onUpdate({ flightTime: `${value}:${mm || "00"}` });
+  };
+  const setMinute = (value: string) => {
+    if (!value) return onUpdate({ flightTime: null });
+    onUpdate({ flightTime: `${hh || "00"}:${value}` });
+  };
+
+  const labelStyle: React.CSSProperties = {
+    display: "flex",
+    flexDirection: "column",
+    gap: 3,
+    minWidth: 0,
+  };
+  const captionStyle: React.CSSProperties = { fontSize: 10, fontWeight: 600, color: "#475569" };
+  const fieldStyle: React.CSSProperties = {
+    height: 30,
+    padding: "0 8px",
+    fontSize: 12,
+    color: "#0F172A",
+    background: "#fff",
+    border: "1px solid #CBD5E1",
+    borderRadius: 7,
+    outline: "none",
+    boxSizing: "border-box",
+    fontFamily: "inherit",
+  };
+
+  return (
+    <div
+      style={{
+        marginTop: 8,
+        padding: "10px 12px",
+        background: "#F8FAFC",
+        borderRadius: 10,
+        border: "1px solid #E2E8F0",
+      }}
+    >
+      <div
+        style={{
+          fontSize: 10,
+          fontWeight: 700,
+          color: "#94A3B8",
+          textTransform: "uppercase",
+          letterSpacing: "0.07em",
+          marginBottom: 8,
+        }}
+      >
+        Flight details
+      </div>
+
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <label style={labelStyle}>
+          <span style={captionStyle}>Flight date</span>
+          <input
+            type="date"
+            value={flightDate ?? ""}
+            onChange={(e) => onUpdate({ flightDate: e.target.value || null })}
+            style={{ ...fieldStyle, width: 150 }}
+          />
+        </label>
+
+        <div style={labelStyle}>
+          <span style={captionStyle}>Flight time (24h)</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <select
+              aria-label="Flight time hour"
+              value={hh}
+              onChange={(e) => setHour(e.target.value)}
+              style={{ ...fieldStyle, width: 62, cursor: "pointer" }}
+            >
+              <option value="">HH</option>
+              {FLIGHT_HOURS.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </select>
+            <span style={{ fontWeight: 700, color: "#64748B" }}>:</span>
+            <select
+              aria-label="Flight time minute"
+              value={mm}
+              onChange={(e) => setMinute(e.target.value)}
+              style={{ ...fieldStyle, width: 62, cursor: "pointer" }}
+            >
+              <option value="">MM</option>
+              {FLIGHT_MINUTES.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <label style={{ ...labelStyle, flex: 1, minWidth: 120 }}>
+          <span style={captionStyle}>Flight number</span>
+          <input
+            type="text"
+            value={numberDraft}
+            placeholder="e.g. QR 647"
+            maxLength={20}
+            onChange={(e) => setNumberDraft(e.target.value)}
+            onBlur={commitNumber}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            style={{ ...fieldStyle, width: "100%" }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}

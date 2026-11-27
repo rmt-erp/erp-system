@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Plus, X, FileText, AlertCircle, Clock, Calendar, DollarSign } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Plus, X, Pencil, Check, FileText, AlertCircle, Clock, Calendar, DollarSign } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   type S4Permit,
@@ -37,6 +37,10 @@ const inputCls = cn(
 
 const labelCls = 'block text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1.5';
 
+/** <input type="date"> only accepts YYYY-MM-DD. Saved rows may carry a full ISO timestamp. */
+const toDateInput = (d: string | null | undefined): string | null =>
+  d ? String(d).slice(0, 10) : null;
+
 // ── Validity badge ────────────────────────────────────────────────────────────
 
 function ValidityBadge({ validUntil }: { validUntil: string | null | undefined }) {
@@ -65,6 +69,13 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
     markupPercentage,
   });
 
+  // id of the row currently loaded into the form for editing (null = add mode)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+
+  // Guard against a stale id (e.g. the row being edited no longer exists)
+  const isEditing = editingId !== null && data.rows.some(r => r.id === editingId);
+
   const updateForm = (key: string, value: any) =>
     setForm(f => ({ ...f, [key]: value }));
 
@@ -80,21 +91,54 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
     isUsd,
   });
 
-  const addRow = () => {
+  const resetForm = () => {
+    setForm({ ...EMPTY_ROW(), markupPercentage });
+    setEditingId(null);
+  };
+
+  // Load an existing row into the form so it can be updated
+  const startEdit = (row: PermitRow) => {
+    setForm({
+      name:             row.name,
+      shortDescription: row.shortDescription ?? '',
+      basePrice:        row.basePrice,
+      markupPercentage: row.markupPercentage,
+      validFrom:        toDateInput(row.validFrom),
+      validUntil:       toDateInput(row.validUntil),
+    });
+    setEditingId(row.id);
+    // Bring the form into view (the table can be far below it)
+    requestAnimationFrame(() =>
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    );
+  };
+
+  const saveRow = () => {
     if (!form.name.trim() || form.basePrice <= 0) return;
-    const newRow: PermitRow = {
-      id: uid(),
+    const values = {
       ...form,
       name:             form.name.trim(),
       shortDescription: form.shortDescription.trim(),
       ...derived,
     };
-    onChange({ rows: [...data.rows, newRow] });
-    setForm({ ...EMPTY_ROW(), markupPercentage });
+
+    if (isEditing) {
+      // Update in place — keeps the same id and the same position in the table
+      onChange({
+        rows: data.rows.map(r => (r.id === editingId ? { ...r, ...values } : r)),
+      });
+    } else {
+      const newRow: PermitRow = { id: uid(), ...values };
+      onChange({ rows: [...data.rows, newRow] });
+    }
+    resetForm();
   };
 
-  const removeRow = (id: string) =>
+  const removeRow = (id: string) => {
     onChange({ rows: data.rows.filter(r => r.id !== id) });
+    // Deleting the row that is being edited cancels the edit
+    if (id === editingId) resetForm();
+  };
 
   // Count expiry statuses for summary
   const expiredCount      = data.rows.filter(r => getValidityStatus(r.validUntil) === 'expired').length;
@@ -141,12 +185,29 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
         </div>
       )}
 
-      {/* Add form */}
-      <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-stone-100 bg-stone-50/60">
-          <span className="text-[10px] font-semibold text-stone-400 uppercase tracking-widest">
-            Add permit entry
+      {/* Add / edit form */}
+      <div
+        ref={formRef}
+        className={cn(
+          'bg-white border rounded-xl overflow-hidden transition-colors',
+          isEditing ? 'border-amber-300 ring-2 ring-amber-100' : 'border-stone-200',
+        )}
+      >
+        <div className={cn(
+          'px-4 py-3 border-b flex items-center justify-between gap-2',
+          isEditing ? 'border-amber-100 bg-amber-50/60' : 'border-stone-100 bg-stone-50/60',
+        )}>
+          <span className={cn(
+            'text-[10px] font-semibold uppercase tracking-widest',
+            isEditing ? 'text-amber-600' : 'text-stone-400',
+          )}>
+            {isEditing ? 'Edit permit entry' : 'Add permit entry'}
           </span>
+          {isEditing && (
+            <span className="text-[10px] text-amber-600">
+              Editing “{data.rows.find(r => r.id === editingId)?.name}”
+            </span>
+          )}
         </div>
 
         <div className="p-4 space-y-3">
@@ -286,15 +347,26 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={addRow}
-            disabled={!form.name.trim() || form.basePrice <= 0}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add to table
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={saveRow}
+              disabled={!form.name.trim() || form.basePrice <= 0}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              {isEditing ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              {isEditing ? 'Update permit' : 'Add to table'}
+            </button>
+            {isEditing && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="px-4 py-2 rounded-lg border border-stone-200 bg-white text-stone-600 text-xs font-medium hover:bg-stone-50 hover:border-stone-300 transition-colors"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -334,7 +406,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
                   <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
-                  <th className="w-10" />
+                  <th className="w-16" />
                 </tr>
               </thead>
               <tbody>
@@ -343,12 +415,14 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                   const isExpired   = vs === 'expired';
                   const isSoon      = vs === 'expiring-soon';
                   const hasDate     = !!(row.validFrom || row.validUntil);
+                  const isBeingEdited = isEditing && row.id === editingId;
 
                   return (
                     <tr
                       key={row.id}
                       className={cn(
                         'border-b border-stone-50 last:border-0',
+                        isBeingEdited ? 'bg-amber-50 ring-1 ring-inset ring-amber-200' :
                         isExpired ? 'bg-red-50/50'   :
                         isSoon    ? 'bg-amber-50/40' :
                         idx % 2   ? 'bg-stone-50/40' : 'bg-white',
@@ -429,14 +503,33 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                         )}
                       </td>
 
-                      {/* Remove */}
+                      {/* Edit / Remove */}
                       <td className="px-2 py-2.5">
-                        <button
-                          onClick={() => removeRow(row.id)}
-                          className="w-6 h-6 flex items-center justify-center rounded-md text-stone-300 hover:text-red-500 hover:bg-red-50 transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => startEdit(row)}
+                            title="Edit permit"
+                            aria-label={`Edit ${row.name}`}
+                            className={cn(
+                              'w-6 h-6 flex items-center justify-center rounded-md transition-colors',
+                              isBeingEdited
+                                ? 'text-amber-600 bg-amber-100'
+                                : 'text-stone-300 hover:text-stone-700 hover:bg-stone-100',
+                            )}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeRow(row.id)}
+                            title="Remove permit"
+                            aria-label={`Remove ${row.name}`}
+                            className="w-6 h-6 flex items-center justify-center rounded-md text-stone-300 hover:text-red-500 hover:bg-red-50 transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

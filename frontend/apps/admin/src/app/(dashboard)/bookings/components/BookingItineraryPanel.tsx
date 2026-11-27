@@ -113,6 +113,8 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
           departureDate={booking.departureDate ?? null}
           returnDate={booking.returnDate ?? null}
           readOnly={readOnly}
+          roomAssignments={booking.roomAssignments ?? []}
+          paxDetails={booking.paxDetails ?? []}
         />
       </div>
     </div>

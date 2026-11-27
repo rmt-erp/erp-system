@@ -25,6 +25,10 @@ export interface TripPax {
   dietaryRestriction: string | null;
   /** Optional — only present when set, so older pax keep exactly the same shape. */
   maritalStatus?: string | null;
+  /** Optional per-pax flight details — only present when set, so older pax keep exactly the same shape. */
+  flightDate?: string | null;
+  flightTime?: string | null;
+  flightNumber?: string | null;
   roomTypeId: string | null;
   roomTypeName: string | null;
   /** Block bookings only (QT Generate). Left out entirely when the pax has none, so other bookings are unchanged. */
@@ -181,6 +185,9 @@ function normalizePax(raw: any, fallbackLabel: string): TripPax {
     roomTypeName: str(raw?.roomTypeName),
     // Only present when sent, so a booking that never had them keeps exactly the same pax shape as before.
     ...(str(raw?.maritalStatus) ? { maritalStatus: str(raw?.maritalStatus) } : {}),
+    ...(str(raw?.flightDate) ? { flightDate: str(raw?.flightDate) } : {}),
+    ...(str(raw?.flightTime) ? { flightTime: str(raw?.flightTime) } : {}),
+    ...(str(raw?.flightNumber) ? { flightNumber: str(raw?.flightNumber) } : {}),
     ...(preNight ? { preNight } : {}),
     ...(postNight ? { postNight } : {}),
   };
@@ -191,6 +198,8 @@ function paxEqual(a: TripPax, b: TripPax): boolean {
     a.paxName === b.paxName && a.email === b.email && a.nationality === b.nationality && a.gender === b.gender &&
     a.dob === b.dob && a.passportNo === b.passportNo && a.passportExpiry === b.passportExpiry &&
     a.dietaryRestriction === b.dietaryRestriction && (a.maritalStatus ?? null) === (b.maritalStatus ?? null) &&
+    (a.flightDate ?? null) === (b.flightDate ?? null) && (a.flightTime ?? null) === (b.flightTime ?? null) &&
+    (a.flightNumber ?? null) === (b.flightNumber ?? null) &&
     nightEqual(a.preNight, b.preNight) && nightEqual(a.postNight, b.postNight)
   );
 }
@@ -355,6 +364,15 @@ export function planTripAmendment(current: TripCurrent, input: TripInput): TripP
   }
   if (JSON.stringify(roomAssignments) !== JSON.stringify(current.roomAssignments ?? [])) {
     changes.push({ field: 'roomAssignments', label: 'Room sharing', oldValue: `${(current.roomAssignments ?? []).length} room(s)`, newValue: `${roomAssignments.length} room(s)` });
+  }
+
+  // When the rooms were sent, every traveller's own room type follows the room they sit in (the same stamping the
+  // Edit page and the New Booking page do), so the booking page's Room line and the Rooms panel never disagree.
+  if (input.roomAssignments !== undefined) {
+    paxDetails = paxDetails.map((p) => {
+      const room = roomAssignments.find((r) => r.paxIds.includes(p.id));
+      return { ...p, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
+    });
   }
 
   return {
