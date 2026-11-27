@@ -43,6 +43,12 @@ export interface BookingPaxDetail {
   dietaryRestriction: string | null;
   /** 'single' | 'married' | 'divorced' | 'widowed'. Optional — older bookings don't have it. */
   maritalStatus?: string | null;
+  /** This pax's flight date, yyyy-MM-dd. Optional — older bookings don't have it. */
+  flightDate?: string | null;
+  /** This pax's flight time, HH:mm (24-hour). Optional. */
+  flightTime?: string | null;
+  /** This pax's flight number, e.g. "QR 647". Optional. */
+  flightNumber?: string | null;
   /**
    * Room type UUID this pax is booked into. Derived/denormalized from
    * whichever BookingRoomAssignment this pax's id appears in — not edited
@@ -522,6 +528,8 @@ export interface RevisionChanges {
   costing: RevisionCostingChange | null;
   /** Trip-detail amendments only: one before → after line per change. */
   trip?: RevisionTripChange[];
+  /** "Additional booking" amendments only: the days that were added. */
+  additional?: { dayNumber: number; kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; title: string }[];
 }
 
 export interface RevisionTripChange {
@@ -569,7 +577,7 @@ export interface BookingRevisionSummary {
   /** 1 = the booking as locked; 2.. = each amendment. */
   revisionNumber: number;
   kind: 'original' | 'amendment';
-  scope: RevisionScope | 'trip' | null;
+  scope: RevisionScope | 'trip' | 'additional' | null;
   amendedDayNumbers: number[];
   costingChanged: boolean;
   changes: RevisionChanges;
@@ -645,6 +653,25 @@ export interface CreateTripRevisionResult {
   supplierDatesShifted: number;
   priceUnchanged: boolean;
   pdfBodyStale: boolean;
+}
+
+/**
+ * Additional booking on a locked booking: pre nights, post nights, airport arrivals and airport departures, each a
+ * new day. The server places the days (arrival, pre night, the trip, post night, departure), renumbers the days
+ * around them and moves the travel dates. The price is not changed.
+ */
+export interface CreateAdditionalBookingPayload {
+  additions: { kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; day: any }[];
+  reason?: string;
+}
+
+export interface CreateAdditionalBookingResult {
+  booking: Booking;
+  revision: BookingRevisionSummary;
+  priceUnchanged: boolean;
+  pdfBodyStale: boolean;
+  /** Hotel / transport lines that were added and now wait for their department to confirm. */
+  pendingLines: number;
 }
 
 /** One comment on a booking's discussion thread — see BookingComment entity. */
@@ -1050,6 +1077,9 @@ export const bookingApi = {
 
   createTripRevision: (bookingId: string, payload: CreateTripRevisionPayload) =>
     apiClient.post<CreateTripRevisionResult>(`/bookings/${bookingId}/revisions/trip-details`, payload).then((r) => r.data),
+
+  createAdditional: (bookingId: string, payload: CreateAdditionalBookingPayload) =>
+    apiClient.post<CreateAdditionalBookingResult>(`/bookings/${bookingId}/revisions/additional`, payload).then((r) => r.data),
 
   // ── Comments (discussion thread — used by BookingCommentsPanel) ─────────
 

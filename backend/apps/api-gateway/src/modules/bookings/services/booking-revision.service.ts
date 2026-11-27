@@ -6,6 +6,11 @@ import { Booking } from '../entities/booking.entity';
 import { BookingRevision, BookingRevisionSnapshot } from '../entities/booking-revision.entity';
 import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
 import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
+import { CreateAdditionalBookingDto } from '../dto/create-additional-booking.dto';
+import { BookingTicketing } from '../entities/booking-ticketing.entity';
+import { BookingVoucher } from '../entities/booking-voucher.entity';
+import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
+import { BookingVendorEmail } from '../entities/booking-vendor-email.entity';
 import { BookingSupplierStatus, SupplierBookingStatusValue, SupplierType } from '../entities/booking-supplier-status.entity';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BookingsService, LOCKED_BOOKING_STATUSES } from './bookings.service';
@@ -36,6 +41,20 @@ import {
   tripChangeResetsStatuses,
 } from '../utils/booking-amend-lines.util';
 import { AmendmentLogEntry, buildAmendmentLog } from '../utils/booking-amendment-log.util';
+import {
+  DayMap,
+  KIND_LABEL,
+  mapDay,
+  mapEntries,
+  planAdditions,
+  remapCostingDays,
+  remapDayKeyedObject,
+  remapDayList,
+  remapLineStatusKeys,
+  remapPackageOffsets,
+  remapTicketingKey,
+  renumberDays,
+} from '../utils/booking-additional.util';
 
 const isoDate = (d: Date | string | null | undefined): string | null => {
   if (!d) return null;
@@ -458,6 +477,235 @@ export class BookingRevisionService {
         }
       }
     });
+  }
+
+  // ── Additional booking: pre night, post night, airport arrival / departure ──
+
+  /**
+   * Adds days to a LOCKED booking: pre nights and airport arrivals in front of the trip, post nights and airport
+   * departures behind it. The existing days keep their content; they only get new day numbers when a day is
+   * added in front of them, and every table that stores a day number is moved in the same transaction.
+   * Saved as a new version, like any other amendment. The price is not changed.
+   */
+  async applyAdditional(bookingId: string, dto: CreateAdditionalBookingDto, user?: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+
+    let result: { booking: Booking; revision: BookingRevision; linePlans: AmendLinePlan[] };
+    try {
+      result = await this.withBookingNumberRetry(() =>
+        this.repo.manager.transaction(async (em) => this.applyAdditionalInTransaction(em, bookingId, dto, user)),
+      );
+    } catch (err) {
+      if (err instanceof RevisionValidationError) throw new BadRequestException(err.message);
+      throw err;
+    }
+
+    const { booking, revision, linePlans } = result;
+
+    // Same follow-up as a day amendment: the new hotel / transport lines get Pending status rows and the
+    // departments are told. Best effort — the booking is already saved and these must never undo it.
+    let pendingLines = 0;
+    try {
+      await this.syncAmendedLines(bookingId, linePlans, user?.id ?? null);
+    } catch (e: any) {
+      this.logger.warn(`Supplier status sync failed after additional booking on ${bookingId}: ${e?.message ?? e}`);
+    }
+    try {
+      const notices = noticesFromPlans(linePlans);
+      pendingLines = notices.filter((n) => n.kind !== 'removed').length;
+      if (notices.length) {
+        void this.tasks.notifyAmendedLines(
+          { bookingId, revisionNumber: revision.revisionNumber, lines: notices },
+          user ?? undefined,
+        );
+      }
+    } catch (e: any) {
+      this.logger.warn(`Additional booking notification failed for ${bookingId}: ${e?.message ?? e}`);
+    }
+
+    let latest = booking;
+    try {
+      latest = await this.bookingsService.regeneratePdfHtml(bookingId, user ?? undefined);
+    } catch (e: any) {
+      this.logger.warn(`PDF html refresh failed after additional booking on ${bookingId}: ${e?.message ?? e}`);
+    }
+
+    const { snapshot: _omit, ...summary } = revision;
+    return {
+      booking: latest,
+      revision: summary as BookingRevisionSummary,
+      pdfBodyStale: !!latest.pdfBodyHtml,
+      priceUnchanged: true,
+      pendingLines,
+    };
+  }
+
+  private async applyAdditionalInTransaction(
+    em: EntityManager,
+    bookingId: string,
+    dto: CreateAdditionalBookingDto,
+    user?: RequestUser | null,
+  ) {
+    const booking = await em.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
+    if (!booking) throw new NotFoundException(`Booking with ID ${bookingId} not found`);
+
+    await this.assertMayAmend(booking, user);
+    if (!LOCKED_BOOKING_STATUSES.includes(booking.status)) {
+      throw new BadRequestException(
+        'Only a confirmed (locked) booking is amended. This booking is not locked yet — edit it directly instead.',
+      );
+    }
+
+    const currentDays: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+    if (currentDays.length === 0) {
+      throw new RevisionValidationError('This booking has no itinerary days, so there is nothing to add pre nights, post nights or airport transfers to');
+    }
+
+    const plan = planAdditions(currentDays, dto.additions as any[], isoDate(booking.departureDate), isoDate(booking.returnDate));
+
+    // The original days only change their number. Compared against their renumbered selves, so the vendor-invoice
+    // lock sees exactly what is new: a night at a hotel whose invoice is approved is refused (Admin can).
+    const renumbered = renumberDays(currentDays, plan.mapping);
+    await this.invoices.assertDaysChangeAllowed(bookingId, renumbered, plan.days, user);
+
+    // Baseline (revision 1 = the booking as locked), captured the first time it is amended.
+    const last = await em.findOne(BookingRevision, { where: { bookingId }, order: { revisionNumber: 'DESC' } });
+    if (!last) {
+      await em.save(
+        em.create(BookingRevision, {
+          bookingId,
+          revisionNumber: 1,
+          kind: 'original',
+          scope: null,
+          amendedDayNumbers: [],
+          costingChanged: false,
+          changes: { days: [], costing: null },
+          reason: null,
+          createdBy: null,
+          createdByName: null,
+          snapshot: snapshotOf(booking),
+        }),
+      );
+    }
+    const revisionNumber = (last?.revisionNumber ?? 1) + 1;
+
+    // ── Move every stored day number, then apply to the live booking ───────
+    await this.moveStoredDayNumbers(em, booking, plan.mapping);
+
+    const linePlans = planAmendedLines(renumbered, plan.days, plan.newDayNumbers);
+    const remapped = linePlans.length ? remapLineStatuses(booking.lineStatuses, linePlans) : null;
+    if (remapped) booking.lineStatuses = remapped;
+
+    booking.itinerarySnapshot = plan.days as any;
+    if (plan.departureDate && plan.frontCount > 0) booking.departureDate = new Date(plan.departureDate);
+    if (plan.returnDate && plan.backCount > 0) booking.returnDate = new Date(plan.returnDate);
+
+    await this.bookingsService.assignBookingNumberIfMissing(booking, em, plan.departureDate);
+    const savedBooking = await em.save(booking);
+
+    const changes: RevisionChanges = {
+      days: plan.added.map((a) => ({
+        dayNumber: a.dayNumber,
+        lines: [
+          `${KIND_LABEL[a.kind]} added`,
+          ...summarizeDayChange(undefined, plan.days[a.dayNumber - 1]).filter((l) => !l.startsWith('Title:')),
+        ],
+      })),
+      costing: null,
+      additional: plan.added,
+    };
+
+    const createdByName = await this.resolveName(em, user);
+    const revision = await em.save(
+      em.create(BookingRevision, {
+        bookingId,
+        revisionNumber,
+        kind: 'amendment',
+        scope: 'additional',
+        amendedDayNumbers: plan.newDayNumbers,
+        costingChanged: false,
+        changes,
+        reason: dto.reason?.trim() || null,
+        createdBy: user?.id ?? null,
+        createdByName,
+        snapshot: snapshotOf(savedBooking),
+      }),
+    );
+
+    return { booking: savedBooking, revision, linePlans };
+  }
+
+  /**
+   * Everything that remembers "Day N" has to follow when days are added in front of it:
+   *   on the booking row   → line_statuses keys, pdf_day_overrides, deleted_day_numbers, costing lines, packages[].dayOffset
+   *   in other tables      → supplier status rows, ticketing rows (+ their line_key), vouchers, PDF images, vendor-email day lists
+   * Changes the booking ENTITY in memory (the caller saves it) and writes the other tables directly.
+   * Does nothing when no existing day moved (e.g. only post nights / departures were added).
+   */
+  private async moveStoredDayNumbers(em: EntityManager, booking: Booking, map: DayMap): Promise<void> {
+    if (map.size === 0) return;
+    const bookingId = booking.id;
+
+    const lineStatuses = remapLineStatusKeys(booking.lineStatuses, map);
+    if (lineStatuses) booking.lineStatuses = lineStatuses;
+    const overrides = remapDayKeyedObject(booking.pdfDayOverrides, map);
+    if (overrides) booking.pdfDayOverrides = overrides;
+    const deleted = remapDayList(booking.deletedDayNumbers, map);
+    if (deleted) booking.deletedDayNumbers = deleted;
+    const costing = remapCostingDays(booking.costing, map);
+    if (costing) booking.costing = costing;
+    const packages = remapPackageOffsets(booking.packages, map);
+    if (packages) booking.packages = packages;
+
+    // Plain integer columns: one UPDATE each, a CASE that only lists the days that move.
+    const olds = mapEntries(map).map(([from]) => from);
+    const caseSql = (col: string) =>
+      `CASE ${mapEntries(map)
+        .map(([from, to]) => `WHEN ${Number(from)} THEN ${Number(to)}`)
+        .join(' ')} ELSE ${col} END`;
+    for (const entity of [BookingSupplierStatus, BookingPdfImage] as const) {
+      await em
+        .createQueryBuilder()
+        .update(entity as any)
+        .set({ dayNumber: () => caseSql('"day_number"') })
+        .where('booking_id = :bookingId AND day_number IN (:...olds)', { bookingId, olds })
+        .execute();
+    }
+
+    // Ticketing: (booking_id, line_key) is unique, and keys like "1:0" → "2:0" would collide with their
+    // neighbours while the rows are being moved. So every affected key is parked first, then set for good.
+    const tickets = await em.find(BookingTicketing, { where: { bookingId } });
+    const moving = tickets.filter((t) => map.has(Number(t.dayNumber)) || remapTicketingKey(t.lineKey, map) !== t.lineKey);
+    for (const t of moving) {
+      await em.update(BookingTicketing, { id: t.id }, { lineKey: `~${t.id}` });
+    }
+    for (const t of moving) {
+      await em.update(
+        BookingTicketing,
+        { id: t.id },
+        { lineKey: remapTicketingKey(t.lineKey, map), dayNumber: mapDay(map, Number(t.dayNumber)) },
+      );
+    }
+
+    // Vouchers: the column, and the day number a transfer voucher repeats inside its details.
+    const vouchers = await em.find(BookingVoucher, { where: { bookingId } });
+    for (const v of vouchers) {
+      const col = v.dayNumber === null || v.dayNumber === undefined ? null : mapDay(map, Number(v.dayNumber));
+      const det: any = v.details;
+      const inner = det && typeof det === 'object' && Number.isInteger(Number(det.dayNumber)) && map.has(Number(det.dayNumber));
+      if (col === v.dayNumber && !inner) continue;
+      await em.update(BookingVoucher, { id: v.id }, {
+        dayNumber: col,
+        ...(inner ? { details: { ...det, dayNumber: map.get(Number(det.dayNumber)) } } : {}),
+      } as any);
+    }
+
+    // Vendor emails remember which days they covered.
+    const emails = await em.find(BookingVendorEmail, { where: { bookingId } });
+    for (const mail of emails) {
+      const next = remapDayList(mail.dayNumbers, map);
+      if (next) await em.update(BookingVendorEmail, { id: mail.id }, { dayNumbers: next });
+    }
   }
 
   // ── Amend trip details: travel dates, pax size, travellers ─────────────────

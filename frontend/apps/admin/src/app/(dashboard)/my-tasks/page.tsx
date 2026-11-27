@@ -11,6 +11,11 @@ import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { myTasksApi, taskHref, taskItinerary, taskTableHref, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
 import { MarginRequestsPanel } from "./MarginRequestsPanel";
+import {
+  DEFAULT_TASK_DATE_FILTER, HISTORY_TAB_STATUS_OPTIONS, TASKS_TAB_STATUS_OPTIONS, TASK_DATE_PRESETS,
+  isDateFilterActive, isTasksTabStatusFilter, taskDateMatches, taskStatusMatches,
+  type TaskDateFilter, type TaskDatePreset, type TaskStatusFilter,
+} from "@/lib/task-filters";
 import { isFinalBookingTask, isTaskSection, sectionTaskHeadline, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from "@/lib/task-sections";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -62,6 +67,7 @@ const cardHref = (t: MyTask) =>
   t.section === "operation" && t.relation !== "assigned_by_me" ? taskHref(t) : taskTableHref(t);
 
 type FilterKey = "all" | "open" | "unseen";
+type ViewKey = "tasks" | "history";
 
 /** "027QT00123" — or, when the booking has a file name of its own, "FileName (027QT00123)". */
 function bookingFileLabel(t: MyTask) {
@@ -380,6 +386,11 @@ function TaskGroupCard({ tasks }: { tasks: MyTask[] }) {
 export default function MyTasksPage() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [query, setQuery] = useState("");
+  // "Tasks" = unresolved tasks only; "History" = every task (resolved and cancelled included).
+  const [view, setView] = useState<ViewKey>("tasks");
+  // Status (the real task statuses) and created-date filters; they apply to whichever tab is open.
+  const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
+  const [dateFilter, setDateFilter] = useState<TaskDateFilter>(DEFAULT_TASK_DATE_FILTER);
 
   const { data: tasks = [], isLoading, isError } = useQuery({
     queryKey: ["my-tasks", "list"],
@@ -388,12 +399,36 @@ export default function MyTasksPage() {
     refetchOnWindowFocus: true,
   });
 
-  // Resolved tasks are removed from this page automatically (they stay on the booking's Communication tab).
-  // The API still returns them because other screens (e.g. the Operation desk) need them, so hide them here.
-  const activeTasks = useMemo(() => tasks.filter((t) => t.status !== "done"), [tasks]);
+  // The Tasks tab only shows unresolved tasks (resolved and cancelled ones move to History).
+  // The API returns every task because other screens (e.g. the Operation desk) need them, so filter here.
+  const activeTasks = useMemo(() => tasks.filter(isOpen), [tasks]);
 
   // One card per itinerary-level request (see groupTasks); every other task stays its own card.
   const entries = useMemo(() => groupTasks(activeTasks), [activeTasks]);
+
+  // History: every task, most recently updated first, grouped the same way.
+  const historyTasks = useMemo(() => [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [tasks]);
+  const historyEntries = useMemo(() => groupTasks(historyTasks), [historyTasks]);
+
+  const filtersActive = statusFilter !== "all" || isDateFilterActive(dateFilter);
+  const clearFilters = () => {
+    setStatusFilter("all");
+    setDateFilter(DEFAULT_TASK_DATE_FILTER);
+  };
+  // The Tasks tab only lists unresolved tasks, so a Resolved / Cancelled / Unresolved filter can't carry over to it.
+  const changeView = (next: ViewKey) => {
+    setView(next);
+    if (next === "tasks" && !isTasksTabStatusFilter(statusFilter)) setStatusFilter("all");
+  };
+
+  // Status / date filters are applied to the tasks first, then the rest are grouped into cards as before.
+  const filteredEntries = useMemo(() => {
+    if (!filtersActive) return view === "history" ? historyEntries : entries;
+    const base = view === "history" ? historyTasks : activeTasks;
+    return groupTasks(
+      base.filter((t) => taskStatusMatches(statusFilter, t.status) && taskDateMatches(t.createdAt, dateFilter)),
+    );
+  }, [filtersActive, view, historyEntries, entries, historyTasks, activeTasks, statusFilter, dateFilter]);
 
   const counts = useMemo(
     () => ({
@@ -406,21 +441,23 @@ export default function MyTasksPage() {
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries.filter((e) => {
-      if (filter === "open" && !entryOpen(e)) return false;
-      if (filter === "unseen" && !entryUnseen(e)) return false;
+    return filteredEntries.filter((e) => {
+      // The Open / New activity chips belong to the Tasks tab; History lists everything.
+      if (view === "tasks" && filter === "open" && !entryOpen(e)) return false;
+      if (view === "tasks" && filter === "unseen" && !entryUnseen(e)) return false;
       if (!q) return true;
       return e.tasks.some((t) => {
         const hay = [
           t.title, t.description, t.bookingNumber, t.bookingFileName, t.customerName, t.authorName,
           t.itineraryTitle, t.bookingItineraryTitle,
+          STATUS_META[t.status]?.label, PRIORITY_META[t.priority]?.label,
           t.section ? TASK_SECTION_LABEL[t.section] : null,
           ...t.departmentNames, ...t.assignees.map((a) => a.name),
         ].filter(Boolean).join(" ").toLowerCase();
         return hay.includes(q);
       });
     });
-  }, [entries, filter, query]);
+  }, [filteredEntries, view, filter, query]);
 
   const FILTERS: { key: FilterKey; label: string }[] = [
     { key: "all", label: "All" },
@@ -433,7 +470,7 @@ export default function MyTasksPage() {
       <div>
         <h1 className="text-xl font-semibold text-foreground">My Tasks</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Tasks you created or that were assigned to you or your department, across all bookings. Click one to open the bookings
+          Unresolved tasks you created or that were assigned to you or your department, across all bookings — resolved and cancelled tasks are in the History tab. Click one to open the bookings
           table it belongs to — Block Booking for block bookings, Confirm Booking for normal ones. A request sent for several
           block bookings of an itinerary is shown as one card listing its booking files. &ldquo;Open task&rdquo; (or a booking
           file) opens that booking&apos;s own task.
@@ -443,9 +480,30 @@ export default function MyTasksPage() {
       {/* Partner Inbound margin-change requests (renders nothing when there are none). */}
       <MarginRequestsPanel />
 
+      {/* Tasks (unresolved only) / History (every task) */}
+      <div className="flex gap-1 self-start rounded-lg bg-muted p-1 w-fit">
+        {([
+          { key: "tasks", label: "Tasks", count: entries.length },
+          { key: "history", label: "History", count: historyEntries.length },
+        ] as const).map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => changeView(t.key)}
+            className={cn(
+              "rounded-md px-4 py-1.5 text-[13px] font-medium transition-colors",
+              view === t.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t.label}
+            <span className="ml-1.5 text-[11px] text-muted-foreground/70">{t.count}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">
-          {FILTERS.map((f) => (
+          {view === "tasks" && FILTERS.map((f) => (
             <button
               key={f.key}
               type="button"
@@ -470,10 +528,60 @@ export default function MyTasksPage() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tasks…"
+            placeholder={view === "tasks" ? "Search tasks…" : "Search history…"}
             className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-3 text-sm outline-none focus:border-orange-400"
           />
         </div>
+      </div>
+
+      {/* Status (the real task statuses) + created-date filters */}
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as TaskStatusFilter)}
+          aria-label="Filter by status"
+          className="h-9 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-orange-400"
+        >
+          {(view === "tasks" ? TASKS_TAB_STATUS_OPTIONS : HISTORY_TAB_STATUS_OPTIONS).map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </select>
+        <select
+          value={dateFilter.preset}
+          onChange={(e) => setDateFilter((f) => ({ ...f, preset: e.target.value as TaskDatePreset }))}
+          aria-label="Filter by created date"
+          className="h-9 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-orange-400"
+        >
+          {TASK_DATE_PRESETS.map((o) => (
+            <option key={o.value} value={o.value}>{o.value === "any" ? "Created: any date" : o.label}</option>
+          ))}
+        </select>
+        {dateFilter.preset === "custom" && (
+          <>
+            <input
+              type="date"
+              value={dateFilter.from}
+              max={dateFilter.to || undefined}
+              onChange={(e) => setDateFilter((f) => ({ ...f, from: e.target.value }))}
+              aria-label="Created from"
+              className="h-9 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-orange-400"
+            />
+            <span className="text-[12px] text-muted-foreground">to</span>
+            <input
+              type="date"
+              value={dateFilter.to}
+              min={dateFilter.from || undefined}
+              onChange={(e) => setDateFilter((f) => ({ ...f, to: e.target.value }))}
+              aria-label="Created to"
+              className="h-9 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-orange-400"
+            />
+          </>
+        )}
+        {filtersActive && (
+          <button type="button" onClick={clearFilters} className="text-[12.5px] font-medium text-orange-600 hover:underline">
+            Clear filters
+          </button>
+        )}
       </div>
 
       {isLoading ? (
@@ -490,11 +598,15 @@ export default function MyTasksPage() {
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-card p-10 text-center">
           <Inbox className="h-8 w-8 text-muted-foreground/50" />
           <p className="text-sm font-medium text-foreground">
-            {entries.length === 0 ? "No tasks yet" : "No tasks match this view"}
+            {(view === "history" ? historyEntries : entries).length === 0
+              ? view === "history" ? "No task history yet" : "No unresolved tasks"
+              : "No tasks match this view"}
           </p>
           <p className="text-[13px] text-muted-foreground">
-            {entries.length === 0
-              ? "Tasks you create or that are assigned to you will show up here."
+            {(view === "history" ? historyEntries : entries).length === 0
+              ? view === "history"
+                ? "Every task you create or that is assigned to you will be listed here."
+                : "Tasks you create or that are assigned to you will show up here until they are resolved."
               : "Try a different filter or search term."}
           </p>
         </div>

@@ -30,7 +30,7 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
-import { collectVendorLines, itineraryIdsOf, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { addDaysIso, collectVendorLines, itineraryIdsOf, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
 import { buildStayRoomDetailsXlsx, stayRoomDetailsFilename } from '../utils/stay-room-details-excel.util';
@@ -49,6 +49,7 @@ import {
   leftoverPlaceholders,
   mergeVendorBody,
   mergeVendorSubject,
+  nightExtensionText,
   styleBareTables,
   type VendorEmailMergeFields,
 } from '../booking-vendor-email.templates';
@@ -369,15 +370,33 @@ export class BookingVendorEmailService {
     hasSignatureImage = false,
     flight: { pnr?: string; agentCompanyPan?: string } = {},
   ): VendorEmailMergeFields {
-    const tripStart = booking.departureDate ? String(booking.departureDate).slice(0, 10) : null;
-    const tripEnd = booking.returnDate ? String(booking.returnDate).slice(0, 10) : null;
+    let tripStart = booking.departureDate ? String(booking.departureDate).slice(0, 10) : null;
+    let tripEnd = booking.returnDate ? String(booking.returnDate).slice(0, 10) : null;
+
+    // Pre-nights / Post-nights are extra one-night days added before / after the itinerary, and the booking's departure /
+    // return dates are moved to include them. Arrival and departure of the ITINERARY itself exclude them: arrival is the
+    // first day after the pre-nights, departure is the last day before the post-nights.
+    const snapshotDays: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+    if (tripStart && snapshotDays.some((d) => d?._nightExtension === 'pre' || d?._nightExtension === 'post')) {
+      const numbered = snapshotDays.map((d, i) => ({ n: Number(d?.dayNumber) || i + 1, kind: d?._nightExtension }));
+      const own = numbered.filter((d) => d.kind !== 'pre' && d.kind !== 'post').map((d) => d.n);
+      if (own.length > 0) {
+        const depart = tripStart;
+        const first = Math.min(...own);
+        const last = Math.max(...own);
+        if (numbered.some((d) => d.kind === 'pre')) tripStart = addDaysIso(depart, first - 1);
+        if (numbered.some((d) => d.kind === 'post')) tripEnd = addDaysIso(depart, last - 1);
+      }
+    }
 
     // Service Required Date: when THIS vendor is needed — first check-in / service date to last
     // check-out / service date. Falls back to the trip dates if the lines carry none.
-    const starts = lines.map((l) => l.date).filter((d): d is string => !!d).sort();
+    // Stays: the extra Pre / Post nights are not part of the arrival / departure (they are listed on their own).
+    const requiredLines = section === 'stay' && lines.some((l) => !l.nightKind) ? lines.filter((l) => !l.nightKind) : lines;
+    const starts = requiredLines.map((l) => l.date).filter((d): d is string => !!d).sort();
     // A stay line's check-out is the day after its last night: the next day for an ordinary night, later for a
     // multi-day hotel package or an explicit check-out (see stayCheckOutOf).
-    const ends = lines
+    const ends = requiredLines
       .map((l) => (section === 'stay' ? stayCheckOutOf(l) ?? l.date : l.endDate ?? l.date))
       .filter((d): d is string => !!d)
       .sort();
@@ -438,6 +457,8 @@ export class BookingVendorEmailService {
       serviceDates,
       servicesTableHtml: buildServicesTableHtml(lines, section),
       agentCompany: agentCompany || companyName,
+      preNightDates: section === 'stay' ? nightExtensionText(lines, 'pre') : '',
+      postNightDates: section === 'stay' ? nightExtensionText(lines, 'post') : '',
       stayDetailsHtml:
         section === 'stay'
           ? buildStayDetailsHtml(lines, {

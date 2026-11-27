@@ -17,6 +17,11 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { Can } from '@/components/can';
 import { isTaskSection, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from '@/lib/task-sections';
+import {
+  DEFAULT_TASK_DATE_FILTER, HISTORY_TAB_STATUS_OPTIONS, TASKS_TAB_STATUS_OPTIONS, TASK_DATE_PRESETS,
+  isDateFilterActive, isTasksTabStatusFilter, taskDateMatches, taskStatusMatches,
+  type TaskDateFilter, type TaskDatePreset, type TaskStatusFilter,
+} from '@/lib/task-filters';
 import { VendorResponseControl } from './VendorResponseControl';
 
 // ── Small helpers ───────────────────────────────────────────────────────────
@@ -415,7 +420,12 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
   const [priority, setPriority] = useState<BookingTaskPriority>('medium');
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [posting, setPosting] = useState(false);
-  const [showDone, setShowDone] = useState(false);
+  // Communication sub-tabs: "Tasks" = unresolved only, "History" = every task. Search applies to the open tab.
+  const [view, setView] = useState<'tasks' | 'history'>('tasks');
+  const [search, setSearch] = useState('');
+  // Filters (apply to whichever tab is open): status, and the date the task was created.
+  const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>('all');
+  const [dateFilter, setDateFilter] = useState<TaskDateFilter>(DEFAULT_TASK_DATE_FILTER);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const handledLink = useRef<string | null>(null);
@@ -469,12 +479,43 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     }));
   };
 
-  const { open, closed, summary } = useMemo(() => {
+  const { open, history, summary } = useMemo(() => {
     const activity = (t: BookingTaskItem) => t.lastReplyAt ?? t.createdAt;
     const open = tasks.filter((t) => !isClosed(t.status)).sort((a, b) => activity(b).localeCompare(activity(a)));
     const closed = tasks.filter((t) => isClosed(t.status)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    return { open, closed, summary: { total: tasks.length, done: tasks.filter((t) => t.status === 'done').length } };
+    // History: every task (unresolved and resolved / cancelled), most recently active first.
+    const lastTouched = (t: BookingTaskItem) => (t.lastReplyAt && t.lastReplyAt > t.updatedAt ? t.lastReplyAt : t.updatedAt);
+    const history = [...tasks].sort((a, b) => lastTouched(b).localeCompare(lastTouched(a)));
+    return { open, closed, history, summary: { total: tasks.length, done: tasks.filter((t) => t.status === 'done').length } };
   }, [tasks]);
+
+  // Search across what a task shows: departments, details, people, status, priority and section.
+  const searchQuery = search.trim().toLowerCase();
+  const matchesSearch = (t: BookingTaskItem) => {
+    if (!searchQuery) return true;
+    const hay = [
+      t.title, t.description, t.authorName, t.authorEmail, t.assigneeName, t.itineraryTitle,
+      STATUS_META[t.status]?.label, PRIORITY_META[t.priority]?.label,
+      isTaskSection(t.section) ? TASK_SECTION_LABEL[t.section] : null,
+      ...(t.departmentNames ?? []),
+      ...(t.assignees ?? []).map((a) => a.name),
+    ].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(searchQuery);
+  };
+  const matchesFilters = (t: BookingTaskItem) =>
+    taskStatusMatches(statusFilter, t.status) && taskDateMatches(t.createdAt, dateFilter);
+  const shownOpen = open.filter((t) => matchesSearch(t) && matchesFilters(t));
+  const shownHistory = history.filter((t) => matchesSearch(t) && matchesFilters(t));
+  const filtersActive = statusFilter !== 'all' || isDateFilterActive(dateFilter);
+  const clearFilters = () => {
+    setStatusFilter('all');
+    setDateFilter(DEFAULT_TASK_DATE_FILTER);
+  };
+  // The Tasks tab only lists unresolved tasks, so a Resolved / Cancelled / Unresolved filter can't carry over to it.
+  const changeView = (next: 'tasks' | 'history') => {
+    setView(next);
+    if (next === 'tasks' && !isTasksTabStatusFilter(statusFilter)) setStatusFilter('all');
+  };
 
   // Notification deep link (?tab=communication&task=<id>): open that task's chat and scroll to it, once.
   useEffect(() => {
@@ -483,7 +524,10 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     if (!target) return;
     handledLink.current = linkedTaskId;
     setExpanded((prev) => new Set(prev).add(linkedTaskId));
-    if (isClosed(target.status)) setShowDone(true);
+    if (isClosed(target.status)) setView('history');
+    setStatusFilter('all');
+    setDateFilter(DEFAULT_TASK_DATE_FILTER);
+    setSearch('');
     setTimeout(() => {
       document.getElementById(`task-${linkedTaskId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 150);
@@ -508,6 +552,10 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
       });
       resetComposer();
       setShowComposer(false);
+      setView('tasks');
+      setSearch('');
+      setStatusFilter('all');
+      setDateFilter(DEFAULT_TASK_DATE_FILTER);
       setExpanded((prev) => new Set(prev).add(created.id));
       qc.invalidateQueries({ queryKey });
       if (assigneeIds.length) {
@@ -812,22 +860,120 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
         </div>
       )}
 
-      {!isLoading && open.length > 0 && <div className="space-y-2">{open.map(renderTask)}</div>}
+      {/* Tasks (unresolved only) / History (every task) + search */}
+      {!isLoading && !isError && tasks.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex gap-1 rounded-lg bg-slate-100 p-1 self-start">
+              {([
+                { key: 'tasks', label: 'Tasks', count: open.length },
+                { key: 'history', label: 'History', count: history.length },
+              ] as const).map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => changeView(t.key)}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                    view === t.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  {t.label}
+                  <span className={`ml-1.5 text-[11px] ${view === t.key ? 'text-slate-500' : 'text-slate-400'}`}>{t.count}</span>
+                </button>
+              ))}
+            </div>
 
-      {!isLoading && open.length === 0 && closed.length > 0 && (
-        <p className="text-xs text-slate-400">All tasks are resolved. 🎉</p>
-      )}
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={view === 'tasks' ? 'Search tasks…' : 'Search history…'}
+                className="h-8 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-7 text-xs outline-none focus:border-blue-300"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-300 hover:text-slate-500"
+                  title="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
 
-      {!isLoading && closed.length > 0 && (
-        <div>
-          <button
-            onClick={() => setShowDone((v) => !v)}
-            className="flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-slate-600"
-          >
-            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showDone ? 'rotate-180' : ''}`} />
-            {showDone ? 'Hide' : 'Show'} {closed.length} resolved / cancelled
-          </button>
-          {showDone && <div className="mt-2 space-y-2">{closed.map(renderTask)}</div>}
+          {/* Filters: status (correct task statuses) and creation date */}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as TaskStatusFilter)}
+              aria-label="Filter by status"
+              className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-blue-300"
+            >
+              {(view === 'tasks' ? TASKS_TAB_STATUS_OPTIONS : HISTORY_TAB_STATUS_OPTIONS).map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            <select
+              value={dateFilter.preset}
+              onChange={(e) => setDateFilter((f) => ({ ...f, preset: e.target.value as TaskDatePreset }))}
+              aria-label="Filter by created date"
+              className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-blue-300"
+            >
+              {TASK_DATE_PRESETS.map((o) => (
+                <option key={o.value} value={o.value}>{o.value === 'any' ? 'Created: any date' : o.label}</option>
+              ))}
+            </select>
+            {dateFilter.preset === 'custom' && (
+              <>
+                <input
+                  type="date"
+                  value={dateFilter.from}
+                  max={dateFilter.to || undefined}
+                  onChange={(e) => setDateFilter((f) => ({ ...f, from: e.target.value }))}
+                  aria-label="Created from"
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-blue-300"
+                />
+                <span className="text-[11px] text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={dateFilter.to}
+                  min={dateFilter.from || undefined}
+                  onChange={(e) => setDateFilter((f) => ({ ...f, to: e.target.value }))}
+                  aria-label="Created to"
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-blue-300"
+                />
+              </>
+            )}
+            {filtersActive && (
+              <button type="button" onClick={clearFilters} className="text-xs font-medium text-blue-600 hover:underline">
+                Clear filters
+              </button>
+            )}
+          </div>
+
+          {view === 'tasks' ? (
+            <>
+              {shownOpen.length > 0 && <div className="space-y-2">{shownOpen.map(renderTask)}</div>}
+              {open.length === 0 && (
+                <p className="text-xs text-slate-400">
+                  All tasks are resolved. 🎉 Resolved and cancelled tasks are in the History tab.
+                </p>
+              )}
+              {open.length > 0 && shownOpen.length === 0 && (
+                <p className="py-4 text-center text-xs text-slate-400">{search.trim() || filtersActive ? 'No unresolved tasks match your search / filters.' : 'No unresolved tasks.'}</p>
+              )}
+            </>
+          ) : (
+            <>
+              {shownHistory.length > 0 && <div className="space-y-2">{shownHistory.map(renderTask)}</div>}
+              {shownHistory.length === 0 && (
+                <p className="py-4 text-center text-xs text-slate-400">No tasks match your search / filters.</p>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>

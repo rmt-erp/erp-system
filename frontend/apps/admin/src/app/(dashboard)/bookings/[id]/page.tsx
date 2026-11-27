@@ -14,8 +14,10 @@ import { EditBookingNumberDialog } from '../components/EditBookingNumberDialog';
 // import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
 import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
+import { GuestListDownloadMenu } from '../components/GuestListDownloadMenu';
 import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
+import { BookingMemoPanel } from '../components/BookingMemoPanel';
 import { EditableTravellersStat, EditableRoomsStat } from '../components/EditableStatCards';
 import { BlockBookingNextSteps } from '../components/BlockBookingNextSteps';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
@@ -26,12 +28,14 @@ import { BookingFinancePanel } from '../components/BookingFinancePanel';
 import { vendorInvoiceApi } from '@/lib/api/VendorInvoiceApi';
 import { BookingLockedBanner } from '../components/BookingLockedBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
+import { AdditionalBookingButton } from '../components/AdditionalBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
 import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
 import { BookingAmendmentLogs } from '../components/BookingAmendmentLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { hasBookingRef } from '@/lib/booking-ref';
+import { roomTypeCounts, unassignedPaxIds } from '@/lib/booking-pax';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -71,7 +75,8 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
 // what's really a running discussion/notes thread with the customer and
 // team, not just internal "comments". 'Itinerary' (the day-by-day plan this
 // booking was made from) and 'Invoice' (costing + payment history) are new.
-const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communication'] as const;
+// 'Memo' sits right after Communication: titled, dated notes kept against the booking.
+const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communication', 'Memo'] as const;
 // Only shown once the booking has been amended (see the revisions query below).
 const AMENDMENTS_TAB = 'Amendments' as const;
 // Amendment Logs: what every amendment changed, before → after. Visible to everyone, on every booking.
@@ -103,6 +108,7 @@ export default function BookingDetailPage() {
   const linkedTab = searchParams?.get('tab')?.toLowerCase();
   const linkedTabName: Tab | null =
     linkedTab === 'communication' ? 'Communication'
+      : linkedTab === 'memo' ? 'Memo'
       : linkedTab === 'itinerary' ? 'Itinerary'
       : linkedTab === 'vendor-invoices' ? VENDOR_INVOICES_TAB
       : linkedTab === 'ticketing' ? TICKETING_TAB
@@ -292,6 +298,7 @@ export default function BookingDetailPage() {
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {canEditBooking && locked && <AdditionalBookingButton booking={booking} />}
             {canEditBooking && locked && <AmendBookingButton booking={booking} />}
             {/* A locked booking is changed through an amendment, so the Edit button is hidden for it.
                 Until the booking is confirmed, whoever created it (Sales included) can edit it. */}
@@ -317,6 +324,8 @@ export default function BookingDetailPage() {
                 onDeleted={() => router.push('/bookings')}
               />
             )}
+            {/* Rooming List / Guest Activity List Excel files, built from the pax details (hidden until pax exist). */}
+            <GuestListDownloadMenu booking={booking} />
             {/* An Operation member may send the PDF only while an Operation task for this booking is open. */}
             {!isReservation && (!isOperation || canEditBooking) && <SendItineraryPdfDialog booking={booking} />}
           </div>
@@ -383,7 +392,7 @@ export default function BookingDetailPage() {
 
       {/* Stat cards */}
       <div className="bg-white border-b border-slate-100 px-6 py-4">
-        <div className="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className={`max-w-7xl mx-auto grid grid-cols-2 gap-3 ${!isBlock && (booking.paxDetails ?? []).length > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
           {/* Travellers: the creator, assigned people / departments and admins can change it from here. */}
           <EditableTravellersStat booking={booking} locked={locked} />
           <StatCard
@@ -411,6 +420,10 @@ export default function BookingDetailPage() {
             ).toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
             valueClass={booking.balanceAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}
           />
+          )}
+          {/* Rooms the travellers were put in (Edit / Amend → Room sharing). Block bookings show it under Rooms Blocked. */}
+          {!isBlock && (booking.paxDetails ?? []).length > 0 && (
+            <RoomsAssignedStat booking={booking} />
           )}
         </div>
       </div>
@@ -450,8 +463,9 @@ export default function BookingDetailPage() {
               <PaxDetailsPanel booking={booking} />
             </div>
 
-            {/* Rooms and who is in them — block bookings get their room types at QT Generate */}
-            {isBlock && (
+            {/* Rooms and who is in them — block bookings get their room types at QT Generate; every other
+                booking with travellers shows its room sharing here too, so it follows Edit / Amend. */}
+            {(isBlock || (booking.paxDetails ?? []).length > 0) && (
               <div className="md:col-span-2">
                 <RoomsPanel booking={booking} />
               </div>
@@ -642,6 +656,8 @@ export default function BookingDetailPage() {
             <BookingTasksPanel bookingId={booking.id} />
           </div>
         )}
+
+        {currentTab === 'Memo' && <BookingMemoPanel bookingId={booking.id} />}
       </div>
     </div>
     </Can>
@@ -711,9 +727,30 @@ function PaxDetailsPanel({ booking }: { booking: import('@/lib/api/bookingApi').
   );
 }
 
+/** "Rooms" stat card for a normal booking: how many rooms the travellers are in, and of which type. */
+function RoomsAssignedStat({ booking }: { booking: import('@/lib/api/bookingApi').Booking }) {
+  const rooms = booking.roomAssignments ?? [];
+  const counts = roomTypeCounts(rooms);
+  const text =
+    rooms.length === 0
+      ? 'None assigned'
+      : counts.length > 0
+        ? counts.map((c) => `${c.count} ${c.name}`).join(' · ')
+        : `${rooms.length} room${rooms.length === 1 ? '' : 's'}`;
+  return (
+    <StatCard
+      icon={<BedDouble className="w-4 h-4 text-slate-400" />}
+      label={`Rooms${rooms.length > 0 ? ` (${rooms.length})` : ''}`}
+      value={text}
+      valueClass={rooms.length === 0 ? 'text-slate-400' : undefined}
+    />
+  );
+}
+
 function RoomsPanel({ booking }: { booking: import('@/lib/api/bookingApi').Booking }) {
   const rooms = booking.roomAssignments ?? [];
   const pax = booking.paxDetails ?? [];
+  const notInRoom = rooms.length > 0 ? unassignedPaxIds(pax, rooms) : [];
   const nameOf = (id: string) => {
     const p = pax.find((x) => x.id === id);
     return p ? (p.paxName?.trim() || `Pax ${p.label}`) : 'Unknown pax';
@@ -742,9 +779,11 @@ function RoomsPanel({ booking }: { booking: import('@/lib/api/bookingApi').Booki
         <div className="px-5 py-8 text-center">
           <BedDouble className="w-8 h-8 text-slate-200 mx-auto mb-2" />
           <p className="text-sm text-slate-400">
-            {hasBookingRef(booking)
-              ? 'No room types were saved for this booking.'
-              : 'Room types are added when Sales presses QT Generate.'}
+            {booking.bookingType !== 'block'
+              ? 'No rooms have been assigned to the travellers yet. Use Edit (or Amend on a confirmed booking) → Room sharing.'
+              : hasBookingRef(booking)
+                ? 'No room types were saved for this booking.'
+                : 'Room types are added when Sales presses QT Generate.'}
           </p>
         </div>
       ) : (
@@ -768,10 +807,24 @@ function RoomsPanel({ booking }: { booking: import('@/lib/api/bookingApi').Booki
               </ul>
             </div>
           ))}
+          {notInRoom.length > 0 && (
+            <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 p-3.5 sm:col-span-2 xl:col-span-3">
+              <p className="text-[11px] font-semibold text-amber-800 mb-1">Not in a room yet ({notInRoom.length})</p>
+              <p className="text-[11px] text-amber-700">{notInRoom.map((id) => nameOf(id)).join(', ')}</p>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
+}
+
+/** yyyy-MM-dd → "27 Nov 2026" without the UTC→local day shift `new Date('yyyy-MM-dd')` can cause. */
+function formatPaxFlightDate(iso?: string | null): string {
+  if (!iso) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail }) {
@@ -782,6 +835,9 @@ function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail
     { icon: <BookKey className="w-3 h-3" />, label: 'Passport No.', value: pax.passportNo || '—' },
     { icon: <CalendarClock className="w-3 h-3" />, label: 'Passport Exp.', value: pax.passportExpiry ? new Date(pax.passportExpiry).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
     { icon: <Utensils className="w-3 h-3" />, label: 'Dietary', value: pax.dietaryRestriction || '—' },
+    { icon: <Plane className="w-3 h-3" />, label: 'Flight Date', value: formatPaxFlightDate(pax.flightDate) },
+    { icon: <Clock className="w-3 h-3" />, label: 'Flight Time', value: pax.flightTime || '—' },
+    { icon: <Plane className="w-3 h-3" />, label: 'Flight No.', value: pax.flightNumber || '—' },
     { icon: <BedDouble className="w-3 h-3" />, label: 'Room', value: pax.roomTypeName || 'Not assigned' },
   ];
 
