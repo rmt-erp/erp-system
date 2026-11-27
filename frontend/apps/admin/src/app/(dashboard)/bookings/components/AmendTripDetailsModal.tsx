@@ -13,7 +13,7 @@ import {
 import { inventoryApi, type InventoryRoomTypeItem } from '@/lib/api/vendorApi';
 import { Modal } from '@/components/ui/modal';
 import { toast } from '@/hooks/use-toast';
-import { removePaxByIds, relabelPax, paxHasDetails } from '@/lib/booking-pax';
+import { removePaxByIds, relabelPax, paxHasDetails, unassignedPaxIds } from '@/lib/booking-pax';
 import { bookingRef, hasBookingRef } from '@/lib/booking-ref';
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from '../new/[itineraryId]/components/PaxDetailsForm';
 import { PaxSizeField, PaxRemovalDialog } from '../new/[itineraryId]/components/PaxRemoval';
@@ -116,9 +116,9 @@ export function AmendTripDetailsModal({
 
   const paxSize = adults + children;
 
-  // Room types for the "Room types" section (block bookings only).
+  // Room types for the "Room types" section (every booking that has travellers, plus block bookings).
   useEffect(() => {
-    if (!isBlock) return;
+    if (!showPaxForms) return;
     let cancelled = false;
     inventoryApi
       .listRoomTypes()
@@ -129,7 +129,7 @@ export function AmendTripDetailsModal({
     return () => {
       cancelled = true;
     };
-  }, [isBlock]);
+  }, [showPaxForms]);
 
   // Preview of the booking ref number this amendment will generate. Not reserved: the server
   // generates the real number when the amendment is saved. Follows the departure date's year.
@@ -149,22 +149,22 @@ export function AmendTripDetailsModal({
     };
   }, [needsRef, departure]);
 
-  // Each pax's room type follows the room they are connected to (same as the New Booking page).
+  // Each pax's room type follows the room they are connected to (same as the New Booking page). A booking that
+  // never had room sharing is left exactly as it was until a room is added, so nothing changes by itself.
+  const stampRooms = isBlock || rooms.length > 0 || originalRooms.length > 0;
   const stampedPax: BookingPaxDetail[] = useMemo(
     () =>
-      isBlock
+      stampRooms
         ? pax.map((p) => {
             const room = rooms.find((r) => r.paxIds.includes(p.id));
             return { ...p, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
           })
         : pax,
-    [isBlock, pax, rooms],
+    [stampRooms, pax, rooms],
   );
 
-  const roomLabelForPax = useMemo(
-    () => buildRoomLabelLookup(pax, isBlock ? rooms : booking.roomAssignments ?? []),
-    [pax, rooms, isBlock, booking.roomAssignments],
-  );
+  // Live from the Room types section below, so a pax card shows the room it is being put in straight away.
+  const roomLabelForPax = useMemo(() => buildRoomLabelLookup(pax, rooms), [pax, rooms]);
 
   // A count changed. Growing is applied straight away; lowering waits for the user to choose who goes.
   const changeCount = (field: 'adults' | 'children' | 'infants', value: number) => {
@@ -194,7 +194,8 @@ export function AmendTripDetailsModal({
     if (!pending) return;
     const remaining = removePaxByIds(pax, ids);
     setPax(remaining);
-    if (isBlock) setRooms((cur) => pruneRoomAssignments(cur, remaining));
+    // Whoever is removed also leaves their room; a room left with nobody (and no type) goes.
+    setRooms((cur) => pruneRoomAssignments(cur, remaining));
     if (pending.field === 'adults') setAdults(pending.value);
     else setChildren(pending.value);
     setPending(null);
@@ -204,14 +205,31 @@ export function AmendTripDetailsModal({
   const datesChanged = departure !== day(booking.departureDate) || ret !== day(booking.returnDate);
   const countsChanged =
     adults !== booking.adultsCount || children !== booking.childrenCount || infants !== booking.infantsCount;
-  const roomsChanged = isBlock && JSON.stringify(rooms) !== JSON.stringify(originalRooms);
+  const roomsChanged = JSON.stringify(rooms) !== JSON.stringify(originalRooms);
   // Saved travellers: any edit counts. Block booking with none saved yet: only once the user has
   // typed something or picked a room (otherwise blank travellers would be saved for nothing).
+  // Room type fields are ignored when comparing a normal booking's travellers: they follow the rooms, which are
+  // compared on their own (roomsChanged), and the server stamps them from the rooms it receives.
+  const withoutRoomFields = (list: BookingPaxDetail[]) =>
+    list.map((p) => {
+      const copy: Partial<BookingPaxDetail> = { ...p };
+      delete copy.roomTypeId;
+      delete copy.roomTypeName;
+      return copy;
+    });
   const paxChanged = hasTravellers
-    ? JSON.stringify(stampedPax) !== JSON.stringify(originalPax)
+    ? isBlock
+      ? JSON.stringify(stampedPax) !== JSON.stringify(originalPax)
+      : JSON.stringify(withoutRoomFields(pax)) !== JSON.stringify(withoutRoomFields(originalPax))
     : isBlock && (pax.some(paxHasDetails) || rooms.some((r) => r.paxIds.length > 0 || !!r.roomTypeId));
   // A block booking still waiting for its ref number can always be saved: that generates the number.
   const anyChange = datesChanged || countsChanged || paxChanged || roomsChanged || needsRef;
+
+  const paxIdsChanged =
+    hasTravellers && JSON.stringify(pax.map((p) => p.id).sort()) !== JSON.stringify(originalPax.map((p) => p.id).sort());
+  // Same rule as the server: dates, pax size, travellers added / removed and room sharing send every confirmed
+  // hotel / transport / flight / guide / permit back to Pending. Fixing a traveller's details does not.
+  const resetsStatuses = datesChanged || countsChanged || paxIdsChanged || roomsChanged;
 
   const shift =
     departure && day(booking.departureDate) && departure !== day(booking.departureDate)
@@ -239,14 +257,18 @@ export function AmendTripDetailsModal({
       if (children !== booking.childrenCount) payload.childrenCount = children;
       if (infants !== booking.infantsCount) payload.infantsCount = infants;
       if (paxChanged) payload.paxDetails = relabelPax(stampedPax);
-      if (isBlock && (roomsChanged || (paxChanged && rooms.length > 0))) payload.roomAssignments = rooms;
+      if (roomsChanged || (paxChanged && rooms.length > 0)) payload.roomAssignments = rooms;
       if (reason.trim()) payload.reason = reason.trim();
 
       const result = await bookingApi.createTripRevision(booking.id, payload);
       void queryClient.invalidateQueries({
-        predicate: (q) => ['booking', 'bookings', 'booking-revisions'].includes(String(q.queryKey?.[0])),
+        predicate: (q) =>
+          ['booking', 'bookings', 'booking-revisions', 'booking-suppliers', 'department-dashboard'].includes(String(q.queryKey?.[0])),
       });
       const notes: string[] = ['The price was not changed — amend the invoice separately if it should change.'];
+      if ((result as { statusesReset?: boolean }).statusesReset) {
+        notes.unshift('Confirmed hotel, transport, flight, guide and permit lines are back to Pending — please reconfirm.');
+      }
       if (result.supplierDatesShifted > 0 || shift !== 0) {
         notes.unshift('Hotel dates moved with the new departure. Ask suppliers to reconfirm.');
       }
@@ -277,7 +299,7 @@ export function AmendTripDetailsModal({
         description={
           needsRef
             ? 'This block booking is confirmed and locked. Saving this amendment generates its booking ref number. Add the pax details and room types now, or later in another amendment.'
-            : `${bookingRef(booking)} is confirmed and locked. Change travel dates, pax size or traveller details. This is saved as a new version; earlier versions stay available.`
+            : `${bookingRef(booking)} is confirmed and locked. Change travel dates, pax size, traveller details or who shares which room. This is saved as a new version; earlier versions stay available.`
         }
       >
         <div className="space-y-5 max-h-[68vh] overflow-y-auto pr-1">
@@ -370,21 +392,41 @@ export function AmendTripDetailsModal({
             </section>
           )}
 
-          {/* Room types — block bookings only */}
-          {isBlock && (
+          {/* Room types / room sharing — every booking that has travellers */}
+          {showPaxForms && (
             <section>
               <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 mb-2">
                 <BedDouble className="w-3.5 h-3.5 text-slate-500" />
-                Room types
+                {isBlock ? 'Room types' : 'Room sharing'}
               </h3>
               <p className="mb-2 text-[11px] text-slate-500">
-                Rooms blocked: <span className="font-semibold text-slate-700">{booking.blockSingleRooms ?? 0} single</span> ·{' '}
-                <span className="font-semibold text-slate-700">{booking.blockDoubleTwinRooms ?? 0} double/twin</span> ·{' '}
-                <span className="font-semibold text-slate-700">{booking.blockTourLeaderRooms ?? 0} tour leader</span>. Pick a room
-                type, then tick the pax who share that room.
+                {isBlock && (
+                  <>
+                    Rooms blocked: <span className="font-semibold text-slate-700">{booking.blockSingleRooms ?? 0} single</span> ·{' '}
+                    <span className="font-semibold text-slate-700">{booking.blockDoubleTwinRooms ?? 0} double/twin</span> ·{' '}
+                    <span className="font-semibold text-slate-700">{booking.blockTourLeaderRooms ?? 0} tour leader</span>.{' '}
+                  </>
+                )}
+                Pick a room type, then tick the pax who share that room. The booking page, the room cards and the
+                itinerary&apos;s Stay columns follow what you save here.
               </p>
               <RoomAssignmentSection paxList={pax} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
+              {(countsChanged || paxIdsChanged) && rooms.length > 0 && unassignedPaxIds(pax, rooms).length > 0 && (
+                <p className="mt-2 flex items-start gap-1.5 text-[11px] text-amber-700">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+                  {unassignedPaxIds(pax, rooms).length} pax {unassignedPaxIds(pax, rooms).length === 1 ? 'is' : 'are'} not in a room yet —
+                  add them to a room above.
+                </p>
+              )}
             </section>
+          )}
+
+          {anyChange && resetsStatuses && (
+            <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+              Saving this sends every confirmed hotel, transport, flight, guide and permit line back to Pending, so each one
+              has to be confirmed again.
+            </p>
           )}
 
           {/* Reason */}

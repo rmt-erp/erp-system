@@ -36,6 +36,12 @@ export interface VendorEmailLine {
    * more when the night carries a multi-day hotel package ("2N/3D" → 2) or an explicit check-in / check-out range.
    */
   stayNights?: number;
+  /**
+   * Stays only: 'pre' / 'post' when this line is an extra Pre-night / Post-night (a one-night day added before / after the
+   * itinerary — see lib/booking-nights.ts). null / undefined for the itinerary's own nights. Emails keep these apart:
+   * the itinerary's arrival / departure and its night count never include them.
+   */
+  nightKind?: 'pre' | 'post' | null;
 }
 
 /** What one hotel stay needs for the "Booking details" table of the stay email. */
@@ -263,8 +269,13 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
         const rooms = roomCounts(booking, h);
         // The "· N nights" label shows when the line spans more than one night (package / explicit range) — as before for explicit ranges.
         const showNights = nights > 1 || explicitNights != null;
-        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
-          service: showNights ? `Accommodation · ${nights} night${nights === 1 ? '' : 's'}` : 'Accommodation',
+        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
+          // An extra Pre / Post night says so in the services table; the itinerary's own nights are labelled as before.
+          service: isNightExtension
+            ? `Accommodation · ${day._nightExtension === 'pre' ? 'Pre-night' : 'Post-night'}`
+            : showNights
+              ? `Accommodation · ${nights} night${nights === 1 ? '' : 's'}`
+              : 'Accommodation',
           details,
           notes: h.notes,
           stay: { rooms, mealPlans: mealPlansOf(h, rooms.map((r) => r.name)) },

@@ -13,7 +13,7 @@ import {
 import { RoomAssignmentEditor } from "./RoomAssignmentEditor";
 import { PackageSelectionEditor } from "./PackageSelectionEditor";
 import { PartnerInboundEditor } from "./PartnerInboundEditor";
-import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor, AirlineFareEditor } from "./AssignmentEditors";
+import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor, AirlineFareEditor, TransportFlightFields } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
 import { toUSD, buildHotelPricing } from "../../../components/ResolvePricing";
@@ -902,8 +902,20 @@ export function DayItemRow({
             const selectedRate = allRates.find((r: any) => r.vehicleTypeId === sel.vehicleTypeId) ?? allRates[0];
             const isLocalVehicle = selectedRate?.partnerType === "LOCAL_VEHICLE";
 
+            // Optional flight details (date / 24h time / number), shown under
+            // either editor below and saved on the transport selection.
+            const flightFields = (
+              <TransportFlightFields
+                flightDate={sel.flightDate ?? null}
+                flightTime={sel.flightTime ?? null}
+                flightNumber={sel.flightNumber ?? null}
+                onUpdate={(patch) => onUpdateSelection({ ...sel, ...patch })}
+              />
+            );
+
             if (isLocalVehicle) {
               return (
+                <>
                 <LocalVehiclePricingEditor
                   rate={selectedRate}
                   mode={sel.localPricingMode === "reservation" ? "reservation" : "per_person"}
@@ -941,10 +953,13 @@ export function DayItemRow({
                     })
                   }
                 />
+                {flightFields}
+                </>
               );
             }
 
             return (
+              <>
               <VehicleAssignmentEditor
                 allRates={allRates}
                 selectedVehicleTypeId={sel.vehicleTypeId ?? null}
@@ -962,6 +977,8 @@ export function DayItemRow({
                   })
                 }
               />
+              {flightFields}
+              </>
             );
           })()}
           {item.type === "guide" && (

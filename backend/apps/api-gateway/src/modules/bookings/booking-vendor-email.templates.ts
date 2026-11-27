@@ -16,6 +16,8 @@ import { nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/ven
  *   Preliminary-booking fields: {{bookingFileName}} {{qtRefNo}} {{fileRef}} {{paxNames}} {{servicesList}}
  *   {{serviceArrivalDate}} {{serviceDepartureDate}} {{serviceDates}}
  *   Stay (hotel) booking-request fields: {{agentCompany}} {{stayDetails}} {{senderSignature}}
+ *   {{preNightDates}} {{postNightDates}}  dates of the extra Pre / Post nights (empty when there are none; the arrival /
+ *   departure dates and the night count never include them)
  *   {{fileAndReference}}  "<file name> (<booking reference>)" — just the file name when both are the same
  *   Flight (ticketing) fields: {{flightSectors}} {{flightDates}} {{pnr}} {{agentCompanyPan}}
  *   {{flightPaxTable}}  Name of the Client / Nationality  ·  {{flightPaxDetailsTable}}  the full pax list with passport details
@@ -59,6 +61,8 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{serviceDates}}',
   '{{agentCompany}}',
   '{{stayDetails}}',
+  '{{preNightDates}}',
+  '{{postNightDates}}',
   '{{senderSignature}}',
   '{{fileAndReference}}',
   '{{flightSectors}}',
@@ -92,8 +96,8 @@ export const DEFAULT_VENDOR_TEMPLATES: Record<VendorEmailKind, BuiltInVendorTemp
 </p>
 <p>
   Service Required Date:<br/>
-  Date of Arrival: {{serviceArrivalDate}}<br/>
-  Date of Departure: {{serviceDepartureDate}}
+  {{preNightLine}}Date of Arrival: {{serviceArrivalDate}}<br/>
+  Date of Departure: {{serviceDepartureDate}}{{postNightLine}}
 </p>
 <p>Your confirmation on the requested booking at your earliest convenience would be highly appreciated.</p>
 <p>We will keep you updated with any changes to the booking on a timely basis. Service Voucher and billing information shall be shared with you nearer to service date.</p>
@@ -128,8 +132,8 @@ export const DEFAULT_VENDOR_TEMPLATES: Record<VendorEmailKind, BuiltInVendorTemp
 </p>
 <p>
   Service Required Date:<br/>
-  Date of Arrival: {{serviceArrivalDate}}<br/>
-  Date of Departure: {{serviceDepartureDate}}
+  {{preNightLine}}Date of Arrival: {{serviceArrivalDate}}<br/>
+  Date of Departure: {{serviceDepartureDate}}{{postNightLine}}
 </p>
 <p>Attached herewith, please find our Service Voucher.</p>
 <p>
@@ -304,6 +308,10 @@ export interface VendorEmailMergeFields {
   agentCompany: string;
   /** Raw HTML (already safe) — the stay email's Particulars / Details table, built by buildStayDetailsHtml. */
   stayDetailsHtml: string;
+  /** Stay emails: date(s) of the extra Pre-nights, e.g. "8 November 2026 to 9 November 2026 (2 nights)"; '' when none. */
+  preNightDates: string;
+  /** Stay emails: date(s) of the extra Post-nights; '' when none. */
+  postNightDates: string;
   /** Raw HTML (already safe) — the sender's text sign-off; '' when their signature image is added on send instead. */
   senderSignatureHtml: string;
   /** Flight emails: the sector of every flight line of this airline ("KTM → PKR; PKR → KTM"), in itinerary order. */
@@ -348,6 +356,10 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     amendmentNote: '',
     agentCompany: f.agentCompany,
     stayDetails: '',
+    preNightDates: f.preNightDates,
+    postNightDates: f.postNightDates,
+    preNightLine: '',
+    postNightLine: '',
     senderSignature: '',
     flightSectors: f.flightSectors,
     flightDates: f.flightDates,
@@ -390,6 +402,11 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     servicesTable: f.servicesTableHtml,
     agentCompany: escapeHtml(f.agentCompany),
     stayDetails: f.stayDetailsHtml,
+    preNightDates: escapeHtml(f.preNightDates),
+    postNightDates: escapeHtml(f.postNightDates),
+    // Own line above the arrival date / below the departure date — only when the stay has extra Pre / Post nights.
+    preNightLine: f.preNightDates ? `Pre-night: ${escapeHtml(f.preNightDates)}<br/>` : '',
+    postNightLine: f.postNightDates ? `<br/>Post-night: ${escapeHtml(f.postNightDates)}` : '',
     senderSignature: f.senderSignatureHtml,
     flightSectors: escapeHtml(f.flightSectors),
     flightDates: escapeHtml(f.flightDates),
@@ -530,6 +547,17 @@ function stayCheckOut(l: VendorEmailLine): string | null {
 }
 
 /**
+ * The extra Pre-nights / Post-nights of a stay, in words: "8 November 2026 (1 night)" or
+ * "8 November 2026 to 9 November 2026 (2 nights)". Each date is a night the guests sleep at the hotel. '' when none.
+ */
+export function nightExtensionText(lines: VendorEmailLine[], kind: 'pre' | 'post'): string {
+  const dates = [...new Set(lines.filter((l) => l.nightKind === kind).map((l) => l.date).filter((d): d is string => !!d))].sort();
+  if (dates.length === 0) return '';
+  const range = dates.length === 1 ? formatEmailDateLong(dates[0]) : `${formatEmailDateLong(dates[0])} to ${formatEmailDateLong(dates[dates.length - 1])}`;
+  return `${range} (${dates.length} night${dates.length === 1 ? '' : 's'})`;
+}
+
+/**
  * The stay booking-request table — Particulars / Details, no borders:
  * Booking Reference · Booking File Name · Check-in · Check-out · No. of Nights · No. of Rooms ·
  * Room Category · No. of Guests · Meal Plan.
@@ -537,6 +565,11 @@ function stayCheckOut(l: VendorEmailLine): string | null {
  * day after the last night (i.e. the day the guests move on — the next hotel's check-in). A hotel that
  * is used again later on the trip (e.g. Kathmandu at the start and at the end) gets a separate table,
  * headed "1st Visit", "2nd Visit" … in date order.
+ *
+ * Extra Pre-nights / Post-nights (lines with nightKind) are kept OUT of all of that: check-in is the itinerary's own first
+ * night, check-out the day after its own last night, and No. of Nights counts only the itinerary's nights. They get their
+ * own "Pre-night Date" row (above the arrival date, first visit) and "Post-night Date" row (below the departure date,
+ * last visit), each with its own night count.
  */
 export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsContext): string {
   interface Visit {
@@ -546,7 +579,15 @@ export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsC
     meals: Set<string>;
   }
 
-  const nights = lines
+  // The itinerary's own nights drive check-in / check-out / nights; Pre- and Post-nights are handled separately below.
+  // (Only when there is no own night at all — never in practice — everything is treated as before.)
+  const ownLines = lines.filter((l) => !l.nightKind);
+  const splitExtras = ownLines.length > 0;
+  const baseLines = splitExtras ? ownLines : lines;
+  const preLines = splitExtras ? lines.filter((l) => l.nightKind === 'pre') : [];
+  const postLines = splitExtras ? lines.filter((l) => l.nightKind === 'post') : [];
+
+  const nights = baseLines
     .map((l) => ({ l, checkIn: l.date, checkOut: stayCheckOut(l) }))
     .sort((a, b) => (a.checkIn ?? '').localeCompare(b.checkIn ?? ''));
 
@@ -572,6 +613,19 @@ export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsC
     for (const m of n.l.stay?.mealPlans ?? []) v.meals.add(m);
   }
 
+  // Rooms / meal plan of the extra nights still belong to the hotel's request: add them to the first / last visit.
+  const addExtras = (v: Visit | undefined, extra: VendorEmailLine[]) => {
+    if (!v) return;
+    for (const l of extra) {
+      for (const r of l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
+      for (const m of l.stay?.mealPlans ?? []) v.meals.add(m);
+    }
+  };
+  addExtras(visits[0], preLines);
+  addExtras(visits[visits.length - 1], postLines);
+  const preText = nightExtensionText(preLines, 'pre');
+  const postText = nightExtensionText(postLines, 'post');
+
   const table = (rows: [string, string][]): string => {
     const head = `<thead><tr><th style="${detailsCellStyle('th', true)}">Particulars</th><th style="${detailsCellStyle('th', false)}">Details</th></tr></thead>`;
     const body = rows
@@ -584,12 +638,18 @@ export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsC
     .map((st, i) => {
       const nightCount = nightsBetween(st.checkIn, st.checkOut);
       const roomCount = [...st.rooms.values()].reduce((a, b) => a + b, 0);
+      // Pre-nights sit on the first visit, Post-nights on the last one.
+      const pre = i === 0 ? preText : '';
+      const post = i === visits.length - 1 ? postText : '';
+      const hasExtras = !!(preText || postText);
       const rows: [string, string][] = [
         ['Booking Reference', ctx.bookingReference || '—'],
         ['Booking File Name', ctx.bookingFileName || '—'],
-        ['Check-in', formatEmailDateLong(st.checkIn)],
-        ['Check-out', formatEmailDateLong(st.checkOut)],
-        ['No. of Nights', nightCount ? String(nightCount) : '—'],
+        ...(pre ? [['Pre-night Date', pre] as [string, string]] : []),
+        [hasExtras ? 'Date of Arrival (Check-in)' : 'Check-in', formatEmailDateLong(st.checkIn)],
+        [hasExtras ? 'Date of Departure (Check-out)' : 'Check-out', formatEmailDateLong(st.checkOut)],
+        ...(post ? [['Post-night Date', post] as [string, string]] : []),
+        [hasExtras ? 'No. of Nights (excl. pre/post-night)' : 'No. of Nights', nightCount ? String(nightCount) : '—'],
         ['No. of Rooms', roomCount ? String(roomCount) : '—'],
         ['Room Category', [...st.rooms.entries()].map(([n, c]) => `${c} ${n}`).join(' + ') || '—'],
         ['No. of Guests', ctx.guests || '—'],

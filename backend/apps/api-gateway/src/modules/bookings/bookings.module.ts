@@ -13,6 +13,7 @@ import { BookingTicketingController, TicketingOverviewController } from './contr
 import { BookingInvoiceTrackingController } from './controllers/booking-invoice-tracking.controller';
 import { BookingAgentEmailController } from './controllers/booking-agent-email.controller';
 import { BookingBlockWorkflowController } from './controllers/booking-block-workflow.controller';
+import { BookingMemosController } from './controllers/booking-memos.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -37,6 +38,7 @@ import { BookingOperationAccessService } from './services/booking-operation-acce
 import { BookingAgentTeamAccessService } from './services/booking-agent-team-access.service';
 import { BookingSectionTaskAccessService } from './services/booking-section-task-access.service';
 import { BookingTablePermissionService } from './services/booking-table-permission.service';
+import { BookingMemoService } from './services/booking-memo.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -52,6 +54,7 @@ import { BookingVendorEmailReminder } from './entities/booking-vendor-email-remi
 import { BookingVendorInvoice } from './entities/booking-vendor-invoice.entity';
 import { BookingVendorInvoiceChange } from './entities/booking-vendor-invoice-change.entity';
 import { BookingTicketing } from './entities/booking-ticketing.entity';
+import { BookingMemo } from './entities/booking-memo.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
@@ -80,6 +83,7 @@ import { NotificationsModule } from '@app/notification';
             BookingVoucher,
             BookingAmendment,
             BookingRevision,
+            BookingMemo,
             BookingTask,
             BookingTaskReply,
             BookingTaskView,
@@ -125,7 +129,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -153,6 +157,8 @@ import { NotificationsModule } from '@app/notification';
         BookingSectionTaskAccessService,
         // The "bookings.itinerary_update" permission: work the Itinerary table's editable cells without bookings.edit.
         BookingTablePermissionService,
+        // Memo tab on the booking page (titled notes with the date they were saved).
+        BookingMemoService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingSectionTaskAccessService],
 })

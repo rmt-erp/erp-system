@@ -133,6 +133,11 @@ export interface ItineraryTransportSelection {
   currency?: string;
   description?: string;
   notes?: string | null;
+  // Optional flight details entered on the transport item (plan / booking
+  // create / edit / amend). Stored as-is inside the day JSON.
+  flightDate?: string | null;    // "yyyy-MM-dd"
+  flightTime?: string | null;    // "HH:mm" (24-hour)
+  flightNumber?: string | null;  // e.g. "QR 647"
 }
 
 // ── Airline selection ─────────────────────────────────────────────────────────

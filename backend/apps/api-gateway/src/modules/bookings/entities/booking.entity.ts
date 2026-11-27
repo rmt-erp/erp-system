@@ -48,6 +48,12 @@ export interface BookingPaxDetail {
     dietaryRestriction: string | null;
     /** 'single' | 'married' | 'divorced' | 'widowed' — optional, older bookings don't have it. */
     maritalStatus?: string | null;
+    /** This pax's flight date (YYYY-MM-DD). Optional — older bookings don't have it. */
+    flightDate?: string | null;
+    /** This pax's flight time, HH:mm (24-hour). Optional. */
+    flightTime?: string | null;
+    /** This pax's flight number. Optional. */
+    flightNumber?: string | null;
     /** Room type UUID this pax is booked into, selected from inventory. */
     roomTypeId: string | null;
     /** Room type display name, sent alongside roomTypeId. */

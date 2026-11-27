@@ -1704,6 +1704,10 @@ function packageSingleSupplementContribution(
 /**
  * Compute the single supplement for an itinerary.
  *
+ * A hotel only contributes when a room is actually selected for it (or it is
+ * priced by an assigned package). A hotel added with just Meals & Extras and
+ * no room contributes nothing.
+ *
  * Two cases per hotel:
  *
  * Case 1 — Hotel has a room type whose name includes "single supplement"
@@ -1765,7 +1769,20 @@ export function computeSingleSupplement(
       );
       const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
-      if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
+      // Rooms the office actually selected for this hotel — the SAME source (and the
+      // same `?? []` treatment) hotelCostPerPax() uses to decide whether a room is
+      // being charged at all. No selected room = a meals/extras-only (or package-only)
+      // hotel: nobody is booked into a room there, so there is no single room to
+      // surcharge, and the rate card's room lines must not be consulted.
+      // (Kept in lock-step with the frontend's computeHotelSingleSupplementContribution.)
+      const selectedRooms: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+      const noRoomSelected = selectedRooms.length === 0;
+
+      // A package with no room selected is charged on its own (see hotelCostPerPax), so
+      // its supplement comes from the package rows even when the hotel also has room
+      // rates and `_usePackagePricing` was reset to false by the room editor.
+      if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices || noRoomSelected)) {
         const { predefined, single, double } = packageSingleSupplementContribution(
           h, isGit, isFit, nprRate, agentMarkupPct,
         );
@@ -1776,6 +1793,11 @@ export function computeSingleSupplement(
         calculatedDoubleTotal += double;
         continue;
       }
+
+      // ── Meals/extras-only hotel: no room selected, no priced package ──────
+      // Mirrors hotelCostPerPax's "Meals/extras-only mode" — such a hotel contributes
+      // no room cost, so it must not contribute a single supplement either.
+      if (noRoomSelected) continue;
 
       const allLines = Object.values(pricing.roomPrices);
       if (!allLines.length) continue;

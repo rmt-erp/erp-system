@@ -258,6 +258,9 @@ const PAX_FIELDS: { key: string; label: string }[] = [
   { key: 'passportExpiry', label: 'Passport expiry' },
   { key: 'dietaryRestriction', label: 'Dietary restriction' },
   { key: 'maritalStatus', label: 'Marital status' },
+  { key: 'flightDate', label: 'Flight date' },
+  { key: 'flightTime', label: 'Flight time' },
+  { key: 'flightNumber', label: 'Flight number' },
   { key: 'roomTypeName', label: 'Room type' },
 ];
 
@@ -383,6 +386,48 @@ function pricingSection(prev: any, cur: any, costing: any): AmendmentLogSection 
   return groups.length ? { area: 'pricing', title: AREA_LABEL.pricing, groups } : null;
 }
 
+// ── Additional booking: pre night, post night, airport arrival / departure ──
+
+const ADDITIONAL_LABEL: Record<string, string> = {
+  pre_night: 'Pre night',
+  post_night: 'Post night',
+  airport_arrival: 'Airport arrival',
+  airport_departure: 'Airport departure',
+};
+
+/**
+ * The days an "additional booking" added. They are listed from the stored `changes.additional`, NOT by comparing
+ * day numbers between the two snapshots: adding a day in front renumbers the days after it, so the same number
+ * can mean a different day before and after.
+ */
+function additionalSection(cur: any, added: any[]): AmendmentLogSection | null {
+  const afterDays: any[] = Array.isArray(cur?.itinerarySnapshot) ? cur.itinerarySnapshot : [];
+  const groups: AmendmentLogGroup[] = [];
+  for (const a of added) {
+    const n = Number(a?.dayNumber);
+    const day = afterDays.find((d) => Number(d?.dayNumber) === n);
+    const kind = ADDITIONAL_LABEL[String(a?.kind)] ?? 'Day';
+    const rows = day ? dayChanges(undefined, day).filter((r) => r.label !== 'Day title') : [];
+    groups.push({
+      title: `Day ${n} · ${kind}`,
+      changes: [{ label: `${kind} added`, before: null, after: fmt(a?.title) ?? kind }, ...rows],
+    });
+  }
+  return groups.length ? { area: 'itinerary', title: AREA_LABEL.itinerary, groups } : null;
+}
+
+/** Departure / return date before → after, from the two snapshots. */
+function datesSection(prev: any, cur: any): AmendmentLogSection | null {
+  const rows: AmendmentLogChange[] = [];
+  const pick = (s: any, k: string) => (s?.[k] ? String(s[k]).slice(0, 10) : null);
+  for (const [key, label] of [['departureDate', 'Departure date'], ['returnDate', 'Return date']] as const) {
+    const b = pick(prev, key);
+    const a = pick(cur, key);
+    if (b !== a) rows.push({ label, before: b, after: a });
+  }
+  return rows.length ? { area: 'dates', title: AREA_LABEL.dates, groups: [{ title: 'Travel dates', changes: rows }] } : null;
+}
+
 // ── Public entry point ──────────────────────────────────────────────────────
 
 function headlineFor(areas: AmendmentLogArea[]): string {
@@ -403,7 +448,14 @@ export function buildAmendmentLog(rev: RevisionLike, prev: RevisionLike | null):
   const sections: AmendmentLogSection[] = [];
 
   // Itinerary — a trip-details amendment also moves hotel dates inside the itinerary; those show as "Travel dates".
-  if (rev.scope !== 'trip') {
+  if (rev.scope === 'additional') {
+    if (Array.isArray(changes.additional) && changes.additional.length) {
+      const a = additionalSection(curSnap, changes.additional);
+      if (a) sections.push(a);
+    }
+    const d = datesSection(prevSnap, curSnap);
+    if (d) sections.push(d);
+  } else if (rev.scope !== 'trip') {
     const dayNumbers: number[] = (Array.isArray(changes.days) ? changes.days : [])
       .map((d: any) => Number(d?.dayNumber))
       .filter((n: number) => Number.isInteger(n))

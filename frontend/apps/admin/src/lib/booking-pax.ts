@@ -1,4 +1,4 @@
-import type { BookingPaxDetail } from '@/lib/api/bookingApi';
+import type { BookingPaxDetail, BookingRoomAssignment } from '@/lib/api/bookingApi';
 
 /**
  * Pure helpers for adding / removing travellers (pax) on a booking.
@@ -46,6 +46,9 @@ export function paxHasDetails(p: BookingPaxDetail): boolean {
     p.dietaryRestriction?.trim() ||
     p.maritalStatus?.trim() ||
     p.email?.trim() ||
+    p.flightDate ||
+    p.flightTime ||
+    p.flightNumber?.trim() ||
     p.preNight?.stay ||
     p.postNight?.stay
   );
@@ -56,4 +59,32 @@ export function paxSummary(p: BookingPaxDetail): string {
   const bits = [p.nationality?.trim(), p.passportNo?.trim() ? `Passport ${p.passportNo.trim()}` : null, p.gender || null]
     .filter((b): b is string => !!b);
   return bits.length ? bits.join(' · ') : 'No other details entered';
+}
+
+/**
+ * Rooms by type, biggest group first: [{ name: 'Twin', count: 2 }, { name: 'Single', count: 1 }].
+ * Rooms with no room type picked yet are left out. Used by the booking page's Rooms card / panel and by the
+ * itinerary's Stay columns so all of them always say the same thing.
+ */
+export function roomTypeCounts(rooms: BookingRoomAssignment[] | null | undefined): { name: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const r of rooms ?? []) {
+    const n = r?.roomTypeName?.trim();
+    if (!n) continue;
+    counts.set(n, (counts.get(n) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }));
+}
+
+/** "2 × Twin" lines for the rooms of a booking (rooms with no type are left out). */
+export function roomTypeLines(rooms: BookingRoomAssignment[] | null | undefined): string[] {
+  return roomTypeCounts(rooms).map((c) => `${c.count} × ${c.name}`);
+}
+
+/** Ids of the pax who are not in any room yet. */
+export function unassignedPaxIds(list: BookingPaxDetail[], rooms: BookingRoomAssignment[] | null | undefined): string[] {
+  const inRoom = new Set((rooms ?? []).flatMap((r) => r.paxIds ?? []));
+  return list.filter((p) => !inRoom.has(p.id)).map((p) => p.id);
 }

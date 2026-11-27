@@ -5,6 +5,7 @@ import { BookingsService } from '../services/bookings.service';
 import { BookingRevisionService } from '../services/booking-revision.service';
 import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
 import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
+import { CreateAdditionalBookingDto } from '../dto/create-additional-booking.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -80,5 +81,21 @@ export class BookingRevisionsController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.revisionService.applyTripDetails(bookingId, dto, user);
+  }
+
+  @Post('additional')
+  @ApiOperation({
+    summary:
+      'Additional booking on a locked booking: add pre nights, post nights, airport arrivals and airport departures as new days. The price is not changed.',
+  })
+  // Same route-level gate and in-service rule as the amendments above.
+  @RequirePermission('bookings.view')
+  @HttpCode(HttpStatus.CREATED)
+  createAdditional(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: CreateAdditionalBookingDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.revisionService.applyAdditional(bookingId, dto, user);
   }
 }

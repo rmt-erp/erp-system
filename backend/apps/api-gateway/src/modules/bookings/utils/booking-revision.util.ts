@@ -15,7 +15,7 @@ export const REVISION_DAY_SELECTION_KEYS = [
   'activitySupplierSelections',
 ] as const;
 
-export type RevisionScope = 'itinerary' | 'invoice' | 'both' | 'trip';
+export type RevisionScope = 'itinerary' | 'invoice' | 'both' | 'trip' | 'additional';
 
 /** One line-by-line description of what changed on a day, e.g. "Hotel added: Hyatt". */
 export interface RevisionDayChange {
@@ -38,6 +38,8 @@ export interface RevisionChanges {
   costing: RevisionCostingChange | null;
   /** Trip-detail amendments only (dates / pax size / travellers): one before→after line per change. */
   trip?: { field: string; label: string; oldValue: string | number | null; newValue: string | number | null }[];
+  /** "Additional booking" amendments only: the days that were added (pre night, post night, airport arrival / departure). */
+  additional?: { dayNumber: number; kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; title: string }[];
 }
 
 /** Thrown for any rule violation; the service turns it into a 400. */

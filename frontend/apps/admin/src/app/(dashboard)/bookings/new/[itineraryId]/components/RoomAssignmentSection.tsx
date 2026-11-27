@@ -164,9 +164,15 @@ export function RoomAssignmentSection({ paxList, roomTypes, rooms, onChange }: R
       </button>
 
       {rooms.length > 0 && (
-        <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#94A3B8" }}>
+        <div
+          style={{
+            display: "flex", alignItems: "center", gap: 6, fontSize: 11,
+            color: assignedPaxIds.size < paxList.length ? "#B45309" : "#94A3B8",
+          }}
+        >
           <BedDouble size={12} />
           {assignedPaxIds.size} of {paxList.length} pax connected to a room
+          {assignedPaxIds.size < paxList.length && " — the rest still need a room"}
         </div>
       )}
     </div>
