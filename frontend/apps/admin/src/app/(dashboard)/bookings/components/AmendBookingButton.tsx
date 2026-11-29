@@ -2,16 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, ArrowRight, CalendarPlus, FilePenLine, ListChecks, Receipt, Layers, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FilePenLine, ListChecks, Receipt, Layers, Users } from 'lucide-react';
 import type { Booking, RevisionScope } from '@/lib/api/bookingApi';
 import { Modal } from '@/components/ui/modal';
 import { Checkbox } from '@/components/ui/checkbox';
 import { buildAmendQuery } from '@/lib/booking-amend';
 import { AmendTripDetailsModal } from './AmendTripDetailsModal';
-import { AdditionalBookingModal } from './AdditionalBookingModal';
 
 const SCOPE_OPTIONS: {
-  value: RevisionScope | 'trip' | 'additional';
+  value: RevisionScope | 'trip';
   title: string;
   description: string;
   icon: React.ReactNode;
@@ -39,12 +38,6 @@ const SCOPE_OPTIONS: {
     title: 'Trip details',
     description: 'Change the travel dates, pax size or traveller details (names, passports, who stays). The price stays as it is.',
     icon: <Users className="w-4 h-4" />,
-  },
-  {
-    value: 'additional',
-    title: 'Additional booking',
-    description: 'Add a pre night, post night, airport arrival or airport departure as new days. The price stays as it is.',
-    icon: <CalendarPlus className="w-4 h-4" />,
   },
 ];
 
@@ -115,9 +108,8 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'scope' | 'days'>('scope');
-  const [scope, setScope] = useState<RevisionScope | 'trip' | 'additional' | null>(null);
+  const [scope, setScope] = useState<RevisionScope | 'trip' | null>(null);
   const [tripOpen, setTripOpen] = useState(false);
-  const [additionalOpen, setAdditionalOpen] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const rows = useMemo(() => buildDayRows(booking), [booking]);
@@ -149,7 +141,7 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
   };
 
   const handleContinue = () => {
-    if (!scope || scope === 'trip' || scope === 'additional' || selected.size === 0) return;
+    if (!scope || scope === 'trip' || selected.size === 0) return;
     const query = buildAmendQuery({ scope, dayNumbers: Array.from(selected) });
     setOpen(false);
     router.push(`/bookings/${booking.id}/edit?${query}`);
@@ -230,11 +222,6 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
                     // Trip details are edited in their own window — no day picker.
                     handleOpenChange(false);
                     setTripOpen(true);
-                  } else if (scope === 'additional') {
-                    // Additional booking adds NEW days, so it has no day picker either — it uses the same window as
-                    // the "Additional booking" button next to Amend.
-                    handleOpenChange(false);
-                    setAdditionalOpen(true);
                   } else {
                     setStep('days');
                   }
@@ -341,7 +328,6 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
       </Modal>
 
       {tripOpen && <AmendTripDetailsModal booking={booking} open onClose={() => setTripOpen(false)} />}
-      {additionalOpen && <AdditionalBookingModal booking={booking} open onClose={() => setAdditionalOpen(false)} />}
     </>
   );
 }

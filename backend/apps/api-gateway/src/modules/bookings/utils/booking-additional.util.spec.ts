@@ -1,5 +1,6 @@
 import { RevisionValidationError } from './booking-revision.util';
 import {
+  additionPaxIds,
   additionalKindOfDay,
   insertionIndex,
   normalizeAdditionDay,
@@ -11,6 +12,8 @@ import {
   remapPackageOffsets,
   remapTicketingKey,
   renumberDays,
+  additionDateOf,
+  transportFlightPaxIds,
 } from './booking-additional.util';
 
 const hotel = (extra: any = {}) => ({ vendorId: 'h1', vendorName: 'Hyatt', ...extra });
@@ -142,5 +145,193 @@ describe('additional booking: day-number maps', () => {
     expect(remapPackageOffsets([{ dayOffset: 0 }, { dayOffset: 1 }], map)).toEqual([{ dayOffset: 2 }, { dayOffset: 3 }]);
     expect(remapTicketingKey('2:0', map)).toBe('4:0');
     expect(remapTicketingKey('9:0', map)).toBe('9:0');
+  });
+});
+
+describe('additional booking: rooms of a night', () => {
+  it('keeps the chosen category, room types and number of rooms on the new night', () => {
+    const rooms = [
+      { roomTypeName: 'Twin', capacity: 2, _quantity: 2 },
+      { roomTypeName: 'Single', capacity: 1, _quantity: 1 },
+    ];
+    const day = normalizeAdditionDay('pre_night', {
+      hotelSelections: [hotel({ selectedInventoryName: 'Deluxe', _assignedRoomTypes: rooms, _assignedRooms: [] })],
+    });
+    const h = day.hotelSelections[0];
+    expect(h.selectedInventoryName).toBe('Deluxe');
+    expect(h._assignedRoomTypes).toEqual(rooms);
+    expect(h._assignedRooms).toEqual(rooms);
+  });
+
+  it('cleans up bad room entries: no name dropped, quantity a whole number from 1 to 50, one entry per type', () => {
+    const day = normalizeAdditionDay('post_night', {
+      hotelSelections: [
+        hotel({
+          _assignedRoomTypes: [
+            { roomTypeName: '  ', capacity: 2, _quantity: 3 },
+            { roomTypeName: 'Twin', capacity: 'x', _quantity: 0 },
+            { roomTypeName: 'Twin', capacity: 2, _quantity: 4 },
+            { roomTypeName: 'Suite', capacity: 2, _quantity: 999.9 },
+            { roomTypeName: 'Single', capacity: 1, _quantity: 'many' },
+          ],
+        }),
+      ],
+    });
+    expect(day.hotelSelections[0]._assignedRoomTypes).toEqual([
+      { roomTypeName: 'Twin', capacity: 1, _quantity: 1 },
+      { roomTypeName: 'Suite', capacity: 2, _quantity: 50 },
+      { roomTypeName: 'Single', capacity: 1, _quantity: 1 },
+    ]);
+  });
+
+  it('leaves a hotel without a room list untouched', () => {
+    const day = normalizeAdditionDay('pre_night', { hotelSelections: [hotel()] });
+    expect(day.hotelSelections[0]._assignedRoomTypes).toBeUndefined();
+  });
+
+  it('carries the rooms through planAdditions', () => {
+    const rooms = [{ roomTypeName: 'Twin', capacity: 2, _quantity: 2 }];
+    const plan = planAdditions(
+      [core(1), core(2)],
+      [{ kind: 'pre_night', day: { hotelSelections: [hotel({ selectedInventoryName: 'Deluxe', _assignedRoomTypes: rooms })] } }],
+      '2026-05-10',
+      '2026-05-11',
+    );
+    expect(plan.days[0].hotelSelections[0]._assignedRoomTypes).toEqual(rooms);
+    expect(plan.days[0].hotelSelections[0].selectedInventoryName).toBe('Deluxe');
+  });
+});
+
+describe('additional booking: the date the user chose', () => {
+  const hotel = { vendorId: 'h1', vendorName: 'Hyatt', checkIn: '2027-04-01', checkOut: '2027-04-02' };
+  const trip = [{ dayNumber: 1, title: 'Day 1', hotelSelections: [hotel] }];
+  const night = (date?: string) => ({
+    kind: 'pre_night' as const,
+    day: { title: 'Pre-night', hotelSelections: [{ ...hotel }], ...(date ? { _additionalDate: date } : {}) },
+  });
+
+  it('puts the hotel check-in / check-out of the night on the chosen date, whatever the date is', () => {
+    const plan = planAdditions(trip, [night('2027-02-10')], '2027-04-01', '2027-04-02');
+    expect(plan.days[0].hotelSelections[0].checkIn).toBe('2027-02-10');
+    expect(plan.days[0].hotelSelections[0].checkOut).toBe('2027-02-11');
+    expect(plan.days[0]._additionalDate).toBe('2027-02-10');
+  });
+
+  it('keeps the date of its place in the trip when no date was chosen', () => {
+    const plan = planAdditions(trip, [night()], '2027-04-01', '2027-04-02');
+    expect(plan.days[0].hotelSelections[0].checkIn).toBe('2027-03-31');
+    expect(plan.days[0]._additionalDate).toBeUndefined();
+  });
+
+  it('refuses a date that is not a real calendar date', () => {
+    expect(() => planAdditions(trip, [night('2027-13-45')], '2027-04-01', '2027-04-02')).toThrow(RevisionValidationError);
+    expect(additionDateOf({ _additionalDate: '2027-02-30' })).toBeNull();
+    expect(additionDateOf({ _additionalDate: '2027-02-28' })).toBe('2027-02-28');
+  });
+
+  it('cleans the pax sharing of a night: one entry per room type, a pax once, no empty entries', () => {
+    const raw = {
+      kind: 'pre_night' as const,
+      day: {
+        title: 'Pre-night',
+        hotelSelections: [
+          {
+            ...hotel,
+            _nightRoomSharing: [
+              { roomTypeName: 'Twin', paxIds: ['a', 'a', 'b'] },
+              { roomTypeName: 'Twin', paxIds: ['c'] },
+              { roomTypeName: '', paxIds: ['d'] },
+              { roomTypeName: 'Single', paxIds: [] },
+            ],
+          },
+        ],
+      },
+    };
+    const plan = planAdditions(trip, [raw], '2027-04-01', '2027-04-02');
+    expect(plan.days[0].hotelSelections[0]._nightRoomSharing).toEqual([{ roomTypeName: 'Twin', paxIds: ['a', 'b'] }]);
+  });
+
+  it('keeps the room-by-room list of a night and refuses a pax in two rooms / a room that is too full', () => {
+    const twin = { ...hotel, _assignedRoomTypes: [{ roomTypeName: 'Twin', capacity: 2, _quantity: 2 }] };
+    const night = (rooms: any[]) => ({ kind: 'pre_night' as const, day: { title: 'Pre-night', hotelSelections: [{ ...twin, _nightRooms: rooms }] } });
+    const ok = planAdditions(trip, [night([{ roomNo: 2, roomTypeName: 'Twin', paxIds: ['c'] }, { roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b'] }])], '2027-04-01', '2027-04-02');
+    expect(ok.days[0].hotelSelections[0]._nightRooms).toEqual([
+      { roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b'] },
+      { roomNo: 2, roomTypeName: 'Twin', paxIds: ['c'] },
+    ]);
+    expect(() => planAdditions(trip, [night([{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a'] }, { roomNo: 2, roomTypeName: 'Twin', paxIds: ['a'] }])], '2027-04-01', '2027-04-02')).toThrow(RevisionValidationError);
+    expect(() => planAdditions(trip, [night([{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b', 'c'] }])], '2027-04-01', '2027-04-02')).toThrow(RevisionValidationError);
+    expect(() => planAdditions(trip, [night([{ roomNo: 1, roomTypeName: 'Suite', paxIds: ['a'] }])], '2027-04-01', '2027-04-02')).toThrow(RevisionValidationError);
+  });
+});
+
+describe('additional booking: each pax\'s flight on an airport transfer', () => {
+  const trip = [core(1), core(2)];
+  const withFlights = (paxFlights: any, kind: 'airport_arrival' | 'airport_departure' = 'airport_arrival') => ({
+    kind,
+    day: { title: 'Transfer', transportSelections: [{ ...transport(), _paxFlights: paxFlights }] },
+  });
+  const flightsOf = (plan: ReturnType<typeof planAdditions>, dayIndex = 0) => plan.days[dayIndex].transportSelections[0]._paxFlights;
+
+  it('keeps a different flight for every pax, tidying the flight number', () => {
+    const plan = planAdditions(
+      trip,
+      [
+        withFlights([
+          { paxId: 'a', flightNumber: ' qr   647 ', flightDate: '2027-04-12', flightTime: '14:30' },
+          { paxId: 'b', flightNumber: 'EK 2512', flightDate: '2027-04-13', flightTime: '09:05' },
+          { paxId: 'c' },
+        ]),
+      ],
+      '2027-04-14',
+      '2027-04-15',
+    );
+    expect(flightsOf(plan)).toEqual([
+      { paxId: 'a', flightNumber: 'QR 647', flightDate: '2027-04-12', flightTime: '14:30' },
+      { paxId: 'b', flightNumber: 'EK 2512', flightDate: '2027-04-13', flightTime: '09:05' },
+      { paxId: 'c' },
+    ]);
+  });
+
+  it('lets pax share a flight (same values on several pax)', () => {
+    const same = { flightNumber: 'QR 647', flightDate: '2027-04-12', flightTime: '14:30' };
+    const plan = planAdditions(trip, [withFlights([{ paxId: 'a', ...same }, { paxId: 'b', ...same }])], '2027-04-14', '2027-04-15');
+    expect(flightsOf(plan).map((e: any) => e.paxId)).toEqual(['a', 'b']);
+  });
+
+  it('works the same on an airport departure and leaves a transfer without pax flights untouched', () => {
+    const dep = planAdditions(trip, [withFlights([{ paxId: 'a', flightNumber: 'qr 1' }], 'airport_departure')], '2027-04-14', '2027-04-15');
+    expect(flightsOf(dep, dep.days.length - 1)).toEqual([{ paxId: 'a', flightNumber: 'QR 1' }]);
+    const plain = planAdditions(trip, [airport('airport_arrival')], '2027-04-14', '2027-04-15');
+    expect(plain.days[0].transportSelections[0]._paxFlights).toBeUndefined();
+  });
+
+  it('drops entries without a pax id and an empty list', () => {
+    const plan = planAdditions(trip, [withFlights([{ flightNumber: 'QR 1' }, { paxId: '  ' }])], '2027-04-14', '2027-04-15');
+    expect(plan.days[0].transportSelections[0]._paxFlights).toBeUndefined();
+  });
+
+  it('refuses a pax with two flights, a bad date, a bad time and a too long flight number', () => {
+    const run = (paxFlights: any) => () => planAdditions(trip, [withFlights(paxFlights)], '2027-04-14', '2027-04-15');
+    expect(run([{ paxId: 'a', flightNumber: 'QR 1' }, { paxId: 'a', flightNumber: 'QR 2' }])).toThrow(RevisionValidationError);
+    expect(run([{ paxId: 'a', flightDate: '2027-13-45' }])).toThrow(RevisionValidationError);
+    expect(run([{ paxId: 'a', flightDate: '12/04/2027' }])).toThrow(RevisionValidationError);
+    expect(run([{ paxId: 'a', flightTime: '25:00' }])).toThrow(RevisionValidationError);
+    expect(run([{ paxId: 'a', flightTime: '9:05' }])).toThrow(RevisionValidationError);
+    expect(run([{ paxId: 'a', flightNumber: 'X'.repeat(21) }])).toThrow(RevisionValidationError);
+  });
+
+  it('lists the pax placed on a transfer and, with rooms, on a whole addition', () => {
+    const plan = planAdditions(trip, [withFlights([{ paxId: 'a' }, { paxId: 'b' }])], '2027-04-14', '2027-04-15');
+    expect(transportFlightPaxIds(plan.days[0])).toEqual(['a', 'b']);
+    expect(additionPaxIds(plan.days[0])).toEqual(['a', 'b']);
+    const twin = { ...hotel(), _assignedRoomTypes: [{ roomTypeName: 'Twin', capacity: 2, _quantity: 1 }] };
+    const nightPlan = planAdditions(
+      trip,
+      [{ kind: 'pre_night' as const, day: { title: 'Pre', hotelSelections: [{ ...twin, _nightRooms: [{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['c', 'd'] }] }] } }],
+      '2027-04-14',
+      '2027-04-15',
+    );
+    expect(additionPaxIds(nightPlan.days[0])).toEqual(['c', 'd']);
   });
 });

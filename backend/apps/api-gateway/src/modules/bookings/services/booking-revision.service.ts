@@ -44,6 +44,7 @@ import { AmendmentLogEntry, buildAmendmentLog } from '../utils/booking-amendment
 import {
   DayMap,
   KIND_LABEL,
+  additionPaxIds,
   mapDay,
   mapEntries,
   planAdditions,
@@ -563,6 +564,20 @@ export class BookingRevisionService {
 
     const plan = planAdditions(currentDays, dto.additions as any[], isoDate(booking.departureDate), isoDate(booking.returnDate));
 
+    // Pax placed in the rooms of a new night, or on the flight of a new airport transfer, have to be pax of THIS
+    // booking. Only the days added now are checked, so days added earlier never block a later addition.
+    const bookingPaxIds = new Set((booking.paxDetails ?? []).map((p) => p?.id));
+    for (const day of plan.days) {
+      if (!plan.newDayNumbers.includes(Number(day?.dayNumber))) continue;
+      for (const id of additionPaxIds(day)) {
+        if (!bookingPaxIds.has(id)) {
+          throw new RevisionValidationError(
+            day?._airportTransfer ? 'A pax placed on a flight is not on this booking' : 'A pax placed in a room is not on this booking',
+          );
+        }
+      }
+    }
+
     // The original days only change their number. Compared against their renumbered selves, so the vendor-invoice
     // lock sees exactly what is new: a night at a hotel whose invoice is approved is refused (Admin can).
     const renumbered = renumberDays(currentDays, plan.mapping);
@@ -660,7 +675,7 @@ export class BookingRevisionService {
     // Plain integer columns: one UPDATE each, a CASE that only lists the days that move.
     const olds = mapEntries(map).map(([from]) => from);
     const caseSql = (col: string) =>
-      `CASE ${mapEntries(map)
+      `CASE ${col} ${mapEntries(map)
         .map(([from, to]) => `WHEN ${Number(from)} THEN ${Number(to)}`)
         .join(' ')} ELSE ${col} END`;
     for (const entity of [BookingSupplierStatus, BookingPdfImage] as const) {

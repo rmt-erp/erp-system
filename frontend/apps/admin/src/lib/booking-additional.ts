@@ -5,7 +5,8 @@
 //   • Pre night / post night  → extra hotel night(s). Built with lib/booking-nights.ts, the same code the
 //     New Booking and Edit pages use, so a night added here looks exactly like one added there.
 //   • Airport arrival / departure → a new day that carries one transport service whose name includes
-//     "airport arrival" / "airport departure" (any letter case).
+//     "airport arrival" / "airport departure" (any letter case). Every pax of the booking can be put on the
+//     transfer with THEIR OWN flight number, flight date and flight time (stored as `_paxFlights` on the line).
 //
 // The server decides where each new day goes and renumbers the days around it
 // (see backend utils/booking-additional.util.ts); the browser only builds the days.
@@ -14,7 +15,8 @@
 
 import { apiClient } from '@/lib/api/client';
 import { fetchServiceCategories } from '@/lib/api/serviceApi';
-import { buildNightDays, clampNights, findStaySourceDay, hotelNamesOf } from '@/lib/booking-nights';
+import { buildNightDays, clampNights, dayHotels, findStaySourceDay, hotelNamesOf } from '@/lib/booking-nights';
+import { buildHotelPricing } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 
 export type AdditionalKind = 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure';
 
@@ -36,6 +38,150 @@ const AIRPORT_PHRASE = {
   airport_arrival: 'airport arrival',
   airport_departure: 'airport departure',
 } as const;
+
+// ── Dates (any date can be chosen) ──────────────────────────────────────────
+//
+// The user picks the date of every addition freely. It is kept on the new day as `_additionalDate` (yyyy-MM-dd);
+// for a night, each following night of the same addition is the next calendar day. The server uses it for the
+// hotel check-in / check-out of the night (see backend utils/booking-additional.util.ts).
+
+/** True for a real calendar date written yyyy-MM-dd. */
+export function isIsoDate(v: unknown): v is string {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [y, m, d] = v.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
+/** `iso` plus `n` whole days, without any timezone drift. */
+export function addDaysIso(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/** "Mon, 12 Apr 2027" — empty string for anything that is not a date. */
+export function formatIsoDate(iso: string | null | undefined): string {
+  if (!isIsoDate(iso)) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// ── Who shares which room, and the flight of a transport day ────────────────
+
+/**
+ * Pax placed in each INDIVIDUAL room of a night — key = roomKey(room type, n), where n is 1..quantity of that type
+ * (so "Deluxe Twin" × 2 has the keys "Deluxe Twin#1" and "Deluxe Twin#2"). Value = ids of the pax sleeping in it.
+ * A pax is in one room per hotel, and the pax listed in one room are the ones who SHARE it.
+ */
+export type PaxSharing = Record<string, string[]>;
+
+export const roomKey = (roomTypeName: string, index: number): string => `${roomTypeName}#${index}`;
+
+export interface FlightInfo {
+  /** e.g. "QR 647" */
+  number: string;
+  /** yyyy-MM-dd */
+  date: string;
+  /** "HH:mm", 24 hour */
+  time: string;
+}
+
+export const emptyFlight = (date = ''): FlightInfo => ({ number: '', date, time: '' });
+
+/**
+ * The flight of ONE pax on an airport transfer. `included` = false means this pax does not take the transfer
+ * (they are left out of the stored list). Pax on the same flight simply carry the same number / date / time.
+ */
+export interface PaxFlightEntry extends FlightInfo {
+  included: boolean;
+}
+
+/** pax id → that pax's flight on one transfer. */
+export type PaxFlights = Record<string, PaxFlightEntry>;
+
+export const emptyPaxFlight = (date = ''): PaxFlightEntry => ({ ...emptyFlight(date), included: true });
+
+/** Every pax starts on the transfer, with the date of the transfer and no flight number / time yet. */
+export function defaultPaxFlights(paxIds: string[], date = ''): PaxFlights {
+  return Object.fromEntries(paxIds.map((id) => [id, emptyPaxFlight(date)]));
+}
+
+/** The entry of a pax (a pax that has none yet is on the transfer with an empty flight). */
+export const paxFlightOf = (flights: PaxFlights | undefined, paxId: string, date = ''): PaxFlightEntry =>
+  flights?.[paxId] ?? emptyPaxFlight(date);
+
+/** Ids of the pax that take the transfer, in the booking's pax order. */
+export function includedPaxIds(flights: PaxFlights | undefined, paxIds: string[]): string[] {
+  return paxIds.filter((id) => paxFlightOf(flights, id).included);
+}
+
+/** Puts one pax's flight in place (a copy — nothing is mutated). */
+export function setPaxFlight(flights: PaxFlights, paxId: string, next: PaxFlightEntry): PaxFlights {
+  return { ...flights, [paxId]: next };
+}
+
+/** Gives every pax that is on the transfer the same flight (pax that are left out stay as they are). */
+export function applyFlightToAll(flights: PaxFlights, paxIds: string[], source: FlightInfo): PaxFlights {
+  const out: PaxFlights = { ...flights };
+  for (const id of paxIds) {
+    const cur = paxFlightOf(flights, id);
+    if (cur.included) out[id] = { ...cur, number: source.number, date: source.date, time: source.time };
+  }
+  return out;
+}
+
+/** Normalised text of a flight number: single spaces, upper case ("qr  647" → "QR 647"). */
+export const cleanFlightNumber = (v: string): string => v.trim().replace(/\s+/g, ' ').toUpperCase();
+
+const isHHmm = (t: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+
+/** The flight fields of an entry that are worth storing (empty / invalid ones are left out). */
+function storedFlight(f: FlightInfo): { flightNumber?: string; flightDate?: string; flightTime?: string } {
+  const number = cleanFlightNumber(f.number);
+  return {
+    ...(number ? { flightNumber: number } : {}),
+    ...(isIsoDate(f.date) ? { flightDate: f.date } : {}),
+    ...(isHHmm(f.time) ? { flightTime: f.time } : {}),
+  };
+}
+
+/** Pax on an airport transfer, with the flight each one takes — what `_paxFlights` holds on the transport line. */
+export interface StoredPaxFlight {
+  paxId: string;
+  flightNumber?: string;
+  flightDate?: string;
+  flightTime?: string;
+}
+
+/** `_paxFlights` of a transport line: one entry per pax that takes the transfer, in the booking's pax order. */
+export function buildPaxFlightList(flights: PaxFlights | undefined, paxIds: string[]): StoredPaxFlight[] {
+  return includedPaxIds(flights, paxIds).map((id) => ({ paxId: id, ...storedFlight(paxFlightOf(flights, id)) }));
+}
+
+/** Pax on the transfer that have no flight number yet (a hint, never a blocker). */
+export function paxWithoutFlightNumber(flights: PaxFlights | undefined, paxIds: string[]): string[] {
+  return includedPaxIds(flights, paxIds).filter((id) => !cleanFlightNumber(paxFlightOf(flights, id).number));
+}
+
+/** Groups pax that fly the same flight (same number, date and time) — "QR 647 · Mon, 12 Apr 2027 · 14:30" → pax ids. */
+export function groupPaxByFlight(list: StoredPaxFlight[]): { flightNumber: string; flightDate: string; flightTime: string; paxIds: string[] }[] {
+  const groups = new Map<string, { flightNumber: string; flightDate: string; flightTime: string; paxIds: string[] }>();
+  for (const e of list) {
+    const flightNumber = e.flightNumber ?? '';
+    const flightDate = e.flightDate ?? '';
+    const flightTime = e.flightTime ?? '';
+    const key = `${flightNumber.toLowerCase()}|${flightDate}|${flightTime}`;
+    if (!groups.has(key)) groups.set(key, { flightNumber, flightDate, flightTime, paxIds: [] });
+    groups.get(key)!.paxIds.push(e.paxId);
+  }
+  return [...groups.values()];
+}
+
+/** "QR 647 · Mon, 12 Apr 2027 · 14:30" — whatever part of a flight is known ("No flight details" when none). */
+export function flightText(f: { flightNumber?: string; flightDate?: string; flightTime?: string }): string {
+  const bits = [f.flightNumber, f.flightDate ? formatIsoDate(f.flightDate) : '', f.flightTime].filter(Boolean);
+  return bits.length ? bits.join(' · ') : 'No flight details';
+}
 
 // ── Reading the days of the booking ─────────────────────────────────────────
 
@@ -59,6 +205,10 @@ export interface ExistingAddition {
   title: string;
   /** Hotel or transport names on the day. */
   detail: string;
+  /** Nights only: "Room 1 · Deluxe Twin — Pax A, Pax B" for every room that has pax placed in it. */
+  rooms?: string[];
+  /** Airport days only: "QR 647 · Mon, 12 Apr 2027 · 14:30 — Pax A, Pax B" for every flight that has pax on it. */
+  flights?: string[];
 }
 
 const transportNamesOf = (day: any): string[] =>
@@ -67,7 +217,11 @@ const transportNamesOf = (day: any): string[] =>
     .filter(Boolean);
 
 /** Every pre night / post night / airport day already in the itinerary, grouped by kind, in day order. */
-export function listExistingAdditions(days: any[] | null | undefined): Record<AdditionalKind, ExistingAddition[]> {
+export function listExistingAdditions(
+  days: any[] | null | undefined,
+  pax: { id: string; label?: string; paxName?: string | null }[] = [],
+): Record<AdditionalKind, ExistingAddition[]> {
+  const paxName = new Map(pax.map((p) => [p.id, p.paxName?.trim() || `Pax ${p.label ?? ''}`.trim()]));
   const out: Record<AdditionalKind, ExistingAddition[]> = {
     pre_night: [],
     post_night: [],
@@ -79,11 +233,27 @@ export function listExistingAdditions(days: any[] | null | undefined): Record<Ad
     const kind = additionalKindOfDay(d);
     if (!kind) continue;
     const n = Number(d.dayNumber);
-    const names = kind === 'pre_night' || kind === 'post_night' ? hotelNamesOf(d) : transportNamesOf(d);
+    const isNight = kind === 'pre_night' || kind === 'post_night';
+    const detail = isNight ? dayHotels(d).map(hotelStayText).filter(Boolean).join(' · ') : transportNamesOf(d).join(', ');
+    const rooms = isNight
+      ? dayHotels(d).flatMap((h: any) =>
+          (Array.isArray(h?._nightRooms) ? h._nightRooms : [])
+            .filter((r: any) => Array.isArray(r?.paxIds) && r.paxIds.length > 0)
+            .map((r: any) => `Room ${r.roomNo} · ${r.roomTypeName} — ${r.paxIds.map((id: string) => paxName.get(id) ?? 'Pax').join(', ')}`),
+        )
+      : [];
+    const flights = isNight
+      ? []
+      : ((d.transportSelections ?? []) as any[]).flatMap((t: any) => {
+          const list: StoredPaxFlight[] = (Array.isArray(t?._paxFlights) ? t._paxFlights : []).filter((e: any) => e && typeof e.paxId === 'string');
+          return groupPaxByFlight(list).map((g) => `${flightText(g)} — ${g.paxIds.map((id) => paxName.get(id) ?? 'Pax').join(', ')}`);
+        });
     out[kind].push({
       dayNumber: n,
       title: (typeof d.title === 'string' && d.title.trim()) || `Day ${n}`,
-      detail: names.join(', '),
+      detail,
+      ...(rooms.length ? { rooms } : {}),
+      ...(flights.length ? { flights } : {}),
     });
   }
   return out;
@@ -104,14 +274,335 @@ export function nightHotelNames(days: any[] | null | undefined, kind: 'pre_night
   return hotelNamesOf(nightSourceDay(days, kind));
 }
 
-/** `nights` new night days (one item each). Empty when there is no hotel to extend. */
+/** The hotel line(s) a pre / post night would extend — in the same order the new night's hotel lines get. */
+export function nightSourceHotels(days: any[] | null | undefined, kind: 'pre_night' | 'post_night'): any[] {
+  return dayHotels(nightSourceDay(days, kind));
+}
+
+// ── Rooms of a night: category · room type · number of rooms ────────────────
+//
+// A hotel line stores its rooms the same way the itinerary plan page does:
+//   selectedInventoryName  → the room CATEGORY (the vendor's room inventory)
+//   _selectedSeasonName    → the season whose rates apply
+//   _assignedRoomTypes     → [{ roomTypeName, capacity, _quantity }]  (_quantity = number of rooms)
+// The Stay band of the itinerary table reads exactly those fields, so a night that carries them shows its
+// own "No. of Rooms" and "Room Category".
+
+/** Most rooms of one room type a single night can carry — guards against a mistyped number. */
+export const MAX_ROOMS_PER_TYPE = 50;
+
+export interface NightRoomRow {
+  roomTypeName: string;
+  /** Number of rooms of this type. */
+  qty: number;
+}
+
+export interface NightHotelChoice {
+  /** The room category (inventory name). null when the hotel has no inventory. */
+  category: string | null;
+  rooms: NightRoomRow[];
+}
+
+export interface RoomTypeOption {
+  roomTypeName: string;
+  capacity: number;
+}
+
+const inventoryOf = (h: any): any[] => (Array.isArray(h?.hotelInventory) ? h.hotelInventory.filter((s: any) => s?.name) : []);
+
+/** Room categories the hotel offers (its room inventories). Empty when the line carries no inventory. */
+export function hotelCategories(h: any): string[] {
+  return inventoryOf(h).map((s) => String(s.name));
+}
+
+/** The category a hotel line is currently on (the one chosen on the trip, else the first). */
+export function hotelCategoryOf(h: any): string | null {
+  const inv = inventoryOf(h);
+  const chosen = h?.selectedInventoryName ? String(h.selectedInventoryName) : null;
+  if (chosen && (inv.length === 0 || inv.some((s) => s.name === chosen))) return chosen;
+  return inv[0]?.name ? String(inv[0].name) : null;
+}
+
+const seasonOf = (slot: any, preferred?: string | null): any => {
+  const seasons: any[] = Array.isArray(slot?.seasons) ? slot.seasons : [];
+  return seasons.find((x) => x?.name === preferred) ?? seasons[0];
+};
+
+/** Room types that can be chosen in `category` of this hotel line (de-duplicated, in the hotel's own order). */
+export function roomTypeOptions(h: any, category: string | null): RoomTypeOption[] {
+  const inv = inventoryOf(h);
+  const slot = inv.find((s) => s.name === category) ?? inv[0];
+  const fromSeason: any[] = seasonOf(slot, h?._selectedSeasonName)?.roomTypes ?? [];
+  const raw: any[] = fromSeason.length ? fromSeason : Array.isArray(slot?.roomTypes) ? slot.roomTypes : inv.length ? [] : h?.rooms ?? [];
+  const seen = new Set<string>();
+  const out: RoomTypeOption[] = [];
+  for (const r of raw) {
+    const name = String(r?.roomTypeName ?? '').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ roomTypeName: name, capacity: Math.max(1, Number(r?.capacity) || 1) });
+  }
+  return out;
+}
+
+const cleanQty = (q: unknown): number => {
+  const n = Math.floor(Number(q));
+  return Number.isFinite(n) ? Math.max(1, Math.min(MAX_ROOMS_PER_TYPE, n)) : 1;
+};
+
+/** Rooms already chosen on a hotel line (empty when none). */
+export function assignedRoomRows(h: any): NightRoomRow[] {
+  const list: any[] = h?._assignedRoomTypes ?? h?._assignedRooms ?? [];
+  if (!Array.isArray(list)) return [];
+  const rows: NightRoomRow[] = [];
+  for (const r of list) {
+    const name = String(r?.roomTypeName ?? '').trim();
+    if (!name || rows.some((x) => x.roomTypeName === name)) continue;
+    rows.push({ roomTypeName: name, qty: cleanQty(r?._quantity) });
+  }
+  return rows;
+}
+
+/** One sensible room when nothing was chosen: a double (capacity 2) if the category has one, else its first type. */
+function fallbackRoom(options: RoomTypeOption[]): NightRoomRow[] {
+  const pick = options.find((o) => o.capacity === 2) ?? options[0];
+  return pick ? [{ roomTypeName: pick.roomTypeName, qty: 1 }] : [];
+}
+
+/** What a night of this hotel starts with: the same category and rooms the trip's own stay has. */
+export function defaultNightChoice(h: any): NightHotelChoice {
+  const category = hotelCategoryOf(h);
+  const options = roomTypeOptions(h, category);
+  const rows = assignedRoomRows(h).filter((r) => options.length === 0 || options.some((o) => o.roomTypeName === r.roomTypeName));
+  return { category, rooms: rows.length ? rows : fallbackRoom(options) };
+}
+
+/** Switches the category: room types the new category also has are kept, otherwise it starts with one room. */
+export function changeNightCategory(h: any, choice: NightHotelChoice, category: string): NightHotelChoice {
+  const options = roomTypeOptions(h, category);
+  const kept = choice.rooms.filter((r) => options.some((o) => o.roomTypeName === r.roomTypeName));
+  return { category, rooms: kept.length ? kept : fallbackRoom(options) };
+}
+
+/** True when the hotel line offers room types to choose from (otherwise its rooms are simply copied). */
+export const hasRoomChoice = (h: any): boolean => roomTypeOptions(h, hotelCategoryOf(h)).length > 0;
+
+/** "2 × Deluxe Twin, 1 × Single" — the rooms a hotel line carries, "" when none. */
+export function hotelRoomsText(h: any): string {
+  return assignedRoomRows(h)
+    .map((r) => `${r.qty} × ${r.roomTypeName}`)
+    .join(', ');
+}
+
+/** "Hyatt · Deluxe · 2 × Twin" — hotel, room category and rooms, for lists. */
+export function hotelStayText(h: any): string {
+  const rooms = hotelRoomsText(h);
+  const category = rooms && h?.selectedInventoryName ? String(h.selectedInventoryName) : '';
+  return [String(h?.vendorName ?? '').trim(), category, rooms].filter(Boolean).join(' · ');
+}
+
+/**
+ * A copy of the hotel line carrying the chosen category and rooms, in the exact shape the itinerary plan page
+ * writes (so the table, vendor emails, vouchers and later amendments all read it the same way). The room rates the
+ * line carries are rebuilt for the chosen category / room types, as the plan page does when rooms change.
+ * Lines without a room choice (no inventory, no room types) are returned unchanged.
+ */
+export function applyNightChoice(h: any, choice: NightHotelChoice | undefined): any {
+  if (!choice || !hasRoomChoice(h)) return h;
+  const inv = inventoryOf(h);
+  const category = choice.category ?? hotelCategoryOf(h);
+  const options = roomTypeOptions(h, category);
+  const slot = inv.find((s) => s.name === category) ?? inv[0];
+
+  const assigned = choice.rooms
+    .filter((r) => options.some((o) => o.roomTypeName === r.roomTypeName))
+    .map((r) => ({
+      roomTypeName: r.roomTypeName,
+      capacity: options.find((o) => o.roomTypeName === r.roomTypeName)!.capacity,
+      _quantity: cleanQty(r.qty),
+    }));
+
+  const merged: any = {
+    ...h,
+    _assignedRoomTypes: assigned,
+    _assignedRooms: assigned.map((a) => ({ ...a })),
+    _roomsAutoAssigned: true,
+    _usePackagePricing: false,
+    // Tells the itinerary table this night has its own rooms (instead of the trip-wide room sharing).
+    _nightRoomsChosen: true,
+  };
+  if (slot?.name) {
+    merged.selectedInventoryName = String(slot.name);
+    const season = seasonOf(slot, h?._selectedSeasonName);
+    if (season?.name) merged._selectedSeasonName = String(season.name);
+  }
+  if (inv.length > 0) {
+    try {
+      merged._pricing = buildHotelPricing(merged, merged._nprPerUsd);
+    } catch {
+      /* keep the copied rates */
+    }
+  }
+  return merged;
+}
+
+// ── Rooms of a night, one by one: which pax sleep in which room ─────────────
+
+export interface RoomSlot {
+  /** roomKey(roomTypeName, index) — the key of this room in PaxSharing. */
+  key: string;
+  roomTypeName: string;
+  /** 1-based position among the rooms of the same type. */
+  index: number;
+  /** 1-based number of the room among ALL rooms of the hotel on that night ("Room 3"). */
+  roomNo: number;
+  /** Most pax this room holds. */
+  capacity: number;
+}
+
+/**
+ * The room types the SELECTED hotel offers in `category`. When the hotel line carries no rate card of its own, the
+ * rooms it was booked with (`_assignedRoomTypes`) are the only choice, so the pax can still be placed in them.
+ */
+export function roomOptionsOf(h: any, category: string | null): RoomTypeOption[] {
+  const own = roomTypeOptions(h, category);
+  if (own.length > 0) return own;
+  const list: any[] = h?._assignedRoomTypes ?? h?._assignedRooms ?? [];
+  const seen = new Set<string>();
+  const out: RoomTypeOption[] = [];
+  for (const r of Array.isArray(list) ? list : []) {
+    const name = String(r?.roomTypeName ?? '').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ roomTypeName: name, capacity: Math.max(1, Number(r?.capacity) || 1) });
+  }
+  return out;
+}
+
+/** One entry per physical room: "Deluxe Twin × 2, Single × 1" → Room 1 Twin, Room 2 Twin, Room 3 Single. */
+export function expandRooms(rows: NightRoomRow[], options: RoomTypeOption[]): RoomSlot[] {
+  const slots: RoomSlot[] = [];
+  let roomNo = 0;
+  for (const r of rows) {
+    const capacity = options.find((o) => o.roomTypeName === r.roomTypeName)?.capacity ?? 1;
+    for (let i = 1; i <= cleanQty(r.qty); i++) {
+      roomNo += 1;
+      slots.push({ key: roomKey(r.roomTypeName, i), roomTypeName: r.roomTypeName, index: i, roomNo, capacity });
+    }
+  }
+  return slots;
+}
+
+/** Keeps only the rooms that still exist, each pax once, and no empty rooms. */
+export function pruneSharing(slots: RoomSlot[], sharing: PaxSharing): PaxSharing {
+  const keys = new Set(slots.map((s) => s.key));
+  const placed = new Set<string>();
+  const out: PaxSharing = {};
+  for (const slot of slots) {
+    if (!keys.has(slot.key)) continue;
+    const ids = (sharing[slot.key] ?? []).filter((id) => {
+      if (placed.has(id)) return false; // a pax sleeps in one room only
+      placed.add(id);
+      return true;
+    });
+    if (ids.length > 0) out[slot.key] = ids;
+  }
+  return out;
+}
+
+/** The pax stay with their room when its room type changes. */
+export function renameRoomType(sharing: PaxSharing, from: string, to: string): PaxSharing {
+  const out: PaxSharing = {};
+  for (const [key, ids] of Object.entries(sharing)) {
+    out[key.startsWith(`${from}#`) ? `${to}#${key.slice(from.length + 1)}` : key] = ids;
+  }
+  return out;
+}
+
+/** Puts the pax in the room (taking them out of the room they were in), or takes them out when already there. */
+export function togglePaxInRoom(sharing: PaxSharing, key: string, paxId: string): PaxSharing {
+  const inThis = (sharing[key] ?? []).includes(paxId);
+  const next: PaxSharing = Object.fromEntries(Object.entries(sharing).map(([k, ids]) => [k, ids.filter((id) => id !== paxId)]));
+  if (!inThis) next[key] = [...(next[key] ?? []), paxId];
+  return next;
+}
+
+/** Fills the rooms in order, up to each room's capacity (pax beyond the total capacity stay unplaced). */
+export function autoAssignPax(slots: RoomSlot[], paxIds: string[]): PaxSharing {
+  const out: PaxSharing = {};
+  let i = 0;
+  for (const slot of slots) {
+    const ids = paxIds.slice(i, i + slot.capacity);
+    if (ids.length === 0) break;
+    out[slot.key] = ids;
+    i += ids.length;
+  }
+  return out;
+}
+
+/** Rooms that hold more pax than they have beds. */
+export function overCapacityRooms(slots: RoomSlot[], sharing: PaxSharing): RoomSlot[] {
+  return slots.filter((s) => (sharing[s.key] ?? []).length > s.capacity);
+}
+
+/** pax id → the room that pax sleeps in. */
+export function paxRoomMap(slots: RoomSlot[], sharing: PaxSharing): Map<string, RoomSlot> {
+  const m = new Map<string, RoomSlot>();
+  for (const slot of slots) for (const id of sharing[slot.key] ?? []) if (!m.has(id)) m.set(id, slot);
+  return m;
+}
+
+/** The vendor's own rate card, used only when the hotel line on the trip does not carry its room types. */
+export function withVendorInventory(h: any, inventory: any[] | null | undefined): any {
+  if (!h || !inventory || inventory.length === 0) return h;
+  if (roomTypeOptions(h, hotelCategoryOf(h)).length > 0) return h;
+  return { ...h, hotelInventory: inventory };
+}
+
+/**
+ * The room-by-room list a night stores on its hotel line (`_nightRooms`): one entry per physical room, numbered
+ * 1..N across the hotel, with the pax ids sleeping in it. `_nightRoomSharing` (pax per room type) is kept too, for
+ * anything that still reads the older shape.
+ */
+function nightRoomsOf(h: any, sharing: PaxSharing | undefined): { rooms: { roomNo: number; roomTypeName: string; paxIds: string[] }[]; byType: { roomTypeName: string; paxIds: string[] }[] } {
+  const rows = assignedRoomRows(h);
+  const options = roomOptionsOf(h, hotelCategoryOf(h));
+  const slots = expandRooms(rows, options);
+  const clean = pruneSharing(slots, sharing ?? {});
+  const rooms = slots.map((s) => ({ roomNo: s.roomNo, roomTypeName: s.roomTypeName, paxIds: clean[s.key] ?? [] }));
+  const byType = new Map<string, string[]>();
+  for (const r of rooms) if (r.paxIds.length) byType.set(r.roomTypeName, [...(byType.get(r.roomTypeName) ?? []), ...r.paxIds]);
+  return { rooms, byType: [...byType.entries()].map(([roomTypeName, paxIds]) => ({ roomTypeName, paxIds })) };
+}
+
+/**
+ * `nights` new night days (one item each). Empty when there is no hotel to extend.
+ * `choices` is one entry per hotel line of the source day (same order as nightSourceHotels): the category and
+ * rooms each new night carries. Without it the nights keep a plain copy of the trip's hotel line(s).
+ * `opts.startDate` (yyyy-MM-dd) is the date of the first night; every following night is the next day.
+ * `opts.sharing` is one entry per hotel line: which pax sleep in each individual room.
+ * `opts.inventories` is one entry per hotel line: the vendor's rate card, for a hotel line that carries none.
+ */
 export function buildNightItems(
   days: any[] | null | undefined,
   kind: 'pre_night' | 'post_night',
   nights: number,
+  choices?: (NightHotelChoice | undefined)[],
+  opts?: { startDate?: string | null; sharing?: (PaxSharing | undefined)[]; inventories?: (any[] | null | undefined)[] },
 ): AdditionalItem[] {
   const source = nightSourceDay(days, kind);
-  return buildNightDays(source, kind === 'pre_night' ? 'pre' : 'post', clampNights(nights)).map((day) => ({ kind, day }));
+  return buildNightDays(source, kind === 'pre_night' ? 'pre' : 'post', clampNights(nights)).map((day: any, index: number) => {
+    if (choices?.length) {
+      day.hotelSelections = (day.hotelSelections ?? []).map((h0: any, i: number) => {
+        const h = withVendorInventory(h0, opts?.inventories?.[i]);
+        const applied = applyNightChoice(h, choices[i]);
+        const { rooms, byType } = nightRoomsOf(applied, opts?.sharing?.[i]);
+        return rooms.some((r) => r.paxIds.length > 0) ? { ...applied, _nightRooms: rooms, _nightRoomSharing: byType } : applied;
+      });
+    }
+    if (isIsoDate(opts?.startDate)) day._additionalDate = addDaysIso(opts!.startDate as string, index);
+    return { kind, day };
+  });
 }
 
 // ── Airport arrival / departure ─────────────────────────────────────────────
@@ -183,7 +674,18 @@ function instanceKey(): string {
  * "Transport-Airport departure · <service>". It is an itinerary line only: it carries no price, because an
  * additional booking does not change the invoice (amend the invoice separately to price it).
  */
-export function buildAirportItem(kind: 'airport_arrival' | 'airport_departure', service: AirportService): AdditionalItem {
+export function buildAirportItem(
+  kind: 'airport_arrival' | 'airport_departure',
+  service: AirportService,
+  opts?: {
+    date?: string | null;
+    /** One flight for the whole transfer — used when the booking has no pax to assign. */
+    flight?: FlightInfo | null;
+    /** Each pax's own flight (pax id → flight). Needs `paxIds`, the booking's pax in their order. */
+    paxFlights?: PaxFlights | null;
+    paxIds?: string[];
+  },
+): AdditionalItem {
   const day: any = {
     dayNumber: 0,
     title: `Transport-${KIND_LABEL[kind]} · ${service.name}`,
@@ -212,5 +714,29 @@ export function buildAirportItem(kind: 'airport_arrival' | 'airport_departure', 
     images: [],
     _airportTransfer: kind === 'airport_arrival' ? 'arrival' : 'departure',
   };
+  if (isIsoDate(opts?.date)) day._additionalDate = opts!.date;
+  const line = day.transportSelections[0];
+  const paxIds = opts?.paxIds ?? [];
+  if (opts?.paxFlights && paxIds.length > 0) {
+    // Which pax take the transfer, and the flight each one is on (`_paxFlights`).
+    const list = buildPaxFlightList(opts.paxFlights, paxIds);
+    line._paxFlights = list;
+    // The flight fields of the line itself (what the itinerary plan page edits) are filled only when everyone who
+    // has flight details is on the SAME flight; with different flights they stay empty and `_paxFlights` is the truth.
+    const withDetails = list.filter((e) => e.flightNumber || e.flightDate || e.flightTime);
+    const groups = groupPaxByFlight(withDetails);
+    if (groups.length === 1) {
+      const g = groups[0];
+      if (g.flightNumber) line.flightNumber = g.flightNumber;
+      if (g.flightDate) line.flightDate = g.flightDate;
+      if (g.flightTime) line.flightTime = g.flightTime;
+    }
+  } else if (opts?.flight) {
+    // No pax to assign: one flight for the transfer, stored on the transport line (same fields the plan page writes).
+    const f = storedFlight(opts.flight);
+    if (f.flightNumber) line.flightNumber = f.flightNumber;
+    if (f.flightDate) line.flightDate = f.flightDate;
+    if (f.flightTime) line.flightTime = f.flightTime;
+  }
   return { kind, day };
 }

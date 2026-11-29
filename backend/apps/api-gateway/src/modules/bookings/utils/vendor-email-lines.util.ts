@@ -129,65 +129,80 @@ export function stayCheckOutOf(l: Pick<VendorEmailLine, 'date' | 'endDate' | 'st
   return l.endDate && l.endDate > byNights ? l.endDate : byNights;
 }
 
+/**
+ * The room types actually BOOKED on a hotel selection — the same source the pricing sheet and the itinerary PDF use:
+ * `_assignedRoomTypes` / `_assignedRooms` (written by the Room Assignment editor, and by every edit / amendment of the
+ * booking), with `_quantity` = number of rooms of that type. `selection.rooms` is NOT used while an assignment exists:
+ * it is a row for every room-type rate the hotel has on file (and keeps the room list from when the booking was first
+ * made), so reading it made the emails show the old / unbooked room types after an amendment.
+ * Falls back to `selection.rooms` only for legacy rows saved before assignment tracking existed.
+ */
+function bookedRooms(selection: any): { name: string; count: number }[] {
+  const assigned = Array.isArray(selection?._assignedRoomTypes)
+    ? selection._assignedRoomTypes
+    : Array.isArray(selection?._assignedRooms)
+      ? selection._assignedRooms
+      : null;
+  const source: any[] = assigned && assigned.length > 0 ? assigned : (selection?.rooms ?? []);
+  const isAssigned = !!assigned && assigned.length > 0;
+  const byName = new Map<string, number>();
+  for (const r of source) {
+    const name = typeof r?.roomTypeName === 'string' ? r.roomTypeName.trim() : '';
+    if (!name) continue;
+    const qty = isAssigned ? Math.max(1, Math.floor(Number(r?._quantity)) || 1) : 1;
+    byName.set(name, (byName.get(name) ?? 0) + qty);
+  }
+  return [...byName.entries()].map(([name, count]) => ({ name, count }));
+}
+
 /** Rooms booked for the trip, grouped by room type — "Deluxe Double × 2 (A, B · C, D)". */
 function roomLines(booking: Booking, selection: any): string[] {
-  const names: string[] = (selection.rooms ?? []).map((r: any) => r?.roomTypeName).filter(Boolean);
-  const wanted = new Set(names);
+  const booked = bookedRooms(selection);
+  const wanted = new Set(booked.map((r) => r.name));
   const paxById = new Map((booking.paxDetails ?? []).map((p) => [p.id, p.paxName || `Pax ${p.label}`]));
 
+  // Guest names per room come from the rooming list — only for the room types that are really booked.
   const byType = new Map<string, string[][]>();
   for (const ra of booking.roomAssignments ?? []) {
     const type = ra.roomTypeName ?? '';
-    if (!type || (wanted.size > 0 && !wanted.has(type))) continue;
+    if (!type || !wanted.has(type)) continue;
     if (!byType.has(type)) byType.set(type, []);
     byType.get(type)!.push((ra.paxIds ?? []).map((id) => paxById.get(id)).filter((n): n is string => !!n));
   }
 
-  if (byType.size > 0) {
-    return [...byType.entries()].map(([type, rooms]) => {
-      const guests = rooms.map((g) => g.join(', ')).filter(Boolean);
-      return `${type} × ${rooms.length}${guests.length ? ` (${guests.join(' · ')})` : ''}`;
-    });
+  return booked.map(({ name, count }) => {
+    const rooms = byType.get(name);
+    const n = Math.max(count, rooms?.length ?? 0);
+    const guests = (rooms ?? []).map((g) => g.join(', ')).filter(Boolean);
+    return `${name} × ${n}${guests.length ? ` (${guests.join(' · ')})` : ''}`;
+  });
+}
+
+/**
+ * How many rooms of each type this stay needs — the room types booked on the itinerary (latest, see bookedRooms),
+ * never the hotel's full list of room types. The rooming list can only RAISE the count of a booked type.
+ */
+function roomCounts(booking: Booking, selection: any): { name: string; count: number }[] {
+  const booked = bookedRooms(selection);
+  const fromRoomingList = new Map<string, number>();
+  for (const ra of booking.roomAssignments ?? []) {
+    const type = ra.roomTypeName ?? '';
+    if (type) fromRoomingList.set(type, (fromRoomingList.get(type) ?? 0) + 1);
   }
-  // No rooming list on the booking yet — just name the room types picked on the itinerary.
-  return [...new Set(names)];
+  const hasAssignment =
+    (Array.isArray(selection?._assignedRoomTypes) && selection._assignedRoomTypes.length > 0) ||
+    (Array.isArray(selection?._assignedRooms) && selection._assignedRooms.length > 0);
+  if (hasAssignment) return booked.map((r) => ({ name: r.name, count: Math.max(r.count, fromRoomingList.get(r.name) ?? 0) }));
+
+  // Legacy rows: rooming list matched to this hotel's room types, else the hotel's only room line.
+  const offered = new Set(booked.map((r) => r.name));
+  const legacy = [...fromRoomingList.entries()].filter(([name]) => offered.size === 0 || offered.has(name));
+  if (legacy.length > 0) return legacy.map(([name, count]) => ({ name, count }));
+  return booked.length === 1 ? [{ name: booked[0].name, count: 1 }] : [];
 }
 
 /** Meal-plan codes that hotels put in a room-type name ("Deluxe Double MAP"). */
 const MEAL_CODE_RE = /(?<![A-Za-z])(CP|MAP|AP|EP|BB|HB|FB|AI|RO)(?![A-Za-z])/i;
-
-/**
- * How many rooms of each type this stay needs. Same sources as the rest of the app:
- * the booking's rooming list (matched to this hotel's room types), else the rooms picked on the
- * itinerary (`_assignedRoomTypes` / `_assignedRooms` with `_quantity`), else the hotel's only room line.
- * Never the hotel's full list of room types.
- */
-function roomCounts(booking: Booking, selection: any): { name: string; count: number }[] {
-  const offered: string[] = (selection.rooms ?? []).map((r: any) => r?.roomTypeName).filter(Boolean);
-  const wanted = new Set(offered);
-
-  const fromRoomingList = new Map<string, number>();
-  for (const ra of booking.roomAssignments ?? []) {
-    const type = ra.roomTypeName ?? '';
-    if (!type || (wanted.size > 0 && !wanted.has(type))) continue;
-    fromRoomingList.set(type, (fromRoomingList.get(type) ?? 0) + 1);
-  }
-  if (fromRoomingList.size > 0) return [...fromRoomingList.entries()].map(([name, count]) => ({ name, count }));
-
-  const assigned = selection._assignedRoomTypes ?? selection._assignedRooms;
-  if (Array.isArray(assigned)) {
-    const fromItinerary = new Map<string, number>();
-    for (const r of assigned) {
-      const name = r?.roomTypeName;
-      if (!name) continue;
-      fromItinerary.set(name, (fromItinerary.get(name) ?? 0) + Math.max(1, Number(r._quantity) || 1));
-    }
-    if (fromItinerary.size > 0) return [...fromItinerary.entries()].map(([name, count]) => ({ name, count }));
-  }
-
-  const only = [...new Set(offered)];
-  return only.length === 1 ? [{ name: only[0], count: 1 }] : [];
-}
 
 /** Meal plan(s) of a stay: selected package / meal lines, else a plan code (MAP, BB …) found in the room name. */
 function mealPlansOf(selection: any, roomNames: string[]): string[] {
@@ -226,7 +241,10 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
 
   days.forEach((day, idx) => {
     const dayNumber: number = day?.dayNumber ?? idx + 1;
-    const dayDate = departure ? addDaysIso(departure, dayNumber - 1) : null;
+    // An added day (pre / post night, airport transfer) can carry the date the user chose for it; every other day
+    // is dated by its place in the trip.
+    const chosenDate = toIsoDate(day?._additionalDate);
+    const dayDate = chosenDate ?? (departure ? addDaysIso(departure, dayNumber - 1) : null);
     const ctx = {
       section,
       dayNumber,
