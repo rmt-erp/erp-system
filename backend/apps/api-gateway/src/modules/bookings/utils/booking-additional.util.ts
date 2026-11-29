@@ -74,6 +74,176 @@ const asList = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
+/** Most rooms of one room type on a single night — same bound the browser uses. */
+const MAX_ROOMS_PER_TYPE = 50;
+
+/**
+ * The rooms a pre / post night carries (`_assignedRoomTypes`, with `_quantity` = number of rooms of that type).
+ * Entries without a room type name are dropped, the quantity is a whole number from 1 to MAX_ROOMS_PER_TYPE, a room
+ * type is listed once, and `_assignedRooms` is kept identical to `_assignedRoomTypes` (the itinerary reads either).
+ * A hotel line that carries no room list is returned untouched.
+ */
+function normalizeHotelRooms(h: any): any {
+  if (!h || typeof h !== 'object') return h;
+  const raw = Array.isArray(h._assignedRoomTypes) ? h._assignedRoomTypes : Array.isArray(h._assignedRooms) ? h._assignedRooms : null;
+  if (!raw) return h;
+  const seen = new Set<string>();
+  const rooms: { roomTypeName: string; capacity: number; _quantity: number }[] = [];
+  for (const r of raw) {
+    const name = text(r?.roomTypeName);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const qty = Math.floor(Number(r?._quantity));
+    const cap = Math.floor(Number(r?.capacity));
+    rooms.push({
+      roomTypeName: name,
+      capacity: Number.isFinite(cap) && cap >= 1 ? cap : 1,
+      _quantity: Number.isFinite(qty) ? Math.max(1, Math.min(MAX_ROOMS_PER_TYPE, qty)) : 1,
+    });
+  }
+  return { ...h, _assignedRoomTypes: rooms, _assignedRooms: rooms.map((r) => ({ ...r })) };
+}
+
+/**
+ * Which pax share which room type on a night (`_nightRoomSharing` on a hotel line): a list of
+ * { roomTypeName, paxIds }. Anything that is not text is dropped, a room type is listed once, and a pax id is
+ * listed once per room type. Returns undefined when nothing usable is left.
+ */
+function normalizeRoomSharing(raw: unknown): { roomTypeName: string; paxIds: string[] }[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: { roomTypeName: string; paxIds: string[] }[] = [];
+  for (const r of raw) {
+    const name = text(r?.roomTypeName);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const ids = [...new Set(asList(r?.paxIds).map((id) => text(id)).filter(Boolean))];
+    if (ids.length > 0) out.push({ roomTypeName: name, paxIds: ids });
+  }
+  return out.length ? out : undefined;
+}
+
+/**
+ * Room-by-room list of a night (`_nightRooms` on a hotel line): { roomNo, roomTypeName, paxIds } per physical room.
+ *   • the room type has to be one the line carries (`_assignedRoomTypes`), and a type has no more rooms than its quantity;
+ *   • a pax is in ONE room only, and a room never holds more pax than its capacity;
+ *   • room numbers are whole numbers, listed once, in order.
+ * Returns undefined when nothing usable is left. A broken list is refused (not silently fixed) so nobody is told
+ * the wrong person sleeps in the wrong room.
+ */
+function normalizeNightRooms(raw: unknown, hotel: any): { roomNo: number; roomTypeName: string; paxIds: string[] }[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const carried: any[] = asList(hotel?._assignedRoomTypes);
+  const quantityOf = new Map<string, number>();
+  const capacityOf = new Map<string, number>();
+  for (const r of carried) {
+    const name = text(r?.roomTypeName);
+    if (!name) continue;
+    quantityOf.set(name, Number(r?._quantity) >= 1 ? Math.floor(Number(r._quantity)) : 1);
+    capacityOf.set(name, Number(r?.capacity) >= 1 ? Math.floor(Number(r.capacity)) : 1);
+  }
+  const hotelName = text(hotel?.vendorName) || 'the hotel';
+  const seenNo = new Set<number>();
+  const seenPax = new Set<string>();
+  const perType = new Map<string, number>();
+  const out: { roomNo: number; roomTypeName: string; paxIds: string[] }[] = [];
+  for (const r of raw) {
+    const roomNo = Math.floor(Number(r?.roomNo));
+    const roomTypeName = text(r?.roomTypeName);
+    if (!Number.isFinite(roomNo) || roomNo < 1 || !roomTypeName || seenNo.has(roomNo)) continue;
+    if (carried.length > 0 && !quantityOf.has(roomTypeName)) {
+      throw new RevisionValidationError(`Room ${roomNo} is a "${roomTypeName}", which is not one of the rooms chosen at ${hotelName}`);
+    }
+    seenNo.add(roomNo);
+    perType.set(roomTypeName, (perType.get(roomTypeName) ?? 0) + 1);
+    if (quantityOf.has(roomTypeName) && (perType.get(roomTypeName) ?? 0) > (quantityOf.get(roomTypeName) ?? 1)) {
+      throw new RevisionValidationError(`${hotelName} has more "${roomTypeName}" rooms listed than were booked`);
+    }
+    const paxIds = [...new Set(asList(r?.paxIds).map((id) => text(id)).filter(Boolean))];
+    for (const id of paxIds) {
+      if (seenPax.has(id)) throw new RevisionValidationError(`A pax cannot sleep in two rooms at ${hotelName} on the same night`);
+      seenPax.add(id);
+    }
+    const cap = capacityOf.get(roomTypeName);
+    if (cap && paxIds.length > cap) {
+      throw new RevisionValidationError(`Room ${roomNo} (${roomTypeName}) at ${hotelName} holds ${cap} pax but ${paxIds.length} were placed in it`);
+    }
+    out.push({ roomNo, roomTypeName, paxIds });
+  }
+  return out.length ? out.sort((a, b) => a.roomNo - b.roomNo) : undefined;
+}
+
+/** Every pax id placed in a room on this added day (used to check them against the booking's pax). */
+export function nightRoomPaxIds(day: any): string[] {
+  return asList(day?.hotelSelections).flatMap((h: any) => asList(h?._nightRooms).flatMap((r: any) => asList(r?.paxIds).map((id) => text(id)).filter(Boolean)));
+}
+
+/** Longest flight number accepted ("QR 647", "EK 2512" …) — same bound the browser input uses. */
+const MAX_FLIGHT_NUMBER_LENGTH = 20;
+
+/**
+ * The pax that take an airport transfer and the flight each one is on (`_paxFlights` on a transport line):
+ * a list of { paxId, flightNumber?, flightDate?, flightTime? }.
+ *   • a pax is listed once (two entries for one pax is ambiguous, so it is refused);
+ *   • flightDate has to be a real date (YYYY-MM-DD), flightTime a 24 hour HH:mm, flightNumber at most 20 characters;
+ *   • the flight number is tidied (single spaces, upper case); empty fields are left out.
+ * Returns undefined when nothing usable is left. A broken entry is refused, not silently fixed.
+ */
+function normalizePaxFlights(raw: unknown, label: string): { paxId: string; flightNumber?: string; flightDate?: string; flightTime?: string }[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: { paxId: string; flightNumber?: string; flightDate?: string; flightTime?: string }[] = [];
+  for (const r of raw) {
+    const paxId = text(r?.paxId);
+    if (!paxId) continue;
+    if (seen.has(paxId)) throw new RevisionValidationError(`${label}: a pax has more than one flight on the same transfer`);
+    seen.add(paxId);
+
+    const entry: { paxId: string; flightNumber?: string; flightDate?: string; flightTime?: string } = { paxId };
+
+    const number = text(r?.flightNumber).replace(/\s+/g, ' ').toUpperCase();
+    if (number.length > MAX_FLIGHT_NUMBER_LENGTH) {
+      throw new RevisionValidationError(`${label}: a flight number can have at most ${MAX_FLIGHT_NUMBER_LENGTH} characters`);
+    }
+    if (number) entry.flightNumber = number;
+
+    const dateRaw = text(r?.flightDate);
+    if (dateRaw) {
+      const iso = additionDateOf({ _additionalDate: dateRaw });
+      if (!iso || dateRaw.length !== 10) throw new RevisionValidationError(`${label}: a flight has an invalid date — use a real date (YYYY-MM-DD)`);
+      entry.flightDate = iso;
+    }
+
+    const timeRaw = text(r?.flightTime);
+    if (timeRaw) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(timeRaw)) throw new RevisionValidationError(`${label}: a flight has an invalid time — use 24 hour HH:mm`);
+      entry.flightTime = timeRaw;
+    }
+    out.push(entry);
+  }
+  return out.length ? out : undefined;
+}
+
+/** Every pax id put on an airport transfer of this added day (used to check them against the booking's pax). */
+export function transportFlightPaxIds(day: any): string[] {
+  return asList(day?.transportSelections).flatMap((t: any) => asList(t?._paxFlights).map((e: any) => text(e?.paxId)).filter(Boolean));
+}
+
+/** Every pax id this added day puts somewhere (a room of a night, or a flight of an airport transfer). */
+export function additionPaxIds(day: any): string[] {
+  return [...nightRoomPaxIds(day), ...transportFlightPaxIds(day)];
+}
+
+/** The date the user chose for an added day (`_additionalDate`, YYYY-MM-DD), or null when there is none. */
+export function additionDateOf(day: any): string | null {
+  const iso = toIsoDate(day?._additionalDate);
+  if (!iso) return null;
+  // toIsoDate only checks the shape, so 2027-13-45 is rejected here by a calendar round trip.
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? iso : null;
+}
+
 /**
  * One validated, ready-to-insert day: marker forced to match `kind` (so a client can never smuggle a
  * wrong marker in), selection lists always arrays, and nothing else about the day changed.
@@ -99,6 +269,46 @@ export function normalizeAdditionDay(kind: AdditionalKind, raw: any): any {
   if (kind === 'pre_night') day._nightExtension = 'pre';
   else if (kind === 'post_night') day._nightExtension = 'post';
   else day._airportTransfer = kind === 'airport_arrival' ? 'arrival' : 'departure';
+
+  // The date the user chose is optional, but when it is there it has to be a real date.
+  if (day._additionalDate !== undefined && day._additionalDate !== null && day._additionalDate !== '') {
+    const chosen = additionDateOf(day);
+    if (!chosen || text(day._additionalDate).length !== 10) {
+      throw new RevisionValidationError(`${KIND_LABEL[kind]} has an invalid date — use a real date (YYYY-MM-DD)`);
+    }
+    day._additionalDate = chosen;
+  } else {
+    delete day._additionalDate;
+  }
+
+  // A night carries its own rooms (category / room types / number of rooms) — keep them well-formed.
+  if (kind === 'pre_night' || kind === 'post_night') {
+    day.hotelSelections = day.hotelSelections.map(normalizeHotelRooms).map((h: any) => {
+      if (!h || typeof h !== 'object') return h;
+      let out = h;
+      if (out._nightRoomSharing !== undefined) {
+        const sharing = normalizeRoomSharing(out._nightRoomSharing);
+        const { _nightRoomSharing: _drop, ...rest } = out;
+        out = sharing ? { ...rest, _nightRoomSharing: sharing } : rest;
+      }
+      if (out._nightRooms !== undefined) {
+        const rooms = normalizeNightRooms(out._nightRooms, out);
+        const { _nightRooms: _dropRooms, ...rest } = out;
+        out = rooms ? { ...rest, _nightRooms: rooms } : rest;
+      }
+      return out;
+    });
+  }
+
+  // An airport transfer carries which pax take it and each pax's own flight — keep that well-formed.
+  if (kind === 'airport_arrival' || kind === 'airport_departure') {
+    day.transportSelections = day.transportSelections.map((t: any) => {
+      if (!t || typeof t !== 'object' || t._paxFlights === undefined) return t;
+      const flights = normalizePaxFlights(t._paxFlights, KIND_LABEL[kind]);
+      const { _paxFlights: _drop, ...rest } = t;
+      return flights ? { ...rest, _paxFlights: flights } : rest;
+    });
+  }
 
   // A night is an extra hotel night; an airport day is transport. Each must carry what it is for.
   const hasHotel = day.hotelSelections.some((h: any) => !!h?.vendorId);
@@ -217,7 +427,10 @@ export function planAdditions(
       newDayNumbers.push(n);
       added.push({ dayNumber: n, kind: e.kind, title: text(e.day.title) });
       const out = { ...e.day, dayNumber: n };
-      if (newDep) setHotelNights(out, shiftDateString(newDep, n - 1));
+      // The date the user chose wins; without one the night takes the date of its place in the trip.
+      const chosen = additionDateOf(e.day);
+      if (chosen) setHotelNights(out, chosen);
+      else if (newDep) setHotelNights(out, shiftDateString(newDep, n - 1));
       return out;
     }
     if (e.oldNumber !== null && e.oldNumber !== n) mapping.set(e.oldNumber, n);
