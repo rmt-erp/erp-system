@@ -40,7 +40,7 @@ import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
   CheckCircle2, Clock, Ban, Plane, Pencil,
-  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail, Lock, User,
+  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail, Lock, User, Moon,
 } from 'lucide-react';
 import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
@@ -827,6 +827,11 @@ function formatPaxFlightDate(iso?: string | null): string {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+/** "Room 2 · Twin" for a pax's pre / post night stay. */
+function nightStayText(n: import('@/lib/api/bookingApi').BookingNightStay): string {
+  return [n.roomNo ? `Room ${n.roomNo}` : null, n.roomTypeName || null].filter(Boolean).join(' · ') || 'Staying';
+}
+
 function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail }) {
   const detailRows: { icon: React.ReactNode; label: string; value: string }[] = [
     { icon: <Mail className="w-3 h-3" />, label: 'Email', value: pax.email || '—' },
@@ -839,6 +844,9 @@ function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail
     { icon: <Clock className="w-3 h-3" />, label: 'Flight Time', value: pax.flightTime || '—' },
     { icon: <Plane className="w-3 h-3" />, label: 'Flight No.', value: pax.flightNumber || '—' },
     { icon: <BedDouble className="w-3 h-3" />, label: 'Room', value: pax.roomTypeName || 'Not assigned' },
+    // Pre / post night rooms — only for pax that stay those nights (set by Additional booking or at QT Generate).
+    ...(pax.preNight?.stay ? [{ icon: <Moon className="w-3 h-3" />, label: 'Pre-night', value: nightStayText(pax.preNight) }] : []),
+    ...(pax.postNight?.stay ? [{ icon: <Moon className="w-3 h-3" />, label: 'Post-night', value: nightStayText(pax.postNight) }] : []),
   ];
 
   return (

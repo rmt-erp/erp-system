@@ -234,6 +234,153 @@ export function additionPaxIds(day: any): string[] {
   return [...nightRoomPaxIds(day), ...transportFlightPaxIds(day)];
 }
 
+// ── Writing the additions onto the pax (pax_details) ────────────────────────
+//
+// An added day keeps who-sleeps-where (`_nightRooms` on its hotel line) and who-flies-what (`_paxFlights` on its
+// transport line) on the DAY. The booking's pax list (`pax_details`) is what the Travellers cards, the itinerary's
+// flight rows and the night summaries read, so the same facts have to be copied there when the addition is saved.
+//
+//   • Pre night / post night → each placed pax gets `preNight` / `postNight` = { stay, roomNo, roomTypeId, roomTypeName }.
+//   • Airport arrival        → the pax's flight (`flightNumber` / `flightDate` / `flightTime`) is set to the flight entered.
+//   • Airport departure      → a pax has ONE flight slot, so a departure flight only fills it for pax that have no flight
+//                              yet; it never replaces an arrival flight. (It always stays on the transport day itself.)
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FLIGHT_FIELDS = ['flightNumber', 'flightDate', 'flightTime'] as const;
+
+const hasFlight = (p: any): boolean => FLIGHT_FIELDS.some((f) => text(p?.[f]) !== '');
+
+const paxCaption = (p: any): string => text(p?.paxName) || `Pax ${text(p?.label) || ''}`.trim();
+
+/** Room type name → room type UUID, taken from what the booking already knows (pax rooms, room assignments, earlier nights). */
+export function roomTypeIdsByName(paxDetails: any[] | null | undefined, roomAssignments?: any[] | null): Map<string, string> {
+  const out = new Map<string, string>();
+  const add = (name: unknown, id: unknown) => {
+    const n = text(name);
+    const i = text(id);
+    if (n && UUID_RE.test(i) && !out.has(n)) out.set(n, i);
+  };
+  for (const r of asList(roomAssignments)) add(r?.roomTypeName, r?.roomTypeId);
+  for (const p of asList(paxDetails)) {
+    add(p?.roomTypeName, p?.roomTypeId);
+    add(p?.preNight?.roomTypeName, p?.preNight?.roomTypeId);
+    add(p?.postNight?.roomTypeName, p?.postNight?.roomTypeId);
+  }
+  return out;
+}
+
+export interface PaxSyncResult {
+  /** The full pax list after the sync (same order; pax that are not touched are returned as they were). */
+  paxDetails: any[];
+  changed: boolean;
+  /** Day number → plain-text lines for the amendment history ("Pax 1 · flight QR 647 …"). */
+  notes: Map<number, string[]>;
+}
+
+/**
+ * Copies the rooms and flights of the NEWLY added days onto the booking's pax. Pure — nothing is mutated.
+ * `days` is the full new day list, `newDayNumbers` the numbers of the days added now (see AdditionPlan).
+ * Pax ids that are not on the booking are ignored (the caller has already refused them).
+ */
+export function syncPaxWithAdditions(
+  paxDetails: any[] | null | undefined,
+  days: any[],
+  newDayNumbers: number[],
+  roomAssignments?: any[] | null,
+): PaxSyncResult {
+  const before = asList(paxDetails);
+  const notes = new Map<number, string[]>();
+  const note = (dayNumber: number, line: string) => notes.set(dayNumber, [...(notes.get(dayNumber) ?? []), line]);
+  if (before.length === 0) return { paxDetails: before, changed: false, notes };
+
+  const pax: any[] = before.map((p) => ({ ...p }));
+  const byId = new Map<string, any>(pax.map((p) => [text(p?.id), p]));
+  const added = days
+    .filter((d) => newDayNumbers.includes(Number(d?.dayNumber)))
+    .sort((a, b) => Number(a.dayNumber) - Number(b.dayNumber));
+  const typeIds = roomTypeIdsByName(before, roomAssignments);
+
+  // ── Flights ──────────────────────────────────────────────────────────────
+  const flightEntries = (day: any) =>
+    asList(day?.transportSelections).flatMap((t: any) => asList(t?._paxFlights).filter((e: any) => text(e?.paxId) && byId.has(text(e.paxId))));
+  const flightOf = (e: any) => {
+    const out: { flightNumber?: string; flightDate?: string; flightTime?: string } = {};
+    if (text(e?.flightNumber)) out.flightNumber = text(e.flightNumber);
+    if (text(e?.flightDate)) out.flightDate = text(e.flightDate);
+    if (text(e?.flightTime)) out.flightTime = text(e.flightTime);
+    return out;
+  };
+
+  // Arrivals first (the pax's own flight is the arrival flight). Within one request the first arrival of a pax wins.
+  const setByArrival = new Set<string>();
+  for (const day of added.filter((d) => d._airportTransfer === 'arrival')) {
+    for (const e of flightEntries(day)) {
+      const id = text(e.paxId);
+      const f = flightOf(e);
+      if (Object.keys(f).length === 0 || setByArrival.has(id)) continue;
+      const p = byId.get(id);
+      // A flight is one unit: replace all three fields so an old date never sits next to a new flight number.
+      for (const field of FLIGHT_FIELDS) delete p[field];
+      Object.assign(p, f);
+      setByArrival.add(id);
+      note(Number(day.dayNumber), `${paxCaption(p)}: flight ${[f.flightNumber, f.flightDate, f.flightTime].filter(Boolean).join(' · ')} saved to pax details`);
+    }
+  }
+  // Departures only fill pax that still have no flight at all.
+  for (const day of added.filter((d) => d._airportTransfer === 'departure')) {
+    for (const e of flightEntries(day)) {
+      const p = byId.get(text(e.paxId));
+      const f = flightOf(e);
+      if (Object.keys(f).length === 0 || hasFlight(p)) continue;
+      Object.assign(p, f);
+      note(Number(day.dayNumber), `${paxCaption(p)}: flight ${[f.flightNumber, f.flightDate, f.flightTime].filter(Boolean).join(' · ')} saved to pax details`);
+    }
+  }
+
+  // ── Rooms of the pre / post nights ───────────────────────────────────────
+  for (const [marker, key] of [['pre', 'preNight'], ['post', 'postNight']] as const) {
+    const fresh = new Map<string, { roomNo: number; roomTypeName: string; dayNumber: number }>();
+    let base = 0;
+    for (const day of added.filter((d) => d._nightExtension === marker)) {
+      for (const h of asList(day.hotelSelections)) {
+        let blockMax = 0;
+        const blockStart = base;
+        for (const r of asList(h?._nightRooms)) {
+          const roomNo = Math.floor(Number(r?.roomNo));
+          const roomTypeName = text(r?.roomTypeName);
+          if (!Number.isFinite(roomNo) || roomNo < 1) continue;
+          for (const raw of asList(r?.paxIds)) {
+            const id = text(raw);
+            // The first night of a stay decides the pax's room (every later night of the stay is the same room).
+            if (!byId.has(id) || fresh.has(id)) continue;
+            fresh.set(id, { roomNo: blockStart + roomNo, roomTypeName, dayNumber: Number(day.dayNumber) });
+            blockMax = Math.max(blockMax, roomNo);
+          }
+        }
+        // Several hotel lines / nights each number their rooms from 1 — keep the numbers apart so rooms never merge.
+        base += blockMax;
+      }
+    }
+    if (fresh.size === 0) continue;
+    // Pax that keep an earlier stay keep their room numbers, so the new rooms are numbered after them.
+    const kept = pax.filter((p) => !fresh.has(text(p.id)) && p[key]?.stay === true).map((p) => Number(p[key]?.roomNo) || 0);
+    const shift = kept.length ? Math.max(...kept) : 0;
+    for (const [id, f] of fresh) {
+      const p = byId.get(id);
+      p[key] = {
+        stay: true,
+        roomNo: shift + f.roomNo,
+        roomTypeId: typeIds.get(f.roomTypeName) ?? null,
+        roomTypeName: f.roomTypeName || null,
+      };
+      note(f.dayNumber, `${paxCaption(p)}: ${key === 'preNight' ? 'pre' : 'post'}-night Room ${shift + f.roomNo}${f.roomTypeName ? ` · ${f.roomTypeName}` : ''} saved to pax details`);
+    }
+  }
+
+  const changed = JSON.stringify(pax) !== JSON.stringify(before);
+  return { paxDetails: changed ? pax : before, changed, notes };
+}
+
 /** The date the user chose for an added day (`_additionalDate`, YYYY-MM-DD), or null when there is none. */
 export function additionDateOf(day: any): string | null {
   const iso = toIsoDate(day?._additionalDate);

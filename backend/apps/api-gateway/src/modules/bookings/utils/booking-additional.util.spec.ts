@@ -12,6 +12,8 @@ import {
   remapPackageOffsets,
   remapTicketingKey,
   renumberDays,
+  roomTypeIdsByName,
+  syncPaxWithAdditions,
   additionDateOf,
   transportFlightPaxIds,
 } from './booking-additional.util';
@@ -333,5 +335,136 @@ describe('additional booking: each pax\'s flight on an airport transfer', () => 
       '2027-04-15',
     );
     expect(additionPaxIds(nightPlan.days[0])).toEqual(['c', 'd']);
+  });
+});
+
+describe('additional booking: writing rooms and flights onto the pax', () => {
+  const TWIN = '11111111-1111-4111-8111-111111111111';
+  const paxList = () => [
+    { id: 'a', label: '1', paxName: 'Asha', roomTypeId: TWIN, roomTypeName: 'Twin' },
+    { id: 'b', label: '2', paxName: 'Bimal', roomTypeId: TWIN, roomTypeName: 'Twin' },
+    { id: 'c', label: '3', paxName: 'Chen', roomTypeId: null, roomTypeName: null },
+  ];
+  const flightDay = (kind: 'airport_arrival' | 'airport_departure', flights: any[]) => ({
+    kind,
+    day: { title: kind, transportSelections: [{ ...transport(), _paxFlights: flights }] },
+  });
+  const run = (additions: any[], pax: any[] = paxList()) => {
+    const plan = planAdditions([core(1), core(2)], additions, '2027-04-10', '2027-04-11');
+    return { plan, sync: syncPaxWithAdditions(pax, plan.days, plan.newDayNumbers) };
+  };
+
+  it('saves each pax\'s own arrival flight on the pax', () => {
+    const { sync } = run([
+      flightDay('airport_arrival', [
+        { paxId: 'a', flightNumber: 'qr  647', flightDate: '2027-04-09', flightTime: '14:30' },
+        { paxId: 'b', flightNumber: 'EK 2512', flightDate: '2027-04-09', flightTime: '09:05' },
+      ]),
+    ]);
+    expect(sync.changed).toBe(true);
+    const [a, b, c] = sync.paxDetails;
+    expect(a).toMatchObject({ flightNumber: 'QR 647', flightDate: '2027-04-09', flightTime: '14:30' });
+    expect(b).toMatchObject({ flightNumber: 'EK 2512', flightTime: '09:05' });
+    expect(c.flightNumber).toBeUndefined(); // not on the transfer → untouched
+  });
+
+  it('replaces the whole old flight, never mixing an old date with a new number', () => {
+    const pax = paxList();
+    (pax[0] as any).flightDate = '2027-01-01';
+    (pax[0] as any).flightTime = '08:00';
+    const { sync } = run([flightDay('airport_arrival', [{ paxId: 'a', flightNumber: 'QR 647' }])], pax);
+    expect(sync.paxDetails[0].flightNumber).toBe('QR 647');
+    expect(sync.paxDetails[0].flightDate).toBeUndefined();
+    expect(sync.paxDetails[0].flightTime).toBeUndefined();
+  });
+
+  it('a departure only fills a pax that has no flight, and never replaces an arrival flight', () => {
+    const { sync } = run([
+      flightDay('airport_departure', [
+        { paxId: 'a', flightNumber: 'QR 648', flightDate: '2027-04-12', flightTime: '20:00' },
+        { paxId: 'b', flightNumber: 'QR 648', flightDate: '2027-04-12', flightTime: '20:00' },
+      ]),
+      flightDay('airport_arrival', [{ paxId: 'a', flightNumber: 'QR 647', flightDate: '2027-04-09', flightTime: '14:30' }]),
+    ]);
+    expect(sync.paxDetails[0].flightNumber).toBe('QR 647'); // arrival wins whatever the order
+    expect(sync.paxDetails[1].flightNumber).toBe('QR 648'); // b had none → departure fills it
+  });
+
+  it('leaves a pax with an existing flight alone when only a departure is added', () => {
+    const pax = paxList();
+    (pax[0] as any).flightNumber = 'QR 647';
+    const { sync } = run([flightDay('airport_departure', [{ paxId: 'a', flightNumber: 'QR 648' }])], pax);
+    expect(sync.paxDetails[0].flightNumber).toBe('QR 647');
+    expect(sync.changed).toBe(false);
+  });
+
+  it('saves the pre night rooms on the pax, with the room type id the booking already knows', () => {
+    const { sync, plan } = run([
+      {
+        kind: 'pre_night',
+        day: {
+          title: 'Pre',
+          hotelSelections: [
+            hotel({
+              _assignedRoomTypes: [{ roomTypeName: 'Twin', capacity: 2, _quantity: 1 }, { roomTypeName: 'Single', capacity: 1, _quantity: 1 }],
+              _nightRooms: [
+                { roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b'] },
+                { roomNo: 2, roomTypeName: 'Single', paxIds: ['c'] },
+              ],
+            }),
+          ],
+        },
+      },
+    ]);
+    const [a, b, c] = sync.paxDetails;
+    expect(a.preNight).toEqual({ stay: true, roomNo: 1, roomTypeId: TWIN, roomTypeName: 'Twin' });
+    expect(b.preNight.roomNo).toBe(1); // same room number = shared room
+    expect(c.preNight).toEqual({ stay: true, roomNo: 2, roomTypeId: null, roomTypeName: 'Single' });
+    expect(a.postNight).toBeUndefined();
+    expect(sync.notes.get(plan.newDayNumbers[0])?.length).toBe(3);
+  });
+
+  it('a post night only touches postNight, and a pax not placed in a room is untouched', () => {
+    const { sync } = run([
+      {
+        kind: 'post_night',
+        day: {
+          title: 'Post',
+          hotelSelections: [hotel({ _assignedRoomTypes: [{ roomTypeName: 'Twin', capacity: 2, _quantity: 1 }], _nightRooms: [{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a'] }] })],
+        },
+      },
+    ]);
+    expect(sync.paxDetails[0].postNight.stay).toBe(true);
+    expect(sync.paxDetails[0].preNight).toBeUndefined();
+    expect(sync.paxDetails[1].postNight).toBeUndefined();
+  });
+
+  it('numbers new rooms after the rooms of pax that keep an earlier stay', () => {
+    const pax = paxList();
+    (pax[2] as any).preNight = { stay: true, roomNo: 1, roomTypeId: null, roomTypeName: 'Single' };
+    const { sync } = run([
+      {
+        kind: 'pre_night',
+        day: { title: 'Pre', hotelSelections: [hotel({ _assignedRoomTypes: [{ roomTypeName: 'Twin', capacity: 2, _quantity: 1 }], _nightRooms: [{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b'] }] })] },
+      },
+    ], pax);
+    expect(sync.paxDetails[2].preNight.roomNo).toBe(1);
+    expect(sync.paxDetails[0].preNight.roomNo).toBe(2);
+    expect(sync.paxDetails[1].preNight.roomNo).toBe(2);
+  });
+
+  it('does nothing without pax, and does not mutate its input', () => {
+    const plan = planAdditions([core(1)], [flightDay('airport_arrival', [{ paxId: 'a', flightNumber: 'QR 1' }])], null, null);
+    expect(syncPaxWithAdditions([], plan.days, plan.newDayNumbers).changed).toBe(false);
+    const pax = paxList();
+    const copy = JSON.stringify(pax);
+    syncPaxWithAdditions(pax, plan.days, plan.newDayNumbers);
+    expect(JSON.stringify(pax)).toBe(copy);
+  });
+
+  it('finds a room type id by name from the pax and the room assignments', () => {
+    const m = roomTypeIdsByName(paxList(), [{ roomTypeName: 'Double', roomTypeId: '22222222-2222-4222-8222-222222222222' }]);
+    expect(m.get('Twin')).toBe(TWIN);
+    expect(m.get('Double')).toBe('22222222-2222-4222-8222-222222222222');
   });
 });
