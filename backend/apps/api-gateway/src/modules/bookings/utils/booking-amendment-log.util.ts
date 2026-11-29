@@ -258,9 +258,12 @@ const PAX_FIELDS: { key: string; label: string }[] = [
   { key: 'passportExpiry', label: 'Passport expiry' },
   { key: 'dietaryRestriction', label: 'Dietary restriction' },
   { key: 'maritalStatus', label: 'Marital status' },
-  { key: 'flightDate', label: 'Flight date' },
-  { key: 'flightTime', label: 'Flight time' },
-  { key: 'flightNumber', label: 'Flight number' },
+  { key: 'flightDate', label: 'Arrival flight date' },
+  { key: 'flightTime', label: 'Arrival flight time' },
+  { key: 'flightNumber', label: 'Arrival flight number' },
+  { key: 'departureFlightDate', label: 'Departure flight date' },
+  { key: 'departureFlightTime', label: 'Departure flight time' },
+  { key: 'departureFlightNumber', label: 'Departure flight number' },
   { key: 'roomTypeName', label: 'Room type' },
 ];
 

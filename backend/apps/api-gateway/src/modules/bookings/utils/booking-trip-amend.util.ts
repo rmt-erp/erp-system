@@ -29,6 +29,10 @@ export interface TripPax {
   flightDate?: string | null;
   flightTime?: string | null;
   flightNumber?: string | null;
+  /** Optional per-pax DEPARTURE flight (the `flight*` fields above are the arrival flight) — only present when set. */
+  departureFlightDate?: string | null;
+  departureFlightTime?: string | null;
+  departureFlightNumber?: string | null;
   roomTypeId: string | null;
   roomTypeName: string | null;
   /** Block bookings only (QT Generate). Left out entirely when the pax has none, so other bookings are unchanged. */
@@ -188,6 +192,9 @@ function normalizePax(raw: any, fallbackLabel: string): TripPax {
     ...(str(raw?.flightDate) ? { flightDate: str(raw?.flightDate) } : {}),
     ...(str(raw?.flightTime) ? { flightTime: str(raw?.flightTime) } : {}),
     ...(str(raw?.flightNumber) ? { flightNumber: str(raw?.flightNumber) } : {}),
+    ...(str(raw?.departureFlightDate) ? { departureFlightDate: str(raw?.departureFlightDate) } : {}),
+    ...(str(raw?.departureFlightTime) ? { departureFlightTime: str(raw?.departureFlightTime) } : {}),
+    ...(str(raw?.departureFlightNumber) ? { departureFlightNumber: str(raw?.departureFlightNumber) } : {}),
     ...(preNight ? { preNight } : {}),
     ...(postNight ? { postNight } : {}),
   };
@@ -200,6 +207,9 @@ function paxEqual(a: TripPax, b: TripPax): boolean {
     a.dietaryRestriction === b.dietaryRestriction && (a.maritalStatus ?? null) === (b.maritalStatus ?? null) &&
     (a.flightDate ?? null) === (b.flightDate ?? null) && (a.flightTime ?? null) === (b.flightTime ?? null) &&
     (a.flightNumber ?? null) === (b.flightNumber ?? null) &&
+    (a.departureFlightDate ?? null) === (b.departureFlightDate ?? null) &&
+    (a.departureFlightTime ?? null) === (b.departureFlightTime ?? null) &&
+    (a.departureFlightNumber ?? null) === (b.departureFlightNumber ?? null) &&
     nightEqual(a.preNight, b.preNight) && nightEqual(a.postNight, b.postNight)
   );
 }

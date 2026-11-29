@@ -23,6 +23,7 @@ import { bookingApi, type Booking, type BookingPaxDetail } from '@/lib/api/booki
 import { Modal } from '@/components/ui/modal';
 import { toast } from '@/hooks/use-toast';
 import { MAX_EXTRA_NIGHTS, clampNights } from '@/lib/booking-nights';
+import { paxArrivalFlight, paxDepartureFlight, paxFlightLegHasDetails, type PaxFlightLeg } from '@/lib/booking-pax';
 import { vendorApi } from '@/lib/api/vendorApi';
 import { buildHotelInventoryFromVendor } from '@/app/(dashboard)/itinerary/components/PriceVerify';
 import { fetchInventoryRoomTypes } from '@/app/(dashboard)/itinerary/plan/[id]/components/planHelpers';
@@ -36,7 +37,7 @@ import {
   buildNightItems,
   changeNightCategory,
   defaultNightChoice,
-  defaultPaxFlights,
+  defaultPaxFlightsForKind,
   emptyFlight,
   expandRooms,
   fetchAirportServices,
@@ -773,9 +774,20 @@ function PaxDetailsReadOnly({ pax }: { pax: BookingPaxDetail[] }) {
     );
   }
   const cell = (v: string | null | undefined) => (v && String(v).trim() ? String(v) : '—');
+  // One flight of a pax: number on top, date · time below ("—" when nothing is entered).
+  const flightCell = (leg: PaxFlightLeg) => {
+    if (!paxFlightLegHasDetails(leg)) return '—';
+    const when = [leg.date ? formatIsoDate(leg.date) : '', leg.time].filter(Boolean).join(' · ');
+    return (
+      <div className="leading-tight">
+        <div className="font-medium text-slate-800">{leg.number || '—'}</div>
+        {when && <div className="text-[10px] text-slate-500">{when}</div>}
+      </div>
+    );
+  };
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200">
-      <table className="w-full min-w-[640px] text-left text-xs">
+      <table className="w-full min-w-[880px] text-left text-xs">
         <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500">
           <tr>
             <th className="px-3 py-2">Pax</th>
@@ -786,6 +798,8 @@ function PaxDetailsReadOnly({ pax }: { pax: BookingPaxDetail[] }) {
             <th className="px-3 py-2">Passport no.</th>
             <th className="px-3 py-2">Passport expiry</th>
             <th className="px-3 py-2">Dietary</th>
+            <th className="px-3 py-2">Arrival flight</th>
+            <th className="px-3 py-2">Departure flight</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -799,6 +813,8 @@ function PaxDetailsReadOnly({ pax }: { pax: BookingPaxDetail[] }) {
               <td className="px-3 py-2">{cell(p.passportNo)}</td>
               <td className="px-3 py-2">{cell(p.passportExpiry)}</td>
               <td className="px-3 py-2">{cell(p.dietaryRestriction)}</td>
+              <td className="px-3 py-2">{flightCell(paxArrivalFlight(p))}</td>
+              <td className="px-3 py-2">{flightCell(paxDepartureFlight(p))}</td>
             </tr>
           ))}
         </tbody>
@@ -906,7 +922,7 @@ function PaxFlightsEditor({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-          Assign pax to their flights ({on.length}/{pax.length} pax on this transfer)
+          Assign pax to their {item.kind === 'airport_departure' ? 'departure' : 'arrival'} flights ({on.length}/{pax.length} pax on this transfer)
         </p>
         <span className="flex-1" />
         <button
@@ -1159,7 +1175,9 @@ export function AdditionalBookingModal({
         sharing: [],
         flight: emptyFlight(date),
         // Every pax starts on the transfer, flying on the date of the transfer; each flight is set in the next step.
-        paxFlights: defaultPaxFlights(pax.map((p) => p.id), date),
+        // A pax that already has an arrival flight (airport arrival) / departure flight (airport departure) saved
+        // starts with that flight, so it is shown here and not wiped when the transfer is saved.
+        paxFlights: defaultPaxFlightsForKind(pax, kind === 'airport_arrival' ? 'arrival' : 'departure', date),
       },
     ]);
   };

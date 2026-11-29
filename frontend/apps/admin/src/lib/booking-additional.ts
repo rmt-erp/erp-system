@@ -17,6 +17,8 @@ import { apiClient } from '@/lib/api/client';
 import { fetchServiceCategories } from '@/lib/api/serviceApi';
 import { buildNightDays, clampNights, dayHotels, findStaySourceDay, hotelNamesOf } from '@/lib/booking-nights';
 import { buildHotelPricing } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { paxFlightLeg, type PaxFlightKind } from '@/lib/booking-pax';
+import type { BookingPaxDetail } from '@/lib/api/bookingApi';
 
 export type AdditionalKind = 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure';
 
@@ -104,6 +106,34 @@ export const emptyPaxFlight = (date = ''): PaxFlightEntry => ({ ...emptyFlight(d
 /** Every pax starts on the transfer, with the date of the transfer and no flight number / time yet. */
 export function defaultPaxFlights(paxIds: string[], date = ''): PaxFlights {
   return Object.fromEntries(paxIds.map((id) => [id, emptyPaxFlight(date)]));
+}
+
+/**
+ * Like defaultPaxFlights, but a pax that already has a flight of this `kind` saved in the booking's pax details
+ * (their arrival flight for an airport arrival, their departure flight for an airport departure) starts with it, so
+ * the saved flight is shown and is never wiped by saving the transfer without typing it again. A pax with no such
+ * flight starts exactly as before: on the transfer, flying on the date of the transfer, nothing else filled in.
+ */
+export function defaultPaxFlightsForKind(
+  pax: Pick<
+    BookingPaxDetail,
+    'id' | 'flightDate' | 'flightTime' | 'flightNumber' | 'departureFlightDate' | 'departureFlightTime' | 'departureFlightNumber'
+  >[],
+  kind: PaxFlightKind,
+  date = '',
+): PaxFlights {
+  return Object.fromEntries(
+    pax.map((p) => {
+      const leg = paxFlightLeg(p, kind);
+      const entry: PaxFlightEntry = {
+        number: leg.number,
+        date: isIsoDate(leg.date) ? leg.date : date,
+        time: isHHmm(leg.time) ? leg.time : '',
+        included: true,
+      };
+      return [p.id, entry];
+    }),
+  );
 }
 
 /** The entry of a pax (a pax that has none yet is on the transfer with an empty flight). */

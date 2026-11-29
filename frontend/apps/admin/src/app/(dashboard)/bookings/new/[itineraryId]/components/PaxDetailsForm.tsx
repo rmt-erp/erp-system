@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Moon, Plane, Clock } from "lucide-react";
+import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Moon, Plane, PlaneLanding, PlaneTakeoff, Clock } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
 import type { InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { nextFreePaxId } from "@/lib/booking-pax";
@@ -281,62 +281,85 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays 
               />
             </Field>
 
-            {/* Flight details — date, 24-hour time (hour + minute picked separately) and flight number */}
-            <div style={{ gridColumn: "1 / -1" }}>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
-                <Field icon={Plane} label="Flight Date">
-                  <input
-                    type="date"
-                    style={inputStyle}
-                    value={pax.flightDate ?? ""}
-                    onChange={(e) => updatePax(i, { flightDate: e.target.value || null })}
-                  />
-                </Field>
+            {/* Flight details — one row for the ARRIVAL flight and one for the DEPARTURE flight, each with a date,
+                a 24-hour time (hour + minute picked separately) and a flight number. The arrival flight is kept in
+                the original flight* fields, the departure flight in the departureFlight* fields. */}
+            {(
+              [
+                {
+                  kind: "Arrival",
+                  DateIcon: PlaneLanding,
+                  dateKey: "flightDate",
+                  timeKey: "flightTime",
+                  numberKey: "flightNumber",
+                  placeholder: "e.g. QR 647",
+                },
+                {
+                  kind: "Departure",
+                  DateIcon: PlaneTakeoff,
+                  dateKey: "departureFlightDate",
+                  timeKey: "departureFlightTime",
+                  numberKey: "departureFlightNumber",
+                  placeholder: "e.g. QR 648",
+                },
+              ] as const
+            ).map(({ kind, DateIcon, dateKey, timeKey, numberKey, placeholder }) => (
+              <div key={kind} style={{ gridColumn: "1 / -1" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
+                  <Field icon={DateIcon} label={`${kind} Flight Date`}>
+                    <input
+                      type="date"
+                      style={inputStyle}
+                      value={pax[dateKey] ?? ""}
+                      onChange={(e) => updatePax(i, { [dateKey]: e.target.value || null } as Partial<BookingPaxDetail>)}
+                    />
+                  </Field>
 
-                <Field icon={Clock} label="Flight Time (24h)">
-                  {(() => {
-                    const { hh, mm } = splitPaxFlightTime(pax.flightTime);
-                    // Picking one part while the other is empty fills it with "00";
-                    // choosing the blank option on either clears the time.
-                    const setHour = (v: string) => updatePax(i, { flightTime: v ? `${v}:${mm || "00"}` : null });
-                    const setMinute = (v: string) => updatePax(i, { flightTime: v ? `${hh || "00"}:${v}` : null });
-                    return (
-                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                        <select
-                          aria-label="Flight time hour"
-                          style={{ ...inputStyle, cursor: "pointer" }}
-                          value={hh}
-                          onChange={(e) => setHour(e.target.value)}
-                        >
-                          <option value="">HH</option>
-                          {PAX_FLIGHT_HOURS.map((h) => <option key={h} value={h}>{h}</option>)}
-                        </select>
-                        <span style={{ fontWeight: 700, color: "#64748B" }}>:</span>
-                        <select
-                          aria-label="Flight time minute"
-                          style={{ ...inputStyle, cursor: "pointer" }}
-                          value={mm}
-                          onChange={(e) => setMinute(e.target.value)}
-                        >
-                          <option value="">MM</option>
-                          {PAX_FLIGHT_MINUTES.map((m) => <option key={m} value={m}>{m}</option>)}
-                        </select>
-                      </div>
-                    );
-                  })()}
-                </Field>
+                  <Field icon={Clock} label={`${kind} Flight Time (24h)`}>
+                    {(() => {
+                      const { hh, mm } = splitPaxFlightTime(pax[timeKey]);
+                      // Picking one part while the other is empty fills it with "00";
+                      // choosing the blank option on either clears the time.
+                      const setHour = (v: string) => updatePax(i, { [timeKey]: v ? `${v}:${mm || "00"}` : null } as Partial<BookingPaxDetail>);
+                      const setMinute = (v: string) => updatePax(i, { [timeKey]: v ? `${hh || "00"}:${v}` : null } as Partial<BookingPaxDetail>);
+                      return (
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <select
+                            aria-label={`${kind} flight time hour`}
+                            style={{ ...inputStyle, cursor: "pointer" }}
+                            value={hh}
+                            onChange={(e) => setHour(e.target.value)}
+                          >
+                            <option value="">HH</option>
+                            {PAX_FLIGHT_HOURS.map((h) => <option key={h} value={h}>{h}</option>)}
+                          </select>
+                          <span style={{ fontWeight: 700, color: "#64748B" }}>:</span>
+                          <select
+                            aria-label={`${kind} flight time minute`}
+                            style={{ ...inputStyle, cursor: "pointer" }}
+                            value={mm}
+                            onChange={(e) => setMinute(e.target.value)}
+                          >
+                            <option value="">MM</option>
+                            {PAX_FLIGHT_MINUTES.map((m) => <option key={m} value={m}>{m}</option>)}
+                          </select>
+                        </div>
+                      );
+                    })()}
+                  </Field>
 
-                <Field icon={Plane} label="Flight Number">
-                  <input
-                    style={inputStyle}
-                    value={pax.flightNumber ?? ""}
-                    maxLength={30}
-                    onChange={(e) => updatePax(i, { flightNumber: e.target.value.toUpperCase() || null })}
-                    placeholder="e.g. QR 647"
-                  />
-                </Field>
+                  <Field icon={Plane} label={`${kind} Flight Number`}>
+                    <input
+                      style={inputStyle}
+                      value={pax[numberKey] ?? ""}
+                      maxLength={30}
+                      onChange={(e) => updatePax(i, { [numberKey]: e.target.value.toUpperCase() || null } as Partial<BookingPaxDetail>)}
+                      placeholder={placeholder}
+                    />
+                  </Field>
+                </div>
               </div>
-            </div>
+            ))}
 
             <div style={{ gridColumn: "1 / -1" }}>
               <Field icon={BedDouble} label="Room">

@@ -924,6 +924,9 @@ export class BookingsService {
           flightDate: p.flightDate ?? null,
           flightTime: p.flightTime ?? null,
           flightNumber: p.flightNumber ?? null,
+          departureFlightDate: p.departureFlightDate ?? null,
+          departureFlightTime: p.departureFlightTime ?? null,
+          departureFlightNumber: p.departureFlightNumber ?? null,
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1081,6 +1084,9 @@ export class BookingsService {
           flightDate: p.flightDate ?? null,
           flightTime: p.flightTime ?? null,
           flightNumber: p.flightNumber ?? null,
+          departureFlightDate: p.departureFlightDate ?? null,
+          departureFlightTime: p.departureFlightTime ?? null,
+          departureFlightNumber: p.departureFlightNumber ?? null,
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1554,6 +1560,9 @@ export class BookingsService {
       p.flightDate ||
       p.flightTime ||
       p.flightNumber?.trim() ||
+      p.departureFlightDate ||
+      p.departureFlightTime ||
+      p.departureFlightNumber?.trim() ||
       p.preNight?.stay ||
       p.postNight?.stay
     );

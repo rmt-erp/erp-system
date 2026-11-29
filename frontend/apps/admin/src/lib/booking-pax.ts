@@ -49,6 +49,9 @@ export function paxHasDetails(p: BookingPaxDetail): boolean {
     p.flightDate ||
     p.flightTime ||
     p.flightNumber?.trim() ||
+    p.departureFlightDate ||
+    p.departureFlightTime ||
+    p.departureFlightNumber?.trim() ||
     p.preNight?.stay ||
     p.postNight?.stay
   );
@@ -88,3 +91,53 @@ export function unassignedPaxIds(list: BookingPaxDetail[], rooms: BookingRoomAss
   const inRoom = new Set((rooms ?? []).flatMap((r) => r.paxIds ?? []));
   return list.filter((p) => !inRoom.has(p.id)).map((p) => p.id);
 }
+
+
+// ── Arrival / departure flight of a pax ─────────────────────────────────────
+//
+// A pax has TWO flights: the one they arrive on and the one they leave on. The arrival flight is stored in the
+// original `flightDate` / `flightTime` / `flightNumber` fields (so every older booking keeps working); the
+// departure flight is stored in `departureFlightDate` / `departureFlightTime` / `departureFlightNumber`.
+
+/** One flight of a pax. Empty strings mean "not entered". */
+export interface PaxFlightLeg {
+  /** e.g. "QR 647" */
+  number: string;
+  /** yyyy-MM-dd */
+  date: string;
+  /** HH:mm, 24 hour */
+  time: string;
+}
+
+export type PaxFlightKind = 'arrival' | 'departure';
+
+type PaxFlightFields = Pick<
+  BookingPaxDetail,
+  'flightDate' | 'flightTime' | 'flightNumber' | 'departureFlightDate' | 'departureFlightTime' | 'departureFlightNumber'
+>;
+
+/** The arrival flight of a pax (the original `flight*` fields). */
+export function paxArrivalFlight(p: Partial<PaxFlightFields> | null | undefined): PaxFlightLeg {
+  return {
+    number: (p?.flightNumber ?? '').trim(),
+    date: (p?.flightDate ?? '').slice(0, 10),
+    time: (p?.flightTime ?? '').trim().slice(0, 5),
+  };
+}
+
+/** The departure flight of a pax (the `departureFlight*` fields). */
+export function paxDepartureFlight(p: Partial<PaxFlightFields> | null | undefined): PaxFlightLeg {
+  return {
+    number: (p?.departureFlightNumber ?? '').trim(),
+    date: (p?.departureFlightDate ?? '').slice(0, 10),
+    time: (p?.departureFlightTime ?? '').trim().slice(0, 5),
+  };
+}
+
+/** The flight of the given kind. */
+export function paxFlightLeg(p: Partial<PaxFlightFields> | null | undefined, kind: PaxFlightKind): PaxFlightLeg {
+  return kind === 'arrival' ? paxArrivalFlight(p) : paxDepartureFlight(p);
+}
+
+/** True when any of the three parts of the flight is entered. */
+export const paxFlightLegHasDetails = (f: PaxFlightLeg): boolean => !!(f.number || f.date || f.time);
