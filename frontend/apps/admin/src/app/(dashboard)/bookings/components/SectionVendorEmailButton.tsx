@@ -196,6 +196,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     queryFn: () => bookingVendorEmailApi.vendors(bookingId, section),
     enabled: open,
     refetchOnWindowFocus: false,
+    // Always rebuilt from the latest booking (after an amendment / update) — never served from cache.
+    gcTime: 0,
+    refetchOnMount: "always",
   });
 
   const vendors = useMemo<VendorEmailVendorRow[]>(() => {
@@ -217,7 +220,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
         templateId: templateId ?? undefined,
       }),
     enabled: open && !!vendorId,
-    staleTime: Infinity,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -631,7 +636,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
 
                   <div className="space-y-1">
                     <Label className="text-xs">Message</Label>
-                    <div className={`overflow-hidden rounded-lg border border-input ${plainTables ? "vendor-plain-tables" : ""}`}>
+                    <div className={`vendor-email-body overflow-hidden rounded-lg border border-input ${plainTables ? "vendor-plain-tables" : ""}`}>
                       <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={260} compact />
                     </div>
                     <p className="text-[11px] text-slate-400">
@@ -722,6 +727,11 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
           </div>
 
           <style jsx global>{`
+            /* Same rhythm as the email the vendor receives: one blank line between paragraphs, tight lines inside. */
+            .vendor-email-body .rte-shell .ck-editor__editable p {
+              margin: 0 0 1em 0;
+              line-height: 1.45;
+            }
             .vendor-plain-tables .rte-shell .ck-editor__editable table,
             .vendor-plain-tables .rte-shell .ck-editor__editable table td,
             .vendor-plain-tables .rte-shell .ck-editor__editable table th {

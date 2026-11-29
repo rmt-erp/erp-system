@@ -452,7 +452,11 @@ export function buildServicesListText(lines: VendorEmailLine[]): string {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const l of lines) {
-    const text = [l.service, l.details.length ? l.details.join('; ') : ''].filter(Boolean).join(' – ');
+    // A hotel line lists just the booked room type(s) — "Accommodation – Deluxe Room" — not room counts, guest names or
+    // meal-plan text. Other sections keep their detail rows (vehicle, flight number …).
+    const roomNames = (l.stay?.rooms ?? []).map((r) => r.name).filter(Boolean);
+    const detail = l.service && roomNames.length ? roomNames.join(' + ') : l.details.length ? l.details.join('; ') : '';
+    const text = [l.service, detail].filter(Boolean).join(' – ');
     if (text && !seen.has(text)) {
       seen.add(text);
       out.push(text);

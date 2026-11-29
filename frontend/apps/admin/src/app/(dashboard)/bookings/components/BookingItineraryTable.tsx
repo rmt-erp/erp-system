@@ -362,7 +362,9 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
       date: null, // resolved later once departure date is known
       accommodation: (day?.hotelSelections ?? []).map((h: any, i: number) => {
         const isPackageStay = Array.isArray(h?._assignedPackages) && h._assignedPackages.length > 0;
-        const useBooked = bookedLines.length > 0 && !isPackageStay;
+        // A pre / post night added with its own rooms (Additional booking) shows THOSE rooms, not the trip-wide room sharing.
+        const hasOwnRooms = h?._nightRoomsChosen === true;
+        const useBooked = bookedLines.length > 0 && !isPackageStay && !hasOwnRooms;
         return {
           name: h.vendorName,
           detail: useBooked ? bookedLabel : selectedRoomLabel(h),

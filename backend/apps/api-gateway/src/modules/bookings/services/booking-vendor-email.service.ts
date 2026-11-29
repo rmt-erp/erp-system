@@ -486,11 +486,11 @@ export class BookingVendorEmailService {
     const category = VENDOR_EMAIL_CATEGORY[kind];
     // findAll(category) also returns "general" templates; vendor emails only use their own categories.
     const saved = (await this.emailTemplateService.findAll(category)).filter((t) => t.category === category);
-    // The Stay preliminary email always opens with the built-in hotel booking request (Reservation Team format);
+    // The Stay preliminary and final emails always open with the built-in text (Reservation Team format);
     // a saved template — the shared "default" one included — is only used when the sender picks it by hand.
     // The flight preliminary and final emails likewise always open with the built-in Ticketing format.
     const builtInIsDefault =
-      (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) ||
+      (section === 'stay' && (kind === VendorEmailKind.PRELIMINARY || kind === VendorEmailKind.FINAL)) ||
       (section === 'flight' && (kind === VendorEmailKind.PRELIMINARY || kind === VendorEmailKind.FINAL));
     const chosen =
       (templateId ? saved.find((t) => t.id === templateId) : null) ??
