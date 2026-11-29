@@ -378,7 +378,7 @@ describe('additional booking: writing rooms and flights onto the pax', () => {
     expect(sync.paxDetails[0].flightTime).toBeUndefined();
   });
 
-  it('a departure only fills a pax that has no flight, and never replaces an arrival flight', () => {
+  it('keeps arrival and departure flights apart: a departure goes to its own slot and never replaces the arrival flight', () => {
     const { sync } = run([
       flightDay('airport_departure', [
         { paxId: 'a', flightNumber: 'QR 648', flightDate: '2027-04-12', flightTime: '20:00' },
@@ -386,16 +386,45 @@ describe('additional booking: writing rooms and flights onto the pax', () => {
       ]),
       flightDay('airport_arrival', [{ paxId: 'a', flightNumber: 'QR 647', flightDate: '2027-04-09', flightTime: '14:30' }]),
     ]);
-    expect(sync.paxDetails[0].flightNumber).toBe('QR 647'); // arrival wins whatever the order
-    expect(sync.paxDetails[1].flightNumber).toBe('QR 648'); // b had none → departure fills it
+    // a: has both flights, whatever the order of the additions
+    expect(sync.paxDetails[0]).toMatchObject({ flightNumber: 'QR 647', flightDate: '2027-04-09', flightTime: '14:30' });
+    expect(sync.paxDetails[0]).toMatchObject({ departureFlightNumber: 'QR 648', departureFlightDate: '2027-04-12', departureFlightTime: '20:00' });
+    // b: only a departure → the arrival flight stays empty
+    expect(sync.paxDetails[1]).toMatchObject({ departureFlightNumber: 'QR 648', departureFlightDate: '2027-04-12', departureFlightTime: '20:00' });
+    expect(sync.paxDetails[1].flightNumber).toBeUndefined();
+    expect(sync.paxDetails[1].flightDate).toBeUndefined();
+    expect(sync.paxDetails[1].flightTime).toBeUndefined();
   });
 
-  it('leaves a pax with an existing flight alone when only a departure is added', () => {
+  it('adding a departure leaves an existing arrival flight untouched', () => {
     const pax = paxList();
     (pax[0] as any).flightNumber = 'QR 647';
+    (pax[0] as any).flightDate = '2027-04-09';
     const { sync } = run([flightDay('airport_departure', [{ paxId: 'a', flightNumber: 'QR 648' }])], pax);
     expect(sync.paxDetails[0].flightNumber).toBe('QR 647');
-    expect(sync.changed).toBe(false);
+    expect(sync.paxDetails[0].flightDate).toBe('2027-04-09');
+    expect(sync.paxDetails[0].departureFlightNumber).toBe('QR 648');
+    expect(sync.changed).toBe(true);
+  });
+
+  it('adding an arrival leaves an existing departure flight untouched', () => {
+    const pax = paxList();
+    (pax[0] as any).departureFlightNumber = 'QR 648';
+    (pax[0] as any).departureFlightDate = '2027-04-12';
+    const { sync } = run([flightDay('airport_arrival', [{ paxId: 'a', flightNumber: 'QR 647' }])], pax);
+    expect(sync.paxDetails[0].departureFlightNumber).toBe('QR 648');
+    expect(sync.paxDetails[0].departureFlightDate).toBe('2027-04-12');
+    expect(sync.paxDetails[0].flightNumber).toBe('QR 647');
+  });
+
+  it('replaces the whole old departure flight, never mixing an old date with a new number', () => {
+    const pax = paxList();
+    (pax[0] as any).departureFlightDate = '2027-01-01';
+    (pax[0] as any).departureFlightTime = '08:00';
+    const { sync } = run([flightDay('airport_departure', [{ paxId: 'a', flightNumber: 'QR 648' }])], pax);
+    expect(sync.paxDetails[0].departureFlightNumber).toBe('QR 648');
+    expect(sync.paxDetails[0].departureFlightDate).toBeUndefined();
+    expect(sync.paxDetails[0].departureFlightTime).toBeUndefined();
   });
 
   it('saves the pre night rooms on the pax, with the room type id the booking already knows', () => {

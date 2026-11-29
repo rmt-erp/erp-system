@@ -35,12 +35,12 @@ import { BookingAmendmentLogs } from '../components/BookingAmendmentLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { hasBookingRef } from '@/lib/booking-ref';
-import { roomTypeCounts, unassignedPaxIds } from '@/lib/booking-pax';
+import { roomTypeCounts, unassignedPaxIds, paxArrivalFlight, paxDepartureFlight } from '@/lib/booking-pax';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
   CheckCircle2, Clock, Ban, Plane, Pencil,
-  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail, Lock, User, Moon,
+  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail, Lock, User, Moon, PlaneLanding, PlaneTakeoff,
 } from 'lucide-react';
 import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
@@ -833,21 +833,59 @@ function nightStayText(n: import('@/lib/api/bookingApi').BookingNightStay): stri
 }
 
 function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail }) {
-  const detailRows: { icon: React.ReactNode; label: string; value: string }[] = [
+  type DetailRow = { icon: React.ReactNode; label: string; value: string };
+
+  // Personal details, shown first.
+  const personalRows: DetailRow[] = [
     { icon: <Mail className="w-3 h-3" />, label: 'Email', value: pax.email || '—' },
     { icon: <Globe2 className="w-3 h-3" />, label: 'Nationality', value: pax.nationality || '—' },
     { icon: <Cake className="w-3 h-3" />, label: 'DOB', value: pax.dob ? new Date(pax.dob).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
     { icon: <BookKey className="w-3 h-3" />, label: 'Passport No.', value: pax.passportNo || '—' },
     { icon: <CalendarClock className="w-3 h-3" />, label: 'Passport Exp.', value: pax.passportExpiry ? new Date(pax.passportExpiry).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
     { icon: <Utensils className="w-3 h-3" />, label: 'Dietary', value: pax.dietaryRestriction || '—' },
-    { icon: <Plane className="w-3 h-3" />, label: 'Flight Date', value: formatPaxFlightDate(pax.flightDate) },
-    { icon: <Clock className="w-3 h-3" />, label: 'Flight Time', value: pax.flightTime || '—' },
-    { icon: <Plane className="w-3 h-3" />, label: 'Flight No.', value: pax.flightNumber || '—' },
+  ];
+
+  // A pax has two flights: the one they arrive on and the one they leave on, each with its own date, time and number.
+  const arrival = paxArrivalFlight(pax);
+  const departure = paxDepartureFlight(pax);
+  const flightBlocks: { key: string; title: string; icon: React.ReactNode; rows: DetailRow[] }[] = [
+    {
+      key: 'arrival',
+      title: 'Arrival flight',
+      icon: <PlaneLanding className="w-3 h-3" />,
+      rows: [
+        { icon: <Plane className="w-3 h-3" />, label: 'Date', value: formatPaxFlightDate(arrival.date) },
+        { icon: <Clock className="w-3 h-3" />, label: 'Time', value: arrival.time || '—' },
+        { icon: <Plane className="w-3 h-3" />, label: 'Flight No.', value: arrival.number || '—' },
+      ],
+    },
+    {
+      key: 'departure',
+      title: 'Departure flight',
+      icon: <PlaneTakeoff className="w-3 h-3" />,
+      rows: [
+        { icon: <Plane className="w-3 h-3" />, label: 'Date', value: formatPaxFlightDate(departure.date) },
+        { icon: <Clock className="w-3 h-3" />, label: 'Time', value: departure.time || '—' },
+        { icon: <Plane className="w-3 h-3" />, label: 'Flight No.', value: departure.number || '—' },
+      ],
+    },
+  ];
+
+  const stayRows: DetailRow[] = [
     { icon: <BedDouble className="w-3 h-3" />, label: 'Room', value: pax.roomTypeName || 'Not assigned' },
     // Pre / post night rooms — only for pax that stay those nights (set by Additional booking or at QT Generate).
     ...(pax.preNight?.stay ? [{ icon: <Moon className="w-3 h-3" />, label: 'Pre-night', value: nightStayText(pax.preNight) }] : []),
     ...(pax.postNight?.stay ? [{ icon: <Moon className="w-3 h-3" />, label: 'Post-night', value: nightStayText(pax.postNight) }] : []),
   ];
+
+  const renderRow = (r: DetailRow) => (
+    <div key={r.label} className="flex items-center justify-between gap-2 text-[11px]">
+      <span className="flex items-center gap-1.5 text-slate-400 shrink-0">{r.icon}{r.label}</span>
+      <span className={`text-right truncate ${r.value === '—' || r.value === 'Not assigned' ? 'text-slate-300' : 'text-slate-700 font-medium'}`}>
+        {r.value}
+      </span>
+    </div>
+  );
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
@@ -861,14 +899,14 @@ function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail
         </div>
       </div>
       <div className="space-y-1.5">
-        {detailRows.map((r) => (
-          <div key={r.label} className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="flex items-center gap-1.5 text-slate-400 shrink-0">{r.icon}{r.label}</span>
-            <span className={`text-right truncate ${r.value === '—' || r.value === 'Not assigned' ? 'text-slate-300' : 'text-slate-700 font-medium'}`}>
-              {r.value}
-            </span>
+        {personalRows.map(renderRow)}
+        {flightBlocks.map((b) => (
+          <div key={b.key} className="mt-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 space-y-1.5">
+            <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-sky-700">{b.icon}{b.title}</p>
+            {b.rows.map(renderRow)}
           </div>
         ))}
+        <div className="pt-1 space-y-1.5">{stayRows.map(renderRow)}</div>
       </div>
     </div>
   );

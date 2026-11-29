@@ -4,7 +4,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Chang
 import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Loader2 } from "lucide-react";
+import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Loader2, PlaneLanding, PlaneTakeoff } from "lucide-react";
+import { paxFlightLeg, type PaxFlightKind } from "@/lib/booking-pax";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -203,18 +204,40 @@ function isFlightTransport(item: Pick<RowItem, "name" | "serviceName">): boolean
  * day's date). Same date + same time → one vehicle; same date, different time → a separate vehicle.
  */
 interface PaxVehicleGroup {
+  /** Pax arriving (picked up at the airport) and pax departing (dropped at the airport) never share a vehicle. */
+  kind: PaxFlightKind;
   /** "HH:mm", or "" when the pax on this group have no flight time yet. */
   time: string;
   flightNumbers: string[];
   pax: string[];
 }
 
-/** One distinct flight (number + time) taken on a date, with the pax who are on it. */
+/** One distinct flight (arrival or departure + number + time) taken on a date, with the pax who are on it. */
 interface PaxFlightGroup {
+  kind: PaxFlightKind;
   flightNumber: string;
   flightDate: string; // yyyy-MM-dd
   flightTime: string; // HH:mm
   pax: string[];
+}
+
+/** Both flights of a pax, in the order they are listed on a day: arrival first, then departure. */
+const PAX_FLIGHT_KINDS: PaxFlightKind[] = ["arrival", "departure"];
+
+/** Small "Arrival" / "Departure" tag shown next to a pax flight. */
+function FlightKindBadge({ kind }: { kind: PaxFlightKind }) {
+  const arrival = kind === "arrival";
+  const Icon = arrival ? PlaneLanding : PlaneTakeoff;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+        arrival ? "border-sky-200 bg-sky-50 text-sky-700" : "border-amber-200 bg-amber-50 text-amber-700"
+      }`}
+    >
+      <Icon className="h-3 w-3" />
+      {arrival ? "Arrival" : "Departure"}
+    </span>
+  );
 }
 
 // ── Department-based visibility ─────────────────────────────────────────────
@@ -2221,8 +2244,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   }
 
   /**
-   * Flights of the pax whose flight date is THIS itinerary day's date (pax details → flight number / date / time).
-   * Pax flying the same flight (same number + time) are grouped; days without a date have nothing to match.
+   * Flights of the pax on THIS itinerary day's date (pax details → arrival / departure flight number, date and time).
+   * A pax's arrival flight counts on its arrival date and its departure flight on its departure date, so a day can
+   * list both. Pax on the same flight (same kind + number + time) are grouped; days without a date have nothing
+   * to match. Sorted by time (arrival first when the times are equal).
    */
   function paxFlightsForDay(dayNumber: number): PaxFlightGroup[] {
     const d = dateForDay(dayNumber);
@@ -2230,20 +2255,27 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const key = format(d, "yyyy-MM-dd");
     const groups = new Map<string, PaxFlightGroup>();
     for (const p of paxDetails) {
-      if ((p?.flightDate ?? "").slice(0, 10) !== key) continue;
-      const flightNumber = (p.flightNumber ?? "").trim();
-      const flightTime = (p.flightTime ?? "").trim();
-      const gk = `${flightNumber.toLowerCase()}|${flightTime}`;
-      if (!groups.has(gk)) groups.set(gk, { flightNumber, flightDate: key, flightTime, pax: [] });
-      groups.get(gk)!.pax.push(p.paxName?.trim() || `Pax ${p.label}`);
+      for (const kind of PAX_FLIGHT_KINDS) {
+        const leg = paxFlightLeg(p, kind);
+        if (leg.date !== key) continue;
+        const gk = `${kind}|${leg.number.toLowerCase()}|${leg.time}`;
+        if (!groups.has(gk)) groups.set(gk, { kind, flightNumber: leg.number, flightDate: key, flightTime: leg.time, pax: [] });
+        groups.get(gk)!.pax.push(p.paxName?.trim() || `Pax ${p.label}`);
+      }
     }
-    return Array.from(groups.values()).sort((a, b) => (a.flightTime || "99:99").localeCompare(b.flightTime || "99:99"));
+    return Array.from(groups.values()).sort(
+      (a, b) =>
+        (a.flightTime || "99:99").localeCompare(b.flightTime || "99:99") ||
+        PAX_FLIGHT_KINDS.indexOf(a.kind) - PAX_FLIGHT_KINDS.indexOf(b.kind),
+    );
   }
 
   /**
-   * Pax of this day grouped by flight TIME — one group = one vehicle. Pax landing on the same date at the same time
-   * share a vehicle; pax landing the same date at different times each need their own. Pax with no time yet are
-   * kept together in one trailing group. Sorted by time.
+   * Pax of this day grouped by flight kind and TIME — one group = one vehicle. Pax landing on the same date at the
+   * same time share a vehicle; pax landing the same date at different times each need their own, and so do pax
+   * flying OUT that day (a pick-up at the airport and a drop-off at the airport are two different trips). Pax with
+   * no time yet are kept together in one trailing group of their kind. Arrival groups come first (sorted by time),
+   * then departure groups — so adding a departure never moves the vehicles already picked for the arrivals.
    */
   function paxVehicleGroupsForDay(dayNumber: number): PaxVehicleGroup[] {
     const d = dateForDay(dayNumber);
@@ -2251,15 +2283,21 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const key = format(d, "yyyy-MM-dd");
     const groups = new Map<string, PaxVehicleGroup>();
     for (const p of paxDetails) {
-      if ((p?.flightDate ?? "").slice(0, 10) !== key) continue;
-      const time = (p.flightTime ?? "").trim().slice(0, 5);
-      if (!groups.has(time)) groups.set(time, { time, flightNumbers: [], pax: [] });
-      const g = groups.get(time)!;
-      const fn = (p.flightNumber ?? "").trim();
-      if (fn && !g.flightNumbers.some((x) => x.toLowerCase() === fn.toLowerCase())) g.flightNumbers.push(fn);
-      g.pax.push(p.paxName?.trim() || `Pax ${p.label}`);
+      for (const kind of PAX_FLIGHT_KINDS) {
+        const leg = paxFlightLeg(p, kind);
+        if (leg.date !== key) continue;
+        const gk = `${kind}|${leg.time}`;
+        if (!groups.has(gk)) groups.set(gk, { kind, time: leg.time, flightNumbers: [], pax: [] });
+        const g = groups.get(gk)!;
+        if (leg.number && !g.flightNumbers.some((x) => x.toLowerCase() === leg.number.toLowerCase())) g.flightNumbers.push(leg.number);
+        g.pax.push(p.paxName?.trim() || `Pax ${p.label}`);
+      }
     }
-    return Array.from(groups.values()).sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
+    return Array.from(groups.values()).sort(
+      (a, b) =>
+        PAX_FLIGHT_KINDS.indexOf(a.kind) - PAX_FLIGHT_KINDS.indexOf(b.kind) ||
+        (a.time || "99:99").localeCompare(b.time || "99:99"),
+    );
   }
 
   /**
@@ -3344,6 +3382,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                           const cannotEdit = !!lockReason || !synced;
                           const typeOptions: PickerOption[] = vehicleTypes.map((t) => ({ id: t.id, label: t.name }));
                           const sameTimePax = groups.length === 1 && groups[0].pax.length > 1;
+                          // Only arrival flights on this date → the wording stays exactly as it always was.
+                          const hasDeparture = groups.some((x) => x.kind === "departure");
                           return (
                             <>
                               {lockReason && (
@@ -3366,12 +3406,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                               )}
                               {groups.length > 1 && (
                                 <div className="mb-2 rounded-md border border-sky-100 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-800">
-                                  Pax land on this date at {groups.length} different times, so {groups.length} vehicles are needed — one per flight time.
+                                  {hasDeparture
+                                    ? `Pax arrive or depart on this date on ${groups.length} different flights, so ${groups.length} vehicles are needed — one per arrival / departure flight time.`
+                                    : `Pax land on this date at ${groups.length} different times, so ${groups.length} vehicles are needed — one per flight time.`}
                                 </div>
                               )}
                               {sameTimePax && (
                                 <div className="mb-2 text-[11px] text-slate-500">
-                                  All {groups[0].pax.length} pax land at the same time, so one vehicle is enough.
+                                  All {groups[0].pax.length} pax {groups[0].kind === "departure" ? "depart" : "land"} at the same time, so one vehicle is enough.
                                 </div>
                               )}
                               <div className="mb-3 overflow-x-auto">
@@ -3407,7 +3449,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                           <td className="py-1.5 pr-3 min-w-[140px] align-top">
                                             {g ? (
                                               <>
-                                                <div className="font-medium text-slate-700">{g.time || "Time not set"}</div>
+                                                <div className="flex items-center gap-1.5 font-medium text-slate-700">
+                                                  {hasDeparture && <FlightKindBadge kind={g.kind} />}
+                                                  {g.time || "Time not set"}
+                                                </div>
                                                 <div className="text-[10px] leading-snug text-slate-500">
                                                   {g.flightNumbers.length > 0 ? `${g.flightNumbers.join(", ")} · ` : ""}
                                                   {g.pax.length} pax · {g.pax.join(", ")}
@@ -3490,7 +3535,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         {dayFlights.length === 0 ? (
                           <div className="text-[11px] text-slate-400">
                             {dateForDay(row.dayNumber)
-                              ? "No pax has a flight on this date."
+                              ? "No pax has an arrival or departure flight on this date."
                               : "This day has no date yet, so pax flights can’t be matched."}
                           </div>
                         ) : (
@@ -3498,6 +3543,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             <table className="w-full border-collapse text-xs">
                               <thead>
                                 <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                  <th className="py-1 pr-4">Type</th>
                                   <th className="py-1 pr-4">Flight Number</th>
                                   <th className="py-1 pr-4">Flight Date</th>
                                   <th className="py-1 pr-4">Flight Time</th>
@@ -3507,6 +3553,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                               <tbody>
                                 {dayFlights.map((f, fi) => (
                                   <tr key={fi} className="border-t border-slate-100 align-top text-slate-700">
+                                    <td className="py-1 pr-4 whitespace-nowrap"><FlightKindBadge kind={f.kind} /></td>
                                     <td className="py-1 pr-4 font-medium">{f.flightNumber || "—"}</td>
                                     <td className="py-1 pr-4 whitespace-nowrap">{format(new Date(f.flightDate + "T00:00:00"), "d MMM yyyy")}</td>
                                     <td className="py-1 pr-4">{f.flightTime || "—"}</td>
