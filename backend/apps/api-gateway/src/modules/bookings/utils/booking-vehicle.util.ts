@@ -22,7 +22,9 @@ export interface VehicleAssignmentLike {
 /** 1-based slot numbers (Vehicle 1, 2 …) that still have no vehicle number. */
 export function missingVehicleSlots(qty: number, assignments: VehicleAssignmentLike[] | null | undefined): number[] {
   const out: number[] = [];
-  for (let k = 0; k < qty; k++) {
+  // International / Mountain lines can hold more vehicles than the itinerary quantity (one per pax flight time).
+  const total = Math.max(qty, assignments?.length ?? 0);
+  for (let k = 0; k < total; k++) {
     if (!String(assignments?.[k]?.vehicleNumber ?? '').trim()) out.push(k + 1);
   }
   return out;
@@ -61,8 +63,8 @@ export function findMissingVehicleNumbers(days: any[] | null | undefined, suppli
   for (const day of sorted) {
     const dn = Number(day?.dayNumber);
     (Array.isArray(day?.transportSelections) ? day.transportSelections : []).forEach((t: any, i: number) => {
-      const qty = vehicleQty(t?._vehicleQty);
       const row = byDay.get(dn)?.[i];
+      const qty = Math.max(vehicleQty(t?._vehicleQty), row?.vehicleAssignments?.length ?? 0);
       const slots = row ? missingVehicleSlots(qty, row.vehicleAssignments) : Array.from({ length: qty }, (_, k) => k + 1);
       if (slots.length) {
         out.push({ dayNumber: dn, label: t?.vendorName || t?.vehicleTypeName || 'Transport', qty, slots, synced: !!row });

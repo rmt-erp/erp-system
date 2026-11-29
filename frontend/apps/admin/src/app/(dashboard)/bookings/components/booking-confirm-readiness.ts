@@ -66,7 +66,8 @@ export function getConfirmBlockers(days: any[] | null | undefined, suppliers: Bo
       const issues: string[] = [];
       if (!s) issues.push(NOT_SYNCED);
       else {
-        const qty = clampQty(t?._vehicleQty);
+        // International / Mountain lines can hold one vehicle per pax flight time — count every saved slot too.
+        const qty = Math.max(clampQty(t?._vehicleQty), s.vehicleAssignments?.length ?? 0);
         for (let k = 0; k < qty; k++) {
           const a = s.vehicleAssignments?.[k];
           const tag = qty > 1 ? `Vehicle ${k + 1} of ${qty}: ` : '';

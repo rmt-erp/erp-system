@@ -198,6 +198,17 @@ function isFlightTransport(item: Pick<RowItem, "name" | "serviceName">): boolean
   return FLIGHT_TRANSPORT_KEYWORDS.some((k) => hay.includes(k));
 }
 
+/**
+ * One vehicle's worth of pax on a day: everyone landing / flying at the same time (the date is already the
+ * day's date). Same date + same time → one vehicle; same date, different time → a separate vehicle.
+ */
+interface PaxVehicleGroup {
+  /** "HH:mm", or "" when the pax on this group have no flight time yet. */
+  time: string;
+  flightNumbers: string[];
+  pax: string[];
+}
+
 /** One distinct flight (number + time) taken on a date, with the pax who are on it. */
 interface PaxFlightGroup {
   flightNumber: string;
@@ -1073,6 +1084,30 @@ function TicketCell({
 /** "yyyy-MM-dd" of an instant on the Nepal calendar. */
 const nptDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kathmandu" });
 /** "HH:mm" of an instant in Nepal time. */
+/** A vehicle type of the inventory (Settings → Inventory → Vehicle Types) — the choices of "Vehicle Booked". */
+interface VehicleTypeOpt {
+  id: string;
+  name: string;
+}
+
+/**
+ * Every active vehicle type, in the inventory's own order. Never throws: if the list can't be loaded the
+ * "Vehicle Booked" dropdown of the View more panel is simply empty and everything else works as before.
+ */
+async function fetchVehicleTypes(): Promise<VehicleTypeOpt[]> {
+  try {
+    const res = await apiClient.get<any>("/inventory/vehicle-types");
+    const raw = res.data;
+    const list: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+    return list
+      .filter((t) => t?.id && String(t?.name ?? "").trim() && t?.isActive !== false)
+      .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0) || String(a.name).localeCompare(String(b.name)))
+      .map((t) => ({ id: String(t.id), name: String(t.name).trim() }));
+  } catch {
+    return [];
+  }
+}
+
 const nptTime = (iso: string) =>
   new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -1869,6 +1904,16 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
 
+  // Every active vehicle type (International / Mountain "View more" panel → Vehicle Booked). Failures are swallowed in the fetcher.
+  const { data: vehicleTypes = [], isLoading: vehicleTypesQueryLoading } = useQuery({
+    queryKey: ["booking-itinerary-vehicle-types"],
+    queryFn: fetchVehicleTypes,
+    enabled: sections.transport,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const vehicleTypesLoading = sections.transport && vehicleTypesQueryLoading;
+
   // A disabled query can still report "loading" on some react-query versions — only count it while it's actually wanted.
   const guidesLoading = sections.guide && guidesQueryLoading;
   const roadCaptainsLoading = sections.transport && roadCaptainsQueryLoading;
@@ -2108,7 +2153,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     },
     onError: (e: any, _vars, ctx) => {
       if (ctx?.previous) qc.setQueryData(["booking-suppliers", bookingId], ctx.previous);
-      toast({ title: "Could not save vehicle details", description: e?.message, variant: "destructive" });
+      toast({
+        title: "Could not save vehicle details",
+        description: e?.response?.data?.message ?? e?.message,
+        variant: "destructive",
+      });
     },
     onSettled: invalidate,
   });
@@ -2191,6 +2240,41 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return Array.from(groups.values()).sort((a, b) => (a.flightTime || "99:99").localeCompare(b.flightTime || "99:99"));
   }
 
+  /**
+   * Pax of this day grouped by flight TIME — one group = one vehicle. Pax landing on the same date at the same time
+   * share a vehicle; pax landing the same date at different times each need their own. Pax with no time yet are
+   * kept together in one trailing group. Sorted by time.
+   */
+  function paxVehicleGroupsForDay(dayNumber: number): PaxVehicleGroup[] {
+    const d = dateForDay(dayNumber);
+    if (!d || !paxDetails?.length) return [];
+    const key = format(d, "yyyy-MM-dd");
+    const groups = new Map<string, PaxVehicleGroup>();
+    for (const p of paxDetails) {
+      if ((p?.flightDate ?? "").slice(0, 10) !== key) continue;
+      const time = (p.flightTime ?? "").trim().slice(0, 5);
+      if (!groups.has(time)) groups.set(time, { time, flightNumbers: [], pax: [] });
+      const g = groups.get(time)!;
+      const fn = (p.flightNumber ?? "").trim();
+      if (fn && !g.flightNumbers.some((x) => x.toLowerCase() === fn.toLowerCase())) g.flightNumbers.push(fn);
+      g.pax.push(p.paxName?.trim() || `Pax ${p.label}`);
+    }
+    return Array.from(groups.values()).sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
+  }
+
+  /**
+   * How many vehicle slots one transport selection has on a day. Normal transport: the itinerary's quantity.
+   * International / Mountain (flight-linked): at least one vehicle per distinct flight time of the pax flying that
+   * day — so two pax landing the same date at 03:00 and 10:00 get two vehicles — and never fewer than the quantity
+   * on the itinerary or the vehicles already saved.
+   */
+  function slotCountFor(dayNumber: number, item: RowItem, index: number): number {
+    const qty = item.vehicleQty ?? 1;
+    if (!isFlightTransport(item)) return qty;
+    const saved = supplierFor("transport" as SupplierType, dayNumber, index)?.vehicleAssignments?.length ?? 0;
+    return Math.min(MAX_VEHICLE_SLOTS, Math.max(qty, paxVehicleGroupsForDay(dayNumber).length, saved));
+  }
+
   /** Nth item of `type` on a given day <-> Nth seeded supplier-status row of that type/day. */
   function supplierFor(type: SupplierType, dayNumber: number, index: number): BookingSupplierStatus | undefined {
     return suppliersByTypeDay.get(`${type}:${dayNumber}`)?.[index];
@@ -2270,7 +2354,20 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       vehicleNumber: (a?.vehicleNumber ?? "").trim(),
       roadCaptainId: a?.roadCaptainId ?? null,
       roadCaptainName: a?.roadCaptainName ?? null,
+      vehicleTypeId: a?.vehicleTypeId ?? null,
+      vehicleTypeName: a?.vehicleTypeName ?? null,
+      flightTime: a?.flightTime ?? null,
     };
+  }
+
+  /**
+   * The vehicle type booked for slot `k`: the one picked in the View more panel, else the one on the itinerary.
+   * Rows that never had a type picked there behave exactly as before.
+   */
+  function bookedTypeFor(dayNumber: number, index: number, k: number, item: RowItem): { id: string | null; name: string | null } {
+    const a = assignmentFor(dayNumber, index, k);
+    if (a.vehicleTypeId || a.vehicleTypeName) return { id: a.vehicleTypeId ?? null, name: a.vehicleTypeName ?? null };
+    return { id: item.vehicleTypeId ?? null, name: item.vehicleTypeName ?? null };
   }
 
   /**
@@ -2299,7 +2396,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       if (!captains.has(dk)) captains.set(dk, new Map());
       row.transport.forEach((item, i) => {
         const saved = supplierFor("transport" as SupplierType, row.dayNumber, i)?.vehicleAssignments ?? [];
-        const slots = Math.max(item.vehicleQty ?? 1, saved.length);
+        const slots = Math.max(slotCountFor(row.dayNumber, item, i), saved.length);
         for (let k = 0; k < slots; k++) {
           const a = assignmentFor(row.dayNumber, i, k);
           const slot = `${row.dayNumber}:${i}:${k}`;
@@ -2310,7 +2407,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     }
     return { vehicles, captains };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, suppliersByTypeDay, departureDate, returnDate]);
+  }, [rows, suppliersByTypeDay, departureDate, returnDate, paxDetails]);
 
   /** Values picked in OTHER slots on the same date. */
   function takenElsewhere(kind: "vehicles" | "captains", dayNumber: number, index: number, k: number): Set<string> {
@@ -2332,12 +2429,13 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const registered = item.vendorId ? vehiclesByVendor[item.vendorId] : undefined;
     const failed = registered === null;
     const all = registered ?? [];
-    const wantsType = !!(item.vehicleTypeId || item.vehicleTypeName);
+    const booked = bookedTypeFor(dayNumber, index, k, item);
+    const wantsType = !!(booked.id || booked.name);
     const typed = wantsType
       ? all.filter(
           (v) =>
-            (!!item.vehicleTypeId && v.vehicleTypeId === item.vehicleTypeId) ||
-            (!!item.vehicleTypeName && looseKey(v.vehicleTypeName) === looseKey(item.vehicleTypeName)),
+            (!!booked.id && v.vehicleTypeId === booked.id) ||
+            (!!booked.name && looseKey(v.vehicleTypeName) === looseKey(booked.name)),
         )
       : all;
     const fallback = wantsType && typed.length === 0 && all.length > 0;
@@ -2366,7 +2464,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       options: [...options, ...inhouseOptions],
       failed,
       notice: fallback
-        ? `No “${item.vehicleTypeName ?? "matching"}” vehicle is registered under ${item.name || "this vendor"} — showing all its vehicles.`
+        ? `No “${booked.name ?? "matching"}” vehicle is registered under ${item.name || "this vendor"} — showing all its vehicles.`
         : undefined,
       emptyText: hasPool
         ? "Every matching vehicle is already assigned on this date"
@@ -2408,9 +2506,26 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       vehicleNumber: a?.vehicleNumber ?? "",
       roadCaptainId: a?.roadCaptainId ?? null,
       roadCaptainName: a?.roadCaptainName ?? null,
+      vehicleTypeId: a?.vehicleTypeId ?? null,
+      vehicleTypeName: a?.vehicleTypeName ?? null,
+      flightTime: a?.flightTime ?? null,
     }));
     while (next.length <= k) next.push({ ...EMPTY_ASSIGNMENT });
     next[k] = { ...next[k], ...patch };
+
+    // International / Mountain: keep one entry per vehicle slot (so the confirm check knows every flight's vehicle is
+    // still needed) and remember which flight time each vehicle was assigned for.
+    const item = rows.find((r) => r.dayNumber === dayNumber)?.transport[index];
+    if (item && isFlightTransport(item)) {
+      const groups = paxVehicleGroupsForDay(dayNumber);
+      const total = slotCountFor(dayNumber, item, index);
+      while (next.length < total) next.push({ ...EMPTY_ASSIGNMENT });
+      // Drop leftover EMPTY entries beyond the slots still needed (e.g. a pax's flight time was changed).
+      while (next.length > total && !next[next.length - 1].vehicleNumber && !next[next.length - 1].roadCaptainId) next.pop();
+      next.forEach((a, n) => {
+        if (n === k || !a.flightTime) a.flightTime = groups[n]?.time || a.flightTime || null;
+      });
+    }
     vehicleMutation.mutate({ id: supplier.id, assignments: next });
   }
 
@@ -2774,13 +2889,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   {/* Transport: Transport · Vehicle Booked · Vehicle Number · Road Captain · Status.
                       One aligned line per booked vehicle (a selection with quantity 2 has two). */}
                   {(() => {
-                    const slots = row.transport.flatMap((item, i) =>
-                      Array.from({ length: item.vehicleQty ?? 1 }, (_, k) => ({ item, i, k })),
-                    );
-                    const empty = <span className="text-slate-300">—</span>;
                     // International / Mountain transport: Vehicle Number · Road Captain · Status stay behind "View more".
                     const collapsedFor = (it: RowItem, i: number) =>
                       isFlightTransport(it) && !expandedTransport.has(`${row.dayNumber}:${i}`);
+                    // A collapsed International / Mountain line is one line (just the button); expanded it has one
+                    // line per vehicle (one per distinct pax flight time).
+                    const slots = row.transport.flatMap((item, i) =>
+                      Array.from({ length: collapsedFor(item, i) ? 1 : slotCountFor(row.dayNumber, item, i) }, (_, k) => ({ item, i, k })),
+                    );
+                    const empty = <span className="text-slate-300">—</span>;
                     const viewMoreBtn = (i: number) => (
                       <button
                         type="button"
@@ -2805,20 +2922,23 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         <td className={tdc("transport", odd, "min-w-[140px]")}>
                           {slots.length === 0 ? empty : (
                             <div className="flex flex-col gap-2">
-                              {slots.map(({ item, k }, n) => (
-                                <div key={n} className={`${SLOT} font-medium text-slate-700`}>
-                                  {item.vehicleTypeName ? (
-                                    <>
-                                      {item.vehicleTypeName}
-                                      {(item.vehicleQty ?? 1) > 1 && (
-                                        <span className="ml-1 text-sky-700">({k + 1} of {item.vehicleQty})</span>
-                                      )}
-                                    </>
-                                  ) : (
-                                    "—"
-                                  )}
-                                </div>
-                              ))}
+                              {slots.map(({ item, i, k }, n) => {
+                                const bookedName = bookedTypeFor(row.dayNumber, i, k, item).name;
+                                return (
+                                  <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                    {bookedName ? (
+                                      <>
+                                        {bookedName}
+                                        {slotCountFor(row.dayNumber, item, i) > 1 && !collapsedFor(item, i) && (
+                                          <span className="ml-1 text-sky-700">({k + 1} of {slotCountFor(row.dayNumber, item, i)})</span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      "—"
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </td>
@@ -2832,6 +2952,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                   return (
                                     <div key={n} className={SLOT}>
                                       {k === 0 ? viewMoreBtn(i) : null}
+                                    </div>
+                                  );
+                                }
+                                // Expanded International / Mountain line: the vehicle is edited in the View more panel below.
+                                if (isFlightTransport(item)) {
+                                  return (
+                                    <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                      {a.vehicleNumber || <span className="text-slate-300">—</span>}
                                     </div>
                                   );
                                 }
@@ -2868,6 +2996,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 const rcLabel =
                                   a.roadCaptainName ||
                                   (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "");
+                                // Expanded International / Mountain line: the road captain is edited in the View more panel below.
+                                if (isFlightTransport(item)) {
+                                  return (
+                                    <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                      {rcLabel || <span className="text-slate-300">—</span>}
+                                    </div>
+                                  );
+                                }
                                 return (
                                   <div key={n} className={SLOT}>
                                     <PickerCell
@@ -2903,11 +3039,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                   {collapsedFor(item, i) ? null : k === 0 ? (
                                     <StatusCell
                                       supplier={supplierFor("transport" as SupplierType, row.dayNumber, i)}
-                                      confirmBlockedReason={transportConfirmBlock(row.dayNumber, i, row.transport[i]?.vehicleQty ?? 1)}
+                                      confirmBlockedReason={transportConfirmBlock(row.dayNumber, i, slotCountFor(row.dayNumber, item, i))}
                                       onChange={(id, status) => {
                                         if (!canEditStatusFor("transport" as SupplierType)) return;
                                         if (status === "confirmed") {
-                                          const why = transportConfirmBlock(row.dayNumber, i, row.transport[i]?.vehicleQty ?? 1);
+                                          const why = transportConfirmBlock(row.dayNumber, i, slotCountFor(row.dayNumber, item, i));
                                           if (why) {
                                             toast({ title: "Vehicle number needed", description: why, variant: "destructive" });
                                             return;
@@ -3191,9 +3327,166 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             <ChevronDown className="h-3 w-3 rotate-180" />
                           </button>
                         </div>
-                        <p className="mb-2 text-[11px] text-slate-500">
-                          Vehicle number, road captain and transport status are shown in the columns above.
-                        </p>
+                        {/* One line per vehicle. International / Mountain: one vehicle per distinct pax flight time on this
+                            date (same date + same time → shared vehicle; same date, different time → separate vehicle). */}
+                        {(() => {
+                          const count = slotCountFor(row.dayNumber, item, i);
+                          const groups = paxVehicleGroupsForDay(row.dayNumber);
+                          const synced = !!supplierFor("transport" as SupplierType, row.dayNumber, i);
+                          // Why the dropdowns are switched off (they are only ever off for one of these reasons).
+                          const lockReason = readOnly
+                            ? "This is a saved revision — it is view-only."
+                            : isBookingLocked(booking)
+                              ? "This booking is confirmed, so it is locked and vehicle details can’t be changed."
+                              : salesView && !taskGrants("transport")
+                                ? "Sales / Operation have view-only access here. Vehicle details are filled in by the Transport team (or an Admin)."
+                                : null;
+                          const cannotEdit = !!lockReason || !synced;
+                          const typeOptions: PickerOption[] = vehicleTypes.map((t) => ({ id: t.id, label: t.name }));
+                          const sameTimePax = groups.length === 1 && groups[0].pax.length > 1;
+                          return (
+                            <>
+                              {lockReason && (
+                                <div className="mb-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                                  {lockReason}
+                                </div>
+                              )}
+                              {!lockReason && !synced && (
+                                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-700">
+                                  <span>This transport line isn’t synced yet, so a vehicle can’t be saved.</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => seedMutation.mutate(false)}
+                                    disabled={seedMutation.isPending}
+                                    className="rounded-md border border-amber-300 bg-white px-2 py-0.5 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                                  >
+                                    {seedMutation.isPending ? "Syncing…" : "Sync now"}
+                                  </button>
+                                </div>
+                              )}
+                              {groups.length > 1 && (
+                                <div className="mb-2 rounded-md border border-sky-100 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-800">
+                                  Pax land on this date at {groups.length} different times, so {groups.length} vehicles are needed — one per flight time.
+                                </div>
+                              )}
+                              {sameTimePax && (
+                                <div className="mb-2 text-[11px] text-slate-500">
+                                  All {groups[0].pax.length} pax land at the same time, so one vehicle is enough.
+                                </div>
+                              )}
+                              <div className="mb-3 overflow-x-auto">
+                                <table className="w-full border-collapse text-xs">
+                                  <thead>
+                                    <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                      <th className="py-1 pr-3">Vehicle</th>
+                                      <th className="py-1 pr-3">For flight</th>
+                                      <th className="py-1 pr-3">Vehicle Booked</th>
+                                      <th className="py-1 pr-3">Vehicle Number</th>
+                                      <th className="py-1">Road Captain</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {Array.from({ length: count }, (_, k) => {
+                                      const a = assignmentFor(row.dayNumber, i, k);
+                                      const g = groups[k];
+                                      const booked = bookedTypeFor(row.dayNumber, i, k, item);
+                                      const vo = vehicleOptionsFor(row.dayNumber, i, k, item);
+                                      const co = captainOptionsFor(row.dayNumber, i, k);
+                                      const rcLabel =
+                                        a.roadCaptainName ||
+                                        (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "");
+                                      // The saved type is matched by id, or by name when only the name is known (older itinerary lines).
+                                      const typeId =
+                                        booked.id ?? (booked.name ? vehicleTypes.find((t) => looseKey(t.name) === looseKey(booked.name))?.id ?? null : null);
+                                      const timeChanged = !!a.flightTime && !!g && a.flightTime !== g.time;
+                                      return (
+                                        <tr key={k} className="border-t border-slate-100 align-middle">
+                                          <td className="py-1.5 pr-3 whitespace-nowrap font-medium text-slate-600">
+                                            {count > 1 ? `${k + 1} of ${count}` : "1"}
+                                          </td>
+                                          <td className="py-1.5 pr-3 min-w-[140px] align-top">
+                                            {g ? (
+                                              <>
+                                                <div className="font-medium text-slate-700">{g.time || "Time not set"}</div>
+                                                <div className="text-[10px] leading-snug text-slate-500">
+                                                  {g.flightNumbers.length > 0 ? `${g.flightNumbers.join(", ")} · ` : ""}
+                                                  {g.pax.length} pax · {g.pax.join(", ")}
+                                                </div>
+                                                {timeChanged && (
+                                                  <div className="text-[10px] leading-snug text-amber-600">
+                                                    Saved for the {a.flightTime} flight — please re-check.
+                                                  </div>
+                                                )}
+                                              </>
+                                            ) : (
+                                              <span className="text-slate-300">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-1.5 pr-3 min-w-[170px]">
+                                            <PickerCell
+                                              valueLabel={booked.name ?? ""}
+                                              selectedId={typeId}
+                                              options={typeOptions}
+                                              placeholder="Select vehicle type"
+                                              searchPlaceholder="Search vehicle types…"
+                                              emptyText="No vehicle types found in the inventory"
+                                              onSelect={(id) => {
+                                                const t = vehicleTypes.find((x) => x.id === id);
+                                                if (!t) return;
+                                                saveVehicleSlot(row.dayNumber, i, k, { vehicleTypeId: t.id, vehicleTypeName: t.name });
+                                              }}
+                                              onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleTypeId: null, vehicleTypeName: null })}
+                                              loading={vehicleTypesLoading}
+                                              disabled={cannotEdit}
+                                              loadingText="Loading vehicle types…"
+                                            />
+                                          </td>
+                                          <td className="py-1.5 pr-3 min-w-[180px]">
+                                            <PickerCell
+                                              valueLabel={a.vehicleNumber}
+                                              selectedId={a.vehicleNumber || null}
+                                              options={vo.options}
+                                              placeholder="Select vehicle"
+                                              searchPlaceholder="Search vehicle number…"
+                                              notice={vo.notice}
+                                              emptyText={vo.emptyText}
+                                              onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
+                                              onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
+                                              loading={vehiclesLoading}
+                                              disabled={cannotEdit}
+                                              allowCustom
+                                              loadingText="Loading vehicles…"
+                                            />
+                                          </td>
+                                          <td className="py-1.5 min-w-[180px]">
+                                            <PickerCell
+                                              valueLabel={rcLabel}
+                                              selectedId={a.roadCaptainId}
+                                              options={co.options}
+                                              placeholder="Select captain"
+                                              searchPlaceholder="Search road captains…"
+                                              emptyText={co.emptyText}
+                                              onSelect={(id) => {
+                                                const rc = roadCaptains.find((r) => r.id === id);
+                                                if (!rc) return;
+                                                saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: rc.id, roadCaptainName: rc.name });
+                                              }}
+                                              onClear={() => saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })}
+                                              loading={roadCaptainsLoading}
+                                              disabled={cannotEdit}
+                                              loadingText="Loading captains…"
+                                            />
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </>
+                          );
+                        })()}
+                        <p className="mb-2 text-[11px] text-slate-500">Transport status is in the Status column above.</p>
                         {dayFlights.length === 0 ? (
                           <div className="text-[11px] text-slate-400">
                             {dateForDay(row.dayNumber)

@@ -43,6 +43,23 @@ export class VehicleAssignmentDto {
   @IsOptional()
   @IsString()
   roadCaptainName?: string | null;
+
+  /** The vehicle type actually booked for this vehicle (International / Mountain "View more" panel). Optional. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  vehicleTypeId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  vehicleTypeName?: string | null;
+
+  /** International / Mountain transport: the pax flight time ("HH:mm") this vehicle was assigned for. Optional. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  flightTime?: string | null;
 }
 
 export class UpdateSupplierStatusDto {

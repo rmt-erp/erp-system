@@ -404,6 +404,11 @@ export interface VehicleAssignment {
   vehicleNumber: string;
   roadCaptainId: string | null;
   roadCaptainName: string | null;
+  /** The vehicle type booked for this vehicle, chosen in the itinerary table's "View more" panel. Optional — falls back to the itinerary's type. */
+  vehicleTypeId?: string | null;
+  vehicleTypeName?: string | null;
+  /** International / Mountain transport: the pax flight time ("HH:mm") this vehicle was assigned for. One vehicle per distinct flight time on a date. */
+  flightTime?: string | null;
 }
 
 export interface BookingSupplierStatus {
