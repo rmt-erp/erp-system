@@ -48,12 +48,22 @@ export interface BookingPaxDetail {
     dietaryRestriction: string | null;
     /** 'single' | 'married' | 'divorced' | 'widowed' — optional, older bookings don't have it. */
     maritalStatus?: string | null;
-    /** This pax's flight date (YYYY-MM-DD). Optional — older bookings don't have it. */
+    /**
+     * This pax's ARRIVAL flight date (YYYY-MM-DD). Optional — older bookings don't have it.
+     * The three `flight*` fields have always been the arrival flight, so they keep their names (and every old
+     * booking keeps working); the departure flight lives in the `departureFlight*` fields below.
+     */
     flightDate?: string | null;
-    /** This pax's flight time, HH:mm (24-hour). Optional. */
+    /** This pax's ARRIVAL flight time, HH:mm (24-hour). Optional. */
     flightTime?: string | null;
-    /** This pax's flight number. Optional. */
+    /** This pax's ARRIVAL flight number. Optional. */
     flightNumber?: string | null;
+    /** This pax's DEPARTURE flight date (YYYY-MM-DD). Optional — only present when set. */
+    departureFlightDate?: string | null;
+    /** This pax's DEPARTURE flight time, HH:mm (24-hour). Optional. */
+    departureFlightTime?: string | null;
+    /** This pax's DEPARTURE flight number. Optional. */
+    departureFlightNumber?: string | null;
     /** Room type UUID this pax is booked into, selected from inventory. */
     roomTypeId: string | null;
     /** Room type display name, sent alongside roomTypeId. */

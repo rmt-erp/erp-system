@@ -43,12 +43,22 @@ export interface BookingPaxDetail {
   dietaryRestriction: string | null;
   /** 'single' | 'married' | 'divorced' | 'widowed'. Optional — older bookings don't have it. */
   maritalStatus?: string | null;
-  /** This pax's flight date, yyyy-MM-dd. Optional — older bookings don't have it. */
+  /**
+   * This pax's ARRIVAL flight date, yyyy-MM-dd. Optional — older bookings don't have it.
+   * `flightDate` / `flightTime` / `flightNumber` have always been the arrival flight, so they keep their names
+   * (older bookings stay valid); the departure flight is in the `departureFlight*` fields below.
+   */
   flightDate?: string | null;
-  /** This pax's flight time, HH:mm (24-hour). Optional. */
+  /** This pax's ARRIVAL flight time, HH:mm (24-hour). Optional. */
   flightTime?: string | null;
-  /** This pax's flight number, e.g. "QR 647". Optional. */
+  /** This pax's ARRIVAL flight number, e.g. "QR 647". Optional. */
   flightNumber?: string | null;
+  /** This pax's DEPARTURE flight date, yyyy-MM-dd. Optional. */
+  departureFlightDate?: string | null;
+  /** This pax's DEPARTURE flight time, HH:mm (24-hour). Optional. */
+  departureFlightTime?: string | null;
+  /** This pax's DEPARTURE flight number, e.g. "QR 648". Optional. */
+  departureFlightNumber?: string | null;
   /**
    * Room type UUID this pax is booked into. Derived/denormalized from
    * whichever BookingRoomAssignment this pax's id appears in — not edited

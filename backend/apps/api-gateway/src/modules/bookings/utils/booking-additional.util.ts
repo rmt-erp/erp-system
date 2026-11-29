@@ -241,14 +241,15 @@ export function additionPaxIds(day: any): string[] {
 // flight rows and the night summaries read, so the same facts have to be copied there when the addition is saved.
 //
 //   • Pre night / post night → each placed pax gets `preNight` / `postNight` = { stay, roomNo, roomTypeId, roomTypeName }.
-//   • Airport arrival        → the pax's flight (`flightNumber` / `flightDate` / `flightTime`) is set to the flight entered.
-//   • Airport departure      → a pax has ONE flight slot, so a departure flight only fills it for pax that have no flight
-//                              yet; it never replaces an arrival flight. (It always stays on the transport day itself.)
+//   • Airport arrival        → the pax's ARRIVAL flight (`flightNumber` / `flightDate` / `flightTime`) is set to the flight entered.
+//   • Airport departure      → the pax's DEPARTURE flight (`departureFlightNumber` / `departureFlightDate` /
+//                              `departureFlightTime`) is set to the flight entered. The two flights are separate
+//                              slots, so a departure never touches an arrival flight (and the other way round).
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FLIGHT_FIELDS = ['flightNumber', 'flightDate', 'flightTime'] as const;
-
-const hasFlight = (p: any): boolean => FLIGHT_FIELDS.some((f) => text(p?.[f]) !== '');
+/** The three fields of the pax's ARRIVAL flight (the original `flight*` fields) and of the DEPARTURE flight. */
+const ARRIVAL_FLIGHT_FIELDS = ['flightNumber', 'flightDate', 'flightTime'] as const;
+const DEPARTURE_FLIGHT_FIELDS = ['departureFlightNumber', 'departureFlightDate', 'departureFlightTime'] as const;
 
 const paxCaption = (p: any): string => text(p?.paxName) || `Pax ${text(p?.label) || ''}`.trim();
 
@@ -311,31 +312,31 @@ export function syncPaxWithAdditions(
     return out;
   };
 
-  // Arrivals first (the pax's own flight is the arrival flight). Within one request the first arrival of a pax wins.
-  const setByArrival = new Set<string>();
-  for (const day of added.filter((d) => d._airportTransfer === 'arrival')) {
-    for (const e of flightEntries(day)) {
-      const id = text(e.paxId);
-      const f = flightOf(e);
-      if (Object.keys(f).length === 0 || setByArrival.has(id)) continue;
-      const p = byId.get(id);
-      // A flight is one unit: replace all three fields so an old date never sits next to a new flight number.
-      for (const field of FLIGHT_FIELDS) delete p[field];
-      Object.assign(p, f);
-      setByArrival.add(id);
-      note(Number(day.dayNumber), `${paxCaption(p)}: flight ${[f.flightNumber, f.flightDate, f.flightTime].filter(Boolean).join(' · ')} saved to pax details`);
+  // A flight is one unit: all three fields of its slot are replaced together, so an old date never sits next to a
+  // new flight number. Within one request the first transfer of a pax (per kind) wins.
+  const apply = (
+    kind: 'arrival' | 'departure',
+    fields: readonly [string, string, string],
+  ) => {
+    const done = new Set<string>();
+    for (const day of added.filter((d) => d._airportTransfer === kind)) {
+      for (const e of flightEntries(day)) {
+        const id = text(e.paxId);
+        const f = flightOf(e);
+        if (Object.keys(f).length === 0 || done.has(id)) continue;
+        const p = byId.get(id);
+        for (const field of fields) delete p[field];
+        // Same three values, written to this kind's slot (flightNumber → departureFlightNumber …).
+        if (f.flightNumber) p[fields[0]] = f.flightNumber;
+        if (f.flightDate) p[fields[1]] = f.flightDate;
+        if (f.flightTime) p[fields[2]] = f.flightTime;
+        done.add(id);
+        note(Number(day.dayNumber), `${paxCaption(p)}: ${kind} flight ${[f.flightNumber, f.flightDate, f.flightTime].filter(Boolean).join(' · ')} saved to pax details`);
+      }
     }
-  }
-  // Departures only fill pax that still have no flight at all.
-  for (const day of added.filter((d) => d._airportTransfer === 'departure')) {
-    for (const e of flightEntries(day)) {
-      const p = byId.get(text(e.paxId));
-      const f = flightOf(e);
-      if (Object.keys(f).length === 0 || hasFlight(p)) continue;
-      Object.assign(p, f);
-      note(Number(day.dayNumber), `${paxCaption(p)}: flight ${[f.flightNumber, f.flightDate, f.flightTime].filter(Boolean).join(' · ')} saved to pax details`);
-    }
-  }
+  };
+  apply('arrival', ARRIVAL_FLIGHT_FIELDS);
+  apply('departure', DEPARTURE_FLIGHT_FIELDS);
 
   // ── Rooms of the pre / post nights ───────────────────────────────────────
   for (const [marker, key] of [['pre', 'preNight'], ['post', 'postNight']] as const) {

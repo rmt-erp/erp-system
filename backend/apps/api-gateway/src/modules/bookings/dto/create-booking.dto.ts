@@ -180,6 +180,24 @@ export class BookingPaxDetailDto {
   @IsOptional()
   flightNumber?: string | null;
 
+  @ApiPropertyOptional({ description: "This traveller's DEPARTURE flight date, YYYY-MM-DD (flightDate/Time/Number are the arrival flight)" })
+  @IsString()
+  @MaxLength(20)
+  @IsOptional()
+  departureFlightDate?: string | null;
+
+  @ApiPropertyOptional({ description: "This traveller's DEPARTURE flight time, HH:mm (24-hour)" })
+  @IsString()
+  @MaxLength(10)
+  @IsOptional()
+  departureFlightTime?: string | null;
+
+  @ApiPropertyOptional({ description: "This traveller's DEPARTURE flight number, e.g. QR 648" })
+  @IsString()
+  @MaxLength(30)
+  @IsOptional()
+  departureFlightNumber?: string | null;
+
   @ApiPropertyOptional({ type: () => BookingNightStayDto, description: 'Pre-night stay (block booking)' })
   @IsOptional()
   @ValidateNested()
