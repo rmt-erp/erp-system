@@ -259,6 +259,9 @@ export class BookingSupplierStatusService {
             vehicleNumber: (a.vehicleNumber ?? '').trim(),
             roadCaptainId: a.roadCaptainId ?? null,
             roadCaptainName: a.roadCaptainName ?? null,
+            vehicleTypeId: a.vehicleTypeId ?? null,
+            vehicleTypeName: a.vehicleTypeName?.trim() || null,
+            flightTime: a.flightTime?.trim() || null,
           }))
         : null;
     }
@@ -290,9 +293,11 @@ export class BookingSupplierStatusService {
     // A line that does not come from an itinerary selection has no vehicle slots to fill.
     if (!selection) return;
 
-    const missing = missingVehicleSlots(vehicleQty(selection._vehicleQty), assignments);
+    // International / Mountain lines can hold more vehicles than the itinerary quantity (one per pax flight time),
+    // so every saved slot counts as well.
+    const qty = Math.max(vehicleQty(selection._vehicleQty), assignments?.length ?? 0);
+    const missing = missingVehicleSlots(qty, assignments);
     if (missing.length) {
-      const qty = vehicleQty(selection._vehicleQty);
       throw new BadRequestException(
         qty > 1
           ? `Select a vehicle number for vehicle ${missing.join(', ')} of ${qty} before confirming this transport.`

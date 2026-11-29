@@ -45,6 +45,7 @@ import {
   DayMap,
   KIND_LABEL,
   additionPaxIds,
+  syncPaxWithAdditions,
   mapDay,
   mapEntries,
   planAdditions,
@@ -612,6 +613,13 @@ export class BookingRevisionService {
     if (remapped) booking.lineStatuses = remapped;
 
     booking.itinerarySnapshot = plan.days as any;
+
+    // The rooms and flights entered for the new days live on those days; copy them onto the pax too, so the
+    // Travellers cards, the itinerary's flight rows and the pre / post night summaries show them. Done after the
+    // baseline revision above was captured, so "version 1" still shows the pax as they were.
+    const paxSync = syncPaxWithAdditions(booking.paxDetails, plan.days, plan.newDayNumbers, booking.roomAssignments);
+    if (paxSync.changed) booking.paxDetails = paxSync.paxDetails as any;
+
     if (plan.departureDate && plan.frontCount > 0) booking.departureDate = new Date(plan.departureDate);
     if (plan.returnDate && plan.backCount > 0) booking.returnDate = new Date(plan.returnDate);
 
@@ -624,6 +632,7 @@ export class BookingRevisionService {
         lines: [
           `${KIND_LABEL[a.kind]} added`,
           ...summarizeDayChange(undefined, plan.days[a.dayNumber - 1]).filter((l) => !l.startsWith('Title:')),
+          ...(paxSync.notes.get(a.dayNumber) ?? []),
         ],
       })),
       costing: null,
