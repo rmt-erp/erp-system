@@ -1973,7 +1973,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return !!owned && owned === sectionOfType[type as string];
   };
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
+    // A booking reopened by an additional booking confirms itself once every line is sorted — pick that up.
+    qc.invalidateQueries({ queryKey: ["booking", bookingId] });
+  };
 
   // `silent` = the automatic sync on open (no success toast).
   const seedMutation = useMutation({

@@ -1262,7 +1262,7 @@ export function AdditionalBookingModal({
         predicate: (q) => ['booking', 'bookings', 'booking-revisions'].includes(String(q.queryKey?.[0])),
       });
       const notes = ['The price was not changed — amend the invoice separately if it should change.'];
-      if (result.pendingLines > 0) notes.push('The new hotel / transport lines are waiting for their department to confirm.');
+      notes.push('The booking is open again (Tentative): the new lines are waiting for their department on the Itinerary tab, and it is confirmed again once every line is Confirmed.');
       toast({
         title: `Additional booking saved as version ${result.revision.revisionNumber}`,
         description: notes.join(' '),
@@ -1284,6 +1284,7 @@ export function AdditionalBookingModal({
       isOpen={open}
       onClose={handleOpenChange}
       size={onDetails ? 'xl' : 'lg'}
+      className="max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden"
       title={STEP_TITLE[step]}
       description={
         step === 'type'
@@ -1293,7 +1294,10 @@ export function AdditionalBookingModal({
             : 'Pick the date of each addition, then press Next. Nothing is saved yet.'
       }
     >
-      <div className="space-y-4">
+      {/* The window never grows past the screen: the steps scroll in the middle, while the error line and the
+          Back / Next / Save buttons stay pinned at the bottom, always reachable. */}
+      <div className="flex min-h-0 flex-col gap-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
         {step === 'type' && (
           <div className="grid gap-2.5">
             <OptionCard
@@ -1415,7 +1419,7 @@ export function AdditionalBookingModal({
 
         {/* Part 2 — pax details, then each addition */}
         {onDetails && (
-          <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
+          <div className="space-y-4">
             <div className="space-y-1.5">
               <p className="text-xs font-semibold text-slate-700">Pax details ({pax.length})</p>
               <PaxDetailsReadOnly pax={pax} />
@@ -1438,10 +1442,12 @@ export function AdditionalBookingModal({
           </div>
         )}
 
-        {onDetails && blockingText && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{blockingText}.</p>}
-        {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+        </div>
 
-        <div className="flex items-center justify-between gap-2 pt-1">
+        {onDetails && blockingText && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{blockingText}.</p>}
+        {error && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 pt-3">
           {parent ? (
             <button
               type="button"

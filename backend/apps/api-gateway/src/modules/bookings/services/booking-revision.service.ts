@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { hasAdminTierRole, hasBookingEditorRole, User } from '@app/auth';
-import { Booking } from '../entities/booking.entity';
+import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingRevision, BookingRevisionSnapshot } from '../entities/booking-revision.entity';
 import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
 import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
@@ -613,6 +613,11 @@ export class BookingRevisionService {
     if (remapped) booking.lineStatuses = remapped;
 
     booking.itinerarySnapshot = plan.days as any;
+
+    // The new nights / transfers still have to be confirmed by their departments, so the booking is taken back from
+    // Confirmed to Tentative: unlocked, so the Itinerary can be worked again. It is confirmed again — automatically —
+    // once every line is Confirmed (see BookingFulfillmentController#autoConfirmAfterAdditional), or by the Confirm button.
+    booking.status = BookingStatus.TENTATIVE;
 
     // The rooms and flights entered for the new days live on those days; copy them onto the pax too, so the
     // Travellers cards, the itinerary's flight rows and the pre / post night summaries show them. Done after the
