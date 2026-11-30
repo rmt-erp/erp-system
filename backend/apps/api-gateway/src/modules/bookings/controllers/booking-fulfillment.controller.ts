@@ -11,6 +11,7 @@ import { SECTION_BY_SUPPLIER_TYPE_VALUE } from '../utils/task-section.util';
 import { BookingVendorEmailService } from '../services/booking-vendor-email.service';
 import { BookingGuideEmailService } from '../services/booking-guide-email.service';
 import { BookingVendorInvoiceService } from '../services/booking-vendor-invoice.service';
+import { BookingHotelFinalTaskService } from '../services/booking-hotel-final-task.service';
 import { CreateSupplierStatusDto, UpdateItineraryTableLineDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
@@ -43,6 +44,7 @@ export class BookingFulfillmentController {
     private readonly vendorEmailService: BookingVendorEmailService,
     private readonly guideEmailService: BookingGuideEmailService,
     private readonly invoices: BookingVendorInvoiceService,
+    private readonly hotelFinalTasks: BookingHotelFinalTaskService,
   ) {}
 
   // ── Supplier booking status tracking ────────────────────────────────────
@@ -107,6 +109,26 @@ export class BookingFulfillmentController {
   }
 
   /**
+   * A booking that an additional booking took back from Confirmed is confirmed again by itself as soon as every
+   * department line is sorted. Best effort — the line change is already saved and must never fail because of this.
+   */
+  private async autoConfirmAfterAdditional(bookingId: string, user: RequestUser | null): Promise<void> {
+    try {
+      if (!(await this.supplierStatusService.shouldAutoConfirmAfterAdditional(bookingId))) return;
+      const before = await this.bookingsService.findOne(bookingId, user ?? undefined);
+      // No user context = internal call: the department user who changed the last line may not hold edit rights.
+      const confirmed = await this.bookingsService.confirmBooking(bookingId);
+      void this.taskService.notifyBookingStatusChange(
+        { bookingId, from: prettyStatus(before.status), to: prettyStatus(confirmed.status) ?? confirmed.status },
+        user,
+      );
+      void this.hotelFinalTasks.syncBooking(confirmed.id).catch(() => undefined);
+    } catch {
+      /* the manual Confirm Booking button is still there */
+    }
+  }
+
+  /**
    * Saves a supplier-line update and, when the status changed, tells the people on the request (best-effort).
    * Shared by the full editor route above and the Itinerary-table route below — the callers do the access checks.
    */
@@ -119,6 +141,7 @@ export class BookingFulfillmentController {
     // Remember the status BEFORE the change so the change can be reported to the people on the request.
     const before = dto.status !== undefined ? await this.supplierStatusService.findLine(bookingId, id) : null;
     const saved = await this.supplierStatusService.update(bookingId, id, dto, user?.id, { enforceVehicleNumbers: true });
+    await this.autoConfirmAfterAdditional(bookingId, user);
     const section = SECTION_BY_SUPPLIER_TYPE_VALUE[saved.supplierType];
     if (before && section && before.status !== saved.status) {
       // Fire-and-forget (best-effort) — the status is already saved.

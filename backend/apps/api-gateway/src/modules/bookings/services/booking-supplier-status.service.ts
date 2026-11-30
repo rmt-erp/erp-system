@@ -9,6 +9,8 @@ import {
   SupplierBookingStatusValue,
 } from '../entities/booking-supplier-status.entity';
 import { Booking } from '../entities/booking.entity';
+import { BookingRevision } from '../entities/booking-revision.entity';
+import { isReadyToConfirm } from '../utils/booking-confirm-readiness.util';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { BookingStatus } from '../entities/booking.entity';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
@@ -25,6 +27,8 @@ export class BookingSupplierStatusService {
     private readonly bookingRepo: Repository<Booking>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    @InjectRepository(BookingRevision)
+    private readonly revisionRepo: Repository<BookingRevision>,
     private readonly invoices: BookingVendorInvoiceService,
     private readonly sectionTaskAccess: BookingSectionTaskAccessService,
   ) {}
@@ -320,6 +324,19 @@ export class BookingSupplierStatusService {
         `This booking cannot be confirmed yet — every vehicle needs a vehicle number. ${missing.map(describeMissingVehicle).join('; ')}.`,
       );
     }
+  }
+
+  /**
+   * True when this booking was taken back from Confirmed by an additional booking (it is Tentative again and has an
+   * 'additional' version) AND every itinerary line is now sorted — so it can be confirmed again automatically.
+   * Ordinary draft / tentative bookings are never auto-confirmed; they keep the manual Confirm button.
+   */
+  async shouldAutoConfirmAfterAdditional(bookingId: string): Promise<boolean> {
+    const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
+    if (!booking || booking.status !== BookingStatus.TENTATIVE) return false;
+    const additional = await this.revisionRepo.count({ where: { bookingId, scope: 'additional' as any } });
+    if (additional === 0) return false;
+    return isReadyToConfirm(booking.itinerarySnapshot as any[], await this.list(bookingId));
   }
 
   async remove(bookingId: string, id: string): Promise<{ success: true }> {

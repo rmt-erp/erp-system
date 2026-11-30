@@ -1,0 +1,71 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Server-side twin of frontend getConfirmBlockers (booking-confirm-readiness.ts).
+//
+// A booking can be confirmed only when every itinerary line is sorted:
+//   Accommodation → status Confirmed
+//   Transport     → vehicle number AND road captain for EVERY booked vehicle, status Confirmed
+//   Flight        → PNR entered, TTL date set, status Confirmed
+//   Guide         → a guide picked (name differs from the guide service name), status Confirmed
+// Lines are paired the same way the itinerary table does: the Nth selection of a type on a day ↔ the Nth
+// supplier-status row of that type and day. No Nest / TypeORM imports, so it is unit-testable.
+// KEEP IN SYNC with the frontend file.
+// ─────────────────────────────────────────────────────────────────────────────
+import { vehicleQty } from './booking-vehicle.util';
+
+export interface ReadinessRow {
+  supplierType: string;
+  dayNumber: number | null;
+  status: string;
+  supplierName?: string | null;
+  confirmationNumber?: string | null;
+  ttlDate?: string | null;
+  vehicleAssignments?: { vehicleNumber?: string | null; roadCaptainId?: string | null }[] | null;
+}
+
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
+
+/** True when nothing is left to do before the booking can be confirmed. */
+export function isReadyToConfirm(days: any[] | null | undefined, rows: ReadinessRow[]): boolean {
+  const byTypeDay = new Map<string, ReadinessRow[]>();
+  for (const r of rows) {
+    const key = `${r.supplierType}:${r.dayNumber ?? ''}`;
+    if (!byTypeDay.has(key)) byTypeDay.set(key, []);
+    byTypeDay.get(key)!.push(r);
+  }
+  const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+
+  for (const day of arr(days)) {
+    const dn = Number(day?.dayNumber);
+
+    for (let i = 0; i < arr(day?.hotelSelections).length; i++) {
+      const s = byTypeDay.get(`hotel:${dn}`)?.[i];
+      if (!s || s.status !== 'confirmed') return false;
+    }
+
+    const transports = arr(day?.transportSelections);
+    for (let i = 0; i < transports.length; i++) {
+      const s = byTypeDay.get(`transport:${dn}`)?.[i];
+      if (!s || s.status !== 'confirmed') return false;
+      const qty = Math.max(vehicleQty(transports[i]?._vehicleQty), s.vehicleAssignments?.length ?? 0);
+      for (let k = 0; k < qty; k++) {
+        const a = s.vehicleAssignments?.[k];
+        if (!String(a?.vehicleNumber ?? '').trim() || !a?.roadCaptainId) return false;
+      }
+    }
+
+    for (let i = 0; i < arr(day?.airlineSelections).length; i++) {
+      const s = byTypeDay.get(`flight:${dn}`)?.[i];
+      if (!s || s.status !== 'confirmed') return false;
+      if (!String(s.confirmationNumber ?? '').trim() || !String(s.ttlDate ?? '').trim()) return false;
+    }
+
+    const guides = arr(day?.guideSelections);
+    for (let i = 0; i < guides.length; i++) {
+      const s = byTypeDay.get(`guide:${dn}`)?.[i];
+      if (!s || s.status !== 'confirmed') return false;
+      const saved = norm(s.supplierName);
+      if (!saved || saved === norm(guides[i]?.serviceName)) return false;
+    }
+  }
+  return true;
+}
