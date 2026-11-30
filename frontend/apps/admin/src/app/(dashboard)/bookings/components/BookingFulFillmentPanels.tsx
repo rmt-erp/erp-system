@@ -113,7 +113,7 @@ export function ConfirmBookingButton({ booking }: { booking: Booking }) {
         <button
           type="button"
           onClick={() => setChecklistOpen(true)}
-          className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:text-amber-900 hover:underline underline-offset-2"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:text-amber-900 hover:underline underline-offset-2"
           title="These items must be completed before this booking can be confirmed"
         >
           <AlertTriangle className="w-3.5 h-3.5" />

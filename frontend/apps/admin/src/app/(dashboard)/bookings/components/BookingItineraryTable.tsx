@@ -107,6 +107,13 @@ interface RoadCaptainOpt {
   phone: string | null;
 }
 
+/** A tour officer: an inventory guide / staff member whose role or assigned service is "Tour Officer". */
+interface TourOfficerOpt {
+  id: string;
+  name: string;
+  phone: string | null;
+}
+
 /** A vehicle registered under a transport vendor (Vendors → Vehicle Details). */
 interface TransportVehicle {
   vehicleNumber: string;
@@ -212,13 +219,19 @@ interface PaxVehicleGroup {
   pax: string[];
 }
 
-/** One distinct flight (arrival or departure + number + time) taken on a date, with the pax who are on it. */
-interface PaxFlightGroup {
+/** One pax's flight (arrival or departure) on a date — one row of the "View more" flight table. */
+interface PaxFlightRow {
+  paxId: string;
+  /** "Pax 1" … */
+  paxLabel: string;
+  /** Traveller's name ("—" in the table when not entered). */
+  paxName: string;
   kind: PaxFlightKind;
   flightNumber: string;
   flightDate: string; // yyyy-MM-dd
   flightTime: string; // HH:mm
-  pax: string[];
+  nationality: string;
+  passportNo: string;
 }
 
 /** Both flights of a pax, in the order they are listed on a day: arrival first, then departure. */
@@ -507,6 +520,53 @@ async function fetchRoadCaptains(): Promise<RoadCaptainOpt[]> {
     }))
     .filter((r) => r.name)
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Every active guide / staff member whose ROLE or any ASSIGNED SERVICE is a "Tour Officer"
+ * (Settings → Inventory → Guide Staff), A→Z. Matching ignores case and punctuation, so
+ * "Tour Officer", "tour-officer" and "TOUR  OFFICER" all count. Never throws: if the list can't
+ * be loaded the Tour Officer dropdown is simply empty and nothing else on the page is affected.
+ */
+const TOUR_OFFICER_KEY = "tourofficer";
+async function fetchTourOfficers(): Promise<TourOfficerOpt[]> {
+  try {
+    const res = await apiClient.get<any>("/inventory/guide-staff");
+    const raw = res.data;
+    const all: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+    const list: any[] = all.filter((m: any) => m?.isActive !== false && String(m?.guideName ?? "").trim());
+    const idsOf = (m: any): string[] =>
+      Array.isArray(m.serviceIds) ? m.serviceIds.map(String) : Array.isArray(m.service_ids) ? m.service_ids.map(String) : [];
+    const roleIsTourOfficer = (m: any) => looseKey(m.roleName ?? m.role_name).includes(TOUR_OFFICER_KEY);
+
+    // Service names are only needed for guides whose role doesn't already match.
+    const needServiceLookup = list.some((m: any) => !roleIsTourOfficer(m) && idsOf(m).length > 0);
+    const tourOfficerServiceIds = new Set<string>();
+    if (needServiceLookup) {
+      try {
+        for (let page = 1; page <= 50; page++) {
+          const r = await apiClient.get<any>("/services", { params: { page, limit: 200 } });
+          const rows: any[] = Array.isArray(r.data) ? r.data : Array.isArray(r.data?.data) ? r.data.data : [];
+          const total: number = typeof r.data?.total === "number" ? r.data.total : Number.POSITIVE_INFINITY;
+          for (const s of rows) if (looseKey(s?.name).includes(TOUR_OFFICER_KEY)) tourOfficerServiceIds.add(String(s.id));
+          if (rows.length === 0 || page * 200 >= total) break;
+        }
+      } catch {
+        /* service names unavailable → fall back to the role match only */
+      }
+    }
+
+    return list
+      .filter((m: any) => roleIsTourOfficer(m) || idsOf(m).some((id) => tourOfficerServiceIds.has(id)))
+      .map((m: any) => ({
+        id: String(m.id),
+        name: String(m.guideName).trim(),
+        phone: m.contactNumber ? String(m.contactNumber) : m.contact_number ? String(m.contact_number) : null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -1918,6 +1978,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
 
+  // Guides whose role / assigned service is "Tour Officer" (International / Mountain "View more" panel → Tour Officer).
+  // Failures are swallowed in the fetcher.
+  const { data: tourOfficers = [], isLoading: tourOfficersQueryLoading } = useQuery({
+    queryKey: ["booking-itinerary-tour-officers"],
+    queryFn: fetchTourOfficers,
+    enabled: sections.transport,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const tourOfficersLoading = sections.transport && tourOfficersQueryLoading;
+
   // Every active in-house vehicle (Transport → Vehicle Number dropdown). Failures are swallowed in the fetcher.
   const { data: inhouseVehicles = [], isLoading: inhouseQueryLoading } = useQuery({
     queryKey: ["booking-itinerary-inhouse-vehicles"],
@@ -2248,29 +2319,39 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   }
 
   /**
-   * Flights of the pax on THIS itinerary day's date (pax details → arrival / departure flight number, date and time).
-   * A pax's arrival flight counts on its arrival date and its departure flight on its departure date, so a day can
-   * list both. Pax on the same flight (same kind + number + time) are grouped; days without a date have nothing
-   * to match. Sorted by time (arrival first when the times are equal).
+   * The pax whose flight is on THIS itinerary day's date (pax details → arrival / departure flight number, date and
+   * time), ONE ROW PER PAX FLIGHT with the traveller's name and details. A pax's arrival flight counts on its arrival
+   * date and its departure flight on its departure date, so a pax can appear twice on a day that has both. Days without
+   * a date have nothing to match. Sorted by flight time, arrival before departure when the times are equal, then by pax.
    */
-  function paxFlightsForDay(dayNumber: number): PaxFlightGroup[] {
+  function paxFlightsForDay(dayNumber: number): PaxFlightRow[] {
     const d = dateForDay(dayNumber);
     if (!d || !paxDetails?.length) return [];
     const key = format(d, "yyyy-MM-dd");
-    const groups = new Map<string, PaxFlightGroup>();
-    for (const p of paxDetails) {
+    const rows: PaxFlightRow[] = [];
+    paxDetails.forEach((p, idx) => {
       for (const kind of PAX_FLIGHT_KINDS) {
         const leg = paxFlightLeg(p, kind);
         if (leg.date !== key) continue;
-        const gk = `${kind}|${leg.number.toLowerCase()}|${leg.time}`;
-        if (!groups.has(gk)) groups.set(gk, { kind, flightNumber: leg.number, flightDate: key, flightTime: leg.time, pax: [] });
-        groups.get(gk)!.pax.push(p.paxName?.trim() || `Pax ${p.label}`);
+        rows.push({
+          paxId: p.id || `pax-${idx}`,
+          paxLabel: `Pax ${p.label || idx + 1}`,
+          paxName: p.paxName?.trim() || "",
+          kind,
+          flightNumber: leg.number,
+          flightDate: key,
+          flightTime: leg.time,
+          nationality: p.nationality?.trim() || "",
+          passportNo: p.passportNo?.trim() || "",
+        });
       }
-    }
-    return Array.from(groups.values()).sort(
+    });
+    const order = new Map(rows.map((r, n) => [r, n]));
+    return rows.sort(
       (a, b) =>
         (a.flightTime || "99:99").localeCompare(b.flightTime || "99:99") ||
-        PAX_FLIGHT_KINDS.indexOf(a.kind) - PAX_FLIGHT_KINDS.indexOf(b.kind),
+        PAX_FLIGHT_KINDS.indexOf(a.kind) - PAX_FLIGHT_KINDS.indexOf(b.kind) ||
+        (order.get(a) ?? 0) - (order.get(b) ?? 0),
     );
   }
 
@@ -2398,6 +2479,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       roadCaptainName: a?.roadCaptainName ?? null,
       vehicleTypeId: a?.vehicleTypeId ?? null,
       vehicleTypeName: a?.vehicleTypeName ?? null,
+      tourOfficerId: a?.tourOfficerId ?? null,
+      tourOfficerName: a?.tourOfficerName ?? null,
       flightTime: a?.flightTime ?? null,
     };
   }
@@ -2531,6 +2614,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     };
   }
 
+  /** Tour Officer options: every active guide whose role / assigned service is "Tour Officer". */
+  function tourOfficerOptions(): { options: PickerOption[]; emptyText: string } {
+    return {
+      options: tourOfficers.map((t) => ({ id: t.id, label: t.name, sub: t.phone })),
+      emptyText: "No guides with the Tour Officer role / service found in the inventory",
+    };
+  }
+
   /** Merge `patch` into vehicle slot `k` of a transport selection and save the whole assignments array. */
   function saveVehicleSlot(dayNumber: number, index: number, k: number, patch: Partial<VehicleAssignment>) {
     // Read the newest cached rows (not the render's copy) so two quick edits don't overwrite each other.
@@ -2550,6 +2641,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       roadCaptainName: a?.roadCaptainName ?? null,
       vehicleTypeId: a?.vehicleTypeId ?? null,
       vehicleTypeName: a?.vehicleTypeName ?? null,
+      tourOfficerId: a?.tourOfficerId ?? null,
+      tourOfficerName: a?.tourOfficerName ?? null,
       flightTime: a?.flightTime ?? null,
     }));
     while (next.length <= k) next.push({ ...EMPTY_ASSIGNMENT });
@@ -2563,7 +2656,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       const total = slotCountFor(dayNumber, item, index);
       while (next.length < total) next.push({ ...EMPTY_ASSIGNMENT });
       // Drop leftover EMPTY entries beyond the slots still needed (e.g. a pax's flight time was changed).
-      while (next.length > total && !next[next.length - 1].vehicleNumber && !next[next.length - 1].roadCaptainId) next.pop();
+      while (next.length > total && !next[next.length - 1].vehicleNumber && !next[next.length - 1].roadCaptainId && !next[next.length - 1].tourOfficerId) next.pop();
       next.forEach((a, n) => {
         if (n === k || !a.flightTime) a.flightTime = groups[n]?.time || a.flightTime || null;
       });
@@ -3428,7 +3521,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       <th className="py-1 pr-3">For flight</th>
                                       <th className="py-1 pr-3">Vehicle Booked</th>
                                       <th className="py-1 pr-3">Vehicle Number</th>
-                                      <th className="py-1">Road Captain</th>
+                                      <th className="py-1 pr-3">Road Captain</th>
+                                      <th className="py-1">Tour Officer</th>
                                     </tr>
                                   </thead>
                                   <tbody>
@@ -3438,6 +3532,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       const booked = bookedTypeFor(row.dayNumber, i, k, item);
                                       const vo = vehicleOptionsFor(row.dayNumber, i, k, item);
                                       const co = captainOptionsFor(row.dayNumber, i, k);
+                                      const to = tourOfficerOptions();
+                                      const toLabel =
+                                        a.tourOfficerName ||
+                                        (a.tourOfficerId ? tourOfficers.find((t) => t.id === a.tourOfficerId)?.name ?? "" : "");
                                       const rcLabel =
                                         a.roadCaptainName ||
                                         (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "");
@@ -3507,7 +3605,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                               loadingText="Loading vehicles…"
                                             />
                                           </td>
-                                          <td className="py-1.5 min-w-[180px]">
+                                          <td className="py-1.5 pr-3 min-w-[180px]">
                                             <PickerCell
                                               valueLabel={rcLabel}
                                               selectedId={a.roadCaptainId}
@@ -3524,6 +3622,25 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                               loading={roadCaptainsLoading}
                                               disabled={cannotEdit}
                                               loadingText="Loading captains…"
+                                            />
+                                          </td>
+                                          <td className="py-1.5 min-w-[180px]">
+                                            <PickerCell
+                                              valueLabel={toLabel}
+                                              selectedId={a.tourOfficerId ?? null}
+                                              options={to.options}
+                                              placeholder="Select tour officer"
+                                              searchPlaceholder="Search tour officers…"
+                                              emptyText={to.emptyText}
+                                              onSelect={(id) => {
+                                                const t = tourOfficers.find((x) => x.id === id);
+                                                if (!t) return;
+                                                saveVehicleSlot(row.dayNumber, i, k, { tourOfficerId: t.id, tourOfficerName: t.name });
+                                              }}
+                                              onClear={() => saveVehicleSlot(row.dayNumber, i, k, { tourOfficerId: null, tourOfficerName: null })}
+                                              loading={tourOfficersLoading}
+                                              disabled={cannotEdit}
+                                              loadingText="Loading tour officers…"
                                             />
                                           </td>
                                         </tr>
@@ -3543,31 +3660,40 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                               : "This day has no date yet, so pax flights can’t be matched."}
                           </div>
                         ) : (
-                          <div className="overflow-x-auto">
-                            <table className="w-full border-collapse text-xs">
-                              <thead>
-                                <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                  <th className="py-1 pr-4">Type</th>
-                                  <th className="py-1 pr-4">Flight Number</th>
-                                  <th className="py-1 pr-4">Flight Date</th>
-                                  <th className="py-1 pr-4">Flight Time</th>
-                                  <th className="py-1">Pax</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {dayFlights.map((f, fi) => (
-                                  <tr key={fi} className="border-t border-slate-100 align-top text-slate-700">
-                                    <td className="py-1 pr-4 whitespace-nowrap"><FlightKindBadge kind={f.kind} /></td>
-                                    <td className="py-1 pr-4 font-medium">{f.flightNumber || "—"}</td>
-                                    <td className="py-1 pr-4 whitespace-nowrap">{format(new Date(f.flightDate + "T00:00:00"), "d MMM yyyy")}</td>
-                                    <td className="py-1 pr-4">{f.flightTime || "—"}</td>
-                                    <td className="py-1 text-slate-500">
-                                      {f.pax.length} pax · {f.pax.join(", ")}
-                                    </td>
+                          <div>
+                            <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
+                              Pax flying on {format(dateForDay(row.dayNumber) as Date, "d MMM yyyy")} · {dayFlights.length} flight{dayFlights.length === 1 ? "" : "s"}
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="w-full border-collapse text-xs">
+                                <thead>
+                                  <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                    <th className="py-1 pr-4">Pax</th>
+                                    <th className="py-1 pr-4">Name</th>
+                                    <th className="py-1 pr-4">Type</th>
+                                    <th className="py-1 pr-4">Flight Number</th>
+                                    <th className="py-1 pr-4">Flight Date</th>
+                                    <th className="py-1 pr-4">Flight Time</th>
+                                    <th className="py-1 pr-4">Nationality</th>
+                                    <th className="py-1">Passport No.</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
+                                </thead>
+                                <tbody>
+                                  {dayFlights.map((f, fi) => (
+                                    <tr key={`${f.paxId}-${f.kind}-${fi}`} className="border-t border-slate-100 align-top text-slate-700">
+                                      <td className="py-1 pr-4 whitespace-nowrap font-medium">{f.paxLabel}</td>
+                                      <td className="py-1 pr-4">{f.paxName || "—"}</td>
+                                      <td className="py-1 pr-4 whitespace-nowrap"><FlightKindBadge kind={f.kind} /></td>
+                                      <td className="py-1 pr-4 font-medium whitespace-nowrap">{f.flightNumber || "—"}</td>
+                                      <td className="py-1 pr-4 whitespace-nowrap">{format(new Date(f.flightDate + "T00:00:00"), "d MMM yyyy")}</td>
+                                      <td className="py-1 pr-4 whitespace-nowrap">{f.flightTime || "—"}</td>
+                                      <td className="py-1 pr-4">{f.nationality || "—"}</td>
+                                      <td className="py-1 whitespace-nowrap">{f.passportNo || "—"}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
                           </div>
                         )}
                       </div>

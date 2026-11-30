@@ -55,6 +55,17 @@ export class VehicleAssignmentDto {
   @IsString()
   vehicleTypeName?: string | null;
 
+  /** International / Mountain transport: the tour officer (inventory guide whose role / service is "Tour Officer") assigned to this vehicle. Optional. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  tourOfficerId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  tourOfficerName?: string | null;
+
   /** International / Mountain transport: the pax flight time ("HH:mm") this vehicle was assigned for. Optional. */
   @ApiPropertyOptional()
   @IsOptional()

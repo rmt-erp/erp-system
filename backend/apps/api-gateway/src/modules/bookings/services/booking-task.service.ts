@@ -66,6 +66,8 @@ interface NotifyOpts {
   headline?: string;
   /** 'line_amended' notifications: the booking version the amendment created. */
   revision?: number;
+  /** 'line_amended' notifications that come from an ADDITIONAL booking (pre / post night, airport transfer). */
+  additional?: boolean;
 }
 
 /**
@@ -1283,7 +1285,15 @@ export class BookingTaskService {
    * Best-effort: never throws, never blocks the amendment (which is already saved when this runs).
    */
   async notifyAmendedLines(
-    p: { bookingId: string; revisionNumber: number; lines: AmendLineNotice[] },
+    p: {
+      bookingId: string;
+      revisionNumber: number;
+      lines: AmendLineNotice[];
+      /** From an additional booking: the wording says "ADDITIONAL BOOKING … added" instead of "amended". */
+      additional?: boolean;
+      /** Sections whose department already got its own "Additional booking" task — their open tasks are not told twice. */
+      skipSections?: string[];
+    },
     user?: RequestUser | null,
   ): Promise<void> {
     try {
@@ -1301,6 +1311,7 @@ export class BookingTaskService {
         // An Operation request covers the whole booking, but only matters while it is still open.
         if (isOperation && !isOpenTaskStatus(task.status)) continue;
         if (!isOperation && !isTaskSection(section)) continue;
+        if (!isOperation && p.skipSections?.includes(section)) continue;
 
         const lines = p.lines.filter(
           (l) =>
@@ -1310,7 +1321,13 @@ export class BookingTaskService {
         if (lines.length === 0) continue;
 
         const summary = lines.map(describeNotice).join('; ');
-        await this.addSystemLine(task, `AMENDMENT (version ${p.revisionNumber}) — ${actor} amended this booking: ${summary}`, user);
+        await this.addSystemLine(
+          task,
+          p.additional
+            ? `ADDITIONAL BOOKING (version ${p.revisionNumber}) — ${actor} added to this booking: ${summary}`
+            : `AMENDMENT (version ${p.revisionNumber}) — ${actor} amended this booking: ${summary}`,
+          user,
+        );
 
         // Who to tell: creator + named people, or the whole department when nobody is named.
         const named = [...(task.assignees ?? []).map((a) => a.id), ...(task.assigneeId ? [task.assigneeId] : [])];
@@ -1328,12 +1345,68 @@ export class BookingTaskService {
           excerpt: excerpt(summary, 240),
           exclude: told,
           revision: p.revisionNumber,
+          additional: p.additional,
         });
         ids.forEach((id) => told.add(id));
       }
     } catch (err) {
       this.logger.warn(`notifyAmendedLines failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
     }
+  }
+
+  /**
+   * ADDITIONAL BOOKING (pre night, post night, airport arrival / departure) — tells the department that has to work
+   * the new lines, with a clear "Additional booking" task:
+   *   • pre night / post night            → the Reservation department (the Stay section),
+   *   • airport arrival / airport departure → the Transport department (the Transport section).
+   * It is a normal section task (the same thing "Assign Task" on an Itinerary band creates), so it shows on My Tasks,
+   * the dashboard task list and the booking's Itinerary band, and every member of the department gets the bell
+   * notification (+ e-mail) "Additional booking: booking file …". The person who made the addition is never told.
+   * Returns the sections that got a task. Best-effort: never throws, never blocks the (already saved) addition.
+   */
+  async notifyAdditionalBooking(
+    p: {
+      bookingId: string;
+      revisionNumber: number;
+      items: { kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; dayNumber: number; detail: string }[];
+    },
+    user?: RequestUser | null,
+  ): Promise<TaskSection[]> {
+    const created: TaskSection[] = [];
+    try {
+      const actor = fullName(user) ?? 'Someone';
+      const groups: { section: TaskSection; noun: string; kinds: string[]; work: string }[] = [
+        { section: 'stay', noun: 'Stay', kinds: ['pre_night', 'post_night'], work: 'hotel booking for the new night(s)' },
+        { section: 'transport', noun: 'Transport', kinds: ['airport_arrival', 'airport_departure'], work: 'transport (vehicle number and road captain) for the new transfer(s)' },
+      ];
+      const label: Record<string, string> = {
+        pre_night: 'Pre night',
+        post_night: 'Post night',
+        airport_arrival: 'Airport arrival',
+        airport_departure: 'Airport departure',
+      };
+      for (const g of groups) {
+        const items = p.items.filter((i) => g.kinds.includes(i.kind));
+        if (items.length === 0) continue;
+        const list = items.map((i) => `${label[i.kind]} (Day ${i.dayNumber}${i.detail ? ` · ${i.detail}` : ''})`).join('; ');
+        const note =
+          `ADDITIONAL BOOKING (version ${p.revisionNumber}) — ${actor} added to this confirmed booking: ${list}. ` +
+          `Please arrange the ${g.work} and confirm the new ${g.noun} line(s) on the Itinerary tab. Only the new lines are Pending.`;
+        try {
+          await this.assignSection(
+            p.bookingId,
+            { section: g.section, note, headline: 'Additional booking' } as AssignSectionTaskDto,
+            user,
+          );
+          created.push(g.section);
+        } catch (err) {
+          this.logger.warn(`Additional-booking task (${g.section}) failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`notifyAdditionalBooking failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
+    }
+    return created;
   }
 
   private async fanOutStatusChange(
@@ -1461,8 +1534,10 @@ export class BookingTaskService {
       // 'status_changed' notification type so it shows in the bell, Task Updates and My Tasks like any other task update.
       line_amended: {
         type: 'booking_task_status_changed',
-        title: `Amendment${opts.revision ? ` (version ${opts.revision})` : ''} · Booking file ${bookingRef} — please review ${sectionLabel && task.section !== 'operation' ? `the ${sectionLabel} section` : 'the changes'}`,
-        message: `${actorName} amended: ${opts.excerpt ?? dept}`,
+        title: opts.additional
+          ? `Additional booking${opts.revision ? ` (version ${opts.revision})` : ''} · Booking file ${bookingRef} — please review ${sectionLabel && task.section !== 'operation' ? `the ${sectionLabel} section` : 'the additions'}`
+          : `Amendment${opts.revision ? ` (version ${opts.revision})` : ''} · Booking file ${bookingRef} — please review ${sectionLabel && task.section !== 'operation' ? `the ${sectionLabel} section` : 'the changes'}`,
+        message: opts.additional ? `${actorName} added: ${opts.excerpt ?? dept}` : `${actorName} amended: ${opts.excerpt ?? dept}`,
       },
     };
     const { type, title, message } = copy[kind];

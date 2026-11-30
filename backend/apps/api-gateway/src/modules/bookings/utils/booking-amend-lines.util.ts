@@ -299,6 +299,36 @@ export function pendingOverridesForAllLines(
 }
 
 /**
+ * An additional booking takes a Confirmed booking back to Tentative. Lines with no override of their own (flights,
+ * permits …) only SHOW Confirmed because the booking itself is Confirmed, so they would all flip to Pending the
+ * moment the booking status changes. This writes 'confirmed' for every line of the days that were already there
+ * (`skipDayNumbers` = the new days, whose lines stay Pending), so only the new lines need confirming.
+ * Returns null when nothing changes.
+ */
+export function freezeConfirmedLineStatuses(
+  current: Record<string, string> | null | undefined,
+  days: any[] | null | undefined,
+  skipDayNumbers: number[],
+): Record<string, string> | null {
+  const next: Record<string, string> = { ...(current ?? {}) };
+  let changed = false;
+  for (const day of asList(days)) {
+    const dayNumber = Number(day?.dayNumber);
+    if (!Number.isInteger(dayNumber) || skipDayNumbers.includes(dayNumber)) continue;
+    for (const spec of AMEND_LINE_SPECS) {
+      asList(day?.[spec.selectionKey]).forEach((_, i) => {
+        const key = `${spec.code}:${dayNumber}:${i}`;
+        if (next[key] === undefined) {
+          next[key] = 'confirmed';
+          changed = true;
+        }
+      });
+    }
+  }
+  return changed ? next : null;
+}
+
+/**
  * `bookings.line_statuses` is keyed `<CODE>:<day>:<index>` (e.g. `HOTEL:2:0`), so when lines are
  * added / removed / reordered the overrides have to move with their lines. Untouched lines keep their
  * override at their new position; removed lines lose theirs; updated and new Hotel / Transport / Flight /
