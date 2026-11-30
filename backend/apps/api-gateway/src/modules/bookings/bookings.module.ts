@@ -28,6 +28,7 @@ import { BookingVendorEmailService } from './services/booking-vendor-email.servi
 import { BookingGuideEmailService } from './services/booking-guide-email.service';
 import { BookingVendorReminderService } from './services/booking-vendor-reminder.service';
 import { BookingHotelFinalTaskService } from './services/booking-hotel-final-task.service';
+import { BookingAutoConfirmService } from './services/booking-auto-confirm.service';
 import { BookingVendorInvoiceService } from './services/booking-vendor-invoice.service';
 import { BookingTicketingService } from './services/booking-ticketing.service';
 import { BookingTicketingReminderService } from './services/booking-ticketing-reminder.service';
@@ -143,6 +144,7 @@ import { NotificationsModule } from '@app/notification';
         BookingGuideEmailService,
         BookingVendorReminderService,
         BookingHotelFinalTaskService,
+        BookingAutoConfirmService,
         BookingVendorInvoiceService,
         BookingTicketingService,
         BookingTicketingReminderService,
@@ -160,6 +162,6 @@ import { NotificationsModule } from '@app/notification';
         // Memo tab on the booking page (titled notes with the date they were saved).
         BookingMemoService,
     ],
-    exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingSectionTaskAccessService],
+    exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingAutoConfirmService, BookingSectionTaskAccessService],
 })
 export class BookingsModule { }

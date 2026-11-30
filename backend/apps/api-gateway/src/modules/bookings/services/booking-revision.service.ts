@@ -37,6 +37,7 @@ import {
   pendingOverridesForAllLines,
   planAmendedLines,
   remapLineStatuses,
+  freezeConfirmedLineStatuses,
   seedFieldsFor,
   tripChangeResetsStatuses,
 } from '../utils/booking-amend-lines.util';
@@ -492,7 +493,7 @@ export class BookingRevisionService {
   async applyAdditional(bookingId: string, dto: CreateAdditionalBookingDto, user?: RequestUser | null) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
 
-    let result: { booking: Booking; revision: BookingRevision; linePlans: AmendLinePlan[] };
+    let result: { booking: Booking; revision: BookingRevision; linePlans: AmendLinePlan[]; priorRows: BookingSupplierStatus[] };
     try {
       result = await this.withBookingNumberRetry(() =>
         this.repo.manager.transaction(async (em) => this.applyAdditionalInTransaction(em, bookingId, dto, user)),
@@ -502,7 +503,7 @@ export class BookingRevisionService {
       throw err;
     }
 
-    const { booking, revision, linePlans } = result;
+    const { booking, revision, linePlans, priorRows } = result;
 
     // Same follow-up as a day amendment: the new hotel / transport lines get Pending status rows and the
     // departments are told. Best effort — the booking is already saved and these must never undo it.
@@ -512,15 +513,35 @@ export class BookingRevisionService {
     } catch (e: any) {
       this.logger.warn(`Supplier status sync failed after additional booking on ${bookingId}: ${e?.message ?? e}`);
     }
+    // Only the NEW lines may be Pending: every line that was there before keeps its status, PNR, TTL, vehicles ….
+    try {
+      await this.restorePriorRows(bookingId, priorRows);
+    } catch (e: any) {
+      this.logger.warn(`Could not restore earlier line statuses after additional booking on ${bookingId}: ${e?.message ?? e}`);
+    }
     try {
       const notices = noticesFromPlans(linePlans);
       pendingLines = notices.filter((n) => n.kind !== 'removed').length;
-      if (notices.length) {
-        void this.tasks.notifyAmendedLines(
-          { bookingId, revisionNumber: revision.revisionNumber, lines: notices },
-          user ?? undefined,
-        );
-      }
+      // Pre / post night → Reservation, airport arrival / departure → Transport: each gets an "Additional booking"
+      // task + notification. Then every OTHER open task (e.g. the Operation Team's) hears about it in its thread.
+      const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+      const items = (revision.changes?.additional ?? []).map((a) => {
+        const d = days.find((x) => Number(x?.dayNumber) === a.dayNumber);
+        const date = typeof d?._additionalDate === 'string' ? d._additionalDate : '';
+        const place = (d?.hotelSelections?.[0]?.vendorName || d?.transportSelections?.[0]?.vendorName || d?.transportSelections?.[0]?.serviceName || '') as string;
+        return { kind: a.kind, dayNumber: a.dayNumber, detail: [date, place].filter(Boolean).join(' · ') };
+      });
+      void (async () => {
+        const told = items.length
+          ? await this.tasks.notifyAdditionalBooking({ bookingId, revisionNumber: revision.revisionNumber, items }, user ?? undefined)
+          : [];
+        if (notices.length) {
+          await this.tasks.notifyAmendedLines(
+            { bookingId, revisionNumber: revision.revisionNumber, lines: notices, additional: true, skipSections: told },
+            user ?? undefined,
+          );
+        }
+      })();
     } catch (e: any) {
       this.logger.warn(`Additional booking notification failed for ${bookingId}: ${e?.message ?? e}`);
     }
@@ -605,12 +626,18 @@ export class BookingRevisionService {
     }
     const revisionNumber = (last?.revisionNumber ?? 1) + 1;
 
+    // What the existing status rows look like right now, so they can be put back exactly if anything touches them.
+    const priorRows = await em.find(BookingSupplierStatus, { where: { bookingId } });
+
     // ── Move every stored day number, then apply to the live booking ───────
     await this.moveStoredDayNumbers(em, booking, plan.mapping);
 
     const linePlans = planAmendedLines(renumbered, plan.days, plan.newDayNumbers);
     const remapped = linePlans.length ? remapLineStatuses(booking.lineStatuses, linePlans) : null;
     if (remapped) booking.lineStatuses = remapped;
+    // The booking is about to leave Confirmed (below): pin every EXISTING line as Confirmed so only new lines are Pending.
+    const frozen = freezeConfirmedLineStatuses(booking.lineStatuses, plan.days, plan.newDayNumbers);
+    if (frozen) booking.lineStatuses = frozen;
 
     booking.itinerarySnapshot = plan.days as any;
 
@@ -661,7 +688,41 @@ export class BookingRevisionService {
       }),
     );
 
-    return { booking: savedBooking, revision, linePlans };
+    return { booking: savedBooking, revision, linePlans, priorRows };
+  }
+
+  /**
+   * An additional booking only ADDS lines. Rows that existed before it must come out exactly as they went in; this puts
+   * back anything that differs (status, PNR, TTL, vehicles, name). Rows are matched by id, so renumbered days are fine.
+   */
+  private async restorePriorRows(bookingId: string, prior: BookingSupplierStatus[]): Promise<void> {
+    if (!prior?.length) return;
+    const repo = this.repo.manager.getRepository(BookingSupplierStatus);
+    const now = await repo.find({ where: { bookingId } });
+    const byId = new Map(now.map((r) => [r.id, r]));
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    for (const old of prior) {
+      const cur = byId.get(old.id);
+      if (!cur) continue;
+      if (
+        cur.status === old.status &&
+        same(cur.confirmationNumber, old.confirmationNumber) &&
+        same(cur.ttlDate, old.ttlDate) &&
+        same(cur.vehicleAssignments, old.vehicleAssignments) &&
+        cur.supplierName === old.supplierName
+      ) continue;
+      await repo.update(
+        { id: old.id },
+        {
+          status: old.status,
+          confirmedAt: old.confirmedAt ?? null,
+          confirmationNumber: old.confirmationNumber,
+          ttlDate: old.ttlDate,
+          vehicleAssignments: old.vehicleAssignments as any,
+          supplierName: old.supplierName,
+        } as any,
+      );
+    }
   }
 
   /**
