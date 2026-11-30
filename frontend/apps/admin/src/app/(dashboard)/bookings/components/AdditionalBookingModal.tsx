@@ -373,13 +373,13 @@ function HotelRoomsPicker({
             </label>
           )}
 
-          <div className="grid grid-cols-[1fr_5.5rem_1.75rem] items-end gap-2 text-[11px] font-medium text-slate-600">
+          <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_1.75rem] items-end gap-2 text-[11px] font-medium text-slate-600">
             <span>Room type</span>
             <span>No. of rooms</span>
             <span />
           </div>
           {choice.rooms.map((row, i) => (
-            <div key={row.roomTypeName} className="grid grid-cols-[1fr_5.5rem_1.75rem] items-center gap-2">
+            <div key={row.roomTypeName} className="grid grid-cols-[minmax(0,1fr)_5.5rem_1.75rem] items-center gap-2">
               <select
                 value={row.roomTypeName}
                 disabled={disabled}
@@ -605,7 +605,7 @@ function AddNights({
               : 'None of the trip days has a hotel, so there is no stay to extend.'}
         </p>
 
-        <div className="grid grid-cols-[1fr_6rem] gap-3 items-end">
+        <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3 items-end">
           <DateField
             id={`additional-${kind}-date`}
             label={nights > 1 ? 'First night' : 'Date'}
@@ -785,9 +785,38 @@ function PaxDetailsReadOnly({ pax }: { pax: BookingPaxDetail[] }) {
       </div>
     );
   };
+  const fields: [string, (p: BookingPaxDetail) => React.ReactNode][] = [
+    ['Name', (p) => cell(p.paxName)],
+    ['Gender', (p) => <span className="capitalize">{cell(p.gender)}</span>],
+    ['Nationality', (p) => cell(p.nationality)],
+    ['Date of birth', (p) => cell(p.dob)],
+    ['Passport no.', (p) => cell(p.passportNo)],
+    ['Passport expiry', (p) => cell(p.passportExpiry)],
+    ['Dietary', (p) => cell(p.dietaryRestriction)],
+    ['Arrival flight', (p) => flightCell(paxArrivalFlight(p))],
+    ['Departure flight', (p) => flightCell(paxDepartureFlight(p))],
+  ];
   return (
-    <div className="overflow-x-auto rounded-xl border border-slate-200">
-      <table className="w-full min-w-[880px] text-left text-xs">
+    <>
+    {/* Small screens: one card per pax, nothing to scroll sideways */}
+    <div className="space-y-2 lg:hidden">
+      {pax.map((p) => (
+        <div key={p.id} className="rounded-xl border border-slate-200 p-3">
+          <p className="mb-2 text-xs font-semibold text-slate-800">Pax {p.label}</p>
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
+            {fields.map(([label, get]) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</dt>
+                <dd className="break-words text-slate-700">{get(p)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
+    </div>
+    {/* Large screens: the table, scrolling inside its own box if it is still too wide */}
+    <div className="hidden max-w-full overflow-x-auto rounded-xl border border-slate-200 lg:block">
+      <table className="w-full text-left text-xs">
         <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500">
           <tr>
             <th className="px-3 py-2">Pax</th>
@@ -820,6 +849,7 @@ function PaxDetailsReadOnly({ pax }: { pax: BookingPaxDetail[] }) {
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -850,7 +880,7 @@ function FlightFields({
   const setMinute = (v: string) => onChange({ ...flight, time: v ? `${hh || '00'}:${v}` : '' });
 
   return (
-    <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
+    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end">
       <label className="block space-y-1">
         <span className="text-[11px] font-medium text-slate-600">Flight number</span>
         <input
@@ -1284,7 +1314,7 @@ export function AdditionalBookingModal({
       isOpen={open}
       onClose={handleOpenChange}
       size={onDetails ? 'xl' : 'lg'}
-      className="max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden"
+      className={`max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 sm:p-6 [&>*]:min-w-0 ${onDetails ? 'sm:max-w-6xl' : ''}`}
       title={STEP_TITLE[step]}
       description={
         step === 'type'
@@ -1296,8 +1326,8 @@ export function AdditionalBookingModal({
     >
       {/* The window never grows past the screen: the steps scroll in the middle, while the error line and the
           Back / Next / Save buttons stay pinned at the bottom, always reachable. */}
-      <div className="flex min-h-0 flex-col gap-4">
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
+      <div className="flex min-h-0 min-w-0 flex-col gap-4">
+        <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden overscroll-contain pr-1">
         {step === 'type' && (
           <div className="grid gap-2.5">
             <OptionCard
@@ -1447,7 +1477,7 @@ export function AdditionalBookingModal({
         {onDetails && blockingText && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{blockingText}.</p>}
         {error && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 pt-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
           {parent ? (
             <button
               type="button"
