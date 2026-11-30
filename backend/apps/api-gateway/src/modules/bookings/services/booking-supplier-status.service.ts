@@ -265,6 +265,8 @@ export class BookingSupplierStatusService {
             roadCaptainName: a.roadCaptainName ?? null,
             vehicleTypeId: a.vehicleTypeId ?? null,
             vehicleTypeName: a.vehicleTypeName?.trim() || null,
+            tourOfficerId: a.tourOfficerId ?? null,
+            tourOfficerName: a.tourOfficerName?.trim() || null,
             flightTime: a.flightTime?.trim() || null,
           }))
         : null;

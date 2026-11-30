@@ -14,6 +14,7 @@ import {
 import { BookingSupplierStatusService } from '../bookings/services/booking-supplier-status.service';
 import { BookingTaskService, prettyStatus } from '../bookings/services/booking-task.service';
 import { BookingHotelFinalTaskService } from '../bookings/services/booking-hotel-final-task.service';
+import { BookingAutoConfirmService } from '../bookings/services/booking-auto-confirm.service';
 import { BookingSectionTaskAccessService } from '../bookings/services/booking-section-task-access.service';
 import { SECTION_BY_DASHBOARD_CODE } from '../bookings/utils/task-section.util';
 import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
@@ -283,6 +284,7 @@ export class DepartmentDashboardService {
     private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly bookingTaskService: BookingTaskService,
     private readonly hotelFinalTasks: BookingHotelFinalTaskService,
+    private readonly autoConfirm: BookingAutoConfirmService,
     private readonly sectionTaskAccess: BookingSectionTaskAccessService,
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
@@ -657,6 +659,9 @@ export class DepartmentDashboardService {
         .setParameters({ lineKey, lineStatus: status })
         .execute();
     }
+
+    // A booking an additional booking took back from Confirmed confirms itself once every line is Confirmed.
+    await this.autoConfirm.run(bookingId, currentUser);
 
     // Report the change to the people on the Sales request(s) for this section (creator + assignees, minus the actor).
     const previousStatus = DepartmentDashboardService.effectiveLineStatus(booking, lineKey, itineraryStatusBefore);
