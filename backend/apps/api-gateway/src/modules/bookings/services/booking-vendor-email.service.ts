@@ -15,7 +15,10 @@ import { BookingTicketing } from '../entities/booking-ticketing.entity';
 import { Department } from '../../departments/entities/department.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Quotation } from '../../crm/entities/quotation.entity';
-import { Agent } from '../../inventory/entities/inventory.entity';
+import { Agent, GuideStaffMember, SalesPerson } from '../../inventory/entities/inventory.entity';
+import { Itinerary } from '../../itinerary/entities/itinerary.entity';
+import { SupplierBookingStatusValue, SupplierType } from '../entities/booking-supplier-status.entity';
+import { BookingSupplierStatusService } from './booking-supplier-status.service';
 import { BookingVoucherService } from './booking-voucher.service';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingTaskService } from './booking-task.service';
@@ -42,15 +45,20 @@ import {
   buildFlightPaxDetailsTableHtml,
   buildFlightPaxTableHtml,
   buildServicesListText,
+  buildSalesContactsHtml,
   buildServicesTableHtml,
   buildStayDetailsHtml,
+  buildStayGroupDetailsHtml,
   escapeHtml,
   formatEmailDate,
   leftoverPlaceholders,
   mergeVendorBody,
   mergeVendorSubject,
   nightExtensionText,
+  roomCodeOf,
   styleBareTables,
+  type SalesContact,
+  type TourLeaderInfo,
   type VendorEmailMergeFields,
 } from '../booking-vendor-email.templates';
 import { SendBookingVendorEmailDto, VendorEmailComposeQueryDto } from '../dto/booking-vendor-email.dto';
@@ -162,6 +170,13 @@ export class BookingVendorEmailService {
     private readonly companyRepo: Repository<Company>,
     @InjectRepository(BookingTicketing)
     private readonly ticketingRepo: Repository<BookingTicketing>,
+    @InjectRepository(Itinerary)
+    private readonly itineraryRepo: Repository<Itinerary>,
+    @InjectRepository(SalesPerson)
+    private readonly salesPersonRepo: Repository<SalesPerson>,
+    @InjectRepository(GuideStaffMember)
+    private readonly guideStaffRepo: Repository<GuideStaffMember>,
+    private readonly supplierStatus: BookingSupplierStatusService,
   ) {}
 
   // ── Who may send ────────────────────────────────────────────────────────
@@ -327,6 +342,118 @@ export class BookingVendorEmailService {
       .catch(() => false);
   }
 
+  /**
+   * The tour leader of this booking — null when none of its itineraries includes one (Itinerary → "Tour leader").
+   *   - count / rooms  from the itinerary (a leader's room is normally a Single, on FOC)
+   *   - title / name   the guide that was selected on the booking: the title is the role of the guide line (CEO, Tour Leader …),
+   *                    the name is the person chosen for it (Itinerary table → Guide). '' while nobody is chosen yet.
+   */
+  private async tourLeaderFor(booking: Booking): Promise<TourLeaderInfo | null> {
+    const ids = [...new Set([...(booking.itineraryIds ?? []), ...(booking.itineraryId ? [booking.itineraryId] : [])])];
+    if (ids.length === 0) return null;
+    const itineraries = await this.itineraryRepo
+      .find({ where: { id: In(ids) }, select: ['id', 'hasTourLeader', 'tourLeaderCount', 'tourLeaderRooms'] })
+      .catch(() => [] as Itinerary[]);
+    const withLeader = itineraries.filter((i) => i.hasTourLeader);
+    if (withLeader.length === 0) return null;
+
+    const count = Math.max(1, withLeader.reduce((sum, i) => sum + (Number(i.tourLeaderCount) || 0), 0));
+    const roomsByCode = new Map<string, number>();
+    for (const it of withLeader) {
+      for (const r of it.tourLeaderRooms ?? []) {
+        const qty = Math.max(1, Math.floor(Number(r?.quantity)) || 1);
+        const code = roomCodeOf(r?.roomTypeName ?? '', Number(r?.capacity) || null);
+        if (code) roomsByCode.set(code, (roomsByCode.get(code) ?? 0) + qty);
+      }
+    }
+    // No room picked for the leader(s): one Single each.
+    if (roomsByCode.size === 0) roomsByCode.set('SGL', count);
+
+    // The guide that was selected — same pairing the Itinerary table uses: the Nth guide line of a day goes with the
+    // Nth guide status row of that day, and the row's supplier name is the person chosen (it starts out as the guide
+    // SERVICE name, which does not count as a choice).
+    const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+    const rows = (await this.supplierStatus.list(booking.id).catch(() => [])).filter((r) => r.supplierType === SupplierType.GUIDE);
+    const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+    const picks: { roleName: string; assigned: string }[] = [];
+    days.forEach((day, idx) => {
+      const dayNumber: number = day?.dayNumber ?? idx + 1;
+      const rowsForDay = rows.filter((r) => r.dayNumber === dayNumber);
+      (day?.guideSelections ?? []).forEach((g: any, i: number) => {
+        const row = rowsForDay[i];
+        const saved = row && row.status !== SupplierBookingStatusValue.CANCELLED ? (row.supplierName ?? '').trim() : '';
+        const assigned = saved && norm(saved) !== norm(g?.serviceName) ? saved : '';
+        picks.push({ roleName: (g?.roleName ?? '').toString().trim(), assigned });
+      });
+    });
+    const isLeaderRole = (p: { roleName: string }) => /leader|ceo|escort/i.test(p.roleName);
+    const pick =
+      picks.find((p) => isLeaderRole(p) && p.assigned) ??
+      picks.find(isLeaderRole) ??
+      picks.find((p) => p.assigned) ??
+      picks[0] ??
+      null;
+
+    // The chosen person's record (Inventory → Guides): its role is the title when the guide line has none, and its
+    // phone number follows the name on the Final email.
+    const staff = pick?.assigned ? await this.guideStaffRepo.find().catch(() => [] as GuideStaffMember[]) : [];
+    const member = pick?.assigned ? staff.find((s) => norm(s.guideName) === norm(pick.assigned)) : undefined;
+    const title = pick?.roleName || member?.roleName?.trim() || '';
+    return {
+      count,
+      title: title || 'Tour Leader',
+      name: pick?.assigned ?? '',
+      contact: member?.contactNumber?.trim() ?? '',
+
+      rooms: [...roomsByCode.entries()].map(([code, qty]) => ({ code, count: qty })),
+    };
+  }
+
+  /** The sales members assigned to the booking's agent (Inventory → Agent → Sales Persons): name and phone. */
+  private async salesContactsFor(booking: Booking): Promise<SalesContact[]> {
+    if (!booking.agentId) return [];
+    const agent = await this.agentRepo
+      .findOne({ where: { id: booking.agentId }, select: ['id', 'salesPersonId', 'salesPersonIds'] })
+      .catch(() => null);
+    if (!agent) return [];
+    const ids = (agent.salesPersonIds ?? []).length > 0 ? agent.salesPersonIds : agent.salesPersonId ? [agent.salesPersonId] : [];
+    if (ids.length === 0) return [];
+    const rows = await this.salesPersonRepo.find({ where: { id: In(ids) } }).catch(() => [] as SalesPerson[]);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    // Same order as on the agent's record.
+    return ids
+      .map((id) => byId.get(id))
+      .filter((s): s is SalesPerson => !!s)
+      .map((s) => ({ name: (s.name ?? '').trim(), contact: (s.phone ?? '').trim() || (s.email ?? '').trim() }))
+      .filter((s) => !!s.name);
+  }
+
+  /** Tour leader + sales contacts of the stay preliminary email ({} for every other section). */
+  private async stayExtrasFor(
+    booking: Booking,
+    section: VendorEmailSection,
+    kind: VendorEmailKind,
+  ): Promise<{ tourLeader?: TourLeaderInfo | null; salesContacts?: SalesContact[]; kind?: VendorEmailKind }> {
+    if (section !== 'stay') return {};
+    const [tourLeader, salesContacts] = await Promise.all([this.tourLeaderFor(booking), this.salesContactsFor(booking)]);
+    return { tourLeader, salesContacts, kind };
+  }
+
+  /** Rooming list → who sleeps in which room type, and how many guests share one room of that type. */
+  private roomingOf(booking: Booking): { members: Map<string, string[]>; occupancy: Map<string, number> } {
+    const paxById = new Map((booking.paxDetails ?? []).map((p) => [p.id, p.paxName?.trim() || (p.label ? `Pax ${p.label}` : '')]));
+    const members = new Map<string, string[]>();
+    const occupancy = new Map<string, number>();
+    for (const ra of booking.roomAssignments ?? []) {
+      const type = ra.roomTypeName ?? '';
+      if (!type) continue;
+      const names = (ra.paxIds ?? []).map((id) => paxById.get(id)).filter((n): n is string => !!n);
+      members.set(type, [...(members.get(type) ?? []), ...names.filter((n) => !(members.get(type) ?? []).includes(n))]);
+      occupancy.set(type, Math.max(occupancy.get(type) ?? 0, (ra.paxIds ?? []).length));
+    }
+    return { members, occupancy };
+  }
+
   /** "4 Adults" / "2 Adults + 1 Child" / "2 Adults + 1 Child + 1 Infant". */
   private guestsText(booking: Booking): string {
     const children = Math.max(0, Number(booking.childrenCount) || 0);
@@ -369,6 +496,7 @@ export class BookingVendorEmailService {
     agentCompany = '',
     hasSignatureImage = false,
     flight: { pnr?: string; agentCompanyPan?: string } = {},
+    stayExtras: { tourLeader?: TourLeaderInfo | null; salesContacts?: SalesContact[]; kind?: VendorEmailKind } = {},
   ): VendorEmailMergeFields {
     let tripStart = booking.departureDate ? String(booking.departureDate).slice(0, 10) : null;
     let tripEnd = booking.returnDate ? String(booking.returnDate).slice(0, 10) : null;
@@ -468,6 +596,23 @@ export class BookingVendorEmailService {
               guests: this.guestsText(booking),
             })
           : '',
+      // Stay preliminary: trip details, visit dates and extra-night tables, then the agent's sales contacts.
+      groupDetailsHtml:
+        section === 'stay'
+          ? (() => {
+              const rooming = this.roomingOf(booking);
+              return buildStayGroupDetailsHtml(lines, {
+                bookingFileName: fileName,
+                bookingReference,
+                paxCount: Math.max(0, Number(booking.paxSize) || 0),
+                tourLeader: stayExtras.tourLeader ?? null,
+                variant: stayExtras.kind === VendorEmailKind.FINAL ? 'final' : 'preliminary',
+                membersByRoomType: rooming.members,
+                occupancyByRoomType: rooming.occupancy,
+              });
+            })()
+          : '',
+      salesContactsHtml: section === 'stay' ? buildSalesContactsHtml(stayExtras.salesContacts ?? []) : '',
       // The sender's signature image is added at the end on send; without one, sign off with name / email / company.
       senderSignatureHtml: hasSignatureImage
         ? ''
@@ -526,10 +671,11 @@ export class BookingVendorEmailService {
       this.flightPnrFor(booking, lines, q.section),
     ]);
     const agentCompanyPan = await this.agentCompanyPanFor(agentCompany, q.section);
+    const stayExtras = await this.stayExtrasFor(booking, q.section, q.kind);
     const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo, agentCompany, hasSignatureImage, {
       pnr,
       agentCompanyPan,
-    });
+    }, stayExtras);
 
     // Every email the supplier has on file goes in To (sales desk first, then the general inbox);
     // the sender can still add more by hand in the dialog.
@@ -655,6 +801,24 @@ export class BookingVendorEmailService {
       }
     }
 
+    // Final booking of a HOTEL: the Rooming List (Excel) that the booking page's "Guest Lists" menu produces. It is built in the
+    // browser (same file as the download) and sent along with this request; only an .xlsx file is accepted here.
+    if (dto.kind === VendorEmailKind.FINAL && dto.section === 'stay') {
+      for (const f of dto.extraAttachments ?? []) {
+        const filename = (f.filename ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 120);
+        const content = Buffer.from(f.contentBase64 ?? '', 'base64');
+        // An .xlsx is a zip file: it starts with "PK".
+        if (!/\.xlsx$/i.test(filename) || content.length < 4 || content.length > 5 * 1024 * 1024 || content[0] !== 0x50 || content[1] !== 0x4b) {
+          throw new BadRequestException('The rooming list attachment is not a valid Excel (.xlsx) file — nothing was sent.');
+        }
+        attachments.push({
+          filename,
+          content,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+      }
+    }
+
     // 2) Merge once more (resolves {{voucherNumbers}} and any placeholder the sender typed in by hand).
     const [qtRefNo, agentCompany, hasSignatureImage, pnr] = await Promise.all([
       this.qtRefFor(booking),
@@ -663,10 +827,11 @@ export class BookingVendorEmailService {
       this.flightPnrFor(booking, lines, dto.section),
     ]);
     const agentCompanyPan = await this.agentCompanyPanFor(agentCompany, dto.section);
+    const stayExtras = await this.stayExtrasFor(booking, dto.section, dto.kind);
     const fields = this.mergeFields(booking, vendorInfo, lines, dto.section, user, voucherNumbers.join(', ') || '—', qtRefNo, agentCompany, hasSignatureImage, {
       pnr,
       agentCompanyPan,
-    });
+    }, stayExtras);
     const mergedSubject = mergeVendorSubject(dto.subject, fields);
     const mergedBody = mergeVendorBody(dto.bodyHtml, fields, dto.kind);
 

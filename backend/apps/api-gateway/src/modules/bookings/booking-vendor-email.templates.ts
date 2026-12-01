@@ -1,6 +1,6 @@
 import type { BookingPaxDetail } from './entities/booking.entity';
 import { VendorEmailKind, VendorEmailSection } from './entities/booking-vendor-email.entity';
-import { nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/vendor-email-lines.util';
+import { addDaysIso, nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/vendor-email-lines.util';
 
 /**
  * The three vendor emails the Reservation department sends, as built-in defaults.
@@ -19,6 +19,9 @@ import { nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/ven
  *   {{preNightDates}} {{postNightDates}}  dates of the extra Pre / Post nights (empty when there are none; the arrival /
  *   departure dates and the night count never include them)
  *   {{fileAndReference}}  "<file name> (<booking reference>)" — just the file name when both are the same
+ *   Stay preliminary (group format): {{groupDetails}}  the Trip code / Pax / Rooms / Meal plan / Room category / Booking ref block,
+ *   the Arrival / Departure dates of each visit and the Extra-night (pre / post) tables  ·  {{salesContacts}}  name and phone of
+ *   the sales members assigned to the booking's agent (the stay Final email uses the same two fields)
  *   Flight (ticketing) fields: {{flightSectors}} {{flightDates}} {{pnr}} {{agentCompanyPan}}
  *   {{flightPaxTable}}  Name of the Client / Nationality  ·  {{flightPaxDetailsTable}}  the full pax list with passport details
  */
@@ -64,6 +67,8 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{preNightDates}}',
   '{{postNightDates}}',
   '{{senderSignature}}',
+  '{{groupDetails}}',
+  '{{salesContacts}}',
   '{{fileAndReference}}',
   '{{flightSectors}}',
   '{{flightDates}}',
@@ -172,28 +177,46 @@ export const DEFAULT_SUPPLIER_VENDOR_TEMPLATES: Partial<Record<VendorEmailKind, 
 };
 
 /**
- * Stay (hotel) variant of the preliminary booking email — the "Reservation Team" booking request:
+ * Stay (hotel) variant of the preliminary booking email — the group "Preliminary booking" format:
  *   - {{agentCompany}}   the company that handles the booking's agent (Agent → Invoicing Company)
- *   - {{stayDetails}}    the borderless Particulars / Details table (QT reference, file name, check-in /
- *                        check-out, nights, rooms, room category, guests, meal plan)
- *   - {{senderSignature}} empty when the sender has an email-signature image (that image is added at the
- *                        end on send), otherwise the sender's name / email / company
+ *   - {{groupDetails}}   Trip code / No of pax / Rooms required / Meal plan / Room category / Booking ref no (and the
+ *                        tour leader's name when the itinerary has one), then the Arrival / Departure dates of every
+ *                        visit, then the Extra-night (pre / post) tables when the booking has such nights
+ *   - {{salesContacts}}  the sales members assigned to the booking's agent — name and phone, one per line
+ * No sign-off: the email ends with the sales contacts (the sender's signature image, if any, is added on send).
  * Amendment and final emails of the Stay section keep the standard text above.
  */
 const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
   name: 'Preliminary booking – stay (standard)',
   // "Preliminary Booking <Booking File Name> (<Booking Reference>)", e.g. "Preliminary Booking GPAANEA261204-O1 (GPAANEA262105)".
   subject: 'Preliminary Booking {{fileAndReference}}',
-  bodyHtml: `<p>Dear Reservation Team,</p>
-<p>Greetings from {{agentCompany}}</p>
-<p>We would like to request you to kindly book and confirm the accommodation for our clients as per the details outlined below.</p>
-<p><strong>BOOKING DETAILS</strong></p>
-{{stayDetails}}
-<p>We would be thankful if you could kindly check availability and confirm the reservation at your earliest convenience.</p>
-<p>We will keep you updated with any changes to the booking on a timely basis.</p>
-<p>Service Voucher and billing information shall be shared with you nearer to service date.</p>
-<p>Warm Regards,</p>
-{{senderSignature}}`,
+  bodyHtml: `<p>Dear Team,</p>
+<p>Namaste and Warm Greeting from {{agentCompany}}!</p>
+<p>Please kindly herewith find the Preliminary booking for the captioned group as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
+{{groupDetails}}
+<p>Please do not hesitate to contact us or write to us should you require more information. You may call us in our office numbers during office hours or in case of emergency, please do not hesitate to contact us at mobile numbers given below:</p>
+{{salesContacts}}`,
+};
+
+/**
+ * Stay (hotel) variant of the FINAL booking email — the same group format as the preliminary one, with:
+ *   - "final booking" in the opening sentence
+ *   - QT REF NO and CLIENT NAME ("Attached Rooming List") in the trip block, and the tour leader's phone after the name
+ *   - the "Mode of Payment" line (billed to the agent's invoicing company) after the visits / extra-night tables
+ *   - "Thank You," after the sales contacts
+ * The service voucher(s), the room-details Excel and the Rooming List (Excel) go along as attachments on send.
+ */
+const STAY_FINAL_TEMPLATE: BuiltInVendorTemplate = {
+  name: 'Final booking – stay (standard)',
+  subject: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].subject,
+  bodyHtml: `<p>Dear Team,</p>
+<p>Namaste and Warm Greeting from {{agentCompany}}!</p>
+<p>Please kindly herewith find the final booking for the captioned group as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
+{{groupDetails}}
+<p><strong>Mode of Payment: Bill to Company Name {{agentCompany}}.</strong></p>
+<p>Please do not hesitate to contact us or write to us should you require more information. You may call us in our office numbers during office hours or in case of emergency, please do not hesitate to contact us at mobile numbers given below:</p>
+{{salesContacts}}
+<p><strong>Thank You,</strong></p>`,
 };
 
 /**
@@ -254,6 +277,7 @@ const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 /** The built-in email text for this kind — the stay / flight / activity-supplier variants for those sections. */
 export function defaultVendorTemplate(kind: VendorEmailKind, section: VendorEmailSection): BuiltInVendorTemplate {
   if (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) return STAY_PRELIMINARY_TEMPLATE;
+  if (section === 'stay' && kind === VendorEmailKind.FINAL) return STAY_FINAL_TEMPLATE;
   if (section === 'flight' && kind === VendorEmailKind.PRELIMINARY) return FLIGHT_PRELIMINARY_TEMPLATE;
   if (section === 'flight' && kind === VendorEmailKind.FINAL) return FLIGHT_FINAL_TEMPLATE;
   if (section === 'suppliers') return DEFAULT_SUPPLIER_VENDOR_TEMPLATES[kind] ?? DEFAULT_VENDOR_TEMPLATES[kind];
@@ -308,6 +332,10 @@ export interface VendorEmailMergeFields {
   agentCompany: string;
   /** Raw HTML (already safe) — the stay email's Particulars / Details table, built by buildStayDetailsHtml. */
   stayDetailsHtml: string;
+  /** Raw HTML (already safe) — the stay preliminary's trip details, visit dates and extra-night tables (buildStayGroupDetailsHtml). */
+  groupDetailsHtml: string;
+  /** Raw HTML (already safe) — the sales members of the booking's agent, one "Name: phone" per line (buildSalesContactsHtml). */
+  salesContactsHtml: string;
   /** Stay emails: date(s) of the extra Pre-nights, e.g. "8 November 2026 to 9 November 2026 (2 nights)"; '' when none. */
   preNightDates: string;
   /** Stay emails: date(s) of the extra Post-nights; '' when none. */
@@ -356,6 +384,8 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     amendmentNote: '',
     agentCompany: f.agentCompany,
     stayDetails: '',
+    groupDetails: '',
+    salesContacts: '',
     preNightDates: f.preNightDates,
     postNightDates: f.postNightDates,
     preNightLine: '',
@@ -402,6 +432,8 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     servicesTable: f.servicesTableHtml,
     agentCompany: escapeHtml(f.agentCompany),
     stayDetails: f.stayDetailsHtml,
+    groupDetails: f.groupDetailsHtml,
+    salesContacts: f.salesContactsHtml,
     preNightDates: escapeHtml(f.preNightDates),
     postNightDates: escapeHtml(f.postNightDates),
     // Own line above the arrival date / below the departure date — only when the stay has extra Pre / Post nights.
@@ -561,6 +593,74 @@ export function nightExtensionText(lines: VendorEmailLine[], kind: 'pre' | 'post
   return `${range} (${dates.length} night${dates.length === 1 ? '' : 's'})`;
 }
 
+/** One continuous stay at a hotel: check-in / check-out and everything booked for it. */
+interface StayVisit {
+  checkIn: string | null;
+  checkOut: string | null;
+  rooms: Map<string, number>;
+  meals: Set<string>;
+}
+
+/**
+ * Splits a hotel's lines into visits (back-to-back nights = one visit; a later return = another) and works out the
+ * text of the extra Pre / Post nights. The itinerary's own nights drive the visits; Pre / Post nights stay out of them.
+ */
+function groupStayVisits(lines: VendorEmailLine[]): {
+  visits: StayVisit[];
+  preLines: VendorEmailLine[];
+  postLines: VendorEmailLine[];
+  preText: string;
+  postText: string;
+} {
+  // The itinerary's own nights drive check-in / check-out / nights; Pre- and Post-nights are handled separately below.
+  // (Only when there is no own night at all — never in practice — everything is treated as before.)
+  const ownLines = lines.filter((l) => !l.nightKind);
+  const splitExtras = ownLines.length > 0;
+  const baseLines = splitExtras ? ownLines : lines;
+  const preLines = splitExtras ? lines.filter((l) => l.nightKind === 'pre') : [];
+  const postLines = splitExtras ? lines.filter((l) => l.nightKind === 'post') : [];
+
+  const nights = baseLines
+    .map((l) => ({ l, checkIn: l.date, checkOut: stayCheckOut(l) }))
+    .sort((a, b) => (a.checkIn ?? '').localeCompare(b.checkIn ?? ''));
+
+  const visits: StayVisit[] = [];
+  for (const n of nights) {
+    const last = visits[visits.length - 1];
+    // Same visit when this night starts on / before the day the previous night(s) check out (or neither has a date).
+    const continues =
+      !!last &&
+      (last.checkIn === null
+        ? n.checkIn === null
+        : n.checkIn !== null && last.checkOut !== null && n.checkIn <= last.checkOut);
+    let v: StayVisit;
+    if (continues) {
+      v = last!;
+      if (n.checkOut && (!v.checkOut || n.checkOut > v.checkOut)) v.checkOut = n.checkOut;
+    } else {
+      v = { checkIn: n.checkIn, checkOut: n.checkOut, rooms: new Map(), meals: new Set() };
+      visits.push(v);
+    }
+    // Same room type on several nights of one visit is the same rooms, not extra rooms.
+    for (const r of n.l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
+    for (const m of n.l.stay?.mealPlans ?? []) v.meals.add(m);
+  }
+
+  // Rooms / meal plan of the extra nights still belong to the hotel's request: add them to the first / last visit.
+  const addExtras = (v: StayVisit | undefined, extra: VendorEmailLine[]) => {
+    if (!v) return;
+    for (const l of extra) {
+      for (const r of l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
+      for (const m of l.stay?.mealPlans ?? []) v.meals.add(m);
+    }
+  };
+  addExtras(visits[0], preLines);
+  addExtras(visits[visits.length - 1], postLines);
+  const preText = nightExtensionText(preLines, 'pre');
+  const postText = nightExtensionText(postLines, 'post');
+  return { visits, preLines, postLines, preText, postText };
+}
+
 /**
  * The stay booking-request table — Particulars / Details, no borders:
  * Booking Reference · Booking File Name · Check-in · Check-out · No. of Nights · No. of Rooms ·
@@ -576,59 +676,7 @@ export function nightExtensionText(lines: VendorEmailLine[], kind: 'pre' | 'post
  * last visit), each with its own night count.
  */
 export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsContext): string {
-  interface Visit {
-    checkIn: string | null;
-    checkOut: string | null;
-    rooms: Map<string, number>;
-    meals: Set<string>;
-  }
-
-  // The itinerary's own nights drive check-in / check-out / nights; Pre- and Post-nights are handled separately below.
-  // (Only when there is no own night at all — never in practice — everything is treated as before.)
-  const ownLines = lines.filter((l) => !l.nightKind);
-  const splitExtras = ownLines.length > 0;
-  const baseLines = splitExtras ? ownLines : lines;
-  const preLines = splitExtras ? lines.filter((l) => l.nightKind === 'pre') : [];
-  const postLines = splitExtras ? lines.filter((l) => l.nightKind === 'post') : [];
-
-  const nights = baseLines
-    .map((l) => ({ l, checkIn: l.date, checkOut: stayCheckOut(l) }))
-    .sort((a, b) => (a.checkIn ?? '').localeCompare(b.checkIn ?? ''));
-
-  const visits: Visit[] = [];
-  for (const n of nights) {
-    const last = visits[visits.length - 1];
-    // Same visit when this night starts on / before the day the previous night(s) check out (or neither has a date).
-    const continues =
-      !!last &&
-      (last.checkIn === null
-        ? n.checkIn === null
-        : n.checkIn !== null && last.checkOut !== null && n.checkIn <= last.checkOut);
-    let v: Visit;
-    if (continues) {
-      v = last!;
-      if (n.checkOut && (!v.checkOut || n.checkOut > v.checkOut)) v.checkOut = n.checkOut;
-    } else {
-      v = { checkIn: n.checkIn, checkOut: n.checkOut, rooms: new Map(), meals: new Set() };
-      visits.push(v);
-    }
-    // Same room type on several nights of one visit is the same rooms, not extra rooms.
-    for (const r of n.l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
-    for (const m of n.l.stay?.mealPlans ?? []) v.meals.add(m);
-  }
-
-  // Rooms / meal plan of the extra nights still belong to the hotel's request: add them to the first / last visit.
-  const addExtras = (v: Visit | undefined, extra: VendorEmailLine[]) => {
-    if (!v) return;
-    for (const l of extra) {
-      for (const r of l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
-      for (const m of l.stay?.mealPlans ?? []) v.meals.add(m);
-    }
-  };
-  addExtras(visits[0], preLines);
-  addExtras(visits[visits.length - 1], postLines);
-  const preText = nightExtensionText(preLines, 'pre');
-  const postText = nightExtensionText(postLines, 'post');
+  const { visits, preText, postText } = groupStayVisits(lines);
 
   const table = (rows: [string, string][]): string => {
     const head = `<thead><tr><th style="${detailsCellStyle('th', true)}">Particulars</th><th style="${detailsCellStyle('th', false)}">Details</th></tr></thead>`;
@@ -663,6 +711,201 @@ export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsC
       return heading + table(rows);
     })
     .join('\n');
+}
+
+// ── Stay: group preliminary body (Trip code / Rooms required / Visits / Extra nights) ──
+
+/** The tour leader of a booking whose itinerary includes one (see BookingVendorEmailService#tourLeaderFor). */
+export interface TourLeaderInfo {
+  /** How many tour leaders travel with the group (at least 1). */
+  count: number;
+  /** The title of the guide selected for the trip, e.g. "CEO" / "Tour Leader". */
+  title: string;
+  /** Name of the guide who was selected; '' while none is chosen yet. */
+  name: string;
+  /** Phone number of that guide (Inventory → Guides); '' when unknown. Shown after the name on the Final email. */
+  contact?: string;
+  /** Rooms held for the tour leader(s) — "SGL" × 1 — they are on FOC. */
+  rooms: { code: string; count: number }[];
+}
+
+/** One sales member of the booking's agent. */
+export interface SalesContact {
+  name: string;
+  /** Phone number (the email when no phone is on file); '' when neither is known. */
+  contact: string;
+}
+
+export interface StayGroupContext {
+  /** Booking file name — the trip code. */
+  bookingFileName: string;
+  /** QT reference number (the booking's own number when there is no quotation). */
+  bookingReference: string;
+  /** Pax count of the group, tour leader not included. */
+  paxCount: number;
+  tourLeader: TourLeaderInfo | null;
+  /** Room type name → pax names sleeping in that room type (the booking's rooming list). */
+  membersByRoomType: Map<string, string[]>;
+  /** Room type name → most pax sharing one such room (rooming list) — tells Single / Twin when the name does not. */
+  occupancyByRoomType: Map<string, number>;
+  /** 'final' adds CLIENT NAME, calls the reference "QT REF NO" and shows the tour leader's phone. Default 'preliminary'. */
+  variant?: 'preliminary' | 'final';
+}
+
+/** 6 → "06". */
+const pad2 = (n: number): string => String(Math.max(0, Math.floor(n) || 0)).padStart(2, '0');
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2026-01-09" → "09 Jan 2026" (built by hand — locale data spells September "Sept" in some runtimes). */
+export function formatEmailDateDmy(iso: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
+  if (!m) return '—';
+  return `${m[3]} ${MONTHS_SHORT[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+/**
+ * Short room code used on the "ROOMS REQUIRED" line: TWN / DBL / SGL / TRPL. Read from the room type's name; when the
+ * name says nothing, from how many guests share the room; otherwise the room type's own name in capitals.
+ */
+export function roomCodeOf(name: string, occupancy?: number | null): string {
+  const n = name ?? '';
+  if (/\b(twin|twn)\b/i.test(n)) return 'TWN';
+  if (/\b(double|dbl)\b/i.test(n)) return 'DBL';
+  if (/\b(single|sgl)\b/i.test(n)) return 'SGL';
+  if (/\b(triple|trpl)\b/i.test(n)) return 'TRPL';
+  if (occupancy === 1) return 'SGL';
+  if (occupancy === 2) return 'TWN';
+  if (occupancy === 3) return 'TRPL';
+  return n.trim().toUpperCase();
+}
+
+const ROOM_CODE_ORDER = ['TWN', 'DBL', 'SGL', 'TRPL'];
+
+/** Meal plan as the hotel's group sheet writes it: a bare plan code gets "BASIS" ("EP" → "EP BASIS"). */
+function mealPlanText(plan: string): string {
+  const p = plan.trim();
+  return (/^(CP|MAP|AP|EP|BB|HB|FB|AI|RO)$/i.test(p) ? `${p} BASIS` : p).toUpperCase();
+}
+
+// Extra-night table: black grid, blue title row, bold column headings, centred cells.
+const EXTRA_TABLE_STYLE = 'border-collapse:collapse;width:100%;margin:0 0 14px 0;border:2px solid #000000;';
+const EXTRA_TITLE_STYLE =
+  'padding:6px 8px;border:2px solid #000000;background:#3B7DDD;color:#1B2B4B;text-align:center;font-size:14px;font-weight:bold;text-transform:uppercase;';
+const EXTRA_HEAD_STYLE = 'padding:6px 8px;border:2px solid #000000;background:none;color:#000000;text-align:center;font-size:14px;font-weight:bold;';
+const EXTRA_CELL_STYLE =
+  'padding:6px 8px;border:2px solid #000000;background:none;color:#000000;text-align:center;font-size:14px;font-weight:normal;vertical-align:middle;';
+
+/** The extra-night table is recognised by its title cell — the editor drops classes / data attributes. */
+const EXTRA_TABLE_MARKER = /<t[hd](?:\s[^>]*)?>\s*(?:<[^>]+>\s*)*EXTRA NIGHT BOOKINGS\b/i;
+
+/**
+ * "EXTRA NIGHT BOOKINGS - PRE NIGHT" (or POST NIGHT): one block per room type — the group members sleeping in it, the
+ * room type and the dates ("2026-01-08 to 2026-01-09": first night's check-in to last night's check-out).
+ */
+function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[], ctx: StayGroupContext): string {
+  if (nightLines.length === 0) return '';
+  const dates = [...new Set(nightLines.map((l) => l.date).filter((d): d is string => !!d))].sort();
+  const dateText = dates.length ? `${dates[0]} to ${addDaysIso(dates[dates.length - 1], 1)}` : '—';
+  const roomTypes = [...new Set(nightLines.flatMap((l) => (l.stay?.rooms ?? []).map((r) => r.name)))];
+
+  const blocks = (roomTypes.length ? roomTypes : ['']).map((name) => {
+    const members = name ? ctx.membersByRoomType.get(name) ?? [] : [];
+    const rowCount = Math.max(1, members.length);
+    return Array.from({ length: rowCount }, (_, i) => {
+      const member = `<td style="${EXTRA_CELL_STYLE}">${members[i] ? escapeHtml(members[i]) : '&nbsp;'}</td>`;
+      const span = rowCount > 1 ? ` rowspan="${rowCount}"` : '';
+      const merged =
+        i === 0
+          ? `<td${span} style="${EXTRA_CELL_STYLE}">${name ? escapeHtml(name.toUpperCase()) : '—'}</td><td${span} style="${EXTRA_CELL_STYLE}">${escapeHtml(dateText)}</td>`
+          : '';
+      return `<tr>${member}${merged}</tr>`;
+    }).join('');
+  });
+
+  const title = `EXTRA NIGHT BOOKINGS - ${kind === 'pre' ? 'PRE' : 'POST'} NIGHT`;
+  return (
+    `<table role="presentation" cellpadding="0" cellspacing="0" style="${EXTRA_TABLE_STYLE}">` +
+    `<thead><tr><th colspan="2" style="${EXTRA_TITLE_STYLE}">${title}</th><th style="${EXTRA_TITLE_STYLE}">HOTEL</th></tr>` +
+    `<tr><th style="${EXTRA_HEAD_STYLE}">NAME OF GROUP MEMBER</th><th style="${EXTRA_HEAD_STYLE}">ROOM TYPE</th><th style="${EXTRA_HEAD_STYLE}">DATES</th></tr></thead>` +
+    `<tbody>${blocks.join('')}</tbody></table>`
+  );
+}
+
+/**
+ * The middle of the stay preliminary email, from "TRIP CODE" down to the extra-night tables:
+ *
+ *   TRIP CODE: <file name>
+ *   NO OF PAX: 06 + 01 (CEO)                       "+ 01 (title)" only when the itinerary has a tour leader
+ *   ROOMS REQUIRED: 03 TWN + 01 SGL (CEO ON FOC)   the tour leader's room is added only with a tour leader
+ *   MEAL PLAN: EP BASIS
+ *   ROOM CATEGORY: <room types booked on the itinerary>
+ *   BOOKING REF NO: <QT number>
+ *   NAME OF CEO: To be Advised                     only with a tour leader — the selected guide, else "To be Advised"
+ *
+ * The Final email (variant 'final') calls the reference "QT REF NO", adds "CLIENT NAME: Attached Rooming List" after it, and puts
+ * the tour leader's phone after the name.
+ *
+ *   Date of 1st Visit:  Arrival Date / Departure Date   (the "Date of … Visit" heading only when the hotel is visited more than once)
+ *   EXTRA NIGHT BOOKINGS - PRE NIGHT / POST NIGHT tables (only when the booking has extra nights)
+ */
+export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGroupContext): string {
+  const { visits, preLines, postLines } = groupStayVisits(lines);
+  const e = escapeHtml;
+
+  // Whole-trip room list: the most rooms of a type any visit needs (the same room type on two visits is the same rooms).
+  const roomsByName = new Map<string, number>();
+  const meals: string[] = [];
+  for (const v of visits) {
+    for (const [name, count] of v.rooms) roomsByName.set(name, Math.max(roomsByName.get(name) ?? 0, count));
+    for (const m of v.meals) if (!meals.includes(m)) meals.push(m);
+  }
+  const countByCode = new Map<string, number>();
+  for (const [name, count] of roomsByName) {
+    const code = roomCodeOf(name, ctx.occupancyByRoomType.get(name));
+    countByCode.set(code, (countByCode.get(code) ?? 0) + count);
+  }
+  const codes = [...countByCode.keys()].sort((a, b) => {
+    const ia = ROOM_CODE_ORDER.indexOf(a);
+    const ib = ROOM_CODE_ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  const roomParts = codes.map((c) => `${pad2(countByCode.get(c)!)} ${c}`);
+
+  const tl = ctx.tourLeader;
+  const title = tl ? tl.title.trim().toUpperCase() || 'TOUR LEADER' : '';
+  if (tl) for (const r of tl.rooms) roomParts.push(`${pad2(r.count)} ${r.code}`);
+  // Final email only: the selected tour leader's phone follows the name ("Tirtha Bahadur Thapa Maski +977 980-1039001").
+  const isFinal = ctx.variant === 'final';
+  const leaderContact = isFinal && tl?.name.trim() ? tl.contact?.trim() ?? '' : '';
+  const roomsText = roomParts.length ? `${roomParts.join(' + ')}${tl ? ` (${title} ON FOC)` : ''}` : '—';
+  const paxText = `${pad2(ctx.paxCount)}${tl ? ` + ${pad2(tl.count)} (${title})` : ''}`;
+
+  const details = [
+    `<strong>TRIP CODE: ${e(ctx.bookingFileName || '—')}</strong>`,
+    `NO OF PAX: ${e(paxText)}`,
+    `ROOMS REQUIRED: ${e(roomsText)}`,
+    `MEAL PLAN: ${e(meals.map(mealPlanText).join(', ') || '—')}`,
+    `ROOM CATEGORY: ${e([...roomsByName.keys()].join(' + ') || '—')}`,
+    `${isFinal ? 'QT REF NO' : 'BOOKING REF NO'}: ${e(ctx.bookingReference || '—')}`,
+    ...(isFinal ? ['CLIENT NAME: Attached Rooming List'] : []),
+    ...(tl ? [`NAME OF ${e(title)}: ${e(tl.name.trim() || 'To be Advised')}${leaderContact ? ` ${e(leaderContact)}` : ''}`] : []),
+  ].join('<br/>');
+
+  const visitBlocks = visits.map((v, i) => {
+    const heading = visits.length > 1 ? `<strong>Date of ${ordinal(i + 1)} Visit:</strong><br/>` : '';
+    return `<p>${heading}Arrival Date: ${e(formatEmailDateDmy(v.checkIn))}<br/>Departure Date: ${e(formatEmailDateDmy(v.checkOut))}</p>`;
+  });
+
+  return [`<p>${details}</p>`, ...visitBlocks, extraNightTableHtml('pre', preLines, ctx), extraNightTableHtml('post', postLines, ctx)]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** The sales members of the booking's agent — bold, "Name: phone", one per line. '' when the agent has none. */
+export function buildSalesContactsHtml(contacts: SalesContact[]): string {
+  const rows = contacts.filter((c) => c.name?.trim()).map((c) => escapeHtml(c.contact?.trim() ? `${c.name.trim()}: ${c.contact.trim()}` : c.name.trim()));
+  return rows.length ? `<p><strong>${rows.join('<br/>')}</strong></p>` : '';
 }
 
 // ── Flight: pax tables ──────────────────────────────────────────────────────
@@ -750,6 +993,20 @@ export function styleBareTables(html: string): string {
       .replace(/<th((?:\s[^>]*)?)>/gi, add('th', FLIGHT_TH_STYLE))
       .replace(/<td((?:\s[^>]*)?)>/gi, add('td', FLIGHT_TD_STYLE));
 
+  /** Stay "Extra night bookings" table: black grid, blue title row, bold headings row, centred cells. */
+  const styleExtraNight = (block: string): string => {
+    let row = -1;
+    return block
+      .replace(/<table((?:\s[^>]*)?)>/i, add('table', EXTRA_TABLE_STYLE))
+      .replace(/<tr(?:\s[^>]*)?>[\s\S]*?<\/tr>/gi, (tr) => {
+        row += 1;
+        const style = row === 0 ? EXTRA_TITLE_STYLE : row === 1 ? EXTRA_HEAD_STYLE : EXTRA_CELL_STYLE;
+        return tr.replace(/<(th|td)((?:\s[^>]*)?)>/gi, (m: string, tag: string, attrs: string) =>
+          /\sstyle\s*=/i.test(attrs) ? m : `<${tag}${attrs} style="${style}">`,
+        );
+      });
+  };
+
   /** Stay "Booking details" table: no borders, bold header, labels on one line. */
   const styleDetails = (block: string): string =>
     block
@@ -767,7 +1024,13 @@ export function styleBareTables(html: string): string {
       // The editor wraps tables in <figure class="table">, which browsers indent by default.
       .replace(/<figure((?:\s[^>]*)?\sclass\s*=\s*"[^"]*\btable\b[^"]*"[^>]*)>/gi, add('figure', 'margin:0;'))
       .replace(/<table(?:\s[^>]*)?>[\s\S]*?<\/table>/gi, (block) =>
-        DETAILS_TABLE_MARKER.test(block) ? styleDetails(block) : FLIGHT_TABLE_MARKER.test(block) ? styleFlight(block) : styleGeneric(block),
+        EXTRA_TABLE_MARKER.test(block)
+          ? styleExtraNight(block)
+          : DETAILS_TABLE_MARKER.test(block)
+            ? styleDetails(block)
+            : FLIGHT_TABLE_MARKER.test(block)
+              ? styleFlight(block)
+              : styleGeneric(block),
       )
   );
 }
