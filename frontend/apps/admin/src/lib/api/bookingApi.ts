@@ -692,8 +692,17 @@ export interface CreateAdditionalBookingPayload {
     hotels: { hotelIndex: number; rooms: { roomNo: number; roomTypeName: string; paxIds: string[] }[] }[];
   }[];
   /**
-   * Day numbers (as the booking has them now) of pre / post nights to REMOVE. Editing a saved night is a removal of
-   * the saved one plus an addition of its new version in the same request (one version).
+   * Who takes the airport arrivals / departures that are ALREADY in the booking, and on which flight. One entry per
+   * changed transfer with EVERY pax on it after the change (empty = nobody). The transfer itself does not change.
+   */
+  transferUpdates?: {
+    dayNumber: number;
+    paxFlights: { paxId: string; flightNumber?: string; flightDate?: string; flightTime?: string }[];
+  }[];
+  /**
+   * Day numbers (as the booking has them now) of pre nights, post nights, airport arrivals and airport departures to
+   * REMOVE. Editing a saved night / transfer is a removal of the saved one plus an addition of its new version in the
+   * same request (one version).
    */
   removeDayNumbers?: number[];
   reason?: string;

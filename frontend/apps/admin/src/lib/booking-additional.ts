@@ -104,16 +104,19 @@ export type PaxFlights = Record<string, PaxFlightEntry>;
 
 export const emptyPaxFlight = (date = ''): PaxFlightEntry => ({ ...emptyFlight(date), included: true });
 
-/** Every pax starts on the transfer, with the date of the transfer and no flight number / time yet. */
+/**
+ * Nobody starts on a new transfer: every pax is listed as NOT taking it, with the date of the transfer and no flight
+ * number / time yet. The user ticks the pax who take it (see setPaxOnTransfer).
+ */
 export function defaultPaxFlights(paxIds: string[], date = ''): PaxFlights {
-  return Object.fromEntries(paxIds.map((id) => [id, emptyPaxFlight(date)]));
+  return Object.fromEntries(paxIds.map((id) => [id, { ...emptyPaxFlight(date), included: false }]));
 }
 
 /**
  * Like defaultPaxFlights, but a pax that already has a flight of this `kind` saved in the booking's pax details
  * (their arrival flight for an airport arrival, their departure flight for an airport departure) starts with it, so
- * the saved flight is shown and is never wiped by saving the transfer without typing it again. A pax with no such
- * flight starts exactly as before: on the transfer, flying on the date of the transfer, nothing else filled in.
+ * the saved flight is shown as soon as the pax is ticked and is never wiped by saving the transfer without typing it
+ * again. Nobody is ticked: a pax with no such flight starts with the date of the transfer and nothing else filled in.
  */
 export function defaultPaxFlightsForKind(
   pax: Pick<
@@ -130,16 +133,42 @@ export function defaultPaxFlightsForKind(
         number: leg.number,
         date: isIsoDate(leg.date) ? leg.date : date,
         time: isHHmm(leg.time) ? leg.time : '',
-        included: true,
+        included: false,
       };
       return [p.id, entry];
     }),
   );
 }
 
-/** The entry of a pax (a pax that has none yet is on the transfer with an empty flight). */
+/** The entry of a pax. A pax that has none is NOT on the transfer (nobody is put on a transfer for the user). */
 export const paxFlightOf = (flights: PaxFlights | undefined, paxId: string, date = ''): PaxFlightEntry =>
-  flights?.[paxId] ?? emptyPaxFlight(date);
+  flights?.[paxId] ?? { ...emptyFlight(date), included: false };
+
+/** The flight a pax starts with when they are put on a transfer: the flight of that kind saved on them, else the date. */
+export function paxStartFlight(
+  pax: Parameters<typeof defaultPaxFlightsForKind>[0][number],
+  kind: 'airport_arrival' | 'airport_departure',
+  date = '',
+): PaxFlightEntry {
+  return defaultPaxFlightsForKind([pax], kind === 'airport_arrival' ? 'arrival' : 'departure', date)[pax.id];
+}
+
+/**
+ * Ticks (`on`) or unticks one pax on a transfer. Ticking keeps the flight already entered for the pax on this
+ * transfer, else starts from the flight saved on the pax. Unticking keeps what was typed, so ticking again brings it
+ * back, but the pax is left out of the stored list.
+ */
+export function setPaxOnTransfer(
+  flights: PaxFlights | undefined,
+  pax: Parameters<typeof defaultPaxFlightsForKind>[0][number],
+  kind: 'airport_arrival' | 'airport_departure',
+  date: string,
+  on: boolean,
+): PaxFlights {
+  const current = flights?.[pax.id];
+  const base = current ?? paxStartFlight(pax, kind, date);
+  return { ...(flights ?? {}), [pax.id]: { ...base, included: on } };
+}
 
 /** Ids of the pax that take the transfer, in the booking's pax order. */
 export function includedPaxIds(flights: PaxFlights | undefined, paxIds: string[]): string[] {
@@ -296,6 +325,71 @@ export function listExistingAdditions(
       detail,
       ...(rooms.length ? { rooms } : {}),
       ...(flights.length ? { flights } : {}),
+    });
+  }
+  return out;
+}
+
+// ── Airport transfers that are ALREADY in the booking ───────────────────────
+
+/** A saved airport arrival / departure with the pax on it, shaped like one being added (so the same rows can show both). */
+export interface ExistingTransfer {
+  dayNumber: number;
+  kind: 'airport_arrival' | 'airport_departure';
+  /** yyyy-MM-dd, or null when it cannot be known (see ExistingAddition#date). */
+  date: string | null;
+  /** The transport service of the day (the first transport line that has one). */
+  service: AirportService;
+  /** EVERY pax of the booking: `included` = takes the transfer, with the flight saved for them. */
+  paxFlights: PaxFlights;
+  /** The flight stored on the transport line itself — the only flight a booking WITHOUT pax details has. */
+  flight: FlightInfo;
+}
+
+/** Every airport arrival / departure day already in the itinerary, in day order, with who takes it and on which flight. */
+export function listExistingTransfers(
+  days: any[] | null | undefined,
+  pax: { id: string }[] = [],
+  opts?: { departureDate?: string | null },
+): ExistingTransfer[] {
+  const departure = String(opts?.departureDate ?? '').slice(0, 10);
+  const out: ExistingTransfer[] = [];
+  const sorted = [...(days ?? [])].sort((a, b) => Number(a?.dayNumber) - Number(b?.dayNumber));
+  for (const d of sorted) {
+    const kind = additionalKindOfDay(d);
+    if (kind !== 'airport_arrival' && kind !== 'airport_departure') continue;
+    const n = Number(d.dayNumber);
+    const lines = (d.transportSelections ?? []) as any[];
+    const line = lines.find((t) => t?.serviceId || t?.vendorId) ?? lines[0] ?? {};
+    const flights: PaxFlights = Object.fromEntries(pax.map((p) => [p.id, { ...emptyFlight(), included: false }]));
+    for (const t of lines) {
+      for (const e of Array.isArray(t?._paxFlights) ? t._paxFlights : []) {
+        if (!e || typeof e.paxId !== 'string' || !(e.paxId in flights)) continue;
+        flights[e.paxId] = {
+          number: typeof e.flightNumber === 'string' ? e.flightNumber : '',
+          date: isIsoDate(e.flightDate) ? e.flightDate : '',
+          time: isHHmm(String(e.flightTime ?? '')) ? String(e.flightTime) : '',
+          included: true,
+        };
+      }
+    }
+    const chosen = typeof d._additionalDate === 'string' ? d._additionalDate.slice(0, 10) : '';
+    const date = isIsoDate(chosen) ? chosen : isIsoDate(departure) && Number.isFinite(n) && n >= 1 ? addDaysIso(departure, n - 1) : null;
+    out.push({
+      dayNumber: n,
+      kind,
+      date,
+      service: {
+        id: String(line.serviceId ?? line.vendorId ?? ''),
+        name: String(line.serviceName || line.vendorName || '').trim() || 'Transport',
+        code: null,
+      },
+      paxFlights: flights,
+      flight: {
+        number: typeof line.flightNumber === 'string' ? line.flightNumber : '',
+        date: isIsoDate(line.flightDate) ? line.flightDate : '',
+        time: isHHmm(String(line.flightTime ?? '')) ? String(line.flightTime) : '',
+      },
     });
   }
   return out;

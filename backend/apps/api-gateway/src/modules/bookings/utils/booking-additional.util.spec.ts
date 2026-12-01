@@ -6,6 +6,8 @@ import {
   normalizeAdditionDay,
   planAdditions,
   planNightRemovals,
+  applyTransferUpdates,
+  transferUpdateNotes,
   syncPaxWithRemovals,
   remapCostingDays,
   remapDayKeyedObject,
@@ -537,13 +539,44 @@ describe('additional booking: removing saved pre / post nights', () => {
     expect(plan.frontDelta).toBe(0);
   });
 
-  it('refuses an original day, an airport day, a missing day and a bad number', () => {
+  it('refuses an original day, a missing day and a bad number', () => {
     expect(() => planNightRemovals(days, [3])).toThrow(RevisionValidationError);
     expect(() => planNightRemovals(days, [99])).toThrow(/not in this booking/);
     expect(() => planNightRemovals(days, [0])).toThrow(RevisionValidationError);
     expect(() => planNightRemovals(days, ['x'])).toThrow(RevisionValidationError);
-    const withAirport = [{ dayNumber: 1, _airportTransfer: 'arrival', title: 'A' }, ...days.map((d) => ({ ...d, dayNumber: d.dayNumber + 1 }))];
-    expect(() => planNightRemovals(withAirport, [1])).toThrow(/not a pre night or a post night/);
+    expect(() => planNightRemovals(days, [3])).toThrow(/cannot be removed here/);
+  });
+
+  it('takes an airport arrival / departure out too, and moves the travel dates like a pre / post night', () => {
+    const arrival = { dayNumber: 1, _airportTransfer: 'arrival', title: 'A', transportSelections: [transport()] };
+    const departure = { dayNumber: 7, _airportTransfer: 'departure', title: 'D', transportSelections: [transport()] };
+    const withAirport = [arrival, ...days.map((d) => ({ ...d, dayNumber: d.dayNumber + 1 })), departure];
+
+    const front = planNightRemovals(withAirport, [1]);
+    expect(front.removed.map((r) => [r.dayNumber, r.kind])).toEqual([[1, 'airport_arrival']]);
+    expect(front.frontRemoved).toBe(1);
+    expect(front.backRemoved).toBe(0);
+    const frontPlan = planAdditions(front.days, [], '2026-05-09', '2026-05-13', { allowEmpty: true, removedFront: front.frontRemoved, removedBack: front.backRemoved });
+    expect(frontPlan.days.map((d) => d.dayNumber)).toEqual([1, 2, 3, 4, 5, 6]); // 7 days → 6 after the arrival is gone
+    expect(frontPlan.departureDate).toBe('2026-05-10');
+
+    const back = planNightRemovals(withAirport, [7]);
+    expect(back.removed.map((r) => r.kind)).toEqual(['airport_departure']);
+    expect(back.backRemoved).toBe(1);
+    expect(back.frontRemoved).toBe(0);
+    const backPlan = planAdditions(back.days, [], '2026-05-09', '2026-05-13', { allowEmpty: true, removedFront: 0, removedBack: 1 });
+    expect(backPlan.mapping.size).toBe(0);
+    expect(backPlan.returnDate).toBe('2026-05-12');
+  });
+
+  it('editing a transfer = remove it + add its new version: dates and numbers do not move', () => {
+    const arrival = { dayNumber: 1, _airportTransfer: 'arrival', title: 'A', _additionalDate: '2026-05-08', transportSelections: [transport()] };
+    const current = [arrival, ...days.map((d) => ({ ...d, dayNumber: d.dayNumber + 1 }))];
+    const removal = planNightRemovals(current, [1]);
+    const plan = planAdditions(removal.days, [airport('airport_arrival')], '2026-05-08', '2026-05-13', { removedFront: removal.frontRemoved, removedBack: removal.backRemoved });
+    expect(plan.frontDelta).toBe(0);
+    expect(plan.departureDate).toBe('2026-05-08');
+    expect(plan.newDayNumbers).toEqual([1]);
   });
 
   it('listing a day twice removes it once', () => {
@@ -620,5 +653,72 @@ describe('additional booking: nights go by date inside their run', () => {
     const noDate = planAdditions([dated('pre', 1, '2027-04-11'), core(2)], [night('pre_night')], '2027-04-12', '2027-04-13');
     expect(noDate.days[1]._nightExtension).toBe('pre');
     expect(noDate.days[1]._additionalDate).toBeUndefined();
+  });
+});
+
+describe('additional booking: who takes a saved airport transfer', () => {
+  const line = (extra: any = {}) => ({ ...transport(), ...extra });
+  const arrival = (n: number, extra: any = {}) => ({ dayNumber: n, title: 'A', _airportTransfer: 'arrival', transportSelections: [line(extra)] });
+  const ids = new Set(['a', 'b', 'c']);
+
+  it('puts pax on a transfer with their own flights and fills the line flight when everyone shares one', () => {
+    const days = [arrival(1), core(2)];
+    const res = applyTransferUpdates(
+      days,
+      [{ dayNumber: 1, paxFlights: [{ paxId: 'a', flightNumber: 'qr  647', flightDate: '2027-04-12', flightTime: '14:30' }, { paxId: 'b', flightNumber: 'QR 647', flightDate: '2027-04-12', flightTime: '14:30' }] }],
+      ids,
+    );
+    const l = res.days[0].transportSelections[0];
+    expect(l._paxFlights.map((e: any) => e.paxId)).toEqual(['a', 'b']);
+    expect(l._paxFlights[0].flightNumber).toBe('QR 647');
+    expect(l.flightNumber).toBe('QR 647');
+    expect(res.changes).toHaveLength(1);
+    expect(res.changes[0].kind).toBe('airport_arrival');
+    // the transfer itself is untouched, and so is the input
+    expect(l.serviceId).toBe('t1');
+    expect(days[0].transportSelections[0]._paxFlights).toBeUndefined();
+  });
+
+  it('clears the line flight when pax fly different flights, and drops the list when nobody is left', () => {
+    const days = [arrival(1, { flightNumber: 'OLD 1', _paxFlights: [{ paxId: 'a', flightNumber: 'OLD 1' }] })];
+    const two = applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [{ paxId: 'a', flightNumber: 'QR 1' }, { paxId: 'b', flightNumber: 'QR 2' }] }], ids);
+    expect(two.days[0].transportSelections[0].flightNumber).toBeUndefined();
+    expect(two.days[0].transportSelections[0]._paxFlights).toHaveLength(2);
+
+    const none = applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [] }], ids);
+    expect(none.days[0].transportSelections[0]._paxFlights).toBeUndefined();
+    expect(none.changes[0].after.size).toBe(0);
+    expect(none.changes[0].before.has('a')).toBe(true);
+  });
+
+  it('refuses a night, a missing day, a pax that is not on the booking, a pax listed twice and a day listed twice', () => {
+    const days = [arrival(1), { dayNumber: 2, _nightExtension: 'pre', hotelSelections: [hotel()] }];
+    expect(() => applyTransferUpdates(days, [{ dayNumber: 2, paxFlights: [] }], ids)).toThrow(RevisionValidationError);
+    expect(() => applyTransferUpdates(days, [{ dayNumber: 9, paxFlights: [] }], ids)).toThrow(RevisionValidationError);
+    expect(() => applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [{ paxId: 'zzz' }] }], ids)).toThrow(/not on this booking/);
+    expect(() => applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [{ paxId: 'a' }, { paxId: 'a' }] }], ids)).toThrow(/more than one flight/);
+    expect(() => applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [] }, { dayNumber: 1, paxFlights: [] }], ids)).toThrow(/more than once/);
+    expect(() => applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [{ paxId: 'a', flightTime: '25:99' }] }], ids)).toThrow(/invalid time/);
+  });
+
+  it('describes who was put on, taken off, and whose flight changed', () => {
+    const days = [arrival(1, { _paxFlights: [{ paxId: 'a', flightNumber: 'QR 1' }, { paxId: 'b', flightNumber: 'QR 2' }] })];
+    const res = applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [{ paxId: 'a', flightNumber: 'QR 9' }, { paxId: 'c', flightNumber: 'QR 3' }] }], ids);
+    const notes = transferUpdateNotes(res.changes[0], [{ id: 'a', label: '1', paxName: 'Asha' }, { id: 'b', label: '2' }, { id: 'c', label: '3' }]);
+    expect(notes).toEqual([
+      'Asha: airport arrival flight QR 9',
+      'Pax 3: put on the airport arrival · QR 3',
+      'Pax 2: taken off the airport arrival',
+    ]);
+  });
+
+  it('flows into the pax details like a new transfer (the flight of the pax who were put on)', () => {
+    const pax = [{ id: 'a', label: '1' }, { id: 'b', label: '2' }];
+    const days = [arrival(1)];
+    const res = applyTransferUpdates(days, [{ dayNumber: 1, paxFlights: [{ paxId: 'a', flightNumber: 'QR 5', flightDate: '2027-04-12', flightTime: '09:15' }] }], ids);
+    const sync = syncPaxWithAdditions(pax, res.days, [1]);
+    expect(sync.changed).toBe(true);
+    expect(sync.paxDetails[0]).toMatchObject({ flightNumber: 'QR 5', flightDate: '2027-04-12', flightTime: '09:15' });
+    expect(sync.paxDetails[1].flightNumber).toBeUndefined();
   });
 });
