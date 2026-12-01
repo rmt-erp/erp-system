@@ -686,6 +686,16 @@ export interface CreateAdditionalBookingPayload {
    * saved on a traveller are kept by the server.
    */
   paxDetails?: BookingPaxDetail[];
+  /** Who sleeps in which room of pre / post nights that are ALREADY in the booking (hotel, rooms and price stay). */
+  nightUpdates?: {
+    dayNumber: number;
+    hotels: { hotelIndex: number; rooms: { roomNo: number; roomTypeName: string; paxIds: string[] }[] }[];
+  }[];
+  /**
+   * Day numbers (as the booking has them now) of pre / post nights to REMOVE. Editing a saved night is a removal of
+   * the saved one plus an addition of its new version in the same request (one version).
+   */
+  removeDayNumbers?: number[];
   reason?: string;
 }
 

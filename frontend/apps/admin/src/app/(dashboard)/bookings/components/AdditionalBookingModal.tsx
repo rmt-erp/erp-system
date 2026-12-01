@@ -29,9 +29,11 @@ import {
   nightIsChanged,
   nightUpdatePayload,
   type EditableNight,
+  type ExistingNightView,
   type NightUpdatePayload,
 } from './PaxNightStays';
 import { PaxCustomNight, type CustomNightSpec } from './PaxCustomNight';
+import { SavedNightsEditor, type SavedNightEdit } from './SavedNIghtsEditor';
 import { PaxTransportStays, TransferOverview } from './PaxTransportStays';
 import { DateField, FlightFields, selectClass } from './FlightFields';
 import { PaxDetailsForm } from '../new/[itineraryId]/components/PaxDetailsForm';
@@ -84,7 +86,11 @@ import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking
 // PART 1 — what and when
 //   Pre booked ─┬─ Pre night   → hotel (automatic, "Update" to search another) → ANY date + number of nights → "Add"
 //               ├─ Post night  → same as pre night
-//               │   Nights already in the booking are listed by DATE. Add as many as needed; "Next" is always open.
+//               │   Nights already in the booking are listed by DATE, each with Edit (hotel, room inventory, room types)
+//               │   and Delete (see SavedNIghtsEditor.tsx). Edit puts a NEW version of the night on "To be added" and
+//               │   marks the saved one "to be removed"; Delete marks it "to be removed". Undo until Save. The save sends
+//               │   `removeDayNumbers` with the additions, so it is still ONE version.
+//               │   Add as many as needed; "Next" is always open.
 //               └─ Transport ─┬─ Airport arrival   → pick ANY date + a transport service → "Add"
 //                             └─ Airport departure → pick ANY date + a transport service → "Add"
 //   Ground sales (not available yet)
@@ -913,15 +919,22 @@ export function AdditionalBookingModal({
   // unticks or moves a pax on a saved night; the saved nights themselves are never changed in the browser.
   const [nightEdits, setNightEdits] = useState<Record<number, EditableNight>>({});
   const updateExistingNight = (next: EditableNight) => setNightEdits((prev) => ({ ...prev, [next.dayNumber]: next }));
-  const nightUpdates: NightUpdatePayload[] = useMemo(() => nightUpdatePayload(existingNights, nightEdits), [existingNights, nightEdits]);
+  // Saved nights that will be removed when Save is pressed (deleted, or replaced by an edited version), and, for an
+  // edited one, the uid of its new version on the "To be added" list (day number → uid).
+  const [removedDays, setRemovedDays] = useState<number[]>([]);
+  const [replacedBy, setReplacedBy] = useState<Record<number, string>>({});
+  // The saved nights that stay: these are what the pax cards list and what "who stays" updates are sent for.
+  const liveNights = useMemo(() => existingNights.filter((n) => !removedDays.includes(n.dayNumber)), [existingNights, removedDays]);
+  const nightUpdates: NightUpdatePayload[] = useMemo(() => nightUpdatePayload(liveNights, nightEdits), [liveNights, nightEdits]);
   const rawPreHotels = useMemo(() => nightSourceHotels(days, 'pre_night'), [days]);
   const rawPostHotels = useMemo(() => nightSourceHotels(days, 'post_night'), [days]);
 
   // The room types offered for a night are the SELECTED hotel's own. A hotel line that does not carry its rate card
   // gets it from the vendor record (same rebuild the itinerary plan page uses), so its rooms can still be chosen.
+  const savedNightLines = useMemo(() => existingNights.flatMap((n) => n.lines), [existingNights]);
   const vendorIdsNeedingRooms = useMemo(
-    () => [...new Set([...rawPreHotels, ...rawPostHotels].filter((h) => h?.vendorId && !hasRoomChoice(h)).map((h) => String(h.vendorId)))],
-    [rawPreHotels, rawPostHotels],
+    () => [...new Set([...rawPreHotels, ...rawPostHotels, ...savedNightLines].filter((h) => h?.vendorId && !hasRoomChoice(h)).map((h) => String(h.vendorId)))],
+    [rawPreHotels, rawPostHotels, savedNightLines],
   );
   const vendorRoomQueries = useQueries({
     queries: vendorIdsNeedingRooms.map((id) => ({
@@ -973,6 +986,8 @@ export function AdditionalBookingModal({
     setPending([]);
     setEditedPax(pax);
     setNightEdits({});
+    setRemovedDays([]);
+    setReplacedBy({});
     setPickedHotels({ pre_night: null, post_night: null });
     setReason('');
     setError(null);
@@ -1033,8 +1048,57 @@ export function AdditionalBookingModal({
     ]);
   };
 
-  const removePending = (uid: string) => setPending((p) => p.filter((x) => x.uid !== uid));
+  // Taking an edited night's new version off the list brings the saved night back (nothing was changed yet).
+  const removePending = (uid: string) => {
+    setPending((p) => p.filter((x) => x.uid !== uid));
+    const day = Object.entries(replacedBy).find(([, u]) => u === uid)?.[0];
+    if (day !== undefined) {
+      setReplacedBy(({ [Number(day)]: _gone, ...rest }) => rest);
+      setRemovedDays((l) => l.filter((n) => n !== Number(day)));
+    }
+  };
   const updatePending = (next: PendingAddition) => setPending((p) => p.map((x) => (x.uid === next.uid ? next : x)));
+
+  // ── Saved pre / post nights: delete, undo, edit ───────────────────────────
+  const deleteSavedNight = (dayNumber: number) => {
+    setError(null);
+    setRemovedDays((l) => (l.includes(dayNumber) ? l : [...l, dayNumber]));
+    setNightEdits(({ [dayNumber]: _gone, ...rest }) => rest);
+  };
+  /** Undo a delete, or undo an edit (the edited version leaves the "To be added" list). */
+  const restoreSavedNight = (dayNumber: number) => {
+    const uid = replacedBy[dayNumber];
+    if (uid) setPending((p) => p.filter((x) => x.uid !== uid));
+    setReplacedBy(({ [dayNumber]: _gone, ...rest }) => rest);
+    setRemovedDays((l) => l.filter((n) => n !== dayNumber));
+  };
+  /** "Apply" of the editor: the saved night is replaced by a new version — same date, the hotel / rooms as edited. */
+  const applySavedNightEdit = (night: ExistingNightView, edit: SavedNightEdit) => {
+    if (!isIsoDate(night.date)) return;
+    if (room < 1) {
+      toast({ title: 'Too many additions', description: `At most ${MAX_PENDING} days can be added at once.` });
+      return;
+    }
+    setError(null);
+    const uid = nextUid();
+    setPending((p) => [
+      ...p,
+      {
+        uid,
+        kind: night.kind,
+        date: night.date as string,
+        nights: 1,
+        customHotels: edit.hotels,
+        choices: edit.choices,
+        sharing: edit.sharing,
+        flight: emptyFlight(),
+        paxFlights: {},
+      },
+    ]);
+    setReplacedBy((r) => ({ ...r, [night.dayNumber]: uid }));
+    setRemovedDays((l) => (l.includes(night.dayNumber) ? l : [...l, night.dayNumber]));
+    setNightEdits(({ [night.dayNumber]: _gone, ...rest }) => rest);
+  };
 
   // A night made from the "Custom pre / post night" form of a pax card. Only that pax is placed in its rooms (the
   // form needs a room before it can add); nobody else is added to it.
@@ -1108,6 +1172,8 @@ export function AdditionalBookingModal({
   }, [pending, pax]);
   const blankNameText = blankNamePax ? `Pax ${blankNamePax.label} needs a name — the name cannot be left empty` : null;
 
+  // Only the kind the user pressed Next on is listed in the pax cards: Pre night → pre nights, Post night → post nights.
+  const onlyKind: 'pre_night' | 'post_night' | null = returnStep === 'pre_night' || returnStep === 'post_night' ? returnStep : null;
   // A night needs at least one pax staying in it (a booking without pax details has nobody to choose, so it is exempt).
   const nobodyStaysText = useMemo(() => {
     if (pax.length === 0) return null;
@@ -1120,13 +1186,15 @@ export function AdditionalBookingModal({
         const sharing = p.sharing[i] ?? {};
         if (!isPlaceable(hotels[i], { choice, sharing })) continue;
         if (placedCount(lineSlots(roomOptionsOf(hotels[i], choice.category), choice), sharing, ids) === 0) {
-          return `${KIND_LABEL[p.kind]} · ${pendingWhen(p)}: tick at least one pax in their card, or remove this night`;
+          return onlyKind && p.kind !== onlyKind
+            ? `${KIND_LABEL[p.kind]} · ${pendingWhen(p)}: nobody stays yet — press Back, open ${KIND_LABEL[p.kind]} and press Next to choose who stays, or remove this night from the Additions list`
+            : `${KIND_LABEL[p.kind]} · ${pendingWhen(p)}: tick at least one pax in their card, or remove this night`;
         }
       }
     }
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, preHotels, postHotels, pax]);
+  }, [pending, preHotels, postHotels, pax, onlyKind]);
   const blockingText = blankNameText ?? nobodyStaysText ?? overCapacityText ?? noPaxOnTransferText;
 
   // What the pax cards of part 2 show depends on what is being added:
@@ -1138,7 +1206,7 @@ export function AdditionalBookingModal({
   const transportOnly = hasTransferAdds && !hasNightAdds;
 
   // Nothing to save until something is added or the pax of a saved night are changed.
-  const nothingToSave = pending.length === 0 && nightUpdates.length === 0;
+  const nothingToSave = pending.length === 0 && nightUpdates.length === 0 && removedDays.length === 0;
 
   const save = async () => {
     if (nothingToSave || saving || roomsMissing || blockingText) return;
@@ -1165,10 +1233,12 @@ export function AdditionalBookingModal({
             }),
           ],
       );
-      if (additions.length === 0 && nightUpdates.length === 0) throw new Error('Nothing could be added — the booking has no hotel to extend.');
+      if (additions.length === 0 && nightUpdates.length === 0 && removedDays.length === 0) throw new Error('Nothing could be added — the booking has no hotel to extend.');
 
-      const payload: CreateAdditionalBookingPayload & { nightUpdates?: NightUpdatePayload[] } = {
+      const payload: CreateAdditionalBookingPayload = {
         additions: additions.map(({ kind, day }) => ({ kind, day })),
+        // Saved pre / post nights that are deleted or replaced by an edited version (same version as the additions).
+        ...(removedDays.length > 0 ? { removeDayNumbers: removedDays } : {}),
         // Who stays in which room of the nights that were already in the booking (same version as the additions).
         ...(nightUpdates.length > 0 ? { nightUpdates } : {}),
         // Pax edits travel in the same request, so they are saved in the same version as the additions.
@@ -1180,6 +1250,9 @@ export function AdditionalBookingModal({
         predicate: (q) => ['booking', 'bookings', 'booking-revisions'].includes(String(q.queryKey?.[0])),
       });
       const notes = ['The price was not changed — amend the invoice separately if it should change.'];
+      if (removedDays.length > 0) {
+        notes.unshift(`${removedDays.length} saved ${removedDays.length === 1 ? 'night was' : 'nights were'} ${additions.length > 0 ? 'replaced or removed' : 'removed'}.`);
+      }
       if (nightUpdates.length > 0) {
         notes.unshift(`Who stays was updated on ${nightUpdates.length} saved ${nightUpdates.length === 1 ? 'night' : 'nights'}.`);
       }
@@ -1191,7 +1264,9 @@ export function AdditionalBookingModal({
         title:
           additions.length > 0
             ? `Additional booking saved as version ${result.revision.revisionNumber}`
-            : `Pre / post night pax saved as version ${result.revision.revisionNumber}`,
+            : nightUpdates.length === 0 && removedDays.length > 0
+              ? `Pre / post night removed — saved as version ${result.revision.revisionNumber}`
+              : `Pre / post night pax saved as version ${result.revision.revisionNumber}`,
         description: notes.join(' '),
       });
       onClose();
@@ -1267,7 +1342,19 @@ export function AdditionalBookingModal({
 
         {step === 'pre_night' && (
           <>
-            <ExistingList kind="pre_night" items={existing.pre_night} />
+            <SavedNightsEditor
+              kind="pre_night"
+              nights={existingNights}
+              removed={removedDays}
+              replaced={Object.keys(replacedBy).map(Number)}
+              inventoryByVendor={inventoryByVendor}
+              nprPerUsd={nprPerUsd}
+              disabled={saving}
+              loadingRooms={roomsLoading}
+              onDelete={deleteSavedNight}
+              onRestore={restoreSavedNight}
+              onApply={applySavedNightEdit}
+            />
             <AddNights
               kind="pre_night"
               hotels={hotelsOf('pre_night')}
@@ -1283,7 +1370,19 @@ export function AdditionalBookingModal({
 
         {step === 'post_night' && (
           <>
-            <ExistingList kind="post_night" items={existing.post_night} />
+            <SavedNightsEditor
+              kind="post_night"
+              nights={existingNights}
+              removed={removedDays}
+              replaced={Object.keys(replacedBy).map(Number)}
+              inventoryByVendor={inventoryByVendor}
+              nprPerUsd={nprPerUsd}
+              disabled={saving}
+              loadingRooms={roomsLoading}
+              onDelete={deleteSavedNight}
+              onRestore={restoreSavedNight}
+              onApply={applySavedNightEdit}
+            />
             <AddNights
               kind="post_night"
               hotels={hotelsOf('post_night')}
@@ -1345,6 +1444,7 @@ export function AdditionalBookingModal({
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-medium">{KIND_LABEL[p.kind]}</span>
                     <span className="text-slate-500"> · {pendingWhen(p)}</span>
+                    {Object.values(replacedBy).includes(p.uid) && <span className="text-amber-700"> · edited night</span>}
                     {p.service && <span className="text-slate-500"> · {p.service.name}</span>}
                     {isNight(p.kind) && hotelsFor(p).length > 0 && (
                       <span className="text-slate-500"> · {hotelsFor(p).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean).join(', ')}</span>
@@ -1457,9 +1557,10 @@ export function AdditionalBookingModal({
                         pax={p}
                         allPax={editedPax}
                         nights={pending.filter((x) => isNight(x.kind))}
-                        existing={existingNights}
+                        existing={liveNights}
                         existingEdits={nightEdits}
                         onExistingChange={updateExistingNight}
+                        onlyKind={onlyKind}
                         hotelsFor={hotelsFor}
                         disabled={saving}
                         loadingRooms={roomsLoading}
@@ -1467,6 +1568,7 @@ export function AdditionalBookingModal({
                         customSlot={
                           transportOnly ? undefined : (
                           <PaxCustomNight
+                            defaultKind={onlyKind ?? 'pre_night'}
                             pax={p}
                             allPax={editedPax}
                             nights={pending.filter((x) => isNight(x.kind))}
@@ -1509,8 +1611,36 @@ export function AdditionalBookingModal({
                 <AdditionDetails key={p.uid} item={p} hotels={hotelsFor(p)} pax={pax} disabled={saving} loadingRooms={roomsLoading} onChange={updatePending} />
               ),
             )}
+            {removedDays.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/50 px-4 py-3">
+                <p className="text-xs font-semibold text-slate-800">Saved nights to be removed ({removedDays.length})</p>
+                <ul className="space-y-1">
+                  {existingNights
+                    .filter((n) => removedDays.includes(n.dayNumber))
+                    .map((n) => (
+                      <li key={n.dayNumber} className="flex items-center gap-2 text-xs text-slate-700">
+                        <span className="min-w-0 flex-1 truncate">
+                          <span className="font-medium">{KIND_LABEL[n.kind]}</span>
+                          <span className="text-slate-500"> · {n.date ? formatIsoDate(n.date) : 'Date not recorded'}</span>
+                          {n.hotels.length > 0 && <span className="text-slate-500"> · {n.hotels.map((h) => h.name).join(', ')}</span>}
+                          <span className="text-amber-700">{replacedBy[n.dayNumber] ? ' · replaced by its edited version' : ' · deleted'}</span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => restoreSavedNight(n.dayNumber)}
+                          className="shrink-0 text-[11px] font-medium text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline disabled:opacity-40"
+                        >
+                          {replacedBy[n.dayNumber] ? 'Undo edit' : 'Undo'}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
             <ExistingNightsList
-              nights={existingNights.filter((n) => {
+              nights={liveNights.filter((n) => {
+                if (onlyKind) return n.kind === onlyKind || nightIsChanged(n, nightEdits);
                 const kinds = new Set(pending.filter((x) => isNight(x.kind)).map((x) => x.kind));
                 return kinds.size === 0 || kinds.has(n.kind) || nightIsChanged(n, nightEdits);
               })}
@@ -1519,7 +1649,7 @@ export function AdditionalBookingModal({
             />
             {nothingToSave && (
               <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
-                Nothing has been added or changed yet. Tick a pax on a night in their card, use “Custom pre / post night”, or press Back and add a pre night, post night or transfer — there is nothing to save until you do.
+                Nothing has been added, changed or removed yet. Tick a pax on a night in their card, use “Custom pre / post night”, or press Back and add, edit or delete a pre night, post night or transfer — there is nothing to save until you do.
               </p>
             )}
           </section>
@@ -1549,7 +1679,7 @@ export function AdditionalBookingModal({
           <button
             type="button"
             disabled={nothingToSave || saving || roomsMissing || !!blockingText}
-            title={blockingText ?? (roomsMissing ? 'Choose at least one room type for every night' : (nothingToSave ? 'Add a pre night, post night or transfer, or change who stays on a saved night, first' : undefined))}
+            title={blockingText ?? (roomsMissing ? 'Choose at least one room type for every night' : (nothingToSave ? 'Add a pre night, post night or transfer, change who stays on a saved night, or delete a saved night, first' : undefined))}
             onClick={save}
             className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
           >

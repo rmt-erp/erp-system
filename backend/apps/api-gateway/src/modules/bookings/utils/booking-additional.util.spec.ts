@@ -5,6 +5,8 @@ import {
   insertionIndex,
   normalizeAdditionDay,
   planAdditions,
+  planNightRemovals,
+  syncPaxWithRemovals,
   remapCostingDays,
   remapDayKeyedObject,
   remapDayList,
@@ -495,5 +497,128 @@ describe('additional booking: writing rooms and flights onto the pax', () => {
     const m = roomTypeIdsByName(paxList(), [{ roomTypeName: 'Double', roomTypeId: '22222222-2222-4222-8222-222222222222' }]);
     expect(m.get('Twin')).toBe(TWIN);
     expect(m.get('Double')).toBe('22222222-2222-4222-8222-222222222222');
+  });
+});
+
+describe('additional booking: removing saved pre / post nights', () => {
+  const pre = (n: number) => ({ dayNumber: n, title: 'Pre', _nightExtension: 'pre', hotelSelections: [hotel()] });
+  const post = (n: number) => ({ dayNumber: n, title: 'Post', _nightExtension: 'post', hotelSelections: [hotel()] });
+  // pre night (1), original 2..4, post night (5)
+  const days = [pre(1), core(2), core(3), core(4), post(5)];
+
+  it('takes a pre night out and renumbers the days that stay', () => {
+    const removal = planNightRemovals(days, [1]);
+    expect(removal.removed.map((r) => [r.dayNumber, r.kind])).toEqual([[1, 'pre_night']]);
+    expect(removal.frontRemoved).toBe(1);
+    expect(removal.backRemoved).toBe(0);
+    const plan = planAdditions(removal.days, [], '2026-05-09', '2026-05-13', { allowEmpty: true, removedFront: 1, removedBack: 0 });
+    expect(plan.days.map((d) => d.dayNumber)).toEqual([1, 2, 3, 4]);
+    expect([...plan.mapping.entries()]).toEqual([[2, 1], [3, 2], [4, 3], [5, 4]]);
+    // the trip starts one day later again
+    expect(plan.departureDate).toBe('2026-05-10');
+    expect(plan.returnDate).toBe('2026-05-13');
+    expect(plan.frontDelta).toBe(-1);
+  });
+
+  it('a post night removal moves nothing and pulls the return date back', () => {
+    const removal = planNightRemovals(days, [5]);
+    const plan = planAdditions(removal.days, [], '2026-05-09', '2026-05-13', { allowEmpty: true, removedFront: 0, removedBack: 1 });
+    expect(plan.mapping.size).toBe(0);
+    expect(plan.returnDate).toBe('2026-05-12');
+    expect(plan.backDelta).toBe(-1);
+  });
+
+  it('editing = remove + add in one plan: dates and numbers come out right', () => {
+    const removal = planNightRemovals(days, [1]);
+    const plan = planAdditions(removal.days, [night('pre_night')], '2026-05-09', '2026-05-13', { removedFront: 1, removedBack: 0 });
+    expect(plan.days.map((d) => d.dayNumber)).toEqual([1, 2, 3, 4, 5]);
+    expect(plan.newDayNumbers).toEqual([1]);
+    expect(plan.departureDate).toBe('2026-05-09'); // unchanged: one out, one in
+    expect(plan.frontDelta).toBe(0);
+  });
+
+  it('refuses an original day, an airport day, a missing day and a bad number', () => {
+    expect(() => planNightRemovals(days, [3])).toThrow(RevisionValidationError);
+    expect(() => planNightRemovals(days, [99])).toThrow(/not in this booking/);
+    expect(() => planNightRemovals(days, [0])).toThrow(RevisionValidationError);
+    expect(() => planNightRemovals(days, ['x'])).toThrow(RevisionValidationError);
+    const withAirport = [{ dayNumber: 1, _airportTransfer: 'arrival', title: 'A' }, ...days.map((d) => ({ ...d, dayNumber: d.dayNumber + 1 }))];
+    expect(() => planNightRemovals(withAirport, [1])).toThrow(/not a pre night or a post night/);
+  });
+
+  it('listing a day twice removes it once', () => {
+    expect(planNightRemovals(days, [1, 1]).removed).toHaveLength(1);
+  });
+
+  it('clears the stay of pax who were only in the removed night, and keeps the others', () => {
+    const roomed = (n: number, ids: string[]) => ({
+      ...pre(n),
+      hotelSelections: [hotel({ _nightRooms: [{ roomNo: 1, roomTypeName: 'Twin', paxIds: ids }] })],
+    });
+    const removedDay = roomed(1, ['a', 'b']);
+    const keptDay = { ...roomed(2, ['b']), dayNumber: 2 };
+    const pax = [
+      { id: 'a', paxName: 'A', preNight: { stay: true, roomNo: 1, roomTypeName: 'Twin', roomTypeId: null } },
+      { id: 'b', paxName: 'B', preNight: { stay: true, roomNo: 1, roomTypeName: 'Twin', roomTypeId: null } },
+      { id: 'c', paxName: 'C' },
+    ];
+    const r = syncPaxWithRemovals(pax, [removedDay], [keptDay, core(3)]);
+    expect(r.changed).toBe(true);
+    expect(r.paxDetails[0].preNight.stay).toBe(false);
+    expect(r.paxDetails[1].preNight.stay).toBe(true);
+    expect(r.paxDetails[2].preNight).toBeUndefined();
+  });
+
+  it('when no pre night is left, every pax stay of that kind is cleared', () => {
+    const pax = [{ id: 'a', preNight: { stay: true, roomNo: 1 }, postNight: { stay: true, roomNo: 1 } }];
+    const r = syncPaxWithRemovals(pax, [pre(1)], [core(2)]);
+    expect(r.paxDetails[0].preNight.stay).toBe(false);
+    expect(r.paxDetails[0].postNight.stay).toBe(true);
+  });
+});
+
+
+describe('additional booking: nights go by date inside their run', () => {
+  const dated = (kind: 'pre' | 'post', n: number, date: string) => ({
+    dayNumber: n,
+    title: `${kind} ${date}`,
+    _nightExtension: kind,
+    _additionalDate: date,
+    hotelSelections: [hotel()],
+  });
+  const nightOn = (kind: 'pre_night' | 'post_night', date: string) => ({
+    kind,
+    day: { title: 'Night', _additionalDate: date, hotelSelections: [hotel()] },
+  });
+
+  it('an edited pre night keeps its place: removed, re-added on its date, between the others', () => {
+    const days = [dated('pre', 1, '2027-04-10'), dated('pre', 2, '2027-04-11'), dated('pre', 3, '2027-04-12'), core(4), core(5)];
+    const removal = planNightRemovals(days, [2]);
+    const plan = planAdditions(removal.days, [nightOn('pre_night', '2027-04-11')], '2027-04-13', '2027-04-14', { removedFront: 1 });
+    expect(plan.days.map((d) => d._additionalDate ?? null).slice(0, 3)).toEqual(['2027-04-10', '2027-04-11', '2027-04-12']);
+    expect(plan.newDayNumbers).toEqual([2]);
+  });
+
+  it('a new pre night on an earlier date goes in front of the later ones', () => {
+    const days = [dated('pre', 1, '2027-04-11'), core(2)];
+    const plan = planAdditions(days, [nightOn('pre_night', '2027-04-10')], '2027-04-12', '2027-04-13');
+    expect(plan.days.map((d) => d._additionalDate ?? null).slice(0, 2)).toEqual(['2027-04-10', '2027-04-11']);
+  });
+
+  it('post nights are ordered by date too, and a later date goes last', () => {
+    const days = [core(1), dated('post', 2, '2027-04-14'), dated('post', 3, '2027-04-16')];
+    const mid = planAdditions(days, [nightOn('post_night', '2027-04-15')], '2027-04-12', '2027-04-13');
+    expect(mid.days.slice(1).map((d) => d._additionalDate)).toEqual(['2027-04-14', '2027-04-15', '2027-04-16']);
+    const last = planAdditions(days, [nightOn('post_night', '2027-04-20')], '2027-04-12', '2027-04-13');
+    expect(last.days.slice(1).map((d) => d._additionalDate)).toEqual(['2027-04-14', '2027-04-16', '2027-04-20']);
+  });
+
+  it('nights without a recorded date never decide, and an undated addition still goes last', () => {
+    const days = [{ dayNumber: 1, title: 'old pre', _nightExtension: 'pre', hotelSelections: [hotel()] }, core(2)];
+    const plan = planAdditions(days, [nightOn('pre_night', '2027-04-10')], '2027-04-12', '2027-04-13');
+    expect(plan.days[1]._additionalDate).toBe('2027-04-10');
+    const noDate = planAdditions([dated('pre', 1, '2027-04-11'), core(2)], [night('pre_night')], '2027-04-12', '2027-04-13');
+    expect(noDate.days[1]._nightExtension).toBe('pre');
+    expect(noDate.days[1]._additionalDate).toBeUndefined();
   });
 });
