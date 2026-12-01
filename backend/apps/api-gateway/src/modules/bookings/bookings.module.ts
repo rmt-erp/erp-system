@@ -61,7 +61,8 @@ import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
 import { Department } from '../departments/entities/department.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
-import { GuideStaffMember, Agent } from '../inventory/entities/inventory.entity';
+import { GuideStaffMember, Agent, SalesPerson } from '../inventory/entities/inventory.entity';
+import { Itinerary } from '../itinerary/entities/itinerary.entity';
 import { Quotation } from '../crm/entities/quotation.entity';
 import { Company } from '@app/settings';
 
@@ -97,6 +98,8 @@ import { NotificationsModule } from '@app/notification';
             Vendor,
             GuideStaffMember,
             Agent,
+            SalesPerson,
+            Itinerary,
             Quotation,
             Company,
             User,
