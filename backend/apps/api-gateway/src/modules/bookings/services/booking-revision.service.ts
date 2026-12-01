@@ -8,7 +8,7 @@ import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
 import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
 import { CreateAdditionalBookingDto } from '../dto/create-additional-booking.dto';
 import { BookingTicketing } from '../entities/booking-ticketing.entity';
-import { BookingVoucher } from '../entities/booking-voucher.entity';
+import { BookingVoucher, VoucherStatus } from '../entities/booking-voucher.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { BookingVendorEmail } from '../entities/booking-vendor-email.entity';
 import { BookingSupplierStatus, SupplierBookingStatusValue, SupplierType } from '../entities/booking-supplier-status.entity';
@@ -28,7 +28,7 @@ import {
   pickTotal,
   summarizeDayChange,
 } from '../utils/booking-revision.util';
-import { planTripAmendment, shiftItineraryDates, toIsoDate } from '../utils/booking-trip-amend.util';
+import { planPaxEdits, planTripAmendment, shiftItineraryDates, toIsoDate } from '../utils/booking-trip-amend.util';
 import {
   AmendLinePlan,
   alignRowsToItems,
@@ -43,10 +43,17 @@ import {
 } from '../utils/booking-amend-lines.util';
 import { AmendmentLogEntry, buildAmendmentLog } from '../utils/booking-amendment-log.util';
 import {
+  AdditionalKind,
   DayMap,
   KIND_LABEL,
   additionPaxIds,
+  applyNightUpdates,
+  applyTransferUpdates,
+  planNightRemovals,
   syncPaxWithAdditions,
+  syncPaxWithNightUpdates,
+  syncPaxWithRemovals,
+  transferUpdateNotes,
   mapDay,
   mapEntries,
   planAdditions,
@@ -584,7 +591,31 @@ export class BookingRevisionService {
       throw new RevisionValidationError('This booking has no itinerary days, so there is nothing to add pre nights, post nights or airport transfers to');
     }
 
-    const plan = planAdditions(currentDays, dto.additions as any[], isoDate(booking.departureDate), isoDate(booking.returnDate));
+    // A request may add days, change who sleeps where on nights that are already there, remove pre / post nights, or
+    // any mix. Editing a saved night is "remove it + add its new version" in ONE request, so it is ONE version.
+    const additions: any[] = Array.isArray(dto.additions) ? (dto.additions as any[]) : [];
+    const nightUpdates = Array.isArray(dto.nightUpdates) ? dto.nightUpdates : [];
+    const transferUpdates = Array.isArray(dto.transferUpdates) ? dto.transferUpdates : [];
+    const removal = Array.isArray(dto.removeDayNumbers) && dto.removeDayNumbers.length > 0 ? planNightRemovals(currentDays, dto.removeDayNumbers) : null;
+    const removedNumbers = removal ? removal.removed.map((r) => r.dayNumber) : [];
+    if (removal) {
+      if (nightUpdates.some((u) => removedNumbers.includes(Number(u.dayNumber)))) {
+        throw new RevisionValidationError('A night that is being removed cannot also have its pax updated');
+      }
+      if (transferUpdates.some((u) => removedNumbers.includes(Number(u.dayNumber)))) {
+        throw new RevisionValidationError('A transfer that is being removed cannot also have its pax updated');
+      }
+      if (removal.days.length === 0) {
+        throw new RevisionValidationError('Every day of the booking would be removed — a booking keeps at least one day');
+      }
+    }
+    // The days that stay (still numbered as they are now) are what the additions are placed into; the old → new map
+    // the plan returns is therefore ONLY about days that stay.
+    const plan = planAdditions(removal ? removal.days : currentDays, additions, isoDate(booking.departureDate), isoDate(booking.returnDate), {
+      allowEmpty: nightUpdates.length > 0 || transferUpdates.length > 0 || !!removal,
+      removedFront: removal?.frontRemoved ?? 0,
+      removedBack: removal?.backRemoved ?? 0,
+    });
 
     // Pax placed in the rooms of a new night, or on the flight of a new airport transfer, have to be pax of THIS
     // booking. Only the days added now are checked, so days added earlier never block a later addition.
@@ -600,10 +631,42 @@ export class BookingRevisionService {
       }
     }
 
+    // Traveller edits sent with the additions. Validated up front (nothing has been written yet) and applied below,
+    // AFTER the baseline version is captured, so "version 1" still shows the travellers as they were.
+    const paxEdit = dto.paxDetails !== undefined ? planPaxEdits(booking.paxDetails, dto.paxDetails as any[]) : null;
+
     // The original days only change their number. Compared against their renumbered selves, so the vendor-invoice
     // lock sees exactly what is new: a night at a hotel whose invoice is approved is refused (Admin can).
-    const renumbered = renumberDays(currentDays, plan.mapping);
-    await this.invoices.assertDaysChangeAllowed(bookingId, renumbered, plan.days, user);
+    // `renumberedAll` still holds the nights that are being removed (so removing a night of a vendor whose invoice is
+    // approved is refused like editing it); `renumbered` is only the days that stay and is what the line plans compare.
+    const renumberedAll = renumberDays(currentDays, plan.mapping);
+    const renumbered = removal ? renumberDays(removal.days, plan.mapping) : renumberedAll;
+    await this.invoices.assertDaysChangeAllowed(bookingId, renumberedAll, plan.days, user);
+    if (removal) await this.assertNightsRemovable(em, booking, removal.removed);
+
+    // Who sleeps where on the pre / post nights that were already in the booking. Applied AFTER the invoice check on
+    // purpose: only the list of pax per room changes, never a hotel, a booked room or a price. The day numbers of the
+    // request are the booking's current ones, so they follow the renumbering of this same request.
+    const nightEdit = nightUpdates.length
+      ? applyNightUpdates(
+          plan.days,
+          nightUpdates.map((u) => ({ ...(u as any), dayNumber: mapDay(plan.mapping, Number(u.dayNumber)) })),
+          bookingPaxIds,
+        )
+      : null;
+    if (nightEdit) plan.days = nightEdit.days;
+
+    // Who takes the airport arrivals / departures that were already in the booking, and on which flight. Same rule as
+    // the nights: only the pax list of the transfer changes, never its service, vendor or price.
+    const transferEdit = transferUpdates.length
+      ? applyTransferUpdates(
+          plan.days,
+          transferUpdates.map((u) => ({ ...(u as any), dayNumber: mapDay(plan.mapping, Number(u.dayNumber)) })),
+          bookingPaxIds,
+        )
+      : null;
+    if (transferEdit) plan.days = transferEdit.days;
+    const updatedDayNumbers = [...(nightEdit ? nightEdit.changes.map((c) => c.dayNumber) : []), ...(transferEdit ? transferEdit.changes.map((c) => c.dayNumber) : [])];
 
     // Baseline (revision 1 = the booking as locked), captured the first time it is amended.
     const last = await em.findOne(BookingRevision, { where: { bookingId }, order: { revisionNumber: 'DESC' } });
@@ -629,14 +692,16 @@ export class BookingRevisionService {
     // What the existing status rows look like right now, so they can be put back exactly if anything touches them.
     const priorRows = await em.find(BookingSupplierStatus, { where: { bookingId } });
 
-    // ── Move every stored day number, then apply to the live booking ───────
+    // ── Take out what belonged to the removed nights, THEN move the day numbers of the days that stay ──
+    if (removal) await this.dropRemovedNights(em, booking, removedNumbers);
     await this.moveStoredDayNumbers(em, booking, plan.mapping);
 
-    const linePlans = planAmendedLines(renumbered, plan.days, plan.newDayNumbers);
+    const addsDays = plan.newDayNumbers.length > 0;
+    const linePlans = addsDays ? planAmendedLines(renumbered, plan.days, plan.newDayNumbers) : [];
     const remapped = linePlans.length ? remapLineStatuses(booking.lineStatuses, linePlans) : null;
     if (remapped) booking.lineStatuses = remapped;
     // The booking is about to leave Confirmed (below): pin every EXISTING line as Confirmed so only new lines are Pending.
-    const frozen = freezeConfirmedLineStatuses(booking.lineStatuses, plan.days, plan.newDayNumbers);
+    const frozen = addsDays ? freezeConfirmedLineStatuses(booking.lineStatuses, plan.days, plan.newDayNumbers) : null;
     if (frozen) booking.lineStatuses = frozen;
 
     booking.itinerarySnapshot = plan.days as any;
@@ -644,31 +709,74 @@ export class BookingRevisionService {
     // The new nights / transfers still have to be confirmed by their departments, so the booking is taken back from
     // Confirmed to Tentative: unlocked, so the Itinerary can be worked again. It is confirmed again — automatically —
     // once every line is Confirmed (see BookingFulfillmentController#autoConfirmAfterAdditional), or by the Confirm button.
-    booking.status = BookingStatus.TENTATIVE;
+    // A request that only changes who sleeps in nights that already exist adds no line to confirm, so it leaves the
+    // status alone.
+    if (addsDays) booking.status = BookingStatus.TENTATIVE;
 
     // The rooms and flights entered for the new days live on those days; copy them onto the pax too, so the
     // Travellers cards, the itinerary's flight rows and the pre / post night summaries show them. Done after the
     // baseline revision above was captured, so "version 1" still shows the pax as they were.
+    // The edited travellers go in first, so the rooms / flights of the new days are written on top of them.
+    if (paxEdit?.changed) booking.paxDetails = paxEdit.paxDetails as any;
+    // Pax who slept in a removed night lose that stay first, so the night that replaces it writes its own rooms.
+    const removedDayObjects = removal ? currentDays.filter((d) => removedNumbers.includes(Number(d?.dayNumber))) : [];
+    const removalPaxSync = removal ? syncPaxWithRemovals(booking.paxDetails, removedDayObjects, removal.days) : null;
+    if (removalPaxSync?.changed) booking.paxDetails = removalPaxSync.paxDetails as any;
     const paxSync = syncPaxWithAdditions(booking.paxDetails, plan.days, plan.newDayNumbers, booking.roomAssignments);
     if (paxSync.changed) booking.paxDetails = paxSync.paxDetails as any;
+    // Pax added to / removed from nights that already existed: their preNight / postNight follow.
+    const nightPaxSync = nightEdit ? syncPaxWithNightUpdates(booking.paxDetails, plan.days, nightEdit.changes, booking.roomAssignments) : null;
+    if (nightPaxSync?.changed) booking.paxDetails = nightPaxSync.paxDetails as any;
+    // A pax put on a saved transfer (or whose flight changed there) gets that flight on their pax details too, exactly
+    // as for a new transfer. A pax taken off a transfer keeps the flight they have: it is still their own flight.
+    const transferPaxSync = transferEdit
+      ? syncPaxWithAdditions(booking.paxDetails, plan.days, transferEdit.changes.map((c) => c.dayNumber), booking.roomAssignments)
+      : null;
+    if (transferPaxSync?.changed) booking.paxDetails = transferPaxSync.paxDetails as any;
 
-    if (plan.departureDate && plan.frontCount > 0) booking.departureDate = new Date(plan.departureDate);
-    if (plan.returnDate && plan.backCount > 0) booking.returnDate = new Date(plan.returnDate);
+    if (plan.departureDate && plan.frontDelta !== 0) booking.departureDate = new Date(plan.departureDate);
+    if (plan.returnDate && plan.backDelta !== 0) booking.returnDate = new Date(plan.returnDate);
 
     await this.bookingsService.assignBookingNumberIfMissing(booking, em, plan.departureDate);
     const savedBooking = await em.save(booking);
 
     const changes: RevisionChanges = {
-      days: plan.added.map((a) => ({
+      days: (removal?.removed ?? []).map((r) => ({
+        dayNumber: r.dayNumber,
+        lines: [
+          `${KIND_LABEL[r.kind]} removed${r.title ? ` — ${r.title}` : ''}`,
+          ...(removalPaxSync?.notes.get(r.dayNumber) ?? []),
+        ],
+      })).concat(plan.added.map((a) => ({
         dayNumber: a.dayNumber,
         lines: [
           `${KIND_LABEL[a.kind]} added`,
           ...summarizeDayChange(undefined, plan.days[a.dayNumber - 1]).filter((l) => !l.startsWith('Title:')),
           ...(paxSync.notes.get(a.dayNumber) ?? []),
         ],
-      })),
+      }))).concat(
+        // Nights that already existed and now have different pax in their rooms.
+        (nightEdit?.changes ?? []).map((c) => ({
+          dayNumber: c.dayNumber,
+          lines: [
+            `${KIND_LABEL[c.kind]} updated — who stays`,
+            ...(nightPaxSync?.notes.get(c.dayNumber) ?? []),
+          ],
+        })),
+      ).concat(
+        // Airport transfers that already existed and now have different pax / flights.
+        (transferEdit?.changes ?? []).map((c) => ({
+          dayNumber: c.dayNumber,
+          lines: [
+            `${KIND_LABEL[c.kind]} updated — who takes it`,
+            ...transferUpdateNotes(c, booking.paxDetails),
+            ...(transferPaxSync?.notes.get(c.dayNumber) ?? []),
+          ],
+        })),
+      ),
       costing: null,
       additional: plan.added,
+      ...(paxEdit?.changed ? { trip: paxEdit.changes } : {}),
     };
 
     const createdByName = await this.resolveName(em, user);
@@ -678,7 +786,7 @@ export class BookingRevisionService {
         revisionNumber,
         kind: 'amendment',
         scope: 'additional',
-        amendedDayNumbers: plan.newDayNumbers,
+        amendedDayNumbers: [...plan.newDayNumbers, ...updatedDayNumbers],
         costingChanged: false,
         changes,
         reason: dto.reason?.trim() || null,
@@ -722,6 +830,120 @@ export class BookingRevisionService {
           supplierName: old.supplierName,
         } as any,
       );
+    }
+  }
+
+  /**
+   * A pre night / post night / airport transfer is only taken out of a booking when nothing outside the itinerary
+   * depends on it:
+   *   • a voucher that is not cancelled has been issued for the day — cancel the voucher first;
+   *   • its hotel (night) / transport (transfer) line is Confirmed with the vendor — it has to be cancelled with the
+   *     vendor first (set the line to Cancelled);
+   *   • the costing / invoice carries a price for the day — amend the invoice first.
+   * Each refusal says which day and what to do. (A vendor invoice that is approved is refused separately, by the same
+   * check every amendment goes through.)
+   */
+  private async assertNightsRemovable(
+    em: EntityManager,
+    booking: Booking,
+    removed: { dayNumber: number; kind: AdditionalKind; title: string }[],
+  ): Promise<void> {
+    const kindOf = (n: number) => removed.find((x) => x.dayNumber === n)?.kind;
+    const isNightDay = (n: number) => {
+      const k = kindOf(n);
+      return k === 'pre_night' || k === 'post_night';
+    };
+    const label = (n: number) => {
+      const k = kindOf(n);
+      return `${k ? KIND_LABEL[k] : 'The day'} on day ${n}`;
+    };
+    const what = (n: number) => (isNightDay(n) ? 'night' : 'transfer');
+    const numbers = removed.map((r) => r.dayNumber);
+    const bookingId = booking.id;
+
+    const vouchers = await em.find(BookingVoucher, { where: { bookingId } });
+    const voucher = vouchers.find((v) => v.dayNumber !== null && v.dayNumber !== undefined && numbers.includes(Number(v.dayNumber)) && v.status !== VoucherStatus.CANCELLED);
+    if (voucher) {
+      throw new RevisionValidationError(`${label(Number(voucher.dayNumber))} has a voucher (${voucher.voucherNumber}). Cancel the voucher first, then remove the ${what(Number(voucher.dayNumber))}.`);
+    }
+
+    const rows = await em.find(BookingSupplierStatus, { where: { bookingId } });
+    const confirmed = rows.find(
+      (r) =>
+        r.dayNumber !== null &&
+        r.dayNumber !== undefined &&
+        numbers.includes(Number(r.dayNumber)) &&
+        r.supplierType === (isNightDay(Number(r.dayNumber)) ? SupplierType.HOTEL : SupplierType.TRANSPORT) &&
+        r.status === SupplierBookingStatusValue.CONFIRMED,
+    );
+    if (confirmed) {
+      const n = Number(confirmed.dayNumber);
+      throw new RevisionValidationError(
+        `${label(n)} is confirmed with ${confirmed.supplierName}. Cancel it with the ${isNightDay(n) ? 'hotel' : 'transport vendor'} and set the line to Cancelled first, then remove the ${what(n)}.`,
+      );
+    }
+
+    const priced = (Array.isArray(booking.costing?.lines) ? booking.costing!.lines : []).find(
+      (l: any) => numbers.includes(Number(l?.dayNumber)) && Number(l?.total) > 0,
+    );
+    if (priced) {
+      throw new RevisionValidationError(`${label(Number(priced.dayNumber))} has a price on the invoice (${priced.label ?? 'a line'}). Amend the invoice first, then remove the ${what(Number(priced.dayNumber))}.`);
+    }
+  }
+
+  /**
+   * Takes everything that was stored for the removed nights out, BEFORE the days that stay are renumbered (so a stale
+   * "Day 2" can never be mistaken for the day that becomes 2): status rows, PDF images, ticketing, line statuses, PDF
+   * overrides, zero-price costing lines, the day lists of vendor emails. A cancelled voucher stays for the record but
+   * no longer points at a day.
+   */
+  private async dropRemovedNights(em: EntityManager, booking: Booking, removedNumbers: number[]): Promise<void> {
+    if (removedNumbers.length === 0) return;
+    const bookingId = booking.id;
+    const gone = new Set(removedNumbers);
+
+    for (const entity of [BookingSupplierStatus, BookingPdfImage, BookingTicketing] as const) {
+      await em
+        .createQueryBuilder()
+        .delete()
+        .from(entity as any)
+        .where('booking_id = :bookingId AND day_number IN (:...gone)', { bookingId, gone: removedNumbers })
+        .execute();
+    }
+
+    const vouchers = await em.find(BookingVoucher, { where: { bookingId } });
+    for (const v of vouchers) {
+      if (v.dayNumber !== null && v.dayNumber !== undefined && gone.has(Number(v.dayNumber))) {
+        await em.update(BookingVoucher, { id: v.id }, { dayNumber: null } as any);
+      }
+    }
+
+    const emails = await em.find(BookingVendorEmail, { where: { bookingId } });
+    for (const mail of emails) {
+      if (!Array.isArray(mail.dayNumbers) || !mail.dayNumbers.some((n) => gone.has(Number(n)))) continue;
+      await em.update(BookingVendorEmail, { id: mail.id }, { dayNumbers: mail.dayNumbers.filter((n) => !gone.has(Number(n))) });
+    }
+
+    // Keys of the booking row that carry a day number: `<CODE>:<day>:<index>` line statuses and PDF day overrides.
+    if (booking.lineStatuses) {
+      const next: Record<string, string> = {};
+      for (const [key, value] of Object.entries(booking.lineStatuses)) {
+        const parts = key.split(':');
+        if (parts.length >= 3 && gone.has(Number(parts[1]))) continue;
+        next[key] = value;
+      }
+      booking.lineStatuses = next;
+    }
+    if (booking.pdfDayOverrides) {
+      const next: Record<string, any> = {};
+      for (const [key, value] of Object.entries(booking.pdfDayOverrides)) {
+        if (gone.has(Number(key))) continue;
+        next[key] = value;
+      }
+      booking.pdfDayOverrides = next as any;
+    }
+    if (booking.costing && Array.isArray(booking.costing.lines)) {
+      booking.costing = { ...booking.costing, lines: booking.costing.lines.filter((l: any) => !gone.has(Number(l?.dayNumber))) };
     }
   }
 

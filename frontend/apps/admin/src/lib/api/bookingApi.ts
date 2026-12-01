@@ -680,6 +680,31 @@ export interface CreateTripRevisionResult {
  */
 export interface CreateAdditionalBookingPayload {
   additions: { kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; day: any }[];
+  /**
+   * Edited traveller details, saved in the SAME version as the additions. Must hold EVERY traveller of the booking
+   * (nobody is added or removed this way). Only the personal / flight fields are applied; rooms and stays already
+   * saved on a traveller are kept by the server.
+   */
+  paxDetails?: BookingPaxDetail[];
+  /** Who sleeps in which room of pre / post nights that are ALREADY in the booking (hotel, rooms and price stay). */
+  nightUpdates?: {
+    dayNumber: number;
+    hotels: { hotelIndex: number; rooms: { roomNo: number; roomTypeName: string; paxIds: string[] }[] }[];
+  }[];
+  /**
+   * Who takes the airport arrivals / departures that are ALREADY in the booking, and on which flight. One entry per
+   * changed transfer with EVERY pax on it after the change (empty = nobody). The transfer itself does not change.
+   */
+  transferUpdates?: {
+    dayNumber: number;
+    paxFlights: { paxId: string; flightNumber?: string; flightDate?: string; flightTime?: string }[];
+  }[];
+  /**
+   * Day numbers (as the booking has them now) of pre nights, post nights, airport arrivals and airport departures to
+   * REMOVE. Editing a saved night / transfer is a removal of the saved one plus an addition of its new version in the
+   * same request (one version).
+   */
+  removeDayNumbers?: number[];
   reason?: string;
 }
 
