@@ -95,6 +95,21 @@ export class CreateAdditionalBookingDto {
   nightUpdates?: NightUpdateDto[];
 
   @ApiPropertyOptional({
+    type: [Number],
+    description:
+      'Day numbers (as the booking has them now) of pre nights / post nights to REMOVE from the booking. Only a pre ' +
+      'night or a post night can be removed. Refused when the night has a valid voucher, a confirmed hotel line, a ' +
+      'price on the costing, or a vendor invoice that is approved. Editing a night is a removal of the saved one plus ' +
+      'an addition of the new version, sent in the same request (one version).',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  removeDayNumbers?: number[];
+
+  @ApiPropertyOptional({
     type: [BookingPaxDetailDto],
     description:
       'Edited traveller details, saved in the SAME version as the additions. Must contain every traveller of the booking ' +

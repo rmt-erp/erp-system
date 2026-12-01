@@ -566,6 +566,45 @@ export function syncPaxWithNightUpdates(
   return { paxDetails: changed ? pax : before, changed, notes };
 }
 
+/**
+ * Clears the `preNight` / `postNight` of the pax who slept in a night that is being removed.
+ *   • when no night of that kind is left, every pax's stay of that kind is cleared (a night saved without rooms still
+ *     left its mark on the pax);
+ *   • otherwise only the pax who were in the removed night and are in none of the nights that stay.
+ * Run BEFORE syncPaxWithAdditions, so a night that replaces the removed one writes its own rooms. Pure.
+ */
+export function syncPaxWithRemovals(
+  paxDetails: any[] | null | undefined,
+  removedDays: any[],
+  keptDays: any[],
+): PaxSyncResult {
+  const before = asList(paxDetails);
+  const notes = new Map<number, string[]>();
+  if (before.length === 0 || removedDays.length === 0) return { paxDetails: before, changed: false, notes };
+
+  const pax: any[] = before.map((p) => ({ ...p }));
+  const cleared = { stay: false, roomNo: null, roomTypeId: null, roomTypeName: null };
+
+  for (const [kind, key, word] of [['pre_night', 'preNight', 'pre'], ['post_night', 'postNight', 'post']] as const) {
+    const gone = removedDays.filter((d) => additionalKindOfDay(d) === kind);
+    if (gone.length === 0) continue;
+    const left = keptDays.filter((d) => additionalKindOfDay(d) === kind);
+    const stillIn = new Set(left.flatMap((d) => [...paxRoomsOfDay(d).keys()]));
+    const wasIn = new Set(gone.flatMap((d) => [...paxRoomsOfDay(d).keys()]));
+    for (const p of pax) {
+      if (p?.[key]?.stay !== true) continue;
+      const id = text(p?.id);
+      if (left.length === 0 || (wasIn.has(id) && !stillIn.has(id))) {
+        p[key] = { ...cleared };
+        for (const d of gone) notes.set(Number(d.dayNumber), [...(notes.get(Number(d.dayNumber)) ?? []), `${paxCaption(p)}: ${word}-night stay cleared`]);
+      }
+    }
+  }
+
+  const changed = JSON.stringify(pax) !== JSON.stringify(before);
+  return { paxDetails: changed ? pax : before, changed, notes };
+}
+
 /** The date the user chose for an added day (`_additionalDate`, YYYY-MM-DD), or null when there is none. */
 export function additionDateOf(day: any): string | null {
   const iso = toIsoDate(day?._additionalDate);
@@ -664,8 +703,12 @@ export function normalizeAdditionDay(kind: AdditionalKind, raw: any): any {
  *   • airport departure → at the very end
  * Only the consecutive run at each edge counts, so a night day someone moved into the middle of the trip is
  * treated as part of the trip and never reorders it.
+ * A pre / post night that comes with a chosen date (`date`, YYYY-MM-DD) goes by DATE inside its run: before the first
+ * night of the run that has a later date (nights with no recorded date never decide), else at the end of the run.
+ * That is what keeps an edited night — removed and added again — in its place, and a new night on an earlier date in
+ * front of the later ones.
  */
-export function insertionIndex(days: any[], kind: AdditionalKind): number {
+export function insertionIndex(days: any[], kind: AdditionalKind, date?: string | null): number {
   const kinds = days.map(additionalKindOfDay);
   const leading = (allowed: (AdditionalKind | null)[]) => {
     let i = 0;
@@ -675,16 +718,85 @@ export function insertionIndex(days: any[], kind: AdditionalKind): number {
   switch (kind) {
     case 'airport_arrival':
       return leading(['airport_arrival']);
-    case 'pre_night':
-      return leading(['airport_arrival', 'pre_night']);
+    case 'pre_night': {
+      const end = leading(['airport_arrival', 'pre_night']);
+      if (!date) return end;
+      for (let i = leading(['airport_arrival']); i < end; i++) {
+        const d = additionDateOf(days[i]);
+        if (d && d > date) return i;
+      }
+      return end;
+    }
     case 'airport_departure':
       return days.length;
     case 'post_night': {
       let end = days.length;
       while (end > 0 && kinds[end - 1] === 'airport_departure') end--;
+      if (!date) return end;
+      let start = end;
+      while (start > 0 && kinds[start - 1] === 'post_night') start--;
+      for (let i = start; i < end; i++) {
+        const d = additionDateOf(days[i]);
+        if (d && d > date) return i;
+      }
       return end;
     }
   }
+}
+
+// ── Removing nights that are already in the booking ─────────────────────────
+
+/** Upper bound for one request. */
+export const MAX_REMOVALS_PER_REQUEST = 30;
+
+export interface NightRemovalPlan {
+  /** The days that stay, in order. They still carry their CURRENT day numbers (planAdditions renumbers them). */
+  days: any[];
+  /** What is taken out, in day order — for the revision history and the clean-up of everything keyed by day. */
+  removed: { dayNumber: number; kind: 'pre_night' | 'post_night'; title: string }[];
+  /** How many of them are pre nights / post nights: the travel start / end date moves back by these. */
+  frontRemoved: number;
+  backRemoved: number;
+}
+
+/**
+ * Takes pre nights / post nights out of the day list. Only a pre night or a post night can be removed this way —
+ * never an original day, an airport transfer, or a day that does not exist. Nothing is mutated.
+ */
+export function planNightRemovals(currentDays: any[], removeDayNumbers: unknown[]): NightRemovalPlan {
+  const asked = (Array.isArray(removeDayNumbers) ? removeDayNumbers : []).map((n) => Number(n));
+  if (asked.some((n) => !Number.isInteger(n) || n < 1)) {
+    throw new RevisionValidationError('A day number to remove is not valid');
+  }
+  const unique = [...new Set(asked)];
+  if (unique.length > MAX_REMOVALS_PER_REQUEST) {
+    throw new RevisionValidationError(`At most ${MAX_REMOVALS_PER_REQUEST} nights can be removed at once`);
+  }
+  const wanted = new Set(unique);
+  const removed: NightRemovalPlan['removed'] = [];
+  const days: any[] = [];
+  for (const day of currentDays) {
+    const n = Number(day?.dayNumber);
+    if (!wanted.has(n)) {
+      days.push(day);
+      continue;
+    }
+    const kind = additionalKindOfDay(day);
+    if (kind !== 'pre_night' && kind !== 'post_night') {
+      throw new RevisionValidationError(`Day ${n} is not a pre night or a post night, so it cannot be removed here`);
+    }
+    removed.push({ dayNumber: n, kind, title: text(day?.title) });
+    wanted.delete(n);
+  }
+  if (wanted.size > 0) {
+    throw new RevisionValidationError(`Day ${[...wanted].sort((a, b) => a - b)[0]} is not in this booking, so it cannot be removed`);
+  }
+  return {
+    days,
+    removed,
+    frontRemoved: removed.filter((r) => r.kind === 'pre_night').length,
+    backRemoved: removed.filter((r) => r.kind === 'post_night').length,
+  };
 }
 
 // ── The plan ────────────────────────────────────────────────────────────────
@@ -701,6 +813,9 @@ export interface AdditionPlan {
   /** Days added in front of / behind the original days → the travel dates move by these. */
   frontCount: number;
   backCount: number;
+  /** Net change at each edge: days added minus pre / post nights removed in the same request. */
+  frontDelta: number;
+  backDelta: number;
   departureDate: string | null;
   returnDate: string | null;
 }
@@ -717,8 +832,11 @@ export function planAdditions(
   departureDate: string | null,
   returnDate: string | null,
   opts?: {
-    /** True when the request only changes who sleeps in nights that already exist (see applyNightUpdates). */
+    /** True when the request only changes who sleeps in nights that already exist (see applyNightUpdates), or removes nights. */
     allowEmpty?: boolean;
+    /** Pre / post nights taken out in the same request (see planNightRemovals): the travel dates move back by these. */
+    removedFront?: number;
+    removedBack?: number;
   },
 ): AdditionPlan {
   if (!Array.isArray(additions) || (additions.length === 0 && !opts?.allowEmpty)) {
@@ -742,6 +860,7 @@ export function planAdditions(
     const idx = insertionIndex(
       entries.map((e) => e.day),
       a.kind,
+      additionDateOf(day),
     );
     entries.splice(idx, 0, { day, oldNumber: null, kind: a.kind });
     if (isFront(a.kind)) frontCount++;
@@ -754,8 +873,12 @@ export function planAdditions(
   const added: AdditionPlan['added'] = [];
   const dep = toIsoDate(departureDate);
   const ret = toIsoDate(returnDate);
-  const newDep = dep ? shiftDateString(dep, -frontCount) : null;
-  const newRet = ret ? shiftDateString(ret, backCount) : null;
+  const removedFront = opts?.removedFront ?? 0;
+  const removedBack = opts?.removedBack ?? 0;
+  const frontDelta = frontCount - removedFront;
+  const backDelta = backCount - removedBack;
+  const newDep = dep ? shiftDateString(dep, -frontDelta) : null;
+  const newRet = ret ? shiftDateString(ret, backDelta) : null;
 
   const days = entries.map((e, i) => {
     const n = i + 1;
@@ -773,7 +896,7 @@ export function planAdditions(
     return e.oldNumber === n ? e.day : { ...e.day, dayNumber: n };
   });
 
-  return { days, mapping, newDayNumbers, added, frontCount, backCount, departureDate: newDep, returnDate: newRet };
+  return { days, mapping, newDayNumbers, added, frontCount, backCount, frontDelta, backDelta, departureDate: newDep, returnDate: newRet };
 }
 
 /** Sets check-in = `date`, check-out = the next day, on every hotel of a NEW day that carries those dates. */

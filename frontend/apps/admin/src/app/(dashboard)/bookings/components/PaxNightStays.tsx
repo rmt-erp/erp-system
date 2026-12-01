@@ -338,12 +338,18 @@ const beds = (n: number) => `${n} bed${n === 1 ? '' : 's'}`;
 // ── One pax, one hotel of a night: hotel → room inventory → room types / share a room ──
 
 /**
- * ONE hotel of ONE night, for ONE pax. Three levels, each opened by a click:
- *   hotel          → its room inventories (room categories)
- *   room inventory → every room type of it with its capacity ("Sleeps 3"), then "Share room with Pax 1 …" for every
- *                    room another pax already opened and that still has a free bed (a full room is shown, disabled)
- * Picking a room type opens a NEW room for this pax; picking "Share room with …" puts the pax in that room.
+ * ONE hotel of ONE night, for ONE pax. Opening the night shows:
+ *   · the hotel's room inventories (room categories), each a dropdown — when the hotel has none, its room types are
+ *     shown directly, with no inventory level;
+ *   · inside an inventory: EVERY room type of it ("Sleeps 3"), and straight after them "Share room with Pax A" /
+ *     "Share room with Pax B" for every room another pax already opened (a full room is shown, disabled).
+ * Picking a room type opens a NEW room for this pax; picking "Share room with …" puts the pax in that room, so a pax
+ * can share a twin opened by Pax A and another pax a triple opened by Pax B, on the same night.
  * It writes the same `choice` / `sharing` the night always had (lib/booking-night-pax.ts), so the save is unchanged.
+ *
+ * One night is booked in ONE inventory. Every inventory is listed, and picking a room type of another one switches
+ * the night to it — unless a pax who shares the night sleeps in a room type the other inventory does not offer; that
+ * inventory then says who is in the way instead of silently moving them.
  */
 function PaxHotelTree({
   uid,
@@ -365,12 +371,8 @@ function PaxHotelTree({
 }) {
   const { hotel, line, canAdd, index, slots } = view;
   const categories = hotelCategories(hotel);
-  const inventories: (string | null)[] = categories.length > 0 ? categories : [null];
   const activeCategory = line.choice.category ?? categories[0] ?? null;
   const placement = paxPlacement(slots, line.sharing, pax.id);
-  const othersPlaced = Object.values(line.sharing)
-    .flat()
-    .filter((id) => id !== pax.id).length;
   const radioName = `${uid}-${pax.id}-${index}`;
   const labelOf = (id: string) => {
     const p = allPax.find((x) => x.id === id);
@@ -378,137 +380,173 @@ function PaxHotelTree({
   };
 
   const placedText = placement
-    ? `Room ${placement.slot.roomNo} · ${placement.slot.roomTypeName}${placement.mates.length ? ` · with ${placement.mates.map(labelOf).join(', ')}` : ' · alone'}`
+    ? `${placement.slot.roomTypeName} · Room ${placement.slot.roomNo}${placement.mates.length ? ` · with ${placement.mates.map(labelOf).join(', ')}` : ' · alone'}`
     : 'No room chosen yet';
+
+  // Room types of the OTHER pax on this night (a room type is what keeps them in their room when the inventory changes).
+  const otherTypes = new Set(
+    slots.filter((s) => (line.sharing[s.key] ?? []).some((id) => id !== pax.id)).map((s) => s.roomTypeName),
+  );
 
   const pickNewRoom = (category: string | null, roomTypeName: string) => {
     let base = line;
-    if ((category ?? null) !== (activeCategory ?? null) && category) {
-      // Only reachable while no other pax is placed (otherwise the other inventories are locked, see below).
-      base = changeLineCategory(hotel, line, category);
-    }
+    if (category && (category ?? null) !== (activeCategory ?? null)) base = changeLineCategory(hotel, line, category);
     onChange(placePaxInNewRoom(roomOptionsOf(hotel, category), base, pax.id, roomTypeName));
   };
 
   // ── A hotel with fixed rooms (no room rates): the rooms of the trip stay, with the free beds in them
   if (!canAdd) {
     return (
-      <Disclosure title={hotelNameOf(hotel)} hint={placedText} icon={<Building2 className="h-3.5 w-3.5" />}>
-        <Disclosure title="Rooms of this stay" hint={`${slots.length} room${slots.length === 1 ? '' : 's'}`} icon={<BedDouble className="h-3.5 w-3.5" />}>
-          <div className="grid gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label={`Rooms at ${hotelNameOf(hotel)}`}>
-            {slots.map((slot) => {
-              const ids = line.sharing[slot.key] ?? [];
-              const mine = ids.includes(pax.id);
-              const full = !mine && ids.length >= slot.capacity;
-              const others = ids.filter((id) => id !== pax.id);
-              return (
-                <RoomChoice
-                  key={slot.key}
-                  name={radioName}
-                  checked={mine}
-                  disabled={disabled || full}
-                  title={`Room ${slot.roomNo} · ${slot.roomTypeName}`}
-                  detail={`Sleeps ${slot.capacity} · ${ids.length} of ${slot.capacity} taken${others.length ? ` · ${others.map(labelOf).join(', ')}` : ''}${full ? ' · Full' : ''}`}
-                  onSelect={() => onChange(placePaxInRoom(view.options, line, pax.id, slot.key, false))}
-                />
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-slate-400">
-            {saved
-              ? `These are the rooms booked for this night (${hotelRoomsText(hotel) || 'as booked'}). Choose which room ${paxLabel(pax)} sleeps in — the hotel, the rooms and the price do not change.`
-              : `This hotel has no room rates to choose from, so the night keeps the rooms of the trip stay (${hotelRoomsText(hotel) || 'as booked'}).`}
-          </p>
-        </Disclosure>
-      </Disclosure>
+      <div className="space-y-2">
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+          <Building2 className="h-3.5 w-3.5 text-slate-400" />
+          {hotelNameOf(hotel)}
+          <span className="font-normal text-slate-500">· {placedText}</span>
+        </p>
+        <div className="grid gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label={`Rooms at ${hotelNameOf(hotel)}`}>
+          {slots.map((slot) => {
+            const ids = line.sharing[slot.key] ?? [];
+            const mine = ids.includes(pax.id);
+            const full = !mine && ids.length >= slot.capacity;
+            const others = ids.filter((id) => id !== pax.id);
+            return (
+              <RoomChoice
+                key={slot.key}
+                name={radioName}
+                checked={mine}
+                disabled={disabled || full}
+                title={others.length > 0 ? `Share room with ${others.map(labelOf).join(', ')}` : `Room ${slot.roomNo} · ${slot.roomTypeName}`}
+                detail={`Room ${slot.roomNo} · ${slot.roomTypeName} · Sleeps ${slot.capacity} · ${ids.length} of ${slot.capacity} taken${full ? ' · Full' : ''}`}
+                onSelect={() => onChange(placePaxInRoom(view.options, line, pax.id, slot.key, false))}
+              />
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-slate-400">
+          {saved
+            ? `These are the rooms booked for this night (${hotelRoomsText(hotel) || 'as booked'}). Choose which room ${paxLabel(pax)} sleeps in.`
+            : `This hotel has no room rates to choose from, so the night keeps the rooms of the trip stay (${hotelRoomsText(hotel) || 'as booked'}).`}
+        </p>
+      </div>
     );
   }
 
+  /** Room types, then "Share room with …" — the list inside one inventory (or the whole hotel when it has no inventory). */
+  const renderChoices = (category: string | null, locked: boolean, blockers: string[]) => {
+    const isActive = (category ?? null) === (activeCategory ?? null);
+    const options = roomOptionsOf(hotel, category);
+    const shareRooms = isActive
+      ? slots
+          .filter((s) => (line.sharing[s.key] ?? []).some((id) => id !== pax.id))
+          .sort((a, b) => a.roomNo - b.roomNo)
+      : [];
+    return (
+      <div className="space-y-2" role="radiogroup" aria-label={`Room types of ${category ?? hotelNameOf(hotel)}`}>
+        {locked && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+            This night is booked in <span className="font-medium">{activeCategory}</span>. {blockers.join(', ')} sleep{blockers.length === 1 ? 's' : ''} in a room type that {category} does not offer, so
+            this inventory cannot be used until they are moved.
+          </p>
+        )}
+        <p className="text-[11px] font-semibold text-slate-500">Room types — opens a new room</p>
+        <div className="grid gap-1.5 sm:grid-cols-2">
+          {options.length === 0 && <p className="text-[11px] text-slate-400">This inventory has no room types.</p>}
+          {options.map((o) => (
+            <RoomChoice
+              key={o.roomTypeName}
+              name={radioName}
+              checked={isActive && !!placement?.owner && placement.slot.roomTypeName === o.roomTypeName}
+              disabled={disabled || locked}
+              title={o.roomTypeName}
+              detail={`Sleeps ${o.capacity} · ${beds(o.capacity)}`}
+              onSelect={() => pickNewRoom(category, o.roomTypeName)}
+            />
+          ))}
+        </div>
+
+        {isActive && (
+          <>
+            <p className="text-[11px] font-semibold text-slate-500">Share a room another pax already opened</p>
+            {shareRooms.length === 0 ? (
+              <p className="text-[11px] text-slate-400">No room has been opened by another pax yet. Once a pax picks a room type, you can share it here.</p>
+            ) : (
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {shareRooms.map((slot) => {
+                  const ids = line.sharing[slot.key] ?? [];
+                  const others = ids.filter((id) => id !== pax.id);
+                  const mine = ids.includes(pax.id);
+                  const isFull = !mine && ids.length >= slot.capacity;
+                  return (
+                    <RoomChoice
+                      key={slot.key}
+                      name={radioName}
+                      checked={mine && !placement?.owner}
+                      disabled={disabled || isFull}
+                      title={`Share room with ${others.map(labelOf).join(', ')}`}
+                      detail={`${slot.roomTypeName} · Room ${slot.roomNo} · ${ids.length} of ${slot.capacity} ${slot.capacity === 1 ? 'bed' : 'beds'} taken${isFull ? ' · Full' : ''}`}
+                      onSelect={() => onChange(placePaxInRoom(options, line, pax.id, slot.key, true))}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  // ── The hotel has NO room inventories: its room types are shown directly
+  if (categories.length === 0) {
+    return (
+      <div className="space-y-2">
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+          <Building2 className="h-3.5 w-3.5 text-slate-400" />
+          {hotelNameOf(hotel)}
+          <span className="font-normal text-slate-500">· {placedText}</span>
+        </p>
+        {renderChoices(null, false, [])}
+      </div>
+    );
+  }
+
+  // ── The hotel has room inventories: one dropdown each, with its room types and the rooms to share inside
   return (
-    <Disclosure title={hotelNameOf(hotel)} hint={placedText} icon={<Building2 className="h-3.5 w-3.5" />}>
-      {inventories.map((category) => {
-        const isActive = (category ?? null) === (activeCategory ?? null);
+    <div className="space-y-2">
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+        <Building2 className="h-3.5 w-3.5 text-slate-400" />
+        {hotelNameOf(hotel)}
+        <span className="font-normal text-slate-500">· {placedText}</span>
+      </p>
+      {categories.map((category) => {
+        const isActive = category === activeCategory;
         const options = roomOptionsOf(hotel, category);
-        const locked = !isActive && othersPlaced > 0;
-        const mineHere = isActive && !!placement;
-
-        // Rooms another pax opened: the ones with a free bed, the one this pax shares, and the full ones (disabled).
-        const free = isActive ? joinableRooms(slots, line.sharing, pax.id, true) : [];
-        const shared = isActive && placement && !placement.owner ? [placement.slot] : [];
-        const full = isActive
-          ? slots.filter((s) => {
-              const ids = line.sharing[s.key] ?? [];
-              return ids.length > 0 && !ids.includes(pax.id) && ids.length >= s.capacity;
-            })
+        const blockerTypes = isActive ? [] : [...otherTypes].filter((t) => !options.some((o) => o.roomTypeName === t));
+        const locked = blockerTypes.length > 0;
+        const blockers = locked
+          ? Array.from(
+              new Set(
+                slots
+                  .filter((s) => blockerTypes.includes(s.roomTypeName))
+                  .flatMap((s) => (line.sharing[s.key] ?? []).filter((id) => id !== pax.id).map(labelOf)),
+              ),
+            )
           : [];
-        const shareRooms = [...free, ...shared, ...full].sort((a, b) => a.roomNo - b.roomNo);
-
+        const mineHere = isActive && !!placement;
         return (
           <Disclosure
-            key={category ?? 'rooms'}
-            title={category ?? 'Room inventory'}
-            hint={locked ? 'Not available — another pax is already placed in a different inventory' : `${options.length} room type${options.length === 1 ? '' : 's'}`}
+            key={category}
+            title={category}
+            hint={`${options.length} room type${options.length === 1 ? '' : 's'}${isActive ? ' · booked inventory of this night' : ''}`}
             icon={<BedDouble className="h-3.5 w-3.5" />}
-            badge={mineHere ? <Pill tone="blue">Selected</Pill> : undefined}
+            badge={mineHere ? <Pill tone="blue">Selected</Pill> : locked ? <Pill tone="amber">In use</Pill> : undefined}
+            defaultOpen={categories.length === 1 || mineHere}
           >
-            {locked ? (
-              <p className="text-[11px] text-slate-500">
-                One night uses one room inventory. Another pax is already in <span className="font-medium">{activeCategory}</span>, so every pax on this night stays in it.
-              </p>
-            ) : (
-              <>
-                <div className="space-y-1.5" role="radiogroup" aria-label={`Room types of ${category ?? 'this inventory'}`}>
-                  <p className="text-[11px] font-semibold text-slate-500">Room types — opens a new room</p>
-                  <div className="grid gap-1.5 sm:grid-cols-2">
-                    {options.map((o) => (
-                      <RoomChoice
-                        key={o.roomTypeName}
-                        name={radioName}
-                        checked={isActive && !!placement?.owner && placement.slot.roomTypeName === o.roomTypeName}
-                        disabled={disabled}
-                        title={o.roomTypeName}
-                        detail={`Sleeps ${o.capacity} · ${beds(o.capacity)}`}
-                        onSelect={() => pickNewRoom(category, o.roomTypeName)}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                {isActive && (
-                  <div className="space-y-1.5" role="radiogroup" aria-label="Share a room">
-                    <p className="text-[11px] font-semibold text-slate-500">Share a room</p>
-                    {shareRooms.length === 0 ? (
-                      <p className="text-[11px] text-slate-400">
-                        No room has been opened yet. Once a pax picks a room type, the next pax can share it here.
-                      </p>
-                    ) : (
-                      <div className="grid gap-1.5 sm:grid-cols-2">
-                        {shareRooms.map((slot) => {
-                          const ids = line.sharing[slot.key] ?? [];
-                          const others = ids.filter((id) => id !== pax.id);
-                          const isFull = !ids.includes(pax.id) && ids.length >= slot.capacity;
-                          return (
-                            <RoomChoice
-                              key={slot.key}
-                              name={radioName}
-                              checked={!!placement && !placement.owner && placement.slot.key === slot.key}
-                              disabled={disabled || isFull}
-                              title={`Share room with ${others.map(labelOf).join(', ')}`}
-                              detail={`Room ${slot.roomNo} · ${slot.roomTypeName} · ${ids.length} of ${slot.capacity} ${slot.capacity === 1 ? 'bed' : 'beds'} taken${isFull ? ' · Full' : ''}`}
-                              onSelect={() => onChange(placePaxInRoom(options, line, pax.id, slot.key, true))}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+            {renderChoices(category, locked, blockers)}
           </Disclosure>
         );
       })}
-    </Disclosure>
+    </div>
   );
 }
 
@@ -535,6 +573,8 @@ export interface ExistingNightView {
   /** yyyy-MM-dd, or null when it cannot be known. */
   date: string | null;
   hotels: ExistingNightHotel[];
+  /** The hotel line(s) of the night exactly as saved (with their booked rooms) — what "Edit" starts from. */
+  lines: any[];
   /**
    * The hotel line(s) of the night, set up for editing: the rooms that were booked for the night are FIXED (no rate
    * card, so no new rooms can be opened) and a pax can only be moved between them.
@@ -588,6 +628,7 @@ export function existingNightViews(days: any[] | null | undefined, pax: BookingP
             paxIds: Array.isArray(r?.paxIds) ? r.paxIds.filter((id: unknown) => typeof id === 'string') : [],
           })),
         })),
+        lines,
         editHotels,
         baseline: {
           uid: `existing-${e.dayNumber}`,
@@ -857,7 +898,7 @@ function NightStayRow<T extends NightAddition>({
 
       {expanded && (
         <div id={panelId} className="space-y-3 border-t border-slate-100 px-3 py-2.5">
-          {!stays && <p className="text-[11px] text-slate-500">Not staying this night. Open the hotel and choose a room to add {paxLabel(pax)} to it.</p>}
+          {!stays && <p className="text-[11px] text-slate-500">Not staying this night. Choose a room below to add {paxLabel(pax)} to it.</p>}
           {placeableViews.map((v) => (
             <PaxHotelTree
               key={v.index}
@@ -893,6 +934,7 @@ export function PaxNightStays<T extends NightAddition>({
   loadingRooms,
   onChange,
   customSlot,
+  onlyKind,
 }: {
   pax: BookingPaxDetail;
   /** Every pax, with their edited names — used to say who shares a room. */
@@ -911,9 +953,14 @@ export function PaxNightStays<T extends NightAddition>({
   onChange: (next: T) => void;
   /** The "Custom pre / post night" form of this pax (see PaxCustomNight.tsx). Without it, no night means no section. */
   customSlot?: React.ReactNode;
+  /**
+   * The kind the user came here to work on. When set, ONLY that kind is listed (Pre night → pre nights only, saved and
+   * new; Post night → post nights only). Without it, the kinds being added decide (both kinds when nothing is added).
+   */
+  onlyKind?: 'pre_night' | 'post_night' | null;
 }) {
   if (nights.length === 0 && existing.length === 0 && !customSlot) return null;
-  const sorted = sortNights(nights);
+  const sorted = sortNights(onlyKind ? nights.filter((n) => n.kind === onlyKind) : nights);
   const staysIn = (n: T) => paxStaysOn(n, hotelsFor(n), pax.id);
   const staysInSaved = (e: ExistingNightView) => paxStaysOn(currentNight(e, existingEdits), e.editHotels, pax.id);
   const stayCount = sorted.filter(staysIn).length;
@@ -927,7 +974,7 @@ export function PaxNightStays<T extends NightAddition>({
       { kind: 'post_night', label: 'Post night' },
     ] as const
   )
-    .filter((g) => addingKinds.size === 0 || addingKinds.has(g.kind))
+    .filter((g) => (onlyKind ? g.kind === onlyKind : addingKinds.size === 0 || addingKinds.has(g.kind)))
     .map((g) => ({
       ...g,
       added: sorted.filter((n) => n.kind === g.kind),
@@ -957,8 +1004,11 @@ export function PaxNightStays<T extends NightAddition>({
           </span>
         )}
       </div>
-      {sorted.length === 0 && existing.length === 0 && (
-        <p className="text-[11px] text-slate-400">No pre night or post night is being added yet. Use the button below to add one for this pax.</p>
+      {groups.length === 0 && (
+        <p className="text-[11px] text-slate-400">
+          {onlyKind === 'pre_night' ? 'There is no pre night in this booking and none is being added yet.' : onlyKind === 'post_night' ? 'There is no post night in this booking and none is being added yet.' : 'No pre night or post night is being added yet.'}{' '}
+          Use the button below to add one for this pax.
+        </p>
       )}
       {groups.map((g) => {
         // Earlier nights and new nights of this kind, in date order.

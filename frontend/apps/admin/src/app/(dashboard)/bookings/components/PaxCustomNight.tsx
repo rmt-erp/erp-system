@@ -41,6 +41,7 @@ const inputClass =
   'h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-900 outline-none focus:border-slate-400 disabled:bg-slate-50 disabled:text-slate-400';
 
 export function PaxCustomNight<T extends NightAddition>({
+  defaultKind = 'pre_night',
   pax,
   allPax,
   nights,
@@ -53,6 +54,8 @@ export function PaxCustomNight<T extends NightAddition>({
   onCreate,
   onUpdate,
 }: {
+  /** The kind the form starts with (the kind the user is working on). */
+  defaultKind?: NightKindOption;
   pax: BookingPaxDetail;
   allPax: BookingPaxDetail[];
   /** Every pre night / post night already on the list. */
@@ -69,7 +72,7 @@ export function PaxCustomNight<T extends NightAddition>({
   onUpdate: (next: T) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState<NightKindOption>('pre_night');
+  const [kind, setKind] = useState<NightKindOption>(defaultKind);
   const [date, setDate] = useState('');
   const [nightsText, setNightsText] = useState('1');
   const [picked, setPicked] = useState<any[] | null>(null);
