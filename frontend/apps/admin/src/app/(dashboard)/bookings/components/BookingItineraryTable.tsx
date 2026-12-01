@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Chang
 import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Loader2, PlaneLanding, PlaneTakeoff } from "lucide-react";
+import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Loader2, PlaneLanding, PlaneTakeoff, ExternalLink } from "lucide-react";
 import { paxFlightLeg, type PaxFlightKind } from "@/lib/booking-pax";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { apiClient } from "@/lib/api/client";
 import { vendorApi } from "@/lib/api/vendorApi";
@@ -82,6 +83,15 @@ interface RowItem {
   roomLines?: string[];
   /** Hotel items only — the room inventory (category) the rooms were picked from, as set up on the vendor. */
   roomCategory?: string;
+  /** Hotel items only — every meal / extra picked for the stay on the itinerary (`included` = comes with the room plan, no extra charge). */
+  mealExtras?: MealExtraLine[];
+}
+
+/** One meal / extra shown in the Stay → "Meals & Extras" cell. */
+interface MealExtraLine {
+  label: string;
+  /** True when the meal is part of the room plan (e.g. BB / HB in the room name) rather than an extra the user added. */
+  included?: boolean;
 }
 
 interface DayRow {
@@ -181,6 +191,8 @@ const normalizeRoleName = (role: string) => (role ?? "").toLowerCase().replace(/
 const ALL_ROLES = "__all_roles__";
 /** Upper bound on vehicle slots shown for one transport selection (guards against a bad quantity value). */
 const MAX_VEHICLE_SLOTS = 20;
+/** Same guard for International / Mountain lines, which get one row per pax flight on the date. */
+const MAX_FLIGHT_SLOTS = 60;
 const EMPTY_ASSIGNMENT: VehicleAssignment = { vehicleNumber: "", roadCaptainId: null, roadCaptainName: null };
 const clampQty = (v: unknown): number => {
   const n = Math.floor(Number(v));
@@ -197,8 +209,8 @@ const normName = (s: string | null | undefined) => (s ?? "").trim().toLowerCase(
 /**
  * Transport services whose name contains one of these words (case-insensitive) are flight-linked
  * (e.g. "International Transfer", "Mountain Flight"). For them the Vehicle Number / Road Captain /
- * Transport Status cells are collapsed behind a "View more" button, which also reveals the flight
- * number / date / time of the pax flying on that day.
+ * Transport Status cells are collapsed behind a "View more" button, which opens a modal with one row per pax
+ * flight on that day (flight number / date / time and the pax's details).
  */
 const FLIGHT_TRANSPORT_KEYWORDS = ["international", "mountain"];
 function isFlightTransport(item: Pick<RowItem, "name" | "serviceName">): boolean {
@@ -302,7 +314,7 @@ function sectionForDepartment(dept: { code?: string | null; name?: string | null
 /** Approximate widths (px) of each column group — they add up to the table's original 2900px minimum. */
 const SECTION_MIN_WIDTH: Record<"day" | SectionKey, number> = {
   day: 340,
-  stay: 560,
+  stay: 720,
   transport: 700,
   flight: 1040,
   guide: 430,
@@ -380,6 +392,87 @@ function listedRoomsOf(h: any): number | null {
   return Number.isFinite(qty) && qty > 0 ? qty : null;
 }
 
+// Meal-plan codes a hotel puts in a room-type name ("Deluxe Double BB"). Same table the itinerary's Meals & Extras
+// editor uses, so what shows here matches what was ticked while creating the booking. "Room only" is not a meal.
+const MEAL_PLAN_CODES: Array<{ keywords: string[]; code: string; label: string }> = [
+  { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB", label: "Bed & Breakfast" },
+  { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB", label: "Half Board" },
+  { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB", label: "Full Board" },
+  { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI", label: "All Inclusive" },
+  { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD", label: "Breakfast & Dinner" },
+  { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI", label: "Lunch Included" },
+  { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI", label: "Dinner Included" },
+];
+
+function detectMealPlanCodes(roomTypeName: string): string[] {
+  const upper = (roomTypeName ?? "").toUpperCase();
+  const found: string[] = [];
+  for (const plan of MEAL_PLAN_CODES) {
+    const matched = plan.keywords.some((kw) => {
+      if (kw.includes(" ") || kw.includes("-") || kw.includes("&")) return upper.includes(kw);
+      return new RegExp(`(?<![A-Z])${kw}(?![A-Z])`, "i").test(upper);
+    });
+    if (matched && !found.includes(plan.code)) found.push(plan.code);
+  }
+  return found;
+}
+
+function mealNameMatchesPlan(mealName: string, code: string): boolean {
+  const plan = MEAL_PLAN_CODES.find((p) => p.code === code);
+  if (!plan) return false;
+  const upper = (mealName ?? "").trim().toUpperCase();
+  return plan.keywords.some((kw) => kw === upper) || (mealName ?? "").trim() === plan.label;
+}
+
+/**
+ * Every meal / extra chosen for a hotel stay on the itinerary:
+ *  • vendor meals / extras ticked in the Meals & Extras tab (`_selectedMealExtraIds`),
+ *  • meals that come with the room plan (BB, HB … in the assigned room names) — marked `included`,
+ *  • older itineraries: mandatory / ticked `mealLines`.
+ * Duplicates are removed (case-insensitive). Empty array when nothing was chosen.
+ */
+function mealExtrasOf(h: any): MealExtraLine[] {
+  const out: MealExtraLine[] = [];
+  const seen = new Set<string>();
+  const add = (label: unknown, included = false) => {
+    const text = typeof label === "string" ? label.trim() : "";
+    if (!text) return;
+    const key = text.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ label: text, included });
+  };
+
+  const vendorMeals: any[] = Array.isArray(h?._vendorMealExtras) ? h._vendorMealExtras : [];
+  const selectedIds: any[] = Array.isArray(h?._selectedMealExtraIds) ? h._selectedMealExtraIds : [];
+  const roomNames: string[] = ((h?._assignedRoomTypes?.length ? h._assignedRoomTypes : h?._assignedRooms) ?? [])
+    .map((r: any) => r?.roomTypeName)
+    .filter((n: any): n is string => typeof n === "string" && n.trim() !== "");
+  const planCodes = Array.from(new Set(roomNames.flatMap(detectMealPlanCodes)));
+
+  for (const m of vendorMeals) {
+    const name = typeof m?.name === "string" ? m.name.trim() : "";
+    if (!name) continue;
+    const auto = planCodes.some((c) => mealNameMatchesPlan(name, c));
+    if (auto) add(`${m?.emoji ? `${m.emoji} ` : ""}${name}`, true);
+    else if (selectedIds.includes(m?.id ?? m?.name)) add(`${m?.emoji ? `${m.emoji} ` : ""}${name}`);
+  }
+
+  // A room plan whose meal is not listed among the vendor's extras still feeds the guest — show it by its plan name.
+  for (const code of planCodes) {
+    const plan = MEAL_PLAN_CODES.find((p) => p.code === code);
+    if (plan && !vendorMeals.some((m) => mealNameMatchesPlan(String(m?.name ?? ""), code))) add(plan.label, true);
+  }
+
+  const mealLines: any[] = Array.isArray(h?.mealLines) ? h.mealLines : [];
+  const ticked: number[] = Array.isArray(h?._selectedMealIdxs) ? h._selectedMealIdxs : [];
+  mealLines.forEach((m, i) => {
+    if (m?.mandatory || ticked.includes(i)) add(m?.name, !!m?.mandatory);
+  });
+
+  return out;
+}
+
 /** Build the flattened per-day rows this table renders, from the raw itinerary days. */
 function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayRow[] {
   // Rooms the pax were actually put in (Edit / Amend → Room sharing). When there are any, every hotel stay of the
@@ -419,6 +512,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
           listedRooms: listedRoomsOf(h),
           roomLines: useBooked ? bookedLines : selectedRoomLines(h),
           roomCategory: roomCategoryOf(h),
+          mealExtras: mealExtrasOf(h),
         };
       }),
       transport: (day?.transportSelections ?? []).map((t: any, i: number) => ({
@@ -1280,7 +1374,7 @@ function PickerCell({
             {notice}
           </div>
         )}
-        <div className="max-h-64 overflow-y-auto p-1">
+        <div className="max-h-64 overflow-y-auto p-1" onWheel={(e) => e.stopPropagation()}>
           {onClear && selectedId && (
             <button
               type="button"
@@ -1454,6 +1548,44 @@ function StayRoomCell({ items, field }: { items: RowItem[]; field: "rooms" | "ca
               lines.map((line, j) => (
                 <div key={j} className="font-medium text-slate-700">{line}</div>
               ))
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Stay → "Meals & Extras" cell. One block per hotel of the day, in the same order as the Accommodation cell next
+ * to it. Shows every meal / extra picked on the itinerary; plan meals are tagged "included". Read-only.
+ */
+function StayMealsCell({ items }: { items: RowItem[] }) {
+  if (items.length === 0) return <span className="text-slate-300">—</span>;
+  return (
+    <div className="flex flex-col gap-2">
+      {items.map((it, i) => {
+        const meals = it.mealExtras ?? [];
+        return (
+          <div key={i} className="min-h-8 leading-tight">
+            {meals.length === 0 ? (
+              <span className="text-slate-300">—</span>
+            ) : (
+              <div className="flex flex-wrap gap-1">
+                {meals.map((m, j) => (
+                  <span
+                    key={j}
+                    title={m.included ? "Included in the room plan" : "Extra added on the itinerary"}
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight ${
+                      m.included
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-violet-200 bg-white text-violet-700"
+                    }`}
+                  >
+                    {m.label}
+                  </span>
+                ))}
+              </div>
             )}
           </div>
         );
@@ -2179,7 +2311,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   const [downloadingTicket, setDownloadingTicket] = useState<string | null>(null);
 
-  // International / Mountain transport lines that are expanded ("View more"), keyed `dayNumber:transportIndex`.
+  // International / Mountain transport lines whose "View more" modal is open, keyed `dayNumber:transportIndex`.
   const [expandedTransport, setExpandedTransport] = useState<Set<string>>(() => new Set());
   const toggleTransportDetails = (key: string) =>
     setExpandedTransport((prev) => {
@@ -2356,46 +2488,30 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   }
 
   /**
-   * Pax of this day grouped by flight kind and TIME — one group = one vehicle. Pax landing on the same date at the
-   * same time share a vehicle; pax landing the same date at different times each need their own, and so do pax
-   * flying OUT that day (a pick-up at the airport and a drop-off at the airport are two different trips). Pax with
-   * no time yet are kept together in one trailing group of their kind. Arrival groups come first (sorted by time),
-   * then departure groups — so adding a departure never moves the vehicles already picked for the arrivals.
+   * The rows of the "View more" modal: ONE PER PAX FLIGHT on this day's date, in a stable order — arrivals first
+   * (by time), then departures (by time), pax order when the times are equal. A pick-up at the airport and a
+   * drop-off at the airport are different trips, and adding a departure never moves the rows already filled in
+   * for the arrivals. Row `k` of the modal is vehicle slot `k` of the transport line.
    */
-  function paxVehicleGroupsForDay(dayNumber: number): PaxVehicleGroup[] {
-    const d = dateForDay(dayNumber);
-    if (!d || !paxDetails?.length) return [];
-    const key = format(d, "yyyy-MM-dd");
-    const groups = new Map<string, PaxVehicleGroup>();
-    for (const p of paxDetails) {
-      for (const kind of PAX_FLIGHT_KINDS) {
-        const leg = paxFlightLeg(p, kind);
-        if (leg.date !== key) continue;
-        const gk = `${kind}|${leg.time}`;
-        if (!groups.has(gk)) groups.set(gk, { kind, time: leg.time, flightNumbers: [], pax: [] });
-        const g = groups.get(gk)!;
-        if (leg.number && !g.flightNumbers.some((x) => x.toLowerCase() === leg.number.toLowerCase())) g.flightNumbers.push(leg.number);
-        g.pax.push(p.paxName?.trim() || `Pax ${p.label}`);
-      }
-    }
-    return Array.from(groups.values()).sort(
-      (a, b) =>
-        PAX_FLIGHT_KINDS.indexOf(a.kind) - PAX_FLIGHT_KINDS.indexOf(b.kind) ||
-        (a.time || "99:99").localeCompare(b.time || "99:99"),
-    );
+  function paxFlightSlotsForDay(dayNumber: number): PaxFlightRow[] {
+    return paxFlightsForDay(dayNumber)
+      .map((f, n) => ({ f, n }))
+      .sort((a, b) => PAX_FLIGHT_KINDS.indexOf(a.f.kind) - PAX_FLIGHT_KINDS.indexOf(b.f.kind) || a.n - b.n)
+      .map(({ f }) => f);
   }
 
   /**
    * How many vehicle slots one transport selection has on a day. Normal transport: the itinerary's quantity.
-   * International / Mountain (flight-linked): at least one vehicle per distinct flight time of the pax flying that
-   * day — so two pax landing the same date at 03:00 and 10:00 get two vehicles — and never fewer than the quantity
-   * on the itinerary or the vehicles already saved.
+   * International / Mountain (flight-linked): one per pax flight on that date (so 3 pax flying that day = 3 rows),
+   * never fewer than the vehicles already saved. With no pax flight on the date it falls back to the itinerary's
+   * quantity, as before.
    */
   function slotCountFor(dayNumber: number, item: RowItem, index: number): number {
     const qty = item.vehicleQty ?? 1;
     if (!isFlightTransport(item)) return qty;
     const saved = supplierFor("transport" as SupplierType, dayNumber, index)?.vehicleAssignments?.length ?? 0;
-    return Math.min(MAX_VEHICLE_SLOTS, Math.max(qty, paxVehicleGroupsForDay(dayNumber).length, saved));
+    const flights = paxFlightSlotsForDay(dayNumber).length;
+    return Math.min(MAX_FLIGHT_SLOTS, Math.max(flights > 0 ? flights : qty, saved));
   }
 
   /** Nth item of `type` on a given day <-> Nth seeded supplier-status row of that type/day. */
@@ -2512,6 +2628,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   // date → (slot → value) for every vehicle number / road captain already picked,
   // so one vehicle or one captain can't be put on two vehicles on the same date.
+  // International / Mountain lines are left out on purpose: one vehicle (and one road captain) can serve several pax /
+  // flights on the same date, so their rows neither hide a vehicle or captain from each other nor from anyone else.
   const assignmentsTakenByDate = useMemo(() => {
     const vehicles = new Map<string, Map<string, string>>();
     const captains = new Map<string, Map<string, string>>();
@@ -2520,6 +2638,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       if (!vehicles.has(dk)) vehicles.set(dk, new Map());
       if (!captains.has(dk)) captains.set(dk, new Map());
       row.transport.forEach((item, i) => {
+        if (isFlightTransport(item)) return;
         const saved = supplierFor("transport" as SupplierType, row.dayNumber, i)?.vehicleAssignments ?? [];
         const slots = Math.max(slotCountFor(row.dayNumber, item, i), saved.length);
         for (let k = 0; k < slots; k++) {
@@ -2534,9 +2653,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, suppliersByTypeDay, departureDate, returnDate, paxDetails]);
 
-  /** Values picked in OTHER slots on the same date. */
+  /**
+   * Values picked in OTHER slots on the same date. Always empty for International / Mountain lines — the same
+   * vehicle and the same road captain may be picked on as many of their rows (pax) as needed.
+   */
   function takenElsewhere(kind: "vehicles" | "captains", dayNumber: number, index: number, k: number): Set<string> {
     const used = new Set<string>();
+    const line = rows.find((r) => r.dayNumber === dayNumber)?.transport[index];
+    if (line && isFlightTransport(line)) return used;
     const slot = `${dayNumber}:${index}:${k}`;
     assignmentsTakenByDate[kind].get(dateKeyForDay(dayNumber))?.forEach((val, s) => {
       if (s !== slot) used.add(val);
@@ -2648,17 +2772,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     while (next.length <= k) next.push({ ...EMPTY_ASSIGNMENT });
     next[k] = { ...next[k], ...patch };
 
-    // International / Mountain: keep one entry per vehicle slot (so the confirm check knows every flight's vehicle is
-    // still needed) and remember which flight time each vehicle was assigned for.
+    // International / Mountain: keep one entry per pax-flight row (so the confirm check knows every row's vehicle is
+    // still needed) and remember which flight time each row was assigned for.
     const item = rows.find((r) => r.dayNumber === dayNumber)?.transport[index];
     if (item && isFlightTransport(item)) {
-      const groups = paxVehicleGroupsForDay(dayNumber);
+      const flights = paxFlightSlotsForDay(dayNumber);
       const total = slotCountFor(dayNumber, item, index);
       while (next.length < total) next.push({ ...EMPTY_ASSIGNMENT });
-      // Drop leftover EMPTY entries beyond the slots still needed (e.g. a pax's flight time was changed).
+      // Drop leftover EMPTY entries beyond the slots still needed (e.g. a pax's flight was changed or removed).
       while (next.length > total && !next[next.length - 1].vehicleNumber && !next[next.length - 1].roadCaptainId && !next[next.length - 1].tourOfficerId) next.pop();
       next.forEach((a, n) => {
-        if (n === k || !a.flightTime) a.flightTime = groups[n]?.time || a.flightTime || null;
+        if (n === k || !a.flightTime) a.flightTime = flights[n]?.flightTime || a.flightTime || null;
       });
     }
     vehicleMutation.mutate({ id: supplier.id, assignments: next });
@@ -2735,7 +2859,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const confirmedCount = shownSuppliers.filter((s) => s.status === "confirmed").length;
   const visibleColumnCount =
     2 +
-    (sections.stay ? 4 : 0) +
+    (sections.stay ? 5 : 0) +
     (sections.transport ? 5 : 0) +
     (sections.flight ? 8 : 0) +
     (sections.guide ? 3 : 0) +
@@ -2817,7 +2941,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // Accommodation header cells — rendered either in their original spot (full
   // table) or as the LAST columns (department view). See `stayLast`.
   const stayBannerTh = (
-    <th colSpan={4} data-task-section="stay" className={`sec-stay px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>
+    <th colSpan={5} data-task-section="stay" className={`sec-stay px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>
       <BannerContent label="Stay" action={bandActions("stay", "stay")} />
     </th>
   );
@@ -2826,6 +2950,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       <th className={thc("stay", true)}>Accommodation</th>
       <th className={thc("stay")}>No. of Rooms</th>
       <th className={thc("stay")}>Room Category</th>
+      <th className={thc("stay")}>Meals &amp; Extras</th>
       <th className={thc("stay")}>Accommodation Status</th>
     </>
   );
@@ -2984,19 +3109,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} heldRooms={blockHeldRooms} /></td>
                   <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="rooms" /></td>
                   <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="category" /></td>
+                  <td className={tdc("stay", odd, "min-w-[160px]")}><StayMealsCell items={row.accommodation} /></td>
                   <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
                 </>
               );
-              // "View more" panels of International / Mountain transport lines: flight number / date / time of the
-              // pax flying on THIS day (matched on the pax's flight date), shown right under the Transport band.
+              // "View more" modals of International / Mountain transport lines: vehicles, flight number / date / time of
+              // the pax flying on THIS day (matched on the pax's flight date). Opened from the Vehicle Number cell.
               const detailItems = sections.transport
                 ? row.transport
                     .map((item, i) => ({ item, i }))
                     .filter(({ item, i }) => isFlightTransport(item) && expandedTransport.has(`${row.dayNumber}:${i}`))
                 : [];
-              const leadCols = 2 + (sections.stay && !stayLast ? 4 : 0);
-              const trailCols = visibleColumnCount - leadCols - 5;
-              const dayFlights = detailItems.length > 0 ? paxFlightsForDay(row.dayNumber) : [];
               return (
                 <Fragment key={row.dayNumber}>
                 <tr>
@@ -3024,11 +3147,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   {/* Transport: Transport · Vehicle Booked · Vehicle Number · Road Captain · Status.
                       One aligned line per booked vehicle (a selection with quantity 2 has two). */}
                   {(() => {
-                    // International / Mountain transport: Vehicle Number · Road Captain · Status stay behind "View more".
-                    const collapsedFor = (it: RowItem, i: number) =>
-                      isFlightTransport(it) && !expandedTransport.has(`${row.dayNumber}:${i}`);
-                    // A collapsed International / Mountain line is one line (just the button); expanded it has one
-                    // line per vehicle (one per distinct pax flight time).
+                    // International / Mountain transport: Vehicle Number · Road Captain stay behind "View more", which
+                    // opens a modal — so in the table the line is always a single line (just the button + the Status).
+                    const collapsedFor = (it: RowItem, _i: number) => isFlightTransport(it);
                     const slots = row.transport.flatMap((item, i) =>
                       Array.from({ length: collapsedFor(item, i) ? 1 : slotCountFor(row.dayNumber, item, i) }, (_, k) => ({ item, i, k })),
                     );
@@ -3040,7 +3161,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
                       >
                         View more
-                        <ChevronDown className="h-3 w-3" />
+                        <ExternalLink className="h-3 w-3" />
                       </button>
                     );
                     return (
@@ -3171,7 +3292,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             <div className="flex flex-col gap-2">
                               {slots.map(({ item, i, k }, n) => (
                                 <div key={n} className={SLOT}>
-                                  {collapsedFor(item, i) ? null : k === 0 ? (
+                                  {k === 0 ? (
                                     <StatusCell
                                       supplier={supplierFor("transport" as SupplierType, row.dayNumber, i)}
                                       confirmBlockedReason={transportConfirmBlock(row.dayNumber, i, slotCountFor(row.dayNumber, item, i))}
@@ -3443,30 +3564,29 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   {sections.stay && stayLast && stayCells}
                 </tr>
                 {detailItems.map(({ item, i }) => (
-                  <tr key={`${row.dayNumber}:${i}:flight`}>
-                    <td colSpan={leadCols} className={tdc("day", odd)} />
-                    <td colSpan={5} className={tdc("transport", odd, "", true)}>
-                      <div className="rounded-lg border border-sky-200 bg-white/90 p-3">
-                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-800">
-                            {item.name || "Transport"}
-                            {item.serviceName ? ` · ${item.serviceName}` : ""} — flight details
-                            {dateForDay(row.dayNumber) ? ` · ${format(dateForDay(row.dayNumber)!, "d MMM yyyy")}` : ""}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => toggleTransportDetails(`${row.dayNumber}:${i}`)}
-                            className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
-                          >
-                            View less
-                            <ChevronDown className="h-3 w-3 rotate-180" />
-                          </button>
-                        </div>
-                        {/* One line per vehicle. International / Mountain: one vehicle per distinct pax flight time on this
-                            date (same date + same time → shared vehicle; same date, different time → separate vehicle). */}
+                  <Dialog
+                    key={`${row.dayNumber}:${i}:flight`}
+                    open
+                    onOpenChange={(o) => {
+                      if (!o) toggleTransportDetails(`${row.dayNumber}:${i}`);
+                    }}
+                  >
+                    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-6xl">
+                      <DialogHeader>
+                        <DialogTitle>
+                          {item.name || "Transport"}
+                          {item.serviceName ? ` · ${item.serviceName}` : ""}
+                        </DialogTitle>
+                        <DialogDescription>
+                          Vehicle &amp; flight details
+                          {dateForDay(row.dayNumber) ? ` · ${format(dateForDay(row.dayNumber)!, "d MMM yyyy")}` : ""}
+                        </DialogDescription>
+                      </DialogHeader>
+                      <div className="min-w-0">
+                        {/* One row per pax flight on this date (arrivals first, then departures), with that pax's details. */}
                         {(() => {
                           const count = slotCountFor(row.dayNumber, item, i);
-                          const groups = paxVehicleGroupsForDay(row.dayNumber);
+                          const flights = paxFlightSlotsForDay(row.dayNumber);
                           const synced = !!supplierFor("transport" as SupplierType, row.dayNumber, i);
                           // Why the dropdowns are switched off (they are only ever off for one of these reasons).
                           const lockReason = readOnly
@@ -3478,9 +3598,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 : null;
                           const cannotEdit = !!lockReason || !synced;
                           const typeOptions: PickerOption[] = vehicleTypes.map((t) => ({ id: t.id, label: t.name }));
-                          const sameTimePax = groups.length === 1 && groups[0].pax.length > 1;
-                          // Only arrival flights on this date → the wording stays exactly as it always was.
-                          const hasDeparture = groups.some((x) => x.kind === "departure");
+                          const dayDate = dateForDay(row.dayNumber);
                           return (
                             <>
                               {lockReason && (
@@ -3501,16 +3619,16 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                   </button>
                                 </div>
                               )}
-                              {groups.length > 1 && (
+                              {flights.length > 0 ? (
                                 <div className="mb-2 rounded-md border border-sky-100 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-800">
-                                  {hasDeparture
-                                    ? `Pax arrive or depart on this date on ${groups.length} different flights, so ${groups.length} vehicles are needed — one per arrival / departure flight time.`
-                                    : `Pax land on this date at ${groups.length} different times, so ${groups.length} vehicles are needed — one per flight time.`}
+                                  {dayDate ? `${format(dayDate, "d MMM yyyy")} · ` : ""}
+                                  {flights.length} pax flight{flights.length === 1 ? "" : "s"} on this date — one row per pax.
                                 </div>
-                              )}
-                              {sameTimePax && (
-                                <div className="mb-2 text-[11px] text-slate-500">
-                                  All {groups[0].pax.length} pax {groups[0].kind === "departure" ? "depart" : "land"} at the same time, so one vehicle is enough.
+                              ) : (
+                                <div className="mb-2 text-[11px] text-slate-400">
+                                  {dayDate
+                                    ? "No pax has an arrival or departure flight on this date."
+                                    : "This day has no date yet, so pax flights can’t be matched."}
                                 </div>
                               )}
                               <div className="mb-3 overflow-x-auto">
@@ -3518,6 +3636,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                   <thead>
                                     <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                                       <th className="py-1 pr-3">Vehicle</th>
+                                      <th className="py-1 pr-3">Pax</th>
                                       <th className="py-1 pr-3">For flight</th>
                                       <th className="py-1 pr-3">Vehicle Booked</th>
                                       <th className="py-1 pr-3">Vehicle Number</th>
@@ -3528,7 +3647,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                   <tbody>
                                     {Array.from({ length: count }, (_, k) => {
                                       const a = assignmentFor(row.dayNumber, i, k);
-                                      const g = groups[k];
+                                      const f = flights[k];
                                       const booked = bookedTypeFor(row.dayNumber, i, k, item);
                                       const vo = vehicleOptionsFor(row.dayNumber, i, k, item);
                                       const co = captainOptionsFor(row.dayNumber, i, k);
@@ -3542,22 +3661,36 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       // The saved type is matched by id, or by name when only the name is known (older itinerary lines).
                                       const typeId =
                                         booked.id ?? (booked.name ? vehicleTypes.find((t) => looseKey(t.name) === looseKey(booked.name))?.id ?? null : null);
-                                      const timeChanged = !!a.flightTime && !!g && a.flightTime !== g.time;
+                                      const timeChanged = !!a.flightTime && !!f && a.flightTime !== f.flightTime;
                                       return (
                                         <tr key={k} className="border-t border-slate-100 align-middle">
                                           <td className="py-1.5 pr-3 whitespace-nowrap font-medium text-slate-600">
                                             {count > 1 ? `${k + 1} of ${count}` : "1"}
                                           </td>
-                                          <td className="py-1.5 pr-3 min-w-[140px] align-top">
-                                            {g ? (
+                                          <td className="py-1.5 pr-3 min-w-[150px] align-top">
+                                            {f ? (
                                               <>
-                                                <div className="flex items-center gap-1.5 font-medium text-slate-700">
-                                                  {hasDeparture && <FlightKindBadge kind={g.kind} />}
-                                                  {g.time || "Time not set"}
+                                                <div className="font-medium text-slate-700">
+                                                  {f.paxLabel}
+                                                  {f.paxName ? ` · ${f.paxName}` : ""}
                                                 </div>
                                                 <div className="text-[10px] leading-snug text-slate-500">
-                                                  {g.flightNumbers.length > 0 ? `${g.flightNumbers.join(", ")} · ` : ""}
-                                                  {g.pax.length} pax · {g.pax.join(", ")}
+                                                  {[f.nationality, f.passportNo].filter(Boolean).join(" · ") || "No nationality / passport"}
+                                                </div>
+                                              </>
+                                            ) : (
+                                              <span className="text-slate-300">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-1.5 pr-3 min-w-[150px] align-top">
+                                            {f ? (
+                                              <>
+                                                <div className="flex items-center gap-1.5 font-medium text-slate-700">
+                                                  <FlightKindBadge kind={f.kind} />
+                                                  {f.flightNumber || "No flight no."}
+                                                </div>
+                                                <div className="text-[10px] leading-snug text-slate-500">
+                                                  {format(new Date(f.flightDate + "T00:00:00"), "d MMM yyyy")} · {f.flightTime || "Time not set"}
                                                 </div>
                                                 {timeChanged && (
                                                   <div className="text-[10px] leading-snug text-amber-600">
@@ -3652,54 +3785,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             </>
                           );
                         })()}
-                        <p className="mb-2 text-[11px] text-slate-500">Transport status is in the Status column above.</p>
-                        {dayFlights.length === 0 ? (
-                          <div className="text-[11px] text-slate-400">
-                            {dateForDay(row.dayNumber)
-                              ? "No pax has an arrival or departure flight on this date."
-                              : "This day has no date yet, so pax flights can’t be matched."}
-                          </div>
-                        ) : (
-                          <div>
-                            <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
-                              Pax flying on {format(dateForDay(row.dayNumber) as Date, "d MMM yyyy")} · {dayFlights.length} flight{dayFlights.length === 1 ? "" : "s"}
-                            </div>
-                            <div className="overflow-x-auto">
-                              <table className="w-full border-collapse text-xs">
-                                <thead>
-                                  <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                    <th className="py-1 pr-4">Pax</th>
-                                    <th className="py-1 pr-4">Name</th>
-                                    <th className="py-1 pr-4">Type</th>
-                                    <th className="py-1 pr-4">Flight Number</th>
-                                    <th className="py-1 pr-4">Flight Date</th>
-                                    <th className="py-1 pr-4">Flight Time</th>
-                                    <th className="py-1 pr-4">Nationality</th>
-                                    <th className="py-1">Passport No.</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {dayFlights.map((f, fi) => (
-                                    <tr key={`${f.paxId}-${f.kind}-${fi}`} className="border-t border-slate-100 align-top text-slate-700">
-                                      <td className="py-1 pr-4 whitespace-nowrap font-medium">{f.paxLabel}</td>
-                                      <td className="py-1 pr-4">{f.paxName || "—"}</td>
-                                      <td className="py-1 pr-4 whitespace-nowrap"><FlightKindBadge kind={f.kind} /></td>
-                                      <td className="py-1 pr-4 font-medium whitespace-nowrap">{f.flightNumber || "—"}</td>
-                                      <td className="py-1 pr-4 whitespace-nowrap">{format(new Date(f.flightDate + "T00:00:00"), "d MMM yyyy")}</td>
-                                      <td className="py-1 pr-4 whitespace-nowrap">{f.flightTime || "—"}</td>
-                                      <td className="py-1 pr-4">{f.nationality || "—"}</td>
-                                      <td className="py-1 whitespace-nowrap">{f.passportNo || "—"}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
+                        <p className="mb-2 text-[11px] text-slate-500">Transport status is changed in the Status column of the table.</p>
                       </div>
-                    </td>
-                    {trailCols > 0 && <td colSpan={trailCols} className={tdc("day", odd)} />}
-                  </tr>
+                    </DialogContent>
+                  </Dialog>
                 ))}
                 </Fragment>
               );

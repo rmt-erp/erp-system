@@ -1,11 +1,13 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Package, ExternalLink, Lock, Eye, Filter } from 'lucide-react';
 import { Booking } from '@/lib/api/bookingApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
 import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
 import { isBookingLocked } from '@/lib/booking-lock';
+import { additionalKindOfDay } from '@/lib/booking-additional';
 import { useItineraryAccess } from '@/hooks/use-itinerary-access';
 
 /**
@@ -25,6 +27,12 @@ import { useItineraryAccess } from '@/hooks/use-itinerary-access';
  * (isBookingLocked) everything here is read-only: the table's status / PNR /
  * TTL / guide / vehicle controls and the PDF Edit actions are all locked.
  *
+ * When the booking has additional days (pre night, post night, airport arrival / departure — see
+ * lib/booking-additional.ts), the table is split in two tabs: "Main itinerary" (the trip itself) and "Additional
+ * booking itinerary" (those added days). Same table, same columns, same controls — only the days it is given differ.
+ * Day numbers are never changed, so every status / PNR / voucher key keeps pointing at the same day. A booking with no
+ * additional day shows no tabs and the table exactly as before.
+ *
  * Who sees what (see useItineraryAccess):
  *   • Super Admin / Admin (and Sales Admin) — everything, editable as before.
  *   • Sales — everything, but VIEW-ONLY: nothing in the table or the PDF block can be changed, except the
@@ -39,6 +47,23 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
   const access = useItineraryAccess(booking.id);
   const salesView = access.mode === 'sales';
   const taskView = access.mode === 'task';
+
+  const [tab, setTab] = useState<'main' | 'additional'>('main');
+  const { mainDays, additionalDays } = useMemo(
+    () => ({
+      mainDays: days.filter((d: any) => additionalKindOfDay(d) === null),
+      additionalDays: days.filter((d: any) => additionalKindOfDay(d) !== null),
+    }),
+    [days],
+  );
+  const split = additionalDays.length > 0 && mainDays.length > 0;
+  const activeTab = split ? tab : 'main';
+  const shownDays = !split ? days : activeTab === 'main' ? mainDays : additionalDays;
+  // The table dates a day from the departure date, and gives the LAST day it is shown the return date. With a split,
+  // only the tab that holds the last day of the whole booking may use the return date.
+  const lastDayOfBooking = days.reduce((max: number, d: any) => Math.max(max, Number(d?.dayNumber) || 0), 0);
+  const shownHasLastDay = shownDays.some((d: any) => Number(d?.dayNumber) === lastDayOfBooking);
+  const shownReturnDate = !split || shownHasLastDay ? (booking.returnDate ?? null) : null;
 
   return (
     <div className="space-y-5">
@@ -107,11 +132,36 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
       {!readOnly && !taskView && <BookingItineraryPdfSection booking={booking} viewOnly={salesView} />}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+        {split && (
+          <div role="tablist" aria-label="Itinerary" className="mb-4 inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+            {(
+              [
+                { id: 'main', label: 'Main itinerary', count: mainDays.length },
+                { id: 'additional', label: 'Additional booking itinerary', count: additionalDays.length },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === t.id}
+                onClick={() => setTab(t.id)}
+                className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                  activeTab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {t.label}
+                <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">{t.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <BookingItineraryTable
+          key={activeTab}
           bookingId={booking.id}
-          days={days}
+          days={shownDays}
           departureDate={booking.departureDate ?? null}
-          returnDate={booking.returnDate ?? null}
+          returnDate={shownReturnDate}
           readOnly={readOnly}
           roomAssignments={booking.roomAssignments ?? []}
           paxDetails={booking.paxDetails ?? []}
