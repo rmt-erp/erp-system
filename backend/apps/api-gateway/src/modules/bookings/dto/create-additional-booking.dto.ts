@@ -70,10 +70,54 @@ export class NightUpdateDto {
   hotels: NightHotelUpdateDto[];
 }
 
+/** One pax on an airport transfer and the flight they are on. */
+export class TransferPaxFlightDto {
+  @ApiProperty({ description: 'Id of a pax of the booking.' })
+  @IsString()
+  @MaxLength(100)
+  paxId: string;
+
+  @ApiPropertyOptional({ description: 'e.g. "QR 647" (tidied to single spaces, upper case).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  flightNumber?: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  flightDate?: string;
+
+  @ApiPropertyOptional({ description: '24 hour HH:mm' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(5)
+  flightTime?: string;
+}
+
+/** A change to WHO takes an airport arrival / departure that is already in the booking, and on which flight. */
+export class TransferUpdateDto {
+  @ApiProperty({ description: 'Day number of the existing airport arrival / departure, as the booking has it now.' })
+  @IsInt()
+  @Min(1)
+  dayNumber: number;
+
+  @ApiProperty({
+    type: [TransferPaxFlightDto],
+    description: 'EVERY pax that takes the transfer after the change, each with their own flight. Empty = nobody.',
+  })
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => TransferPaxFlightDto)
+  paxFlights: TransferPaxFlightDto[];
+}
+
 export class CreateAdditionalBookingDto {
   @ApiProperty({
     type: [AdditionalBookingItemDto],
-    description: 'Days to add to the booking (0–30 per request). May be empty when `nightUpdates` is sent.',
+    description: 'Days to add to the booking (0–30 per request). May be empty when `nightUpdates`, `transferUpdates` or `removeDayNumbers` is sent.',
   })
   @IsArray()
   @ArrayMaxSize(30)
@@ -95,12 +139,26 @@ export class CreateAdditionalBookingDto {
   nightUpdates?: NightUpdateDto[];
 
   @ApiPropertyOptional({
+    type: [TransferUpdateDto],
+    description:
+      'Changes to which pax take, and on which flight, the airport arrivals / departures that are ALREADY in the ' +
+      'booking. The transfers themselves (service, vendor, price) are not changed. Saved in the same version.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(60)
+  @ValidateNested({ each: true })
+  @Type(() => TransferUpdateDto)
+  transferUpdates?: TransferUpdateDto[];
+
+  @ApiPropertyOptional({
     type: [Number],
     description:
-      'Day numbers (as the booking has them now) of pre nights / post nights to REMOVE from the booking. Only a pre ' +
-      'night or a post night can be removed. Refused when the night has a valid voucher, a confirmed hotel line, a ' +
-      'price on the costing, or a vendor invoice that is approved. Editing a night is a removal of the saved one plus ' +
-      'an addition of the new version, sent in the same request (one version).',
+      'Day numbers (as the booking has them now) of pre nights, post nights, airport arrivals and airport departures ' +
+      'to REMOVE from the booking. Only a day that was added (never an original day of the trip) can be removed. ' +
+      'Refused when the day has a valid voucher, a confirmed hotel / transport line, a price on the costing, or a ' +
+      'vendor invoice that is approved. Editing one is a removal of the saved day plus an addition of the new version, ' +
+      'sent in the same request (one version).',
   })
   @IsOptional()
   @IsArray()

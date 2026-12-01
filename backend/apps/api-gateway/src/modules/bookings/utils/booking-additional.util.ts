@@ -744,7 +744,7 @@ export function insertionIndex(days: any[], kind: AdditionalKind, date?: string 
   }
 }
 
-// ── Removing nights that are already in the booking ─────────────────────────
+// ── Removing nights and airport transfers that are already in the booking ───
 
 /** Upper bound for one request. */
 export const MAX_REMOVALS_PER_REQUEST = 30;
@@ -753,15 +753,16 @@ export interface NightRemovalPlan {
   /** The days that stay, in order. They still carry their CURRENT day numbers (planAdditions renumbers them). */
   days: any[];
   /** What is taken out, in day order — for the revision history and the clean-up of everything keyed by day. */
-  removed: { dayNumber: number; kind: 'pre_night' | 'post_night'; title: string }[];
-  /** How many of them are pre nights / post nights: the travel start / end date moves back by these. */
+  removed: { dayNumber: number; kind: AdditionalKind; title: string }[];
+  /** How many of them sit in front of / behind the trip (pre night + airport arrival / post night + airport departure): the travel start / end date moves back by these. */
   frontRemoved: number;
   backRemoved: number;
 }
 
 /**
- * Takes pre nights / post nights out of the day list. Only a pre night or a post night can be removed this way —
- * never an original day, an airport transfer, or a day that does not exist. Nothing is mutated.
+ * Takes pre nights, post nights, airport arrivals and airport departures out of the day list. Only a day that an
+ * additional booking (or the Edit page) added can be removed this way — never an original day of the trip, or a day
+ * that does not exist. Nothing is mutated.
  */
 export function planNightRemovals(currentDays: any[], removeDayNumbers: unknown[]): NightRemovalPlan {
   const asked = (Array.isArray(removeDayNumbers) ? removeDayNumbers : []).map((n) => Number(n));
@@ -770,7 +771,7 @@ export function planNightRemovals(currentDays: any[], removeDayNumbers: unknown[
   }
   const unique = [...new Set(asked)];
   if (unique.length > MAX_REMOVALS_PER_REQUEST) {
-    throw new RevisionValidationError(`At most ${MAX_REMOVALS_PER_REQUEST} nights can be removed at once`);
+    throw new RevisionValidationError(`At most ${MAX_REMOVALS_PER_REQUEST} days can be removed at once`);
   }
   const wanted = new Set(unique);
   const removed: NightRemovalPlan['removed'] = [];
@@ -782,8 +783,8 @@ export function planNightRemovals(currentDays: any[], removeDayNumbers: unknown[
       continue;
     }
     const kind = additionalKindOfDay(day);
-    if (kind !== 'pre_night' && kind !== 'post_night') {
-      throw new RevisionValidationError(`Day ${n} is not a pre night or a post night, so it cannot be removed here`);
+    if (!kind) {
+      throw new RevisionValidationError(`Day ${n} is not a pre night, post night, airport arrival or airport departure, so it cannot be removed here`);
     }
     removed.push({ dayNumber: n, kind, title: text(day?.title) });
     wanted.delete(n);
@@ -794,9 +795,133 @@ export function planNightRemovals(currentDays: any[], removeDayNumbers: unknown[
   return {
     days,
     removed,
-    frontRemoved: removed.filter((r) => r.kind === 'pre_night').length,
-    backRemoved: removed.filter((r) => r.kind === 'post_night').length,
+    frontRemoved: removed.filter((r) => isFront(r.kind)).length,
+    backRemoved: removed.filter((r) => !isFront(r.kind)).length,
   };
+}
+
+// ── Changing who takes an airport transfer that is ALREADY in the booking ────
+//
+// An earlier additional booking (or the Edit page) left airport arrivals / departures in the itinerary. The transfer
+// itself (day, service, vendor, price) stays exactly as it is; only the list of pax that take it and the flight of
+// each one (`_paxFlights` on its transport line) change.
+
+export interface TransferUpdateInput {
+  dayNumber: number;
+  /** EVERY pax on the transfer after the change (an empty list = nobody takes it). */
+  paxFlights: { paxId: string; flightNumber?: string; flightDate?: string; flightTime?: string }[];
+}
+
+export interface TransferUpdateChange {
+  dayNumber: number;
+  kind: 'airport_arrival' | 'airport_departure';
+  /** pax id → flight on the transfer before the update / after it. */
+  before: Map<string, string>;
+  after: Map<string, string>;
+}
+
+export interface TransferUpdatesResult {
+  days: any[];
+  changes: TransferUpdateChange[];
+}
+
+const flightLabel = (e: any): string => [text(e?.flightNumber), text(e?.flightDate), text(e?.flightTime)].filter(Boolean).join(' · ');
+
+/** pax id → "QR 647 · 2027-04-12 · 14:30" (empty text = no flight details), over every transport line of the day. */
+function paxFlightsOfDay(day: any): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const t of asList(day?.transportSelections)) {
+    for (const e of asList(t?._paxFlights)) {
+      const id = text(e?.paxId);
+      if (id && !out.has(id)) out.set(id, flightLabel(e));
+    }
+  }
+  return out;
+}
+
+/**
+ * Applies `updates` to the airport arrivals / departures in `days` (day numbers as they are in `days`). Pure — nothing
+ * is mutated.
+ *   • only an airport arrival / airport departure can be updated, each day once;
+ *   • the pax have to be pax of the booking, a pax is listed once, flight date / time / number are validated like a new
+ *     transfer's (see normalizePaxFlights);
+ *   • the list goes on the transport line that already carries one, else on the first transport line of the day;
+ *   • the flight fields of that line itself follow the list the same way a new transfer's do: filled only when everyone
+ *     who has flight details is on the SAME flight, otherwise cleared (the list is the truth).
+ */
+export function applyTransferUpdates(days: any[], updates: TransferUpdateInput[], bookingPaxIds: Set<string>): TransferUpdatesResult {
+  const out = [...days];
+  const changes: TransferUpdateChange[] = [];
+  const seenDays = new Set<number>();
+
+  for (const u of updates) {
+    const dayNumber = Math.floor(Number(u?.dayNumber));
+    if (seenDays.has(dayNumber)) throw new RevisionValidationError(`Day ${dayNumber} is listed more than once in the transfer updates`);
+    seenDays.add(dayNumber);
+
+    const idx = out.findIndex((d) => Number(d?.dayNumber) === dayNumber);
+    const kind = idx >= 0 ? additionalKindOfDay(out[idx]) : null;
+    if (kind !== 'airport_arrival' && kind !== 'airport_departure') {
+      throw new RevisionValidationError(`Day ${dayNumber} is not an airport arrival or departure, so who takes it cannot be changed`);
+    }
+    const day = out[idx];
+    const label = `${KIND_LABEL[kind]} on day ${dayNumber}`;
+
+    for (const e of asList(u.paxFlights)) {
+      if (!bookingPaxIds.has(text(e?.paxId))) throw new RevisionValidationError('A pax placed on a flight is not on this booking');
+    }
+    const list = normalizePaxFlights(asList(u.paxFlights), label) ?? [];
+
+    const lines = [...asList(day.transportSelections)];
+    const pos = (() => {
+      const carrying = lines.findIndex((t) => Array.isArray(t?._paxFlights) && t._paxFlights.length > 0);
+      if (carrying >= 0) return carrying;
+      return lines.findIndex((t) => !!(t?.vendorId || t?.serviceId));
+    })();
+    if (pos < 0) throw new RevisionValidationError(`${label} has no transport line`);
+
+    const before = paxFlightsOfDay(day);
+    // Whatever list the day carried (on any line) is replaced by this one.
+    const cleaned = lines.map((t) => {
+      if (!t || typeof t !== 'object') return t;
+      const { _paxFlights: _drop, ...rest } = t;
+      return rest;
+    });
+    const { flightNumber: _n, flightDate: _d, flightTime: _t, ...lineRest } = cleaned[pos];
+    const next: any = { ...lineRest };
+    if (list.length > 0) next._paxFlights = list;
+    const withDetails = list.filter((e) => e.flightNumber || e.flightDate || e.flightTime);
+    const distinct = new Set(withDetails.map((e) => `${(e.flightNumber ?? '').toLowerCase()}|${e.flightDate ?? ''}|${e.flightTime ?? ''}`));
+    if (distinct.size === 1) {
+      const f = withDetails[0];
+      if (f.flightNumber) next.flightNumber = f.flightNumber;
+      if (f.flightDate) next.flightDate = f.flightDate;
+      if (f.flightTime) next.flightTime = f.flightTime;
+    }
+    cleaned[pos] = next;
+
+    const updated = { ...day, transportSelections: cleaned };
+    out[idx] = updated;
+    changes.push({ dayNumber, kind, before, after: paxFlightsOfDay(updated) });
+  }
+  return { days: out, changes };
+}
+
+/** Plain-text lines for the amendment history: who was put on / taken off the transfer, whose flight changed. */
+export function transferUpdateNotes(change: TransferUpdateChange, paxDetails: any[] | null | undefined): string[] {
+  const byId = new Map<string, any>(asList(paxDetails).map((p) => [text(p?.id), p]));
+  const who = (id: string) => paxCaption(byId.get(id) ?? { label: '' });
+  const word = change.kind === 'airport_arrival' ? 'arrival' : 'departure';
+  const lines: string[] = [];
+  for (const [id, flight] of change.after) {
+    const was = change.before.get(id);
+    if (was === undefined) lines.push(`${who(id)}: put on the airport ${word}${flight ? ` · ${flight}` : ''}`);
+    else if (was !== flight) lines.push(`${who(id)}: airport ${word} flight ${flight || 'cleared'}`);
+  }
+  for (const id of change.before.keys()) {
+    if (!change.after.has(id)) lines.push(`${who(id)}: taken off the airport ${word}`);
+  }
+  return lines;
 }
 
 // ── The plan ────────────────────────────────────────────────────────────────
@@ -834,7 +959,7 @@ export function planAdditions(
   opts?: {
     /** True when the request only changes who sleeps in nights that already exist (see applyNightUpdates), or removes nights. */
     allowEmpty?: boolean;
-    /** Pre / post nights taken out in the same request (see planNightRemovals): the travel dates move back by these. */
+    /** Pre / post nights and airport transfers taken out in the same request (see planNightRemovals): the travel dates move back by these. */
     removedFront?: number;
     removedBack?: number;
   },
