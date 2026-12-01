@@ -28,7 +28,7 @@ import {
   pickTotal,
   summarizeDayChange,
 } from '../utils/booking-revision.util';
-import { planTripAmendment, shiftItineraryDates, toIsoDate } from '../utils/booking-trip-amend.util';
+import { planPaxEdits, planTripAmendment, shiftItineraryDates, toIsoDate } from '../utils/booking-trip-amend.util';
 import {
   AmendLinePlan,
   alignRowsToItems,
@@ -46,7 +46,9 @@ import {
   DayMap,
   KIND_LABEL,
   additionPaxIds,
+  applyNightUpdates,
   syncPaxWithAdditions,
+  syncPaxWithNightUpdates,
   mapDay,
   mapEntries,
   planAdditions,
@@ -584,7 +586,12 @@ export class BookingRevisionService {
       throw new RevisionValidationError('This booking has no itinerary days, so there is nothing to add pre nights, post nights or airport transfers to');
     }
 
-    const plan = planAdditions(currentDays, dto.additions as any[], isoDate(booking.departureDate), isoDate(booking.returnDate));
+    // A request may add days, change who sleeps where on nights that are already there, or both.
+    const additions: any[] = Array.isArray(dto.additions) ? (dto.additions as any[]) : [];
+    const nightUpdates = Array.isArray(dto.nightUpdates) ? dto.nightUpdates : [];
+    const plan = planAdditions(currentDays, additions, isoDate(booking.departureDate), isoDate(booking.returnDate), {
+      allowEmpty: nightUpdates.length > 0,
+    });
 
     // Pax placed in the rooms of a new night, or on the flight of a new airport transfer, have to be pax of THIS
     // booking. Only the days added now are checked, so days added earlier never block a later addition.
@@ -600,10 +607,27 @@ export class BookingRevisionService {
       }
     }
 
+    // Traveller edits sent with the additions. Validated up front (nothing has been written yet) and applied below,
+    // AFTER the baseline version is captured, so "version 1" still shows the travellers as they were.
+    const paxEdit = dto.paxDetails !== undefined ? planPaxEdits(booking.paxDetails, dto.paxDetails as any[]) : null;
+
     // The original days only change their number. Compared against their renumbered selves, so the vendor-invoice
     // lock sees exactly what is new: a night at a hotel whose invoice is approved is refused (Admin can).
     const renumbered = renumberDays(currentDays, plan.mapping);
     await this.invoices.assertDaysChangeAllowed(bookingId, renumbered, plan.days, user);
+
+    // Who sleeps where on the pre / post nights that were already in the booking. Applied AFTER the invoice check on
+    // purpose: only the list of pax per room changes, never a hotel, a booked room or a price. The day numbers of the
+    // request are the booking's current ones, so they follow the renumbering of this same request.
+    const nightEdit = nightUpdates.length
+      ? applyNightUpdates(
+          plan.days,
+          nightUpdates.map((u) => ({ ...(u as any), dayNumber: mapDay(plan.mapping, Number(u.dayNumber)) })),
+          bookingPaxIds,
+        )
+      : null;
+    if (nightEdit) plan.days = nightEdit.days;
+    const updatedDayNumbers = nightEdit ? nightEdit.changes.map((c) => c.dayNumber) : [];
 
     // Baseline (revision 1 = the booking as locked), captured the first time it is amended.
     const last = await em.findOne(BookingRevision, { where: { bookingId }, order: { revisionNumber: 'DESC' } });
@@ -632,11 +656,12 @@ export class BookingRevisionService {
     // ── Move every stored day number, then apply to the live booking ───────
     await this.moveStoredDayNumbers(em, booking, plan.mapping);
 
-    const linePlans = planAmendedLines(renumbered, plan.days, plan.newDayNumbers);
+    const addsDays = plan.newDayNumbers.length > 0;
+    const linePlans = addsDays ? planAmendedLines(renumbered, plan.days, plan.newDayNumbers) : [];
     const remapped = linePlans.length ? remapLineStatuses(booking.lineStatuses, linePlans) : null;
     if (remapped) booking.lineStatuses = remapped;
     // The booking is about to leave Confirmed (below): pin every EXISTING line as Confirmed so only new lines are Pending.
-    const frozen = freezeConfirmedLineStatuses(booking.lineStatuses, plan.days, plan.newDayNumbers);
+    const frozen = addsDays ? freezeConfirmedLineStatuses(booking.lineStatuses, plan.days, plan.newDayNumbers) : null;
     if (frozen) booking.lineStatuses = frozen;
 
     booking.itinerarySnapshot = plan.days as any;
@@ -644,13 +669,20 @@ export class BookingRevisionService {
     // The new nights / transfers still have to be confirmed by their departments, so the booking is taken back from
     // Confirmed to Tentative: unlocked, so the Itinerary can be worked again. It is confirmed again — automatically —
     // once every line is Confirmed (see BookingFulfillmentController#autoConfirmAfterAdditional), or by the Confirm button.
-    booking.status = BookingStatus.TENTATIVE;
+    // A request that only changes who sleeps in nights that already exist adds no line to confirm, so it leaves the
+    // status alone.
+    if (addsDays) booking.status = BookingStatus.TENTATIVE;
 
     // The rooms and flights entered for the new days live on those days; copy them onto the pax too, so the
     // Travellers cards, the itinerary's flight rows and the pre / post night summaries show them. Done after the
     // baseline revision above was captured, so "version 1" still shows the pax as they were.
+    // The edited travellers go in first, so the rooms / flights of the new days are written on top of them.
+    if (paxEdit?.changed) booking.paxDetails = paxEdit.paxDetails as any;
     const paxSync = syncPaxWithAdditions(booking.paxDetails, plan.days, plan.newDayNumbers, booking.roomAssignments);
     if (paxSync.changed) booking.paxDetails = paxSync.paxDetails as any;
+    // Pax added to / removed from nights that already existed: their preNight / postNight follow.
+    const nightPaxSync = nightEdit ? syncPaxWithNightUpdates(booking.paxDetails, plan.days, nightEdit.changes, booking.roomAssignments) : null;
+    if (nightPaxSync?.changed) booking.paxDetails = nightPaxSync.paxDetails as any;
 
     if (plan.departureDate && plan.frontCount > 0) booking.departureDate = new Date(plan.departureDate);
     if (plan.returnDate && plan.backCount > 0) booking.returnDate = new Date(plan.returnDate);
@@ -666,9 +698,19 @@ export class BookingRevisionService {
           ...summarizeDayChange(undefined, plan.days[a.dayNumber - 1]).filter((l) => !l.startsWith('Title:')),
           ...(paxSync.notes.get(a.dayNumber) ?? []),
         ],
-      })),
+      })).concat(
+        // Nights that already existed and now have different pax in their rooms.
+        (nightEdit?.changes ?? []).map((c) => ({
+          dayNumber: c.dayNumber,
+          lines: [
+            `${KIND_LABEL[c.kind]} updated — who stays`,
+            ...(nightPaxSync?.notes.get(c.dayNumber) ?? []),
+          ],
+        })),
+      ),
       costing: null,
       additional: plan.added,
+      ...(paxEdit?.changed ? { trip: paxEdit.changes } : {}),
     };
 
     const createdByName = await this.resolveName(em, user);
@@ -678,7 +720,7 @@ export class BookingRevisionService {
         revisionNumber,
         kind: 'amendment',
         scope: 'additional',
-        amendedDayNumbers: plan.newDayNumbers,
+        amendedDayNumbers: [...plan.newDayNumbers, ...updatedDayNumbers],
         costingChanged: false,
         changes,
         reason: dto.reason?.trim() || null,

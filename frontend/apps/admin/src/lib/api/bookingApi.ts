@@ -680,6 +680,12 @@ export interface CreateTripRevisionResult {
  */
 export interface CreateAdditionalBookingPayload {
   additions: { kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; day: any }[];
+  /**
+   * Edited traveller details, saved in the SAME version as the additions. Must hold EVERY traveller of the booking
+   * (nobody is added or removed this way). Only the personal / flight fields are applied; rooms and stays already
+   * saved on a traveller are kept by the server.
+   */
+  paxDetails?: BookingPaxDetail[];
   reason?: string;
 }
 
