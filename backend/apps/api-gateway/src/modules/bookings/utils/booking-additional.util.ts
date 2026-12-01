@@ -382,6 +382,190 @@ export function syncPaxWithAdditions(
   return { paxDetails: changed ? pax : before, changed, notes };
 }
 
+// ── Changing who sleeps where on nights that are ALREADY in the booking ─────
+//
+// An earlier additional booking (or the Edit page) left pre nights / post nights in the itinerary. Their hotel, their
+// booked rooms and their price stay exactly as they are; only the list of pax per room (`_nightRooms` /
+// `_nightRoomSharing` on the hotel line) and the matching `preNight` / `postNight` of the pax change.
+
+export interface NightUpdateInput {
+  dayNumber: number;
+  hotels: { hotelIndex: number; rooms: { roomNo: number; roomTypeName: string; paxIds: string[] }[] }[];
+}
+
+export interface NightRoomRef {
+  roomNo: number;
+  roomTypeName: string;
+}
+
+export interface NightUpdateChange {
+  dayNumber: number;
+  kind: 'pre_night' | 'post_night';
+  /** pax id → the room the pax slept in on this night before the update / after it. */
+  beforeRooms: Map<string, NightRoomRef>;
+  afterRooms: Map<string, NightRoomRef>;
+}
+
+export interface NightUpdatesResult {
+  days: any[];
+  changes: NightUpdateChange[];
+}
+
+/** pax id → room, over every hotel line of the day (the first room of a pax wins). */
+function paxRoomsOfDay(day: any): Map<string, NightRoomRef> {
+  const out = new Map<string, NightRoomRef>();
+  for (const h of asList(day?.hotelSelections)) {
+    for (const r of asList(h?._nightRooms)) {
+      for (const raw of asList(r?.paxIds)) {
+        const id = text(raw);
+        if (id && !out.has(id)) out.set(id, { roomNo: Math.floor(Number(r?.roomNo)), roomTypeName: text(r?.roomTypeName) });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Applies `updates` to the pre / post nights in `days` (day numbers as they are in `days`). Pure — nothing is mutated.
+ *   • only a pre night / post night can be updated, each day once, each hotel line once;
+ *   • the hotel line has to carry its rooms, and EVERY booked room has to be listed (a room may be empty);
+ *   • the room rules of a new night apply: room types and quantities as booked, one room per pax, no room over capacity;
+ *   • the pax have to be pax of the booking.
+ * A hotel line whose rooms end up with nobody in them carries no `_nightRooms` any more (the same as a night that was
+ * saved without pax).
+ */
+export function applyNightUpdates(days: any[], updates: NightUpdateInput[], bookingPaxIds: Set<string>): NightUpdatesResult {
+  const out = [...days];
+  const changes: NightUpdateChange[] = [];
+  const seenDays = new Set<number>();
+
+  for (const u of updates) {
+    const dayNumber = Math.floor(Number(u?.dayNumber));
+    if (seenDays.has(dayNumber)) throw new RevisionValidationError(`Day ${dayNumber} is listed more than once in the night updates`);
+    seenDays.add(dayNumber);
+
+    const idx = out.findIndex((d) => Number(d?.dayNumber) === dayNumber);
+    const kind = idx >= 0 ? additionalKindOfDay(out[idx]) : null;
+    if (kind !== 'pre_night' && kind !== 'post_night') {
+      throw new RevisionValidationError(`Day ${dayNumber} is not a pre night or post night, so who stays there cannot be changed`);
+    }
+    const day = out[idx];
+    const beforeRooms = paxRoomsOfDay(day);
+
+    const hotels = [...asList(day.hotelSelections)];
+    const withVendor = hotels.map((h, i) => (h?.vendorId ? i : -1)).filter((i) => i >= 0);
+    const seenHotel = new Set<number>();
+
+    for (const hu of asList(u.hotels)) {
+      const hotelIndex = Math.floor(Number(hu?.hotelIndex));
+      const pos = withVendor[hotelIndex];
+      if (pos === undefined) throw new RevisionValidationError(`${KIND_LABEL[kind]} on day ${dayNumber} has no hotel number ${hotelIndex + 1}`);
+      if (seenHotel.has(hotelIndex)) throw new RevisionValidationError(`A hotel of ${KIND_LABEL[kind].toLowerCase()} day ${dayNumber} is listed more than once`);
+      seenHotel.add(hotelIndex);
+
+      const hotel = hotels[pos];
+      const hotelName = text(hotel?.vendorName) || 'the hotel';
+      const booked = asList(hotel?._assignedRoomTypes);
+      if (booked.length === 0) {
+        throw new RevisionValidationError(`${KIND_LABEL[kind]} at ${hotelName} has no rooms saved, so pax cannot be placed in them`);
+      }
+      const bookedRooms = booked.reduce((sum: number, r: any) => sum + (Number(r?._quantity) >= 1 ? Math.floor(Number(r._quantity)) : 1), 0);
+      const listed = asList(hu.rooms);
+      if (listed.length !== bookedRooms) {
+        throw new RevisionValidationError(`${KIND_LABEL[kind]} at ${hotelName} has ${bookedRooms} room${bookedRooms === 1 ? '' : 's'}; every room has to be listed (an empty room too)`);
+      }
+      for (const r of listed) {
+        for (const id of asList(r?.paxIds)) {
+          if (!bookingPaxIds.has(text(id))) throw new RevisionValidationError('A pax placed in a room is not on this booking');
+        }
+      }
+
+      const rooms = normalizeNightRooms(listed, hotel);
+      const { _nightRooms: _dropRooms, _nightRoomSharing: _dropSharing, ...rest } = hotel;
+      if (rooms && rooms.some((r) => r.paxIds.length > 0)) {
+        const byType = new Map<string, string[]>();
+        for (const r of rooms) if (r.paxIds.length > 0) byType.set(r.roomTypeName, [...(byType.get(r.roomTypeName) ?? []), ...r.paxIds]);
+        hotels[pos] = {
+          ...rest,
+          _nightRooms: rooms,
+          _nightRoomSharing: [...byType.entries()].map(([roomTypeName, paxIds]) => ({ roomTypeName, paxIds })),
+        };
+      } else {
+        hotels[pos] = rest;
+      }
+    }
+
+    const next = { ...day, hotelSelections: hotels };
+    out[idx] = next;
+    changes.push({ dayNumber, kind, beforeRooms, afterRooms: paxRoomsOfDay(next) });
+  }
+  return { days: out, changes };
+}
+
+/**
+ * Brings the `preNight` / `postNight` of the pax in line with a night update (same pax-list facts the additions write):
+ *   • a pax who is now in a room and had no stay of that kind gets { stay, roomNo, roomTypeId, roomTypeName } — the
+ *     room number of a room-mate who already has one, else the next free number;
+ *   • a pax who left the night and is on no other night of that kind has their stay cleared;
+ *   • a pax who keeps an earlier stay keeps it (the first night of a stay decides the pax's room).
+ * Also returns the plain-text lines for the amendment history. Pure — nothing is mutated.
+ */
+export function syncPaxWithNightUpdates(
+  paxDetails: any[] | null | undefined,
+  days: any[],
+  changes: NightUpdateChange[],
+  roomAssignments?: any[] | null,
+): PaxSyncResult {
+  const before = asList(paxDetails);
+  const notes = new Map<number, string[]>();
+  const note = (dayNumber: number, line: string) => notes.set(dayNumber, [...(notes.get(dayNumber) ?? []), line]);
+  if (before.length === 0 || changes.length === 0) return { paxDetails: before, changed: false, notes };
+
+  const pax: any[] = before.map((p) => ({ ...p }));
+  const byId = new Map<string, any>(pax.map((p) => [text(p?.id), p]));
+  const typeIds = roomTypeIdsByName(before, roomAssignments);
+
+  for (const c of changes) {
+    const key = c.kind === 'pre_night' ? 'preNight' : 'postNight';
+    const word = c.kind === 'pre_night' ? 'pre' : 'post';
+    const stillIn = new Set(days.filter((d) => additionalKindOfDay(d) === c.kind).flatMap((d) => [...paxRoomsOfDay(d).keys()]));
+
+    for (const [id, room] of c.afterRooms) {
+      const p = byId.get(id);
+      if (!p) continue;
+      const was = c.beforeRooms.get(id);
+      const where = `Room ${room.roomNo}${room.roomTypeName ? ` · ${room.roomTypeName}` : ''}`;
+      if (!was) note(c.dayNumber, `${paxCaption(p)}: added to the ${word}-night, ${where}`);
+      else if (was.roomNo !== room.roomNo || was.roomTypeName !== room.roomTypeName) note(c.dayNumber, `${paxCaption(p)}: moved to ${where} on the ${word}-night`);
+
+      if (p[key]?.stay === true) continue; // an earlier stay keeps its room
+      const mate = [...c.afterRooms.entries()].find(([otherId, r]) => {
+        const o = byId.get(otherId);
+        return otherId !== id && o?.[key]?.stay === true && Number(o[key]?.roomNo) >= 1 && r.roomNo === room.roomNo && r.roomTypeName === room.roomTypeName;
+      });
+      const taken = pax.filter((x) => x[key]?.stay === true).map((x) => Number(x[key]?.roomNo) || 0);
+      const roomNo = mate ? Number(byId.get(mate[0])[key].roomNo) : (taken.length ? Math.max(...taken) : 0) + 1;
+      p[key] = {
+        stay: true,
+        roomNo,
+        roomTypeId: typeIds.get(room.roomTypeName) ?? null,
+        roomTypeName: room.roomTypeName || null,
+      };
+    }
+
+    for (const [id] of c.beforeRooms) {
+      if (c.afterRooms.has(id)) continue;
+      const p = byId.get(id);
+      if (!p) continue;
+      note(c.dayNumber, `${paxCaption(p)}: removed from the ${word}-night`);
+      if (!stillIn.has(id) && p[key]?.stay === true) p[key] = { stay: false, roomNo: null, roomTypeId: null, roomTypeName: null };
+    }
+  }
+
+  const changed = JSON.stringify(pax) !== JSON.stringify(before);
+  return { paxDetails: changed ? pax : before, changed, notes };
+}
+
 /** The date the user chose for an added day (`_additionalDate`, YYYY-MM-DD), or null when there is none. */
 export function additionDateOf(day: any): string | null {
   const iso = toIsoDate(day?._additionalDate);
@@ -532,8 +716,12 @@ export function planAdditions(
   additions: AdditionInput[],
   departureDate: string | null,
   returnDate: string | null,
+  opts?: {
+    /** True when the request only changes who sleeps in nights that already exist (see applyNightUpdates). */
+    allowEmpty?: boolean;
+  },
 ): AdditionPlan {
-  if (!Array.isArray(additions) || additions.length === 0) {
+  if (!Array.isArray(additions) || (additions.length === 0 && !opts?.allowEmpty)) {
     throw new RevisionValidationError('Add at least one pre night, post night, airport arrival or airport departure');
   }
   if (additions.length > MAX_ADDITIONS_PER_REQUEST) {

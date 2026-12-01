@@ -73,6 +73,19 @@ interface PaxDetailsFormProps {
    * behave exactly as before.
    */
   nightStays?: { roomTypes: InventoryRoomTypeItem[]; disabled?: boolean };
+  /**
+   * Opt-in. When given, whatever it returns is shown at the bottom of every pax card, full width (Additional booking
+   * uses it for the pre-night / post-night stays of the pax). Left out everywhere else, so those forms look and behave
+   * exactly as before.
+   */
+  renderPaxExtra?: (pax: BookingPaxDetail, index: number) => React.ReactNode;
+  /**
+   * Opt-in (Additional booking). Hides the Arrival / Departure flight rows of every pax card — used while only pre /
+   * post nights are being added, where a flight makes no sense. Left out everywhere else, so nothing changes there.
+   */
+  hideFlights?: boolean;
+  /** Opt-in (Additional booking). Hides the read-only "Room" row of every pax card — used while only transport is being added. */
+  hideRoom?: boolean;
 }
 
 /** Pre-night / post-night block at the bottom of a pax card. */
@@ -188,7 +201,7 @@ function NightStayFields({
  * pax entries and it doesn't assign rooms (see RoomAssignmentSection, since
  * a room is normally shared across several pax rather than owned by one).
  */
-export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays }: PaxDetailsFormProps) {
+export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays, renderPaxExtra, hideFlights, hideRoom }: PaxDetailsFormProps) {
   function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
     const next = paxList.slice();
     next[index] = { ...next[index], ...patch };
@@ -284,7 +297,7 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays 
             {/* Flight details — one row for the ARRIVAL flight and one for the DEPARTURE flight, each with a date,
                 a 24-hour time (hour + minute picked separately) and a flight number. The arrival flight is kept in
                 the original flight* fields, the departure flight in the departureFlight* fields. */}
-            {(
+            {!hideFlights && (
               [
                 {
                   kind: "Arrival",
@@ -361,6 +374,7 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays 
               </div>
             ))}
 
+            {!hideRoom && (
             <div style={{ gridColumn: "1 / -1" }}>
               <Field icon={BedDouble} label="Room">
                 {(() => {
@@ -381,6 +395,7 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays 
                 })()}
               </Field>
             </div>
+            )}
 
             <div style={{ gridColumn: "1 / -1" }}>
               <Field icon={Utensils} label="Dietary Restriction">
@@ -402,6 +417,11 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays 
                 onChange={onChange}
               />
             )}
+
+            {renderPaxExtra && (() => {
+              const extra = renderPaxExtra(pax, i);
+              return extra ? <div style={{ gridColumn: "1 / -1" }}>{extra}</div> : null;
+            })()}
           </div>
         </div>
       ))}

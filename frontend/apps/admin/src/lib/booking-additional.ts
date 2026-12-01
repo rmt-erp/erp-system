@@ -17,6 +17,7 @@ import { apiClient } from '@/lib/api/client';
 import { fetchServiceCategories } from '@/lib/api/serviceApi';
 import { buildNightDays, clampNights, dayHotels, findStaySourceDay, hotelNamesOf } from '@/lib/booking-nights';
 import { buildHotelPricing } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { buildHotelInventoryFromVendor } from '@/app/(dashboard)/itinerary/components/PriceVerify';
 import { paxFlightLeg, type PaxFlightKind } from '@/lib/booking-pax';
 import type { BookingPaxDetail } from '@/lib/api/bookingApi';
 
@@ -232,6 +233,12 @@ export function coreDays(days: any[] | null | undefined): any[] {
 
 export interface ExistingAddition {
   dayNumber: number;
+  /**
+   * yyyy-MM-dd of this night / transfer, or null when it cannot be known. Shown instead of "Day N" in the lists.
+   * It is the date the user chose when the day was added (`_additionalDate`); days added on the Edit page carry no
+   * such date, so for them it is worked out from the trip's departure date (day 1 = departure date).
+   */
+  date: string | null;
   title: string;
   /** Hotel or transport names on the day. */
   detail: string;
@@ -250,7 +257,9 @@ const transportNamesOf = (day: any): string[] =>
 export function listExistingAdditions(
   days: any[] | null | undefined,
   pax: { id: string; label?: string; paxName?: string | null }[] = [],
+  opts?: { departureDate?: string | null },
 ): Record<AdditionalKind, ExistingAddition[]> {
+  const departure = String(opts?.departureDate ?? '').slice(0, 10);
   const paxName = new Map(pax.map((p) => [p.id, p.paxName?.trim() || `Pax ${p.label ?? ''}`.trim()]));
   const out: Record<AdditionalKind, ExistingAddition[]> = {
     pre_night: [],
@@ -278,8 +287,11 @@ export function listExistingAdditions(
           const list: StoredPaxFlight[] = (Array.isArray(t?._paxFlights) ? t._paxFlights : []).filter((e: any) => e && typeof e.paxId === 'string');
           return groupPaxByFlight(list).map((g) => `${flightText(g)} — ${g.paxIds.map((id) => paxName.get(id) ?? 'Pax').join(', ')}`);
         });
+    const chosen = typeof d._additionalDate === 'string' ? d._additionalDate.slice(0, 10) : '';
+    const date = isIsoDate(chosen) ? chosen : isIsoDate(departure) && Number.isFinite(n) && n >= 1 ? addDaysIso(departure, n - 1) : null;
     out[kind].push({
       dayNumber: n,
+      date,
       title: (typeof d.title === 'string' && d.title.trim()) || `Day ${n}`,
       detail,
       ...(rooms.length ? { rooms } : {}),
@@ -606,21 +618,78 @@ function nightRoomsOf(h: any, sharing: PaxSharing | undefined): { rooms: { roomN
 }
 
 /**
+ * A hotel line for `vendor` (the full vendor record from GET /vendors/:id), in the shape the itinerary plan page
+ * writes when a hotel is added to a day: the vendor's own rate card as `hotelInventory`, its first room category and
+ * season selected, and no rooms assigned yet (the night picks its own rooms). Used by "Update hotel" on a night.
+ * A hotel with no room rates gets an empty rate card, so the night is saved without room choices.
+ */
+export function buildHotelLineFromVendor(vendor: any, inventoryRoomTypes: any[], nprPerUsd?: number | null): any {
+  const hotelInventory: any[] = buildHotelInventoryFromVendor(vendor, inventoryRoomTypes) ?? [];
+  const first = hotelInventory[0];
+  const rooms = (first?.roomTypes ?? []).map((rt: any) => ({
+    roomTypeName: rt.roomTypeName,
+    capacity: rt.capacity,
+    nettPayable: 0,
+    fitPrice: 0,
+    gitPrice: 0,
+  }));
+  const line: any = {
+    vendorId: String(vendor.id),
+    vendorName: String(vendor.name ?? ''),
+    _instanceKey: instanceKey(),
+    rooms,
+    hotelInventory,
+    selectedInventoryName: first?.name ?? null,
+    _selectedSeasonName: first?.seasons?.[0]?.name ?? null,
+    _assignedRoomTypes: [],
+    _assignedRooms: [],
+    _roomsAutoAssigned: false,
+    packages: [],
+    _assignedPackages: [],
+    currency: 'USD',
+    agentId: null,
+    agentName: null,
+    agentPricing: vendor.agentPricing ?? null,
+    vendorCurrency: vendor.currency ?? 'NPR',
+    isTrekkingLodge: vendor.isTrekkingLodge ?? false,
+    partnerGroupId: vendor.partnerGroupId ?? null,
+    partnerGroupName: vendor.partnerGroupName ?? null,
+    _vendorMealExtras: (vendor.mealExtraServices ?? []).filter((m: any) => m?.name?.trim()),
+    _selectedMealExtraIds: [] as string[],
+  };
+  if (nprPerUsd && Number.isFinite(nprPerUsd)) line._nprPerUsd = nprPerUsd;
+  try {
+    line._pricing = buildHotelPricing(line, line._nprPerUsd);
+  } catch {
+    line._pricing = { type: 'hotel', roomPrices: {} };
+  }
+  return line;
+}
+
+/**
  * `nights` new night days (one item each). Empty when there is no hotel to extend.
  * `choices` is one entry per hotel line of the source day (same order as nightSourceHotels): the category and
  * rooms each new night carries. Without it the nights keep a plain copy of the trip's hotel line(s).
  * `opts.startDate` (yyyy-MM-dd) is the date of the first night; every following night is the next day.
  * `opts.sharing` is one entry per hotel line: which pax sleep in each individual room.
  * `opts.inventories` is one entry per hotel line: the vendor's rate card, for a hotel line that carries none.
+ * `opts.hotels` replaces the trip's hotel line(s) with the hotel(s) the user picked (see buildHotelLineFromVendor).
  */
 export function buildNightItems(
   days: any[] | null | undefined,
   kind: 'pre_night' | 'post_night',
   nights: number,
   choices?: (NightHotelChoice | undefined)[],
-  opts?: { startDate?: string | null; sharing?: (PaxSharing | undefined)[]; inventories?: (any[] | null | undefined)[] },
+  opts?: {
+    startDate?: string | null;
+    sharing?: (PaxSharing | undefined)[];
+    inventories?: (any[] | null | undefined)[];
+    /** Hotel line(s) picked with "Update hotel" — used instead of the trip's own hotel line(s). */
+    hotels?: any[] | null;
+  },
 ): AdditionalItem[] {
-  const source = nightSourceDay(days, kind);
+  const tripSource = nightSourceDay(days, kind);
+  const source = opts?.hotels?.length ? { ...(tripSource ?? {}), hotelSelections: opts.hotels } : tripSource;
   return buildNightDays(source, kind === 'pre_night' ? 'pre' : 'post', clampNights(nights)).map((day: any, index: number) => {
     if (choices?.length) {
       day.hotelSelections = (day.hotelSelections ?? []).map((h0: any, i: number) => {

@@ -214,6 +214,91 @@ function paxEqual(a: TripPax, b: TripPax): boolean {
   );
 }
 
+// ── Pax edits that ride along with an additional booking ─────────────────────
+
+/** The traveller fields an additional booking may edit. Everything else on the stored pax is kept as it is. */
+const EDITABLE_PAX_TEXT_FIELDS = [
+  'paxName', 'email', 'nationality', 'gender', 'dob', 'passportNo', 'passportExpiry', 'dietaryRestriction', 'maritalStatus',
+] as const;
+/** Optional fields: when cleared they are removed from the pax, so a pax that never had them keeps the same shape. */
+const EDITABLE_PAX_OPTIONAL_FIELDS = [
+  'flightDate', 'flightTime', 'flightNumber', 'departureFlightDate', 'departureFlightTime', 'departureFlightNumber',
+] as const;
+
+export interface PaxEditPlan {
+  paxDetails: TripPax[];
+  changed: boolean;
+  changes: TripChangeLine[];
+}
+
+/**
+ * Applies traveller edits sent together with an additional booking.
+ *
+ * Only the details of travellers who are ALREADY on the booking can change: nobody is added or removed here (that is
+ * Amend → Trip details), the order and labels stay, and the rooms / pre-night / post-night stays already stored on a
+ * pax are never touched by an edit. Every traveller of the booking must be sent, so a half-empty list can never be
+ * mistaken for "everybody else was deleted".
+ * Throws RevisionValidationError for anything unsafe.
+ */
+export function planPaxEdits(currentPax: any[] | null | undefined, inputPax: any[]): PaxEditPlan {
+  const before: any[] = Array.isArray(currentPax) ? currentPax : [];
+  if (!Array.isArray(inputPax)) throw new RevisionValidationError('paxDetails must be a list');
+  if (before.length === 0) {
+    if (inputPax.length === 0) return { paxDetails: before as TripPax[], changed: false, changes: [] };
+    throw new RevisionValidationError('This booking has no travellers saved yet — add them with Amend → Trip details first');
+  }
+  if (inputPax.length !== before.length) {
+    throw new RevisionValidationError(
+      'Send every traveller of the booking. Travellers are added or removed with Amend → Trip details, not here',
+    );
+  }
+
+  const incoming = new Map<string, any>();
+  for (const raw of inputPax) {
+    const id = String(raw?.id ?? '').trim();
+    if (!id) throw new RevisionValidationError('Every traveller needs an id');
+    if (incoming.has(id)) throw new RevisionValidationError('Two travellers share the same id — nothing was changed');
+    incoming.set(id, raw);
+  }
+  for (const p of before) {
+    if (!incoming.has(String(p?.id ?? ''))) {
+      throw new RevisionValidationError('A traveller of the booking is missing from the list — nothing was changed');
+    }
+  }
+
+  const changes: TripChangeLine[] = [];
+  let changed = false;
+  const next = before.map((old) => {
+    const raw = incoming.get(String(old?.id));
+    // normalizePax gives every field the same trimming / empty-to-null treatment as Amend → Trip details.
+    const edit = normalizePax(raw, String(old?.label ?? ''));
+    const merged: any = { ...old };
+    for (const f of EDITABLE_PAX_TEXT_FIELDS) {
+      if (f === 'paxName') merged.paxName = edit.paxName;
+      else if (f === 'maritalStatus') {
+        if ((edit as any).maritalStatus) merged.maritalStatus = (edit as any).maritalStatus;
+        else delete merged.maritalStatus;
+      } else merged[f] = (edit as any)[f];
+    }
+    for (const f of EDITABLE_PAX_OPTIONAL_FIELDS) {
+      if ((edit as any)[f]) merged[f] = (edit as any)[f];
+      else delete merged[f];
+    }
+    // Both sides go through normalizePax, so a field that is missing on an older pax equals an empty one.
+    if (paxEqual(normalizePax(old, String(old?.label ?? '')), normalizePax(merged, String(old?.label ?? '')))) return old as TripPax;
+    changed = true;
+    changes.push({
+      field: 'paxEdited',
+      label: 'Traveller details updated',
+      oldValue: old.paxName?.trim() || `Pax ${old.label}`,
+      newValue: merged.paxName?.trim() || `Pax ${old.label}`,
+    });
+    return merged as TripPax;
+  });
+
+  return { paxDetails: changed ? next : (before as TripPax[]), changed, changes };
+}
+
 const nonNegInt = (v: unknown, name: string): number => {
   const n = Number(v);
   if (!Number.isInteger(n) || n < 0) throw new RevisionValidationError(`${name} must be a whole number of 0 or more`);

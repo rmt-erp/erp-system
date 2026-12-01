@@ -8,7 +8,6 @@ import {
   Bus,
   CalendarCheck,
   CalendarDays,
-  Copy,
   Loader2,
   Moon,
   PlaneLanding,
@@ -19,11 +18,25 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { bookingApi, type Booking, type BookingPaxDetail } from '@/lib/api/bookingApi';
+import { bookingApi, type Booking, type BookingPaxDetail, type CreateAdditionalBookingPayload } from '@/lib/api/bookingApi';
 import { Modal } from '@/components/ui/modal';
+import { HotelCard } from './AdditionalHotelPicker';
+import {
+  ExistingNightsList,
+  NightOverview,
+  PaxNightStays,
+  existingNightViews,
+  nightIsChanged,
+  nightUpdatePayload,
+  type EditableNight,
+  type NightUpdatePayload,
+} from './PaxNightStays';
+import { PaxCustomNight, type CustomNightSpec } from './PaxCustomNight';
+import { PaxTransportStays, TransferOverview } from './PaxTransportStays';
+import { DateField, FlightFields, selectClass } from './FlightFields';
+import { PaxDetailsForm } from '../new/[itineraryId]/components/PaxDetailsForm';
 import { toast } from '@/hooks/use-toast';
 import { MAX_EXTRA_NIGHTS, clampNights } from '@/lib/booking-nights';
-import { paxArrivalFlight, paxDepartureFlight, paxFlightLegHasDetails, type PaxFlightLeg } from '@/lib/booking-pax';
 import { vendorApi } from '@/lib/api/vendorApi';
 import { buildHotelInventoryFromVendor } from '@/app/(dashboard)/itinerary/components/PriceVerify';
 import { fetchInventoryRoomTypes } from '@/app/(dashboard)/itinerary/plan/[id]/components/planHelpers';
@@ -31,7 +44,6 @@ import {
   KIND_LABEL,
   MAX_ROOMS_PER_TYPE,
   addDaysIso,
-  applyFlightToAll,
   autoAssignPax,
   buildAirportItem,
   buildNightItems,
@@ -50,44 +62,58 @@ import {
   listExistingAdditions,
   nightSourceHotels,
   overCapacityRooms,
-  paxFlightOf,
   paxRoomMap,
-  paxWithoutFlightNumber,
   pruneSharing,
   renameRoomType,
   roomOptionsOf,
-  setPaxFlight,
   togglePaxInRoom,
   withVendorInventory,
   type AdditionalKind,
   type AirportService,
   type FlightInfo,
   type NightHotelChoice,
-  type PaxFlightEntry,
   type PaxFlights,
   type PaxSharing,
   type RoomSlot,
 } from '@/lib/booking-additional';
+import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking-night-pax';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // "Additional booking" on a LOCKED booking.
 //
 // PART 1 — what and when
-//   Pre booked ─┬─ Pre night   → pick ANY date + number of nights → "Add pre night"
-//               ├─ Post night  → pick ANY date + number of nights → "Add post night"
+//   Pre booked ─┬─ Pre night   → hotel (automatic, "Update" to search another) → ANY date + number of nights → "Add"
+//               ├─ Post night  → same as pre night
+//               │   Nights already in the booking are listed by DATE. Add as many as needed; "Next" is always open.
 //               └─ Transport ─┬─ Airport arrival   → pick ANY date + a transport service → "Add"
 //                             └─ Airport departure → pick ANY date + a transport service → "Add"
 //   Ground sales (not available yet)
 //   Every "Add" only puts the addition on the "To be added" list. "Next" opens part 2.
 //
-// PART 2 — pax details (read only) and the details of each addition
-//   Night      → number of rooms, room type (the selected hotel's own), and for EACH room which pax sleep in it
+// PART 2 — its own window (like Amend → Trip details): one EDITABLE card per pax, then the details of each addition
+//   Pax cards  → every pax of the booking in its own card, details editable. Nobody is added or removed here
+//                (that stays in Amend → Trip details). Edits are saved together with the additions.
+//                The bottom of each card lists every pre night / post night being added, with a tick for whether THIS
+//                pax stays. Opening a night shows the hotel's room inventory: the first pax picks a room type, the next
+//                pax can "share with Pax 1" until the room is full (see PaxNightStays.tsx).
+//                The pre / post nights ALREADY in the booking are listed there too, with the pax who were saved in them
+//                ticked; ticking / unticking a pax or choosing another of the night's booked rooms is saved as an update of
+//                that night (the hotel, the booked rooms and the price do not change).
+//                Nobody starts in a night: each pax ticks it, then opens the hotel → room inventory → room types and picks one,
+//                or "Share room with Pax 1" (a room another pax opened and that still has a free bed). The pre / post nights
+//                already in the booking are listed there too, read-only.
+//                "Custom pre / post night" (also in each card): this pax adds a night of their own — kind, hotel (Update
+//                to search another), any date, number of nights and a room from the hotel's inventory. When another pax
+//                enters the SAME kind, date, nights and hotel, it is the same night and they can share Pax 1's room
+//                (see PaxCustomNight.tsx). Add as many as needed; each one is an ordinary night on the list.
+//   Night      → a booking with no pax details has no cards, so there the night keeps the old room picker: number of
+//                rooms and room type (the selected hotel's own)
 //   Transport  → for EACH pax: whether they take the transfer, and their own flight number, flight date and
 //                flight time (24 hour). Pax can share a flight or fly different ones. A booking with no pax
 //                details falls back to one flight for the whole transfer.
-//   Only "Save" is offered here. It sends the whole list in ONE request, which becomes ONE new version of the
-//   booking (POST /bookings/:id/revisions/additional). The server puts each new day in its place and renumbers
-//   the rest.
+//   Only "Save" is offered here. It sends the additions AND the pax edits in ONE request, which becomes ONE new
+//   version of the booking (POST /bookings/:id/revisions/additional). The server puts each new day in its place
+//   and renumbers the rest.
 // ─────────────────────────────────────────────────────────────────────────────
 
 type Step = 'type' | 'prebooked' | 'pre_night' | 'post_night' | 'transport' | 'airport_arrival' | 'airport_departure' | 'details';
@@ -104,6 +130,11 @@ interface PendingAddition {
   nights: number;
   /** Transport only. */
   service?: AirportService;
+  /**
+   * Night only: the hotel line(s) the user picked with "Update" when this night was added. null = the hotel of the
+   * trip (resolved live, so its room types can still arrive after the night was added).
+   */
+  customHotels?: any[] | null;
   /** Night only: one per hotel line of the trip stay being extended. */
   choices: NightHotelChoice[];
   /** Night only: one per hotel line — which pax share the rooms of each room type. */
@@ -220,7 +251,7 @@ function ExistingList({ kind, items }: { kind: AdditionalKind; items: ReturnType
             <li key={it.dayNumber} className="flex items-start gap-2.5 px-4 py-2.5">
               <span className="mt-0.5 text-slate-400">{KIND_ICON[kind]}</span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-slate-800">Day {it.dayNumber}</span>
+                <span className="block text-sm font-medium text-slate-800">{it.date ? formatIsoDate(it.date) : 'Date not recorded'}</span>
                 <span className="block text-xs text-slate-600 truncate">{it.title}</span>
                 {it.detail && <span className="block text-[11px] text-slate-400 truncate">{it.detail}</span>}
                 {it.rooms?.map((r) => (
@@ -239,41 +270,6 @@ function ExistingList({ kind, items }: { kind: AdditionalKind; items: ReturnType
         </ul>
       )}
     </div>
-  );
-}
-
-const selectClass =
-  'h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-900 outline-none focus:border-slate-400 disabled:bg-slate-50 disabled:text-slate-400';
-
-/** Any date — no minimum, no maximum. */
-function DateField({
-  id,
-  label,
-  value,
-  onChange,
-  disabled,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (next: string) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label htmlFor={id} className="block space-y-1">
-      <span className="text-[11px] font-medium text-slate-600">{label}</span>
-      <span className="relative block">
-        <CalendarDays className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
-        <input
-          id={id}
-          type="date"
-          value={value}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
-          className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-2 text-sm text-slate-900 outline-none focus:border-slate-400 disabled:bg-slate-50 disabled:text-slate-400"
-        />
-      </span>
-    </label>
   );
 }
 
@@ -567,13 +563,21 @@ function HotelRoomsPicker({
 function AddNights({
   kind,
   hotels,
+  isCustomHotel,
+  nprPerUsd,
   disabledReason,
+  onPickHotel,
+  onResetHotel,
   onAdd,
 }: {
   kind: 'pre_night' | 'post_night';
-  /** The hotel line(s) of the trip stay that this night extends. */
+  /** The hotel line(s) the next added night will use: the one picked with Update, else the trip's own. */
   hotels: any[];
+  isCustomHotel: boolean;
+  nprPerUsd?: number | null;
   disabledReason: string | null;
+  onPickHotel: (lines: any[]) => void;
+  onResetHotel: () => void;
   onAdd: (date: string, nights: number) => void;
 }) {
   const [date, setDate] = useState('');
@@ -597,12 +601,19 @@ function AddNights({
     <div className="space-y-1.5">
       <p className="text-xs font-semibold text-slate-700">Add {label}</p>
       <div className="rounded-xl border border-slate-200 px-4 py-3 space-y-3">
+        <HotelCard
+          label={label}
+          hotels={hotels}
+          isCustom={isCustomHotel}
+          nprPerUsd={nprPerUsd}
+          disabled={!!disabledReason}
+          onPick={onPickHotel}
+          onReset={onResetHotel}
+        />
         <p className="text-xs text-slate-500">
           {hotelNames.length > 0
-            ? `Extends the stay at ${hotelNames.join(', ')}. Pick any date for the ${label}; the rooms and who shares them are set in the next step.`
-            : kind === 'pre_night'
-              ? 'The first day of the trip has no hotel, so there is no stay to extend.'
-              : 'None of the trip days has a hotel, so there is no stay to extend.'}
+            ? `Add as many ${label}s as you need, each on any date, at ${hotelNames.join(', ')}. You can press Next at any time; the rooms and who shares them are set in the next step.`
+            : 'Choose a hotel with Update first — there is no hotel on the trip to extend.'}
         </p>
 
         <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3 items-end">
@@ -764,266 +775,46 @@ function AirportStep({
 
 // ── Part 2 ───────────────────────────────────────────────────────────────────
 
-/** Every pax of the booking, read only. */
-function PaxDetailsReadOnly({ pax }: { pax: BookingPaxDetail[] }) {
-  if (pax.length === 0) {
-    return (
-      <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
-        No traveller details are saved on this booking, so rooms cannot be shared between pax. Add them through Amend → Trip details.
-      </p>
-    );
-  }
-  const cell = (v: string | null | undefined) => (v && String(v).trim() ? String(v) : '—');
-  // One flight of a pax: number on top, date · time below ("—" when nothing is entered).
-  const flightCell = (leg: PaxFlightLeg) => {
-    if (!paxFlightLegHasDetails(leg)) return '—';
-    const when = [leg.date ? formatIsoDate(leg.date) : '', leg.time].filter(Boolean).join(' · ');
-    return (
-      <div className="leading-tight">
-        <div className="font-medium text-slate-800">{leg.number || '—'}</div>
-        {when && <div className="text-[10px] text-slate-500">{when}</div>}
-      </div>
-    );
+/** The traveller fields this window can edit. Rooms and night stays are not edited on a pax card here. */
+const EDITABLE_PAX_KEYS = [
+  'paxName', 'nationality', 'gender', 'dob', 'passportNo', 'passportExpiry', 'dietaryRestriction', 'maritalStatus',
+  'flightDate', 'flightTime', 'flightNumber', 'departureFlightDate', 'departureFlightTime', 'departureFlightNumber',
+] as const;
+
+const normField = (v: unknown) => (v === null || v === undefined ? '' : String(v).trim());
+
+/** True when any editable field differs. Empty, null and missing all count as the same. */
+function paxEdited(a: BookingPaxDetail, b: BookingPaxDetail): boolean {
+  return EDITABLE_PAX_KEYS.some((k) => normField((a as any)[k]) !== normField((b as any)[k]));
+}
+
+/** What is sent for one edited pax: id + the editable fields only. The server keeps everything else as stored. */
+function paxPayload(p: BookingPaxDetail): BookingPaxDetail {
+  const pick = (k: (typeof EDITABLE_PAX_KEYS)[number]) => {
+    const v = normField((p as any)[k]);
+    return v === '' ? null : v;
   };
-  const fields: [string, (p: BookingPaxDetail) => React.ReactNode][] = [
-    ['Name', (p) => cell(p.paxName)],
-    ['Gender', (p) => <span className="capitalize">{cell(p.gender)}</span>],
-    ['Nationality', (p) => cell(p.nationality)],
-    ['Date of birth', (p) => cell(p.dob)],
-    ['Passport no.', (p) => cell(p.passportNo)],
-    ['Passport expiry', (p) => cell(p.passportExpiry)],
-    ['Dietary', (p) => cell(p.dietaryRestriction)],
-    ['Arrival flight', (p) => flightCell(paxArrivalFlight(p))],
-    ['Departure flight', (p) => flightCell(paxDepartureFlight(p))],
-  ];
-  return (
-    <>
-    {/* Small screens: one card per pax, nothing to scroll sideways */}
-    <div className="space-y-2 lg:hidden">
-      {pax.map((p) => (
-        <div key={p.id} className="rounded-xl border border-slate-200 p-3">
-          <p className="mb-2 text-xs font-semibold text-slate-800">Pax {p.label}</p>
-          <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
-            {fields.map(([label, get]) => (
-              <div key={label} className="min-w-0">
-                <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</dt>
-                <dd className="break-words text-slate-700">{get(p)}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      ))}
-    </div>
-    {/* Large screens: the table, scrolling inside its own box if it is still too wide */}
-    <div className="hidden max-w-full overflow-x-auto rounded-xl border border-slate-200 lg:block">
-      <table className="w-full text-left text-xs">
-        <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500">
-          <tr>
-            <th className="px-3 py-2">Pax</th>
-            <th className="px-3 py-2">Name</th>
-            <th className="px-3 py-2">Gender</th>
-            <th className="px-3 py-2">Nationality</th>
-            <th className="px-3 py-2">Date of birth</th>
-            <th className="px-3 py-2">Passport no.</th>
-            <th className="px-3 py-2">Passport expiry</th>
-            <th className="px-3 py-2">Dietary</th>
-            <th className="px-3 py-2">Arrival flight</th>
-            <th className="px-3 py-2">Departure flight</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100 text-slate-700">
-          {pax.map((p) => (
-            <tr key={p.id}>
-              <td className="px-3 py-2 font-semibold text-slate-800">Pax {p.label}</td>
-              <td className="px-3 py-2">{cell(p.paxName)}</td>
-              <td className="px-3 py-2 capitalize">{cell(p.gender)}</td>
-              <td className="px-3 py-2">{cell(p.nationality)}</td>
-              <td className="px-3 py-2">{cell(p.dob)}</td>
-              <td className="px-3 py-2">{cell(p.passportNo)}</td>
-              <td className="px-3 py-2">{cell(p.passportExpiry)}</td>
-              <td className="px-3 py-2">{cell(p.dietaryRestriction)}</td>
-              <td className="px-3 py-2">{flightCell(paxArrivalFlight(p))}</td>
-              <td className="px-3 py-2">{flightCell(paxDepartureFlight(p))}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-    </>
-  );
-}
-
-const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-
-/** "HH:mm" → { hh, mm } ("" / "" when empty or not a valid 24 hour time). */
-function splitTime(t: string): { hh: string; mm: string } {
-  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(t);
-  return m ? { hh: m[1], mm: m[2] } : { hh: '', mm: '' };
-}
-
-/** Flight number, flight date and 24 hour flight time of a transport day. */
-function FlightFields({
-  idPrefix,
-  flight,
-  disabled,
-  onChange,
-}: {
-  idPrefix: string;
-  flight: FlightInfo;
-  disabled: boolean;
-  onChange: (next: FlightInfo) => void;
-}) {
-  const { hh, mm } = splitTime(flight.time);
-  // Picking one of hour / minute while the other is empty fills the other with 00, so a complete time is always kept.
-  const setHour = (v: string) => onChange({ ...flight, time: v ? `${v}:${mm || '00'}` : '' });
-  const setMinute = (v: string) => onChange({ ...flight, time: v ? `${hh || '00'}:${v}` : '' });
-
-  return (
-    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end">
-      <label className="block space-y-1">
-        <span className="text-[11px] font-medium text-slate-600">Flight number</span>
-        <input
-          value={flight.number}
-          disabled={disabled}
-          maxLength={20}
-          placeholder="e.g. QR 647"
-          onChange={(e) => onChange({ ...flight, number: e.target.value.toUpperCase() })}
-          className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-400 disabled:bg-slate-50"
-        />
-      </label>
-      <DateField
-        id={`${idPrefix}-flight-date`}
-        label="Flight date"
-        value={flight.date}
-        disabled={disabled}
-        onChange={(date) => onChange({ ...flight, date })}
-      />
-      <div className="space-y-1">
-        <span className="text-[11px] font-medium text-slate-600">Flight time (24 hour)</span>
-        <div className="flex items-center gap-1">
-          <select aria-label="Flight time hour" value={hh} disabled={disabled} onChange={(e) => setHour(e.target.value)} className={`${selectClass} w-[4.5rem]`}>
-            <option value="">HH</option>
-            {HOURS.map((h) => (
-              <option key={h} value={h}>
-                {h}
-              </option>
-            ))}
-          </select>
-          <span className="font-bold text-slate-500">:</span>
-          <select aria-label="Flight time minute" value={mm} disabled={disabled} onChange={(e) => setMinute(e.target.value)} className={`${selectClass} w-[4.5rem]`}>
-            <option value="">MM</option>
-            {MINUTES.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Airport transfer: which pax take it and, for EACH of them, their own flight number, flight date and flight time.
- * Pax 2 can fly a different flight from Pax 1 (or the same one — "Use for all pax" copies a flight to everyone).
- */
-function PaxFlightsEditor({
-  item,
-  pax,
-  disabled,
-  onChange,
-}: {
-  item: PendingAddition;
-  pax: BookingPaxDetail[];
-  disabled: boolean;
-  onChange: (next: PaxFlights) => void;
-}) {
-  const ids = pax.map((p) => p.id);
-  const flights = item.paxFlights;
-  const on = includedPaxIds(flights, ids);
-  const missingNumber = paxWithoutFlightNumber(flights, ids);
-  const allOn = on.length === pax.length;
-  const setAllIncluded = (included: boolean) =>
-    onChange(Object.fromEntries(ids.map((id) => [id, { ...paxFlightOf(flights, id, item.date), included }])));
-
-  return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-          Assign pax to their {item.kind === 'airport_departure' ? 'departure' : 'arrival'} flights ({on.length}/{pax.length} pax on this transfer)
-        </p>
-        <span className="flex-1" />
-        <button
-          type="button"
-          disabled={disabled || allOn}
-          onClick={() => setAllIncluded(true)}
-          className="text-[11px] font-medium text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline disabled:opacity-40"
-        >
-          Select all
-        </button>
-        <button
-          type="button"
-          disabled={disabled || on.length === 0}
-          onClick={() => setAllIncluded(false)}
-          className="text-[11px] font-medium text-slate-500 underline-offset-2 hover:text-slate-900 hover:underline disabled:opacity-40"
-        >
-          Clear
-        </button>
-      </div>
-
-      {pax.map((p) => {
-        const entry = paxFlightOf(flights, p.id, item.date);
-        const patch = (next: Partial<PaxFlightEntry>) => onChange(setPaxFlight(flights, p.id, { ...entry, ...next }));
-        return (
-          <div
-            key={p.id}
-            className={`space-y-2 rounded-lg border p-2.5 ${entry.included ? 'border-slate-200 bg-slate-50/70' : 'border-slate-200 bg-white opacity-70'}`}
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={entry.included}
-                  disabled={disabled}
-                  onChange={(e) => patch({ included: e.target.checked })}
-                  className="h-3.5 w-3.5 rounded border-slate-300"
-                />
-                <span className="truncate">{paxCaption(p)}</span>
-              </label>
-              {!entry.included && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">Not on this transfer</span>}
-              {entry.included && pax.length > 1 && (
-                <button
-                  type="button"
-                  disabled={disabled}
-                  title="Give every pax on this transfer this same flight number, date and time"
-                  onClick={() => onChange(applyFlightToAll(flights, ids, entry))}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline disabled:opacity-40"
-                >
-                  <Copy className="h-3 w-3" />
-                  Use for all pax
-                </button>
-              )}
-            </div>
-            <FlightFields
-              idPrefix={`${item.uid}-${p.id}`}
-              flight={entry}
-              disabled={disabled || !entry.included}
-              onChange={(f) => patch({ number: f.number, date: f.date, time: f.time })}
-            />
-          </div>
-        );
-      })}
-
-      {on.length === 0 && <p className="text-[11px] text-red-700">Select at least one pax for this transfer.</p>}
-      {on.length > 0 && missingNumber.length > 0 && (
-        <p className="text-[11px] text-amber-700">
-          No flight number yet for {missingNumber.length} of {on.length} pax — you can still save and add it later.
-        </p>
-      )}
-    </div>
-  );
+  return {
+    id: p.id,
+    label: p.label,
+    paxName: p.paxName ?? '',
+    email: p.email || null,
+    nationality: pick('nationality'),
+    gender: (p.gender as BookingPaxDetail['gender']) ?? null,
+    dob: pick('dob'),
+    passportNo: pick('passportNo'),
+    passportExpiry: pick('passportExpiry'),
+    dietaryRestriction: pick('dietaryRestriction'),
+    maritalStatus: pick('maritalStatus'),
+    flightDate: pick('flightDate'),
+    flightTime: pick('flightTime'),
+    flightNumber: pick('flightNumber'),
+    departureFlightDate: pick('departureFlightDate'),
+    departureFlightTime: pick('departureFlightTime'),
+    departureFlightNumber: pick('departureFlightNumber'),
+    roomTypeId: p.roomTypeId ?? null,
+    roomTypeName: p.roomTypeName ?? null,
+  } as BookingPaxDetail;
 }
 
 /** Part 2 — the card of one addition: rooms + sharing for a night, flight details for a transport day. */
@@ -1074,8 +865,6 @@ function AdditionDetails({
             }
           />
         ))
-      ) : pax.length > 0 ? (
-        <PaxFlightsEditor item={item} pax={pax} disabled={disabled} onChange={(paxFlights) => onChange({ ...item, paxFlights })} />
       ) : (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-500">This booking has no pax details, so one flight is saved for the whole transfer.</p>
@@ -1099,6 +888,8 @@ export function AdditionalBookingModal({
   const [step, setStep] = useState<Step>('type');
   const [returnStep, setReturnStep] = useState<Step>('type');
   const [pending, setPending] = useState<PendingAddition[]>([]);
+  // The hotel picked with "Update" for the NEXT night added of each kind (null = the trip's own hotel).
+  const [pickedHotels, setPickedHotels] = useState<Record<'pre_night' | 'post_night', any[] | null>>({ pre_night: null, post_night: null });
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1108,7 +899,21 @@ export function AdditionalBookingModal({
     [booking.itinerarySnapshot],
   );
   const pax: BookingPaxDetail[] = useMemo(() => (Array.isArray(booking.paxDetails) ? booking.paxDetails : []), [booking.paxDetails]);
-  const existing = useMemo(() => listExistingAdditions(days, pax), [days, pax]);
+  // The pax as edited in the pax cards of part 2. Starts as the booking's own pax; the window is mounted fresh on every
+  // opening, so it always starts from the live booking.
+  const [editedPax, setEditedPax] = useState<BookingPaxDetail[]>(pax);
+  const editedPaxIds = useMemo(() => editedPax.filter((p, i) => pax[i] && paxEdited(pax[i], p)).map((p) => p.id), [editedPax, pax]);
+  const paxChanged = editedPaxIds.length > 0;
+  // A pax that had a name must keep one.
+  const blankNamePax = editedPax.find((p, i) => normField(pax[i]?.paxName) !== '' && normField(p.paxName) === '');
+  const existing = useMemo(() => listExistingAdditions(days, pax, { departureDate: booking.departureDate }), [days, pax, booking.departureDate]);
+  // Every pre night / post night already in the booking (read-only), shown next to the ones being added.
+  const existingNights = useMemo(() => existingNightViews(days, pax, booking.departureDate), [days, pax, booking.departureDate]);
+  // What was changed on those saved nights (day number → the night with its pax as edited). Empty until the user ticks,
+  // unticks or moves a pax on a saved night; the saved nights themselves are never changed in the browser.
+  const [nightEdits, setNightEdits] = useState<Record<number, EditableNight>>({});
+  const updateExistingNight = (next: EditableNight) => setNightEdits((prev) => ({ ...prev, [next.dayNumber]: next }));
+  const nightUpdates: NightUpdatePayload[] = useMemo(() => nightUpdatePayload(existingNights, nightEdits), [existingNights, nightEdits]);
   const rawPreHotels = useMemo(() => nightSourceHotels(days, 'pre_night'), [days]);
   const rawPostHotels = useMemo(() => nightSourceHotels(days, 'post_night'), [days]);
 
@@ -1142,8 +947,17 @@ export function AdditionalBookingModal({
   }, [vendorIdsNeedingRooms, vendorRoomQueries.map((q) => q.dataUpdatedAt).join(',')]);
   const preHotels = useMemo(() => rawPreHotels.map((h) => withVendorInventory(h, inventoryByVendor.get(String(h?.vendorId)))), [rawPreHotels, inventoryByVendor]);
   const postHotels = useMemo(() => rawPostHotels.map((h) => withVendorInventory(h, inventoryByVendor.get(String(h?.vendorId)))), [rawPostHotels, inventoryByVendor]);
-  const hotelsOf = (kind: AdditionalKind) => (kind === 'pre_night' ? preHotels : kind === 'post_night' ? postHotels : []);
-  const inventoriesOf = (kind: AdditionalKind) => hotelsOf(kind).map((h) => (Array.isArray(h?.hotelInventory) ? h.hotelInventory : null));
+  /** The hotel line(s) the NEXT night of this kind gets: the picked hotel, else the trip's own. */
+  const hotelsOf = (kind: AdditionalKind) =>
+    kind === 'pre_night' || kind === 'post_night' ? (pickedHotels[kind] ?? (kind === 'pre_night' ? preHotels : postHotels)) : [];
+  /** The hotel line(s) of an addition that is already on the list. */
+  const hotelsFor = (p: PendingAddition) => p.customHotels ?? (p.kind === 'pre_night' ? preHotels : p.kind === 'post_night' ? postHotels : []);
+  const inventoriesFor = (p: PendingAddition) => hotelsFor(p).map((h) => (Array.isArray(h?.hotelInventory) ? h.hotelInventory : null));
+  // Exchange rate of the trip's own hotel line, so a hotel picked with Update is priced the same way.
+  const nprPerUsd = useMemo(() => {
+    const n = Number([...rawPreHotels, ...rawPostHotels].find((h) => Number(h?._nprPerUsd) > 0)?._nprPerUsd);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }, [rawPreHotels, rawPostHotels]);
 
   const pendingByService = useMemo(() => {
     const m = new Map<string, number>();
@@ -1157,6 +971,9 @@ export function AdditionalBookingModal({
     setStep('type');
     setReturnStep('type');
     setPending([]);
+    setEditedPax(pax);
+    setNightEdits({});
+    setPickedHotels({ pre_night: null, post_night: null });
     setReason('');
     setError(null);
   };
@@ -1175,6 +992,9 @@ export function AdditionalBookingModal({
     const hotels = hotelsOf(kind);
     if (hotels.length === 0 || room < 1 || !isIsoDate(date)) return;
     setError(null);
+    // A new night starts with NOBODY in it. A booking without pax details has nobody to choose, so there the night
+    // starts with the hotel's default rooms and keeps the old room picker.
+    const lines = pax.length > 0 ? hotels.map((h) => startingLine(h)) : null;
     setPending((p) => [
       ...p,
       {
@@ -1182,8 +1002,9 @@ export function AdditionalBookingModal({
         kind,
         date,
         nights: Math.min(nights, room),
-        choices: hotels.map(defaultNightChoice),
-        sharing: hotels.map(() => ({})),
+        customHotels: pickedHotels[kind],
+        choices: lines ? lines.map((l) => l.choice) : hotels.map(defaultNightChoice),
+        sharing: lines ? lines.map((l) => l.sharing) : hotels.map(() => ({})),
         flight: emptyFlight(),
         paxFlights: {},
       },
@@ -1215,16 +1036,45 @@ export function AdditionalBookingModal({
   const removePending = (uid: string) => setPending((p) => p.filter((x) => x.uid !== uid));
   const updatePending = (next: PendingAddition) => setPending((p) => p.map((x) => (x.uid === next.uid ? next : x)));
 
-  const goNext = () => {
-    if (pending.length === 0) return;
+  // A night made from the "Custom pre / post night" form of a pax card. Only that pax is placed in its rooms (the
+  // form needs a room before it can add); nobody else is added to it.
+  const addCustomNight = (spec: CustomNightSpec) => {
+    if (room < spec.nights) return;
     setError(null);
-    // Night entries added before a hotel's room types finished loading get their rooms filled in now.
+    setPending((p) => [
+      ...p,
+      {
+        uid: nextUid(),
+        kind: spec.kind,
+        date: spec.date,
+        nights: spec.nights,
+        customHotels: spec.customHotels,
+        choices: spec.choices,
+        sharing: spec.sharing,
+        flight: emptyFlight(),
+        paxFlights: {},
+      },
+    ]);
+  };
+
+  const goNext = () => {
+    setError(null);
+    const hasPax = pax.length > 0;
     setPending((all) =>
-      all.map((x) =>
-        isNight(x.kind)
-          ? { ...x, choices: hotelsOf(x.kind).map((h, i) => (x.choices[i]?.rooms.length ? x.choices[i] : defaultNightChoice(h))) }
-          : x,
-      ),
+      all.map((x) => {
+        if (!isNight(x.kind)) return x;
+        const hotels = hotelsFor(x);
+        if (!hasPax) {
+          // Nothing to choose between pax: fill in the rooms of a night added before its hotel's room types loaded.
+          return { ...x, choices: hotels.map((h, i) => (x.choices[i]?.rooms.length ? x.choices[i] : defaultNightChoice(h))) };
+        }
+        // A night nobody has been ticked into yet is re-read from its hotel, so rooms that arrived late are there.
+        // This only ever sets up EMPTY rooms: pax are never placed here, and a night with somebody in it is left alone.
+        const someoneIn = x.sharing.some((line) => Object.values(line).some((ids) => ids.length > 0));
+        if (someoneIn) return x;
+        const lines = hotels.map((h) => startingLine(h));
+        return { ...x, choices: lines.map((l) => l.choice), sharing: lines.map((l) => l.sharing) };
+      }),
     );
     setReturnStep(step);
     setStep('details');
@@ -1232,14 +1082,14 @@ export function AdditionalBookingModal({
 
   // A hotel that offers room types needs at least one room chosen on every night entry.
   const roomsMissing = pending.some(
-    (p) => isNight(p.kind) && hotelsOf(p.kind).some((h, i) => hasRoomChoice(h) && (p.choices[i]?.rooms.length ?? 0) === 0),
+    (p) => isNight(p.kind) && hotelsFor(p).some((h, i) => hasRoomChoice(h) && (p.choices[i]?.rooms.length ?? 0) === 0),
   );
 
   // A room can never hold more pax than it has beds.
   const overCapacityText = useMemo(() => {
     for (const p of pending) {
       if (!isNight(p.kind)) continue;
-      const hotels = hotelsOf(p.kind);
+      const hotels = hotelsFor(p);
       for (let i = 0; i < hotels.length; i++) {
         const bad = overCapacityRooms(slotsOf(hotels[i], p.choices[i] ?? defaultNightChoice(hotels[i])), p.sharing[i] ?? {});
         if (bad.length) return `${KIND_LABEL[p.kind]} · ${hotels[i]?.vendorName ?? 'Hotel'}: Room ${bad[0].roomNo} (${bad[0].roomTypeName}) has more pax than beds`;
@@ -1254,12 +1104,44 @@ export function AdditionalBookingModal({
     if (pax.length === 0) return null;
     const ids = pax.map((p) => p.id);
     const bad = pending.find((p) => !isNight(p.kind) && includedPaxIds(p.paxFlights, ids).length === 0);
-    return bad ? `${KIND_LABEL[bad.kind]} · ${bad.service?.name ?? 'Transport'}: select at least one pax for this transfer` : null;
+    return bad ? `${KIND_LABEL[bad.kind]} · ${bad.service?.name ?? 'Transport'}: tick at least one pax in their card, or remove this transfer` : null;
   }, [pending, pax]);
-  const blockingText = overCapacityText ?? noPaxOnTransferText;
+  const blankNameText = blankNamePax ? `Pax ${blankNamePax.label} needs a name — the name cannot be left empty` : null;
+
+  // A night needs at least one pax staying in it (a booking without pax details has nobody to choose, so it is exempt).
+  const nobodyStaysText = useMemo(() => {
+    if (pax.length === 0) return null;
+    const ids = pax.map((x) => x.id);
+    for (const p of pending) {
+      if (!isNight(p.kind)) continue;
+      const hotels = hotelsFor(p);
+      for (let i = 0; i < hotels.length; i++) {
+        const choice = p.choices[i] ?? defaultNightChoice(hotels[i]);
+        const sharing = p.sharing[i] ?? {};
+        if (!isPlaceable(hotels[i], { choice, sharing })) continue;
+        if (placedCount(lineSlots(roomOptionsOf(hotels[i], choice.category), choice), sharing, ids) === 0) {
+          return `${KIND_LABEL[p.kind]} · ${pendingWhen(p)}: tick at least one pax in their card, or remove this night`;
+        }
+      }
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, preHotels, postHotels, pax]);
+  const blockingText = blankNameText ?? nobodyStaysText ?? overCapacityText ?? noPaxOnTransferText;
+
+  // What the pax cards of part 2 show depends on what is being added:
+  //   pre / post night → the night section (pre nights, post nights), the room row; NO arrival / departure flight rows
+  //   transport        → the flight section; NO pre / post night section and NO room row
+  //   both on the list → everything that applies to either
+  const hasNightAdds = pending.some((p) => isNight(p.kind));
+  const hasTransferAdds = pending.some((p) => !isNight(p.kind));
+  const transportOnly = hasTransferAdds && !hasNightAdds;
+
+  // Nothing to save until something is added or the pax of a saved night are changed.
+  const nothingToSave = pending.length === 0 && nightUpdates.length === 0;
 
   const save = async () => {
-    if (pending.length === 0 || saving || roomsMissing || blockingText) return;
+    if (nothingToSave || saving || roomsMissing || blockingText) return;
     setSaving(true);
     setError(null);
     try {
@@ -1271,7 +1153,8 @@ export function AdditionalBookingModal({
           ? buildNightItems(days, p.kind as 'pre_night' | 'post_night', p.nights, p.choices, {
             startDate: p.date,
             sharing: p.sharing,
-            inventories: inventoriesOf(p.kind),
+            inventories: inventoriesFor(p),
+            hotels: p.customHotels,
           })
           : [
             buildAirportItem(p.kind as 'airport_arrival' | 'airport_departure', p.service!, {
@@ -1282,19 +1165,33 @@ export function AdditionalBookingModal({
             }),
           ],
       );
-      if (additions.length === 0) throw new Error('Nothing could be added — the booking has no hotel to extend.');
+      if (additions.length === 0 && nightUpdates.length === 0) throw new Error('Nothing could be added — the booking has no hotel to extend.');
 
-      const result = await bookingApi.createAdditional(booking.id, {
+      const payload: CreateAdditionalBookingPayload & { nightUpdates?: NightUpdatePayload[] } = {
         additions: additions.map(({ kind, day }) => ({ kind, day })),
+        // Who stays in which room of the nights that were already in the booking (same version as the additions).
+        ...(nightUpdates.length > 0 ? { nightUpdates } : {}),
+        // Pax edits travel in the same request, so they are saved in the same version as the additions.
+        ...(paxChanged ? { paxDetails: editedPax.map(paxPayload) } : {}),
         ...(reason.trim() ? { reason: reason.trim() } : {}),
-      });
+      };
+      const result = await bookingApi.createAdditional(booking.id, payload);
       void queryClient.invalidateQueries({
         predicate: (q) => ['booking', 'bookings', 'booking-revisions'].includes(String(q.queryKey?.[0])),
       });
       const notes = ['The price was not changed — amend the invoice separately if it should change.'];
-      notes.push('The booking is open again (Tentative): the new lines are waiting for their department on the Itinerary tab, and it is confirmed again once every line is Confirmed.');
+      if (nightUpdates.length > 0) {
+        notes.unshift(`Who stays was updated on ${nightUpdates.length} saved ${nightUpdates.length === 1 ? 'night' : 'nights'}.`);
+      }
+      if (paxChanged) notes.unshift(`Traveller details of ${editedPaxIds.length} pax were updated in the same version.`);
+      if (additions.length > 0) {
+        notes.push('The booking is open again (Tentative): the new lines are waiting for their department on the Itinerary tab, and it is confirmed again once every line is Confirmed.');
+      }
       toast({
-        title: `Additional booking saved as version ${result.revision.revisionNumber}`,
+        title:
+          additions.length > 0
+            ? `Additional booking saved as version ${result.revision.revisionNumber}`
+            : `Pre / post night pax saved as version ${result.revision.revisionNumber}`,
         description: notes.join(' '),
       });
       onClose();
@@ -1306,22 +1203,21 @@ export function AdditionalBookingModal({
     }
   };
 
-  const parent = step === 'details' ? returnStep : PARENT[step];
+  const parent = PARENT[step];
   const onDetails = step === 'details';
 
   return (
+    <>
     <Modal
-      isOpen={open}
+      isOpen={open && !onDetails}
       onClose={handleOpenChange}
-      size={onDetails ? 'xl' : 'lg'}
-      className={`max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 sm:p-6 [&>*]:min-w-0 ${onDetails ? 'sm:max-w-6xl' : ''}`}
+      size="lg"
+      className="max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 sm:p-6 [&>*]:min-w-0"
       title={STEP_TITLE[step]}
       description={
         step === 'type'
           ? `${booking.bookingNumber} is confirmed and locked. An additional booking adds new days to it and is saved as a new version.`
-          : onDetails
-            ? 'Check the pax, then put the pax in the rooms of each night and give each pax their flight for each transfer. Nothing is saved until you press Save.'
-            : 'Pick the date of each addition, then press Next. Nothing is saved yet.'
+          : 'Add as many as you need, each on its own date. You can press Next at any time. Nothing is saved yet.'
       }
     >
       {/* The window never grows past the screen: the steps scroll in the middle, while the error line and the
@@ -1372,14 +1268,32 @@ export function AdditionalBookingModal({
         {step === 'pre_night' && (
           <>
             <ExistingList kind="pre_night" items={existing.pre_night} />
-            <AddNights kind="pre_night" hotels={preHotels} disabledReason={limitReason} onAdd={(d, n) => addNights('pre_night', d, n)} />
+            <AddNights
+              kind="pre_night"
+              hotels={hotelsOf('pre_night')}
+              isCustomHotel={!!pickedHotels.pre_night}
+              nprPerUsd={nprPerUsd}
+              disabledReason={limitReason}
+              onPickHotel={(lines) => setPickedHotels((h) => ({ ...h, pre_night: lines }))}
+              onResetHotel={() => setPickedHotels((h) => ({ ...h, pre_night: null }))}
+              onAdd={(d, n) => addNights('pre_night', d, n)}
+            />
           </>
         )}
 
         {step === 'post_night' && (
           <>
             <ExistingList kind="post_night" items={existing.post_night} />
-            <AddNights kind="post_night" hotels={postHotels} disabledReason={limitReason} onAdd={(d, n) => addNights('post_night', d, n)} />
+            <AddNights
+              kind="post_night"
+              hotels={hotelsOf('post_night')}
+              isCustomHotel={!!pickedHotels.post_night}
+              nprPerUsd={nprPerUsd}
+              disabledReason={limitReason}
+              onPickHotel={(lines) => setPickedHotels((h) => ({ ...h, post_night: lines }))}
+              onResetHotel={() => setPickedHotels((h) => ({ ...h, post_night: null }))}
+              onAdd={(d, n) => addNights('post_night', d, n)}
+            />
           </>
         )}
 
@@ -1432,6 +1346,9 @@ export function AdditionalBookingModal({
                     <span className="font-medium">{KIND_LABEL[p.kind]}</span>
                     <span className="text-slate-500"> · {pendingWhen(p)}</span>
                     {p.service && <span className="text-slate-500"> · {p.service.name}</span>}
+                    {isNight(p.kind) && hotelsFor(p).length > 0 && (
+                      <span className="text-slate-500"> · {hotelsFor(p).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean).join(', ')}</span>
+                    )}
                   </span>
                   <button
                     type="button"
@@ -1447,34 +1364,8 @@ export function AdditionalBookingModal({
           </div>
         )}
 
-        {/* Part 2 — pax details, then each addition */}
-        {onDetails && (
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <p className="text-xs font-semibold text-slate-700">Pax details ({pax.length})</p>
-              <PaxDetailsReadOnly pax={pax} />
-            </div>
-
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-slate-700">Additions ({pending.length})</p>
-              {pending.map((p) => (
-                <AdditionDetails key={p.uid} item={p} hotels={hotelsOf(p.kind)} pax={pax} disabled={saving} loadingRooms={roomsLoading} onChange={updatePending} />
-              ))}
-            </div>
-
-            <input
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              maxLength={2000}
-              placeholder="Reason (optional) — shown in the version history"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-slate-400"
-            />
-          </div>
-        )}
-
         </div>
 
-        {onDetails && blockingText && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{blockingText}.</p>}
         {error && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
 
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -1482,8 +1373,7 @@ export function AdditionalBookingModal({
             <button
               type="button"
               onClick={() => setStep(parent)}
-              disabled={saving}
-              className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50 rounded-lg px-3.5 py-2 transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50 rounded-lg px-3.5 py-2 transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back
@@ -1498,31 +1388,177 @@ export function AdditionalBookingModal({
             </button>
           )}
 
-          {onDetails ? (
-            <button
-              type="button"
-              disabled={pending.length === 0 || saving || roomsMissing || !!blockingText}
-              title={roomsMissing ? 'Choose at least one room type for every night' : (blockingText ?? undefined)}
-              onClick={save}
-              className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
-            >
-              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Save
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={pending.length === 0 || roomsLoading}
-              title={roomsLoading ? 'Loading the rooms of the hotel…' : undefined}
-              onClick={goNext}
-              className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
-            >
-              Next
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={roomsLoading}
+            title={roomsLoading ? 'Loading the rooms of the hotel…' : undefined}
+            onClick={goNext}
+            className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
+          >
+            Next
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
     </Modal>
+
+    {/* PART 2 — its own window, like Amend → Trip details: one editable card per pax, then each addition. */}
+    <Modal
+      isOpen={open && onDetails}
+      onClose={handleOpenChange}
+      size="xl"
+      className="max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 sm:p-6 sm:max-w-6xl [&>*]:min-w-0"
+      title="Additional booking — pax details"
+      description="Check and edit each pax, choose which pre / post nights each pax stays (new ones and the ones already in the booking) and in which room, and set each pax’s flight number, date and time for every airport arrival / departure. Everything is saved together, as one version. Nothing is saved until you press Save."
+    >
+      <div className="flex min-h-0 min-w-0 flex-col gap-4">
+        <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden overscroll-contain pr-1">
+          <section className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-semibold text-slate-700">Pax details ({editedPax.length})</p>
+              {paxChanged && (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                  {editedPaxIds.length} pax edited
+                </span>
+              )}
+              <span className="flex-1" />
+              {paxChanged && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setEditedPax(pax)}
+                  className="text-[11px] font-medium text-slate-500 underline-offset-2 hover:text-slate-900 hover:underline disabled:opacity-40"
+                >
+                  Undo pax edits
+                </button>
+              )}
+            </div>
+            {editedPax.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
+                No traveller details are saved on this booking, so rooms cannot be shared between pax. Add them through Amend → Trip details.
+              </p>
+            ) : (
+              <>
+                <p className="text-[11px] text-slate-500">
+                  Change anything that is wrong or missing. Travellers are not added or removed here (use Amend → Trip details for that).
+                  {pending.some((p) => !isNight(p.kind)) &&
+                    ' A flight entered for an airport transfer below is saved as that pax’s arrival or departure flight and replaces the flight shown in the card.'}
+                </p>
+                <fieldset disabled={saving} className="min-w-0 border-0 p-0">
+                  <PaxDetailsForm
+                    paxList={editedPax}
+                    onChange={setEditedPax}
+                    hideFlights={!hasTransferAdds}
+                    hideRoom
+                    renderPaxExtra={(p) => (
+                      <>
+                      {(!transportOnly || existingNights.length > 0) && (
+                      <PaxNightStays
+                        pax={p}
+                        allPax={editedPax}
+                        nights={pending.filter((x) => isNight(x.kind))}
+                        existing={existingNights}
+                        existingEdits={nightEdits}
+                        onExistingChange={updateExistingNight}
+                        hotelsFor={hotelsFor}
+                        disabled={saving}
+                        loadingRooms={roomsLoading}
+                        onChange={updatePending}
+                        customSlot={
+                          transportOnly ? undefined : (
+                          <PaxCustomNight
+                            pax={p}
+                            allPax={editedPax}
+                            nights={pending.filter((x) => isNight(x.kind))}
+                            hotelsFor={hotelsFor}
+                            tripHotels={(k) => (k === 'pre_night' ? preHotels : postHotels)}
+                            nprPerUsd={nprPerUsd}
+                            daysLeft={room}
+                            disabled={saving}
+                            loadingRooms={roomsLoading}
+                            onCreate={addCustomNight}
+                            onUpdate={updatePending}
+                          />
+                          )
+                        }
+                      />
+                      )}
+                      <PaxTransportStays
+                        pax={p}
+                        allPax={editedPax}
+                        transfers={pending.filter((x) => !isNight(x.kind))}
+                        disabled={saving}
+                        onChange={updatePending}
+                      />
+                      </>
+                    )}
+                  />
+                </fieldset>
+              </>
+            )}
+          </section>
+
+          <section className="space-y-2">
+            <p className="text-xs font-semibold text-slate-700">Additions ({pending.length})</p>
+            {pending.map((p) =>
+              isNight(p.kind) && pax.length > 0 ? (
+                <NightOverview key={p.uid} item={p} hotels={hotelsFor(p)} pax={editedPax} disabled={saving} loadingRooms={roomsLoading} onRemove={removePending} />
+              ) : !isNight(p.kind) && pax.length > 0 ? (
+                <TransferOverview key={p.uid} item={p} pax={editedPax} disabled={saving} onRemove={removePending} />
+              ) : (
+                <AdditionDetails key={p.uid} item={p} hotels={hotelsFor(p)} pax={pax} disabled={saving} loadingRooms={roomsLoading} onChange={updatePending} />
+              ),
+            )}
+            <ExistingNightsList
+              nights={existingNights.filter((n) => {
+                const kinds = new Set(pending.filter((x) => isNight(x.kind)).map((x) => x.kind));
+                return kinds.size === 0 || kinds.has(n.kind) || nightIsChanged(n, nightEdits);
+              })}
+              pax={editedPax}
+              edits={nightEdits}
+            />
+            {nothingToSave && (
+              <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
+                Nothing has been added or changed yet. Tick a pax on a night in their card, use “Custom pre / post night”, or press Back and add a pre night, post night or transfer — there is nothing to save until you do.
+              </p>
+            )}
+          </section>
+
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={2000}
+            placeholder="Reason (optional) — shown in the version history"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-slate-400"
+          />
+        </div>
+
+        {blockingText && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{blockingText}.</p>}
+        {error && <p className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => setStep(returnStep)}
+            disabled={saving}
+            className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50 rounded-lg px-3.5 py-2 transition-colors disabled:opacity-50"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <button
+            type="button"
+            disabled={nothingToSave || saving || roomsMissing || !!blockingText}
+            title={blockingText ?? (roomsMissing ? 'Choose at least one room type for every night' : (nothingToSave ? 'Add a pre night, post night or transfer, or change who stays on a saved night, first' : undefined))}
+            onClick={save}
+            className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
+          >
+            {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {pending.length === 0 ? 'Save night changes' : paxChanged ? 'Save additions & pax edits' : 'Save'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+    </>
   );
 }
