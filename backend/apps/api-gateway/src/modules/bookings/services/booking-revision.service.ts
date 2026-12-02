@@ -540,7 +540,10 @@ export class BookingRevisionService {
       });
       void (async () => {
         const told = items.length
-          ? await this.tasks.notifyAdditionalBooking({ bookingId, revisionNumber: revision.revisionNumber, items }, user ?? undefined)
+          ? await this.tasks.notifyAdditionalBooking(
+              { bookingId, revisionNumber: revision.revisionNumber, items, bookingWasConfirmed: revision.changes?.additionalFromConfirmed !== false },
+              user ?? undefined,
+            )
           : [];
         if (notices.length) {
           await this.tasks.notifyAmendedLines(
@@ -580,10 +583,17 @@ export class BookingRevisionService {
     if (!booking) throw new NotFoundException(`Booking with ID ${bookingId} not found`);
 
     await this.assertMayAmend(booking, user);
-    if (!LOCKED_BOOKING_STATUSES.includes(booking.status)) {
-      throw new BadRequestException(
-        'Only a confirmed (locked) booking is amended. This booking is not locked yet — edit it directly instead.',
-      );
+    // An additional booking can be made on a confirmed (locked) booking AND on one that is not confirmed yet (draft /
+    // tentative, or one an earlier additional booking took back from Confirmed). `wasLocked` tells them apart: only a
+    // booking that is locked right now is taken back to Tentative and has its existing lines pinned as Confirmed.
+    const wasLocked = LOCKED_BOOKING_STATUSES.includes(booking.status);
+    if (!wasLocked) {
+      if (booking.status === BookingStatus.CANCELLED) {
+        throw new BadRequestException('A cancelled booking cannot get an additional booking.');
+      }
+      if (booking.bookingType === 'block') {
+        throw new BadRequestException('A block booking gets an additional booking only once it is confirmed.');
+      }
     }
 
     const currentDays: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
@@ -701,7 +711,7 @@ export class BookingRevisionService {
     const remapped = linePlans.length ? remapLineStatuses(booking.lineStatuses, linePlans) : null;
     if (remapped) booking.lineStatuses = remapped;
     // The booking is about to leave Confirmed (below): pin every EXISTING line as Confirmed so only new lines are Pending.
-    const frozen = addsDays ? freezeConfirmedLineStatuses(booking.lineStatuses, plan.days, plan.newDayNumbers) : null;
+    const frozen = addsDays && wasLocked ? freezeConfirmedLineStatuses(booking.lineStatuses, plan.days, plan.newDayNumbers) : null;
     if (frozen) booking.lineStatuses = frozen;
 
     booking.itinerarySnapshot = plan.days as any;
@@ -711,7 +721,8 @@ export class BookingRevisionService {
     // once every line is Confirmed (see BookingFulfillmentController#autoConfirmAfterAdditional), or by the Confirm button.
     // A request that only changes who sleeps in nights that already exist adds no line to confirm, so it leaves the
     // status alone.
-    if (addsDays) booking.status = BookingStatus.TENTATIVE;
+    // A booking that was not confirmed keeps the status it has (a draft stays a draft, a tentative one stays tentative).
+    if (addsDays && wasLocked) booking.status = BookingStatus.TENTATIVE;
 
     // The rooms and flights entered for the new days live on those days; copy them onto the pax too, so the
     // Travellers cards, the itinerary's flight rows and the pre / post night summaries show them. Done after the
@@ -776,6 +787,8 @@ export class BookingRevisionService {
       ),
       costing: null,
       additional: plan.added,
+      // false = made on a booking that was not confirmed: such a booking is never confirmed again automatically.
+      additionalFromConfirmed: wasLocked,
       ...(paxEdit?.changed ? { trip: paxEdit.changes } : {}),
     };
 

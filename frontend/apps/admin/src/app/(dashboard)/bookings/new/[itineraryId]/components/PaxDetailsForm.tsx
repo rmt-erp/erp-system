@@ -86,6 +86,14 @@ interface PaxDetailsFormProps {
   hideFlights?: boolean;
   /** Opt-in (Additional booking). Hides the read-only "Room" row of every pax card — used while only transport is being added. */
   hideRoom?: boolean;
+  /**
+   * Opt-in (Additional booking: pre night, post night, transport). Hides Nationality, Gender, Date of Birth, Passport No.
+   * and Passport Expiry Date of every pax card. The values are only hidden, never cleared, so whatever is saved on the
+   * pax stays as it is. Left out everywhere else, so those forms look and behave exactly as before.
+   */
+  hideIdentity?: boolean;
+  /** Opt-in (Additional booking). Hides the Dietary Restriction field of every pax card. The saved value is kept as it is. */
+  hideDietary?: boolean;
 }
 
 /** Pre-night / post-night block at the bottom of a pax card. */
@@ -201,7 +209,7 @@ function NightStayFields({
  * pax entries and it doesn't assign rooms (see RoomAssignmentSection, since
  * a room is normally shared across several pax rather than owned by one).
  */
-export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays, renderPaxExtra, hideFlights, hideRoom }: PaxDetailsFormProps) {
+export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays, renderPaxExtra, hideFlights, hideRoom, hideIdentity, hideDietary }: PaxDetailsFormProps) {
   function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
     const next = paxList.slice();
     next[index] = { ...next[index], ...patch };
@@ -245,54 +253,58 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays,
               </Field>
             </div>
 
-            <Field icon={Globe2} label="Nationality">
-              <input
-                style={inputStyle}
-                value={pax.nationality ?? ""}
-                onChange={(e) => updatePax(i, { nationality: e.target.value })}
-                placeholder="e.g. Nepali"
-              />
-            </Field>
+            {!hideIdentity && (
+              <>
+                <Field icon={Globe2} label="Nationality">
+                  <input
+                    style={inputStyle}
+                    value={pax.nationality ?? ""}
+                    onChange={(e) => updatePax(i, { nationality: e.target.value })}
+                    placeholder="e.g. Nepali"
+                  />
+                </Field>
 
-            <Field icon={User} label="Gender">
-              <select
-                style={inputStyle}
-                value={pax.gender ?? ""}
-                onChange={(e) => updatePax(i, { gender: e.target.value as BookingPaxDetail["gender"] })}
-              >
-                <option value="">Select…</option>
-                <option value="male">Male</option>
-                <option value="female">Female</option>
-                <option value="other">Other</option>
-              </select>
-            </Field>
+                <Field icon={User} label="Gender">
+                  <select
+                    style={inputStyle}
+                    value={pax.gender ?? ""}
+                    onChange={(e) => updatePax(i, { gender: e.target.value as BookingPaxDetail["gender"] })}
+                  >
+                    <option value="">Select…</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="other">Other</option>
+                  </select>
+                </Field>
 
-            <Field icon={Cake} label="Date of Birth">
-              <input
-                type="date"
-                style={inputStyle}
-                value={pax.dob ?? ""}
-                onChange={(e) => updatePax(i, { dob: e.target.value })}
-              />
-            </Field>
+                <Field icon={Cake} label="Date of Birth">
+                  <input
+                    type="date"
+                    style={inputStyle}
+                    value={pax.dob ?? ""}
+                    onChange={(e) => updatePax(i, { dob: e.target.value })}
+                  />
+                </Field>
 
-            <Field icon={BookKey} label="Passport No.">
-              <input
-                style={inputStyle}
-                value={pax.passportNo ?? ""}
-                onChange={(e) => updatePax(i, { passportNo: e.target.value })}
-                placeholder="Passport number"
-              />
-            </Field>
+                <Field icon={BookKey} label="Passport No.">
+                  <input
+                    style={inputStyle}
+                    value={pax.passportNo ?? ""}
+                    onChange={(e) => updatePax(i, { passportNo: e.target.value })}
+                    placeholder="Passport number"
+                  />
+                </Field>
 
-            <Field icon={CalendarClock} label="Passport Expiry Date">
-              <input
-                type="date"
-                style={inputStyle}
-                value={pax.passportExpiry ?? ""}
-                onChange={(e) => updatePax(i, { passportExpiry: e.target.value })}
-              />
-            </Field>
+                <Field icon={CalendarClock} label="Passport Expiry Date">
+                  <input
+                    type="date"
+                    style={inputStyle}
+                    value={pax.passportExpiry ?? ""}
+                    onChange={(e) => updatePax(i, { passportExpiry: e.target.value })}
+                  />
+                </Field>
+              </>
+            )}
 
             {/* Flight details — one row for the ARRIVAL flight and one for the DEPARTURE flight, each with a date,
                 a 24-hour time (hour + minute picked separately) and a flight number. The arrival flight is kept in
@@ -397,6 +409,7 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays,
             </div>
             )}
 
+            {!hideDietary && (
             <div style={{ gridColumn: "1 / -1" }}>
               <Field icon={Utensils} label="Dietary Restriction">
                 <input
@@ -407,6 +420,7 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays,
                 />
               </Field>
             </div>
+            )}
 
             {nightStays && (
               <NightStayFields

@@ -336,8 +336,10 @@ export class BookingSupplierStatusService {
   async shouldAutoConfirmAfterAdditional(bookingId: string): Promise<boolean> {
     const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
     if (!booking || booking.status !== BookingStatus.TENTATIVE) return false;
-    const additional = await this.revisionRepo.count({ where: { bookingId, scope: 'additional' as any } });
-    if (additional === 0) return false;
+    const additional = await this.revisionRepo.find({ where: { bookingId, scope: 'additional' as any }, select: ['id', 'changes'] });
+    // Only an additional booking that took the booking back from Confirmed counts. One made on a booking that was never
+    // confirmed (draft / tentative) must not get it confirmed behind Sales' back; older versions have no flag = counted.
+    if (!additional.some((r) => (r.changes as any)?.additionalFromConfirmed !== false)) return false;
     return isReadyToConfirm(booking.itinerarySnapshot as any[], await this.list(bookingId));
   }
 

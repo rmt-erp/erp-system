@@ -173,6 +173,14 @@ export function BookingDayAccordion({ days, departureDate, returnDate, onDeleteD
   const ret = returnDate ? new Date(returnDate + "T00:00:00") : null;
 
   function dateForDay(dayNumber: number): Date | null {
+    // A pre night / post night / airport transfer added with "Additional booking" shows EXACTLY the date that was chosen
+    // for it, not the date of its place in the trip.
+    const raw = (sortedDays.find((d) => d.dayNumber === dayNumber) as any)?._additionalDate;
+    const chosen = typeof raw === "string" ? raw.trim().slice(0, 10) : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(chosen)) {
+      const d = new Date(chosen + "T00:00:00");
+      if (!Number.isNaN(d.getTime())) return d;
+    }
     if (!dep) return null;
     // Last day is pinned to the explicit return date (if set) rather than a
     // pure offset, since trips can end early/late relative to the itinerary length.

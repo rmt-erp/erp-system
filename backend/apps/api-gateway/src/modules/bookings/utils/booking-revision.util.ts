@@ -40,6 +40,11 @@ export interface RevisionChanges {
   trip?: { field: string; label: string; oldValue: string | number | null; newValue: string | number | null }[];
   /** "Additional booking" amendments only: the days that were added (pre night, post night, airport arrival / departure). */
   additional?: { dayNumber: number; kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; title: string }[];
+  /**
+   * "Additional booking" amendments only: false when it was made on a booking that was NOT confirmed (draft / tentative).
+   * Missing (older versions) or true = it was made on a confirmed booking and took it back to Tentative.
+   */
+  additionalFromConfirmed?: boolean;
 }
 
 /** Thrown for any rule violation; the service turns it into a 400. */

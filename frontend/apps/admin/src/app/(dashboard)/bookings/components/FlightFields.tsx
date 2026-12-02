@@ -56,11 +56,14 @@ export function FlightFields({
   flight,
   disabled,
   onChange,
+  hideDate = false,
 }: {
   idPrefix: string;
   flight: FlightInfo;
   disabled: boolean;
   onChange: (next: FlightInfo) => void;
+  /** Hide the flight date (the transfer's own date is used instead), so a transfer has ONE date. */
+  hideDate?: boolean;
 }) {
   const { hh, mm } = splitTime(flight.time);
   // Picking one of hour / minute while the other is empty fills the other with 00, so a complete time is always kept.
@@ -68,7 +71,7 @@ export function FlightFields({
   const setMinute = (v: string) => onChange({ ...flight, time: v ? `${hh || '00'}:${v}` : '' });
 
   return (
-    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end">
+    <div className={`grid gap-3 items-end ${hideDate ? 'sm:grid-cols-[minmax(0,1fr)_auto]' : 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'}`}>
       <label className="block space-y-1">
         <span className="text-[11px] font-medium text-slate-600">Flight number</span>
         <input
@@ -80,13 +83,15 @@ export function FlightFields({
           className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-400 disabled:bg-slate-50"
         />
       </label>
-      <DateField
-        id={`${idPrefix}-flight-date`}
-        label="Flight date"
-        value={flight.date}
-        disabled={disabled}
-        onChange={(date) => onChange({ ...flight, date })}
-      />
+      {!hideDate && (
+        <DateField
+          id={`${idPrefix}-flight-date`}
+          label="Flight date"
+          value={flight.date}
+          disabled={disabled}
+          onChange={(date) => onChange({ ...flight, date })}
+        />
+      )}
       <div className="space-y-1">
         <span className="text-[11px] font-medium text-slate-600">Flight time (24 hour)</span>
         <div className="flex items-center gap-1">
