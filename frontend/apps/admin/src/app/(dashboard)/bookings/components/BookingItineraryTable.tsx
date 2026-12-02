@@ -83,8 +83,19 @@ interface RowItem {
   roomLines?: string[];
   /** Hotel items only — the room inventory (category) the rooms were picked from, as set up on the vendor. */
   roomCategory?: string;
+  /** Hotel items only — room by room, which pax sleep in it (feeds the "View more" of the Stay → No. of Rooms cell). */
+  roomPax?: StayRoomPax[];
+  /** Hotel items only — `trip`: the booking's room sharing (pax in no room are listed as "not in a room"); `night`: the room list of a pre / post night (pax in no room are not staying). */
+  roomPaxScope?: "trip" | "night";
   /** Hotel items only — every meal / extra picked for the stay on the itinerary (`included` = comes with the room plan, no extra charge). */
   mealExtras?: MealExtraLine[];
+}
+
+/** One room of a hotel stay and the pax sleeping in it (Stay → "View more"). */
+interface StayRoomPax {
+  roomNo: number;
+  roomTypeName: string;
+  paxIds: string[];
 }
 
 /** One meal / extra shown in the Stay → "Meals & Extras" cell. */
@@ -481,6 +492,12 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
   const booked = roomTypeCounts(bookedRooms);
   const bookedLines = booked.map((c) => `${c.count} × ${c.name}`);
   const bookedLabel = booked.map((c) => c.name).join(", ") || undefined;
+  // The same rooms, room by room with their pax (the booking's room sharing), numbered in list order.
+  const bookedRoomPax: StayRoomPax[] = (bookedRooms ?? []).map((r, idx) => ({
+    roomNo: idx + 1,
+    roomTypeName: (r?.roomTypeName ?? "").trim(),
+    paxIds: Array.isArray(r?.paxIds) ? r.paxIds.filter((id): id is string => typeof id === "string") : [],
+  }));
 
   const sorted = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
 
@@ -505,6 +522,18 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         // A pre / post night added with its own rooms (Additional booking) shows THOSE rooms, not the trip-wide room sharing.
         const hasOwnRooms = h?._nightRoomsChosen === true;
         const useBooked = bookedLines.length > 0 && !isPackageStay && !hasOwnRooms;
+        // Room by room, who sleeps where: a pre / post night keeps its own list on the hotel line (`_nightRooms`); the
+        // trip's hotel stays follow the booking's room sharing. Package stays have no rooms, so there is nothing to show.
+        const nightRoomPax: StayRoomPax[] = Array.isArray(h?._nightRooms)
+          ? h._nightRooms.map((r: any, ri: number) => ({
+              roomNo: Number(r?.roomNo) || ri + 1,
+              roomTypeName: String(r?.roomTypeName ?? "").trim(),
+              paxIds: Array.isArray(r?.paxIds) ? r.paxIds.filter((id: unknown): id is string => typeof id === "string") : [],
+            }))
+          : [];
+        // A night that carries its own room list always shows that one, even when its hotel line has no room types to choose from.
+        const ownList = nightRoomPax.length > 0;
+        const roomPax = ownList ? nightRoomPax : useBooked ? bookedRoomPax : [];
         return {
           name: h.vendorName,
           detail: useBooked ? bookedLabel : selectedRoomLabel(h),
@@ -512,6 +541,8 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
           listedRooms: listedRoomsOf(h),
           roomLines: useBooked ? bookedLines : selectedRoomLines(h),
           roomCategory: roomCategoryOf(h),
+          roomPax: roomPax.length > 0 ? roomPax : undefined,
+          roomPaxScope: ownList || hasOwnRooms ? "night" : "trip",
           mealExtras: mealExtrasOf(h),
         };
       }),
@@ -1531,10 +1562,114 @@ function ItemCell({ items, heldRooms = 0 }: { items: RowItem[]; heldRooms?: numb
 }
 
 /**
- * Stay → "No. of Rooms" / "Room Category" cell. One block per hotel of the day, in the same order as the
- * Accommodation cell next to it. Read-only.
+ * Stay → "View more": which room each pax sleeps in, and which rooms are shared. One modal per hotel of the day.
+ * Read-only — worked out from the room list the itinerary / booking already carries, nothing is fetched or saved.
  */
-function StayRoomCell({ items, field }: { items: RowItem[]; field: "rooms" | "category" }) {
+function StayRoomPaxViewMore({
+  item,
+  paxDetails,
+  dayLabel,
+}: {
+  item: RowItem;
+  paxDetails: BookingPaxDetail[];
+  dayLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const rooms = item.roomPax ?? [];
+  if (rooms.length === 0) return null;
+
+  const paxOf = (id: string) => paxDetails.find((p) => p.id === id);
+  const nameOf = (id: string) => {
+    const p = paxOf(id);
+    if (!p) return "Pax (no longer in the booking)";
+    const name = (p.paxName ?? "").trim();
+    return name ? `${name} (Pax ${p.label})` : `Pax ${p.label}`;
+  };
+  const placed = new Set(rooms.flatMap((r) => r.paxIds));
+  const notPlaced = paxDetails.filter((p) => !placed.has(p.id));
+  const isNight = item.roomPaxScope === "night";
+  const sharedRooms = rooms.filter((r) => r.paxIds.length > 1).length;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-1 inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
+      >
+        View more
+        <ExternalLink className="h-3 w-3" />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Rooms &amp; pax — {item.name}</DialogTitle>
+            <DialogDescription>
+              {dayLabel} · {rooms.length} room{rooms.length === 1 ? "" : "s"}
+              {sharedRooms > 0 ? ` · ${sharedRooms} shared` : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2.5">
+            {rooms.map((r) => {
+              const n = r.paxIds.length;
+              return (
+                <div key={r.roomNo} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-800">Room {r.roomNo}</span>
+                    <span className="text-xs text-slate-500">{r.roomTypeName || "Room type not set"}</span>
+                    <span className="flex-1" />
+                    {n > 1 && (
+                      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">Shared by {n}</span>
+                    )}
+                    {n === 1 && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">One pax</span>
+                    )}
+                    {n === 0 && (
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">No pax assigned</span>
+                    )}
+                  </div>
+                  {n > 0 && (
+                    <ul className="mt-1.5 space-y-0.5">
+                      {r.paxIds.map((id) => (
+                        <li key={id} className="text-xs text-slate-700">
+                          {nameOf(id)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {notPlaced.length > 0 && (
+            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-[11px] text-slate-500">
+              {isNight ? "Not staying this night" : "Not in a room yet"}: {notPlaced.map((p) => nameOf(p.id)).join(", ")}
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/**
+ * Stay → "No. of Rooms" / "Room Category" cell. One block per hotel of the day, in the same order as the
+ * Accommodation cell next to it. Read-only. The "No. of Rooms" cell also carries the "View more" button that shows
+ * which room each pax sleeps in.
+ */
+function StayRoomCell({
+  items,
+  field,
+  paxDetails = [],
+  dayLabel = "",
+}: {
+  items: RowItem[];
+  field: "rooms" | "category";
+  paxDetails?: BookingPaxDetail[];
+  dayLabel?: string;
+}) {
   if (items.length === 0) return <span className="text-slate-300">—</span>;
   return (
     <div className="flex flex-col gap-2">
@@ -1549,6 +1684,7 @@ function StayRoomCell({ items, field }: { items: RowItem[]; field: "rooms" | "ca
                 <div key={j} className="font-medium text-slate-700">{line}</div>
               ))
             )}
+            {field === "rooms" && <StayRoomPaxViewMore item={it} paxDetails={paxDetails} dayLabel={dayLabel} />}
           </div>
         );
       })}
@@ -3121,7 +3257,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               const stayCells = (
                 <>
                   <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} heldRooms={blockHeldRooms} /></td>
-                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="rooms" /></td>
+                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="rooms" paxDetails={paxDetails ?? []} dayLabel={`Day ${row.dayNumber}`} /></td>
                   <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="category" /></td>
                   <td className={tdc("stay", odd, "min-w-[160px]")}><StayMealsCell items={row.accommodation} /></td>
                   <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
