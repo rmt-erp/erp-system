@@ -255,6 +255,34 @@ export class BookingRevisionService {
     );
   }
 
+  /**
+   * Who may make an ADDITIONAL booking: the user who created the booking, anyone ASSIGNED to it (named on an open
+   * task of it, or in a department an open task is routed to — managers included), a sales member of its agent,
+   * Super Admin / Admin / Sales Admin, and an Operation member holding the booking. The booking's status (confirmed
+   * or not) plays no part. Used ONLY by the additional booking; normal amendments keep assertMayAmend.
+   */
+  private async mayAddAdditional(booking: Booking, user?: RequestUser | null): Promise<boolean> {
+    if (!user) return true;
+    if (hasBookingEditorRole(user.roles)) return true;
+    if (booking.createdBy && booking.createdBy === user.id) return true;
+    if (await this.agentTeamAccess.isTeamMember(booking, user)) return true;
+    if (await this.operationAccess.canWork(booking.id, user)) return true;
+    return this.operationAccess.isAssigned(booking.id, user);
+  }
+
+  private async assertMayAddAdditional(booking: Booking, user?: RequestUser | null): Promise<void> {
+    if (await this.mayAddAdditional(booking, user)) return;
+    throw new ForbiddenException(
+      'Only the user who created this booking, a user assigned to it, a sales member of its agent, a super admin, admin or sales admin — or an Operation Team member who has been given this booking — can make an additional booking',
+    );
+  }
+
+  /** Lets the booking page know whether to show the Additional booking button to the signed-in user. */
+  async additionalAccess(bookingId: string, user?: RequestUser | null): Promise<{ canAdd: boolean }> {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return { canAdd: await this.mayAddAdditional(booking, user) };
+  }
+
   private async applyInTransaction(
     em: EntityManager,
     bookingId: string,
@@ -582,7 +610,7 @@ export class BookingRevisionService {
     const booking = await em.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
     if (!booking) throw new NotFoundException(`Booking with ID ${bookingId} not found`);
 
-    await this.assertMayAmend(booking, user);
+    await this.assertMayAddAdditional(booking, user);
     // An additional booking can be made on a confirmed (locked) booking AND on one that is not confirmed yet (draft /
     // tentative, or one an earlier additional booking took back from Confirmed). `wasLocked` tells them apart: only a
     // booking that is locked right now is taken back to Tentative and has its existing lines pinned as Confirmed.

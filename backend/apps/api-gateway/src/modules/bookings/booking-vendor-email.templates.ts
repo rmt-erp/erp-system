@@ -1038,7 +1038,18 @@ const TH_STYLE = 'padding:8px 10px;border:1px solid #CBD5E1;background:#F1F5F9;t
 const TD_STYLE = 'padding:8px 10px;border:1px solid #E2E8F0;font-size:13px;vertical-align:top;color:#1E293B;';
 
 /**
- * The compose dialog's rich-text editor drops inline styles from tables, so the services table
+ * A table pasted from another e-mail (or from the Memo tab) carries its own look: borders / cellpadding / bgcolor on
+ * the <table> tag, or inline styles on its cells. Such a table is sent exactly as it was written. Only "bare"
+ * tables — inserted with the editor's toolbar, so with no look of their own — get the grid styling below.
+ */
+const hasOwnLook = (tableBlock: string): boolean => {
+  const open = tableBlock.match(/^<table\b[^>]*>/i)?.[0] ?? '';
+  if (/\s(?:border|cellpadding|bgcolor)\s*=/i.test(open)) return true;
+  return /<(?:td|th)\b[^>]*\sstyle\s*=/i.test(tableBlock);
+};
+
+/**
+ * The compose dialog's rich-text editor drops inline styles from tables made with its toolbar, so such a table
  * would reach the vendor as an unstyled grid. Before sending, give every table / header cell /
  * cell that has no style of its own the same look buildServicesTableHtml() produces.
  */
@@ -1097,7 +1108,9 @@ export function styleBareTables(html: string): string {
             ? styleDetails(block)
             : FLIGHT_TABLE_MARKER.test(block)
               ? styleFlight(block)
-              : styleGeneric(block),
+              : hasOwnLook(block)
+                ? block
+                : styleGeneric(block),
       )
   );
 }

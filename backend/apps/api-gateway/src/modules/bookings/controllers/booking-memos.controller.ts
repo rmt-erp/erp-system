@@ -1,13 +1,13 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, RequirePermission } from '@app/auth';
 import { BookingsService } from '../services/bookings.service';
 import { BookingMemoService } from '../services/booking-memo.service';
-import { CreateBookingMemoDto } from '../dto/create-booking-memo.dto';
+import { CreateBookingMemoDto, UpdateBookingMemoDto } from '../dto/create-booking-memo.dto';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
- * The Memo tab of a booking: titled notes with the date they were saved. Same route-level gate as the rest of
+ * The Memo tab of a booking: titled rich-text notes with the date they were saved (and editable afterwards). Same route-level gate as the rest of
  * the booking page (bookings.view); anyone who can open the booking can read and add memos — BookingsService
  * #findOne is called first so a booking the caller may not see answers exactly as it does everywhere else.
  */
@@ -39,6 +39,19 @@ export class BookingMemosController {
   ) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
     return this.memos.create(bookingId, dto, user);
+  }
+
+  @Patch(':memoId')
+  @ApiOperation({ summary: 'Edit a memo (title and / or text) — its author or an admin. The memo keeps its date.' })
+  @RequirePermission('bookings.view')
+  async update(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('memoId', ParseUUIDPipe) memoId: string,
+    @Body() dto: UpdateBookingMemoDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.memos.update(bookingId, memoId, dto, user);
   }
 
   @Delete(':memoId')

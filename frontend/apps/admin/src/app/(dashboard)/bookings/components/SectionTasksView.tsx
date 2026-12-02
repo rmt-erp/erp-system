@@ -7,7 +7,7 @@ import { CalendarClock, ChevronDown, ClipboardList, ExternalLink, Layers, Messag
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { bookingTasksApi, type BookingTaskItem } from "@/lib/api/bookingTasksApi";
 import { useAuth } from "@/hooks/use-auth";
-import { communicationTaskHref, TASK_SECTION_LABEL, type TaskSection } from "@/lib/task-sections";
+import { communicationTaskHref, ITINERARY_SCOPE_LABEL, TASK_SECTION_LABEL, taskScopeOf, type ItineraryScope, type TaskSection } from "@/lib/task-sections";
 import { TaskThread } from "./BookingTasksPanel";
 
 const STATUS: Record<BookingTaskStatus, { label: string; cls: string }> = {
@@ -58,10 +58,13 @@ function formatDue(iso: string) {
 export function SectionTasksView({
   bookingId,
   section,
+  itineraryScope,
   onCreateNew,
 }: {
   bookingId: string;
   section: TaskSection;
+  /** Only list tasks assigned from this half of the Itinerary tab (Main / Additional). Omit to list both. */
+  itineraryScope?: ItineraryScope;
   /** Assign mode only: a shortcut back to the "New task" form (shown in the empty state). */
   onCreateNew?: () => void;
 }) {
@@ -79,7 +82,7 @@ export function SectionTasksView({
     refetchInterval: 20_000,
   });
 
-  const mine = all.filter((t) => t.section === section);
+  const mine = all.filter((t) => t.section === section && (!itineraryScope || taskScopeOf(t) === itineraryScope));
   const activity = (t: BookingTaskItem) => t.lastReplyAt ?? t.createdAt;
   const open = mine.filter((t) => !isClosed(t.status)).sort((a, b) => activity(b).localeCompare(activity(a)));
   const closed = mine.filter((t) => isClosed(t.status)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -214,7 +217,7 @@ export function SectionTasksView({
         <ClipboardList className="h-6 w-6 text-slate-200" />
         <p className="mt-2 text-sm font-medium text-slate-600">No {TASK_SECTION_LABEL[section]} tasks yet</p>
         <p className="mt-1 max-w-xs text-xs text-slate-400">
-          Tasks assigned from the {TASK_SECTION_LABEL[section]} band of this itinerary show up here, with their conversation.
+          Tasks assigned from the {TASK_SECTION_LABEL[section]} band of the {itineraryScope ? ITINERARY_SCOPE_LABEL[itineraryScope].toLowerCase() : "itinerary"} show up here, with their conversation.
         </p>
         {onCreateNew && (
           <button

@@ -1,6 +1,6 @@
 import { apiClient } from './client';
 import type { BookingTask, BookingTaskPriority } from './bookingApi';
-import type { TaskSection } from '../task-sections';
+import type { ItineraryScope, TaskSection } from '../task-sections';
 import type { VendorResponseStatus } from '../task-status';
 
 export interface TaskAssignee {
@@ -15,6 +15,8 @@ export interface BookingTaskItem extends BookingTask {
   /** Multi-package bookings: the itinerary this request was sent for; null = the whole booking. */
   itineraryId: string | null;
   itineraryTitle: string | null;
+  /** Which half of the Itinerary tab it was assigned from. Missing / null (older tasks) = "main". */
+  itineraryScope?: ItineraryScope | null;
   departmentIds: string[];
   departmentNames: string[];
   assignees: TaskAssignee[];
@@ -71,6 +73,8 @@ export interface AssignSectionTaskPayload {
   dueDate?: string;
   /** Multi-package bookings: send the request for ONE costing package. Omit for the whole booking. */
   itineraryId?: string;
+  /** Main vs Additional booking itinerary — which Itinerary-tab half the task is assigned from. Omit = "main". */
+  itineraryScope?: ItineraryScope;
   /** Only notify these department members; omit to notify the whole department. */
   assigneeIds?: string[];
 }

@@ -41,6 +41,14 @@ export class BookingRevisionsController {
     return this.revisionService.amendmentLogs(bookingId);
   }
 
+  // Declared BEFORE ':revisionNumber' so 'additional-access' is never read as a version number.
+  @Get('additional-access')
+  @ApiOperation({ summary: 'May the signed-in user make an additional booking on this booking? (shows / hides the button)' })
+  @RequirePermission('bookings.view')
+  additionalAccess(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    return this.revisionService.additionalAccess(bookingId, user ?? undefined);
+  }
+
   @Get(':revisionNumber')
   @ApiOperation({ summary: 'One revision including its full snapshot (for viewing / comparing an older version)' })
   @RequirePermission('bookings.view')

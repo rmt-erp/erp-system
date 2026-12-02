@@ -35,6 +35,7 @@ import { BookingAmendmentLogs } from '../components/BookingAmendmentLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { hasBookingRef } from '@/lib/booking-ref';
+import { getBookingReturn } from '@/lib/booking-return';
 import { roomTypeCounts, unassignedPaxIds, paxArrivalFlight, paxDepartureFlight } from '@/lib/booking-pax';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
@@ -148,6 +149,17 @@ export default function BookingDetailPage() {
   // Admin or Sales Admin. Once the booking is confirmed it is locked — they can
   // still open Edit, but every field there is read-only.
   const canEditBooking = useCanEditBooking(booking);
+  // Additional booking is open to the user who created the booking, anyone assigned to it (named on an open task, or in a
+  // department an open task is routed to) and Super Admin / Admin / Sales Admin — whether or not the booking is confirmed.
+  // The API answers it (GET …/revisions/additional-access), the same rule the additional booking endpoint enforces.
+  const { data: additionalAccess } = useQuery({
+    queryKey: ['booking-additional-access', bookingId],
+    queryFn: () => bookingApi.getAdditionalAccess(bookingId),
+    enabled: !!booking,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const canAddAdditional = canEditBooking || !!additionalAccess?.canAdd;
   // Block bookings (room blocks) hide Pax Detail, Cost Breakdown, Invoice, Vendor Invoices and Finance until the
   // departure is confirmed (Invoice then appears).
   const isBlock = booking?.bookingType === 'block';
@@ -273,7 +285,17 @@ export default function BookingDetailPage() {
       <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-6 py-3.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 min-w-0">
-            <Link href="/bookings">
+            {/* Back goes to the page the user came from (All Bookings with its view / itinerary, a dashboard …); /bookings is the fallback. */}
+            <Link
+              href="/bookings"
+              onClick={(e) => {
+                const back = getBookingReturn();
+                if (back) {
+                  e.preventDefault();
+                  router.push(back);
+                }
+              }}
+            >
               <button className="flex items-center gap-1.5 text-sm text-slate-400 hover:text-slate-700 transition-colors shrink-0">
                 <ArrowLeft className="w-4 h-4" />
                 <span className="hidden sm:inline">Bookings</span>
@@ -298,9 +320,11 @@ export default function BookingDetailPage() {
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {/* Additional booking: on a confirmed booking AND on one that is not confirmed yet (draft / tentative — also one an
-                earlier additional booking took back from Confirmed). Never on a cancelled booking; a block booking gets it once confirmed. */}
-            {canEditBooking && booking.status !== 'cancelled' && (locked || !isBlock) && <AdditionalBookingButton booking={booking} />}
+            {/* Additional booking: always available — on a confirmed booking AND on one that is not confirmed yet (draft / tentative,
+                even one that was just created). For the creator, users assigned to the booking, and Super Admin / Admin / Sales Admin
+                (plus the agent's sales team and an Operation member holding the booking). Never on a cancelled booking; a block
+                booking gets it once confirmed. */}
+            {canAddAdditional && booking.status !== 'cancelled' && (locked || !isBlock) && <AdditionalBookingButton booking={booking} />}
             {canEditBooking && locked && <AmendBookingButton booking={booking} />}
             {/* A locked booking is changed through an amendment, so the Edit button is hidden for it.
                 Until the booking is confirmed, whoever created it (Sales included) can edit it. */}

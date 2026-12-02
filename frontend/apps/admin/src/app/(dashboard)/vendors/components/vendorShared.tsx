@@ -184,7 +184,9 @@ export const COMPLIANCE_DOCS = [
 ] as const;
 export type DocKey = typeof COMPLIANCE_DOCS[number]['key'];
 
-export const DURATION_PRESETS = ['1D', '1N/2D', '2N/3D', '3N/4D', '4N/5D', '5N/6D'];
+// Package / itinerary duration choices: 1D, then 1N/2D up to 12N/13D. The values are plain text ("5N/6D") and are
+// read back by parseDurationDays below (and by the backend's parsePackageDuration), which accept any number.
+export const DURATION_PRESETS = ['1D', ...Array.from({ length: 12 }, (_, i) => `${i + 1}N/${i + 2}D`)];
 
 export const MEAL_TEMPLATES = [
   { label: 'Breakfast',       emoji: '', unit: 'Per Person' },

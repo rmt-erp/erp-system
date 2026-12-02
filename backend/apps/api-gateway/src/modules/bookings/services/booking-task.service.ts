@@ -119,6 +119,8 @@ export interface MyTaskItem {
   /** Multi-package bookings: the itinerary a section request was sent for (null = whole booking). */
   itineraryId: string | null;
   itineraryTitle: string | null;
+  /** 'main' or 'additional' — which half of the Itinerary tab a section task was assigned from. */
+  itineraryScope: 'main' | 'additional';
   dueDate: Date | null;
   departmentNames: string[];
   assignees: BookingTaskAssignee[];
@@ -393,6 +395,7 @@ export class BookingTaskService {
         section: t.section ?? null,
         itineraryId: t.itineraryId ?? null,
         itineraryTitle: t.itineraryTitle ?? null,
+        itineraryScope: t.itineraryScope === 'additional' ? 'additional' : 'main',
         dueDate: t.dueDate ?? null,
         departmentNames: t.departmentNames ?? [],
         assignees: t.assignees ?? [],
@@ -786,6 +789,8 @@ export class BookingTaskService {
       section: dto.section,
       itineraryId,
       itineraryTitle,
+      // Main vs Additional booking itinerary — the Operation Team task covers the whole booking, so it has no scope.
+      itineraryScope: dto.section === 'operation' ? null : dto.itineraryScope === 'additional' ? 'additional' : 'main',
       departmentIds: owningIds,
       departmentNames: owning.map((d) => d.name),
       assignees: named,
@@ -1397,7 +1402,7 @@ export class BookingTaskService {
         try {
           await this.assignSection(
             p.bookingId,
-            { section: g.section, note, headline: 'Additional booking' } as AssignSectionTaskDto,
+            { section: g.section, note, headline: 'Additional booking', itineraryScope: 'additional' } as AssignSectionTaskDto,
             user,
           );
           created.push(g.section);
@@ -1501,7 +1506,7 @@ export class BookingTaskService {
     // Section tasks open the exact spot on the Itinerary tab; ordinary tasks open the Communication tab.
     const link =
       task.section && isTaskSection(task.section)
-        ? sectionTaskLink(task.bookingId, task.section, task.id)
+        ? sectionTaskLink(task.bookingId, task.section, task.id, task.itineraryScope)
         : `/bookings/${task.bookingId}?tab=communication&task=${task.id}`;
     const dept = task.title; // auto-derived department names
     const sectionLabel = task.section && isTaskSection(task.section) ? TASK_SECTION_LABEL[task.section] : null;
