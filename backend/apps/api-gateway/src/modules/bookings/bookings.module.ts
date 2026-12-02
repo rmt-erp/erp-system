@@ -14,6 +14,7 @@ import { BookingInvoiceTrackingController } from './controllers/booking-invoice-
 import { BookingAgentEmailController } from './controllers/booking-agent-email.controller';
 import { BookingBlockWorkflowController } from './controllers/booking-block-workflow.controller';
 import { BookingMemosController } from './controllers/booking-memos.controller';
+import { BookingLegacyNightsController } from './controllers/booking-legacy-nights.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -133,7 +134,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController],
     providers: [
         BookingsService,
         PaymentsService,

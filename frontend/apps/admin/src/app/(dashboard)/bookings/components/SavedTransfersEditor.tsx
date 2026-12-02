@@ -127,7 +127,10 @@ export function SavedTransfersEditor({
   onApply: (transfer: ExistingTransfer, edit: SavedTransferEdit) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
-  const list = transfers.filter((t) => t.kind === kind);
+  // A deleted (or replaced) transfer leaves the list at once — it is no longer shown crossed out. It is removed from the
+  // booking when Save is pressed; until then "Undo" is on the pax details window ("Saved transfers to be removed").
+  const all = transfers.filter((t) => t.kind === kind);
+  const list = all.filter((t) => !removed.includes(t.dayNumber));
   const label = KIND_LABEL[kind].toLowerCase();
   const paxIds = pax.map((p) => p.id);
 
@@ -135,7 +138,9 @@ export function SavedTransfersEditor({
     <div className="space-y-1.5">
       <p className="text-xs font-semibold text-slate-700">Already in this booking ({list.length})</p>
       {list.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">No {label} has been added to this booking yet.</p>
+        <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
+          {all.length > 0 ? `Every saved ${label} was deleted. It is removed from the booking when you save.` : `No ${label} has been added to this booking yet.`}
+        </p>
       ) : (
         <ul className="space-y-2">
           {list.map((t) => {

@@ -124,21 +124,14 @@ export function RoomAssignmentEditor({
         true,
       );
     } else {
-      // Only one room type per capacity tier is meaningful here — the
-      // costing page picks a single "cap 1" / "cap 2" line by capacity
-      // (see hotelCostPerPax's findLineForCap). If we simply appended the
-      // newly-checked room type while an older one of the SAME capacity
-      // (e.g. the auto-assigned default) was still selected, both would show
-      // as "checked" in this dropdown, but costing would keep matching the
-      // OLDER entry (it's earlier in the array) — the room type looked
-      // overridden in the UI but the price never changed. Replacing any
-      // existing room of the same capacity makes the checkbox behave like a
-      // true override for that tier, while still allowing different
-      // capacities (e.g. a cap-1 + a cap-2 room) to coexist.
-      const withoutSameCapacity = assignedRoomTypes.filter((r) => r.capacity !== rt.capacity);
+      // Room types that share a capacity (e.g. Twin and Double, both cap 2) can be selected TOGETHER — each one
+      // keeps its own quantity. Previously, ticking a room type removed any selected room of the same capacity,
+      // so only one of Twin / Double could ever be chosen. To swap a room type, untick the old one.
+      // Costing is unchanged: for a given occupancy it charges the first selected room of that capacity
+      // (see findHotelRoomLine in ResolvePricing.ts); the other rooms are kept on the selection.
       onUpdate(
         effectiveName,
-        [...withoutSameCapacity, { roomTypeName: rt.roomTypeName, capacity: rt.capacity, _quantity: 1 }],
+        [...assignedRoomTypes, { roomTypeName: rt.roomTypeName, capacity: rt.capacity, _quantity: 1 }],
         selectedSeasonName,
         true,
       );
