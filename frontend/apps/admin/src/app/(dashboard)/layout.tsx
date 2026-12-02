@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { AuthProvider } from "@/components/providers/auth-provider";
 import { DashboardErrorBoundary } from "@/components/error/DashboardErrorBoundary";
+import { BookingReturnTracker } from "@/components/layout/booking-return-tracker";
 
 function DashboardSkeleton() {
   return (
@@ -31,6 +32,9 @@ export default function DashboardLayout({
     <AuthProvider>
       <DashboardErrorBoundary>
         <DashboardShell>
+          <Suspense fallback={null}>
+            <BookingReturnTracker />
+          </Suspense>
           <Suspense fallback={<DashboardSkeleton />}>{children}</Suspense>
         </DashboardShell>
       </DashboardErrorBoundary>

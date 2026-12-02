@@ -29,6 +29,15 @@ export const TASK_SECTIONS = [
 export type TaskSection = (typeof TASK_SECTIONS)[number];
 
 /**
+ * Which half of the booking's Itinerary tab a section task belongs to: the trip itself ('main') or the
+ * 'Additional booking itinerary' (pre / post nights, airport transfers). A task keeps its own scope, so a task
+ * assigned from one never shows up in, counts for or opens the other. Null (older tasks) is treated as 'main'.
+ * Mirrored in the front end (lib/task-sections.ts) — keep the two in step.
+ */
+export const ITINERARY_SCOPES = ['main', 'additional'] as const;
+export type ItineraryScope = (typeof ITINERARY_SCOPES)[number];
+
+/**
  * The sections the Operation Team may hand off to (Phase 3): Reservation (stay), Transport, Ticketing (flight)
  * and Permit — exactly the departments the block-booking workflow already talks to. Operation can never send a
  * task to itself ('operation'), and the Guide / Activities bands stay with Sales and the admin tier.
@@ -107,11 +116,16 @@ export function departmentHandlesAllVendors(
 }
 
 /** Where a section task's notification / My Tasks card should open: the Itinerary tab, scrolled to that section. */
-export const sectionTaskLink = (bookingId: string, section: TaskSection, taskId: string) =>
+export const sectionTaskLink = (
+  bookingId: string,
+  section: TaskSection,
+  taskId: string,
+  scope: ItineraryScope | string | null = 'main',
+) =>
   // An Operation Team task covers the whole booking — there is no band to scroll to, so it opens the task chat.
   section === 'operation'
     ? `/bookings/${bookingId}?tab=communication&task=${taskId}`
-    : `/bookings/${bookingId}?tab=itinerary&section=${section}&task=${taskId}`;
+    : `/bookings/${bookingId}?tab=itinerary&scope=${scope === 'additional' ? 'additional' : 'main'}&section=${section}&task=${taskId}`;
 
 /**
  * Which Itinerary-table section a Department-Dashboard row (`lineKey` prefix, e.g. "HOTEL:2:0")

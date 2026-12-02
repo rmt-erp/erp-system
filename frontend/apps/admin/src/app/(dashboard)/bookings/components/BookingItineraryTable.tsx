@@ -46,7 +46,15 @@ import { usePermission } from "@/hooks/use-permission";
 import { useItineraryAccess, ITINERARY_UPDATE_PERMISSION } from "@/hooks/use-itinerary-access";
 import { useOperationBookingAccess } from "@/hooks/use-operation-access";
 import { isSalesDepartment } from "@/hooks/use-is-sales";
-import { departmentHandlesAllVendors, isTaskSection, OPERATION_HANDOFF_SECTIONS, type TaskSection } from "@/lib/task-sections";
+import {
+  departmentHandlesAllVendors,
+  isTaskSection,
+  OPERATION_HANDOFF_SECTIONS,
+  parseItineraryScope,
+  taskScopeOf,
+  type ItineraryScope,
+  type TaskSection,
+} from "@/lib/task-sections";
 import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
 import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
 import { SectionGuideEmailButton } from "./SectionGuideEmailButton";
@@ -1904,6 +1912,12 @@ interface BookingItineraryTableProps {
   paxDetails?: BookingPaxDetail[];
   /** The table shows the additional booking itinerary (pre / post nights, airport transfers): no "Email vendor" on its Stay band. */
   hideStayVendorEmail?: boolean;
+  /**
+   * Which half of the Itinerary tab this table is: the "main" itinerary (default) or the "additional" booking itinerary.
+   * Tasks assigned from this table are tagged with it, and only tasks of the same half are counted, listed,
+   * highlighted or granted edit rights here.
+   */
+  itineraryScope?: ItineraryScope;
 }
 
 // ── Horizontal scroll with a scrollbar on BOTH the top and the bottom ───────
@@ -2006,13 +2020,13 @@ function DualScrollbar({ children }: { children: ReactNode }) {
   );
 }
 
-export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails, hideStayVendorEmail = false }: BookingItineraryTableProps) {
+export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails, hideStayVendorEmail = false, itineraryScope = "main" }: BookingItineraryTableProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
   // What this user may see (admin tier: everything · Sales: everything, view-only · work departments:
   // only the columns of an open task assigned to them · otherwise: nothing).
-  const access = useItineraryAccess(bookingId);
+  const access = useItineraryAccess(bookingId, itineraryScope);
   const salesView = access.mode === "sales";
   // Operation Team (Sales' assistants): while an Operation task for this booking is open they may fill in the
   // Flight band's Arrival / Departure columns, like Sales (the API enforces the same rule).
@@ -2028,8 +2042,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const searchParams = useSearchParams();
   const onItineraryLink = !readOnly && searchParams?.get("tab")?.toLowerCase() === "itinerary";
   const linkedSectionParam = onItineraryLink ? searchParams?.get("section") : null;
-  const linkedSection: TaskSection | null = isTaskSection(linkedSectionParam) ? linkedSectionParam : null;
-  const linkedTaskId = onItineraryLink ? searchParams?.get("task") : null;
+  const linkedScopeParam = onItineraryLink ? parseItineraryScope(searchParams?.get("scope")) : null;
+  const linkedTaskParam = onItineraryLink ? searchParams?.get("task") : null;
   const [flashSection, setFlashSection] = useState<TaskSection | null>(null);
   const flashedForRef = useRef<string | null>(null);
 
@@ -2079,6 +2093,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
           bookingNumber={booking?.bookingNumber ?? null}
           section={section}
           openCount={openTaskCount[section] ?? 0}
+          itineraryScope={itineraryScope}
         />
       );
     }
@@ -2091,6 +2106,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
           bookingNumber={booking?.bookingNumber ?? null}
           section={section}
           openCount={openTaskCount[section] ?? 0}
+          itineraryScope={itineraryScope}
           viewOnly
         />
       );
@@ -2169,7 +2185,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       : 0;
 
   // Tasks already assigned from each band (only the ones this user can see) — shown as a count on the button.
-  const { data: bookingTasks = [] } = useQuery({
+  const { data: allBookingTasks = [] } = useQuery({
     queryKey: ["booking-tasks", bookingId],
     queryFn: () => bookingTasksApi.list(bookingId),
     // Needed by everyone who sees the table now — not just people who can assign — so a department can
@@ -2177,6 +2193,19 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     enabled: !readOnly && ready,
     staleTime: 30_000,
   });
+  // The Main itinerary and the Additional booking itinerary keep their tasks apart: this table only ever
+  // counts, lists, highlights and grants edit rights for the tasks assigned from ITS half of the tab.
+  const bookingTasks = useMemo(
+    () => allBookingTasks.filter((t) => taskScopeOf(t) === itineraryScope),
+    [allBookingTasks, itineraryScope],
+  );
+  // A notification / My Tasks link opens the half the task belongs to (the panel switches the tab); here we make
+  // sure only that half's table reacts to it (scroll + flash + task card).
+  const linkedTask = linkedTaskParam ? allBookingTasks.find((t) => t.id === linkedTaskParam) : undefined;
+  const linkedScope: ItineraryScope = linkedTask ? taskScopeOf(linkedTask) : (linkedScopeParam ?? "main");
+  const linkedHere = linkedScope === itineraryScope;
+  const linkedSection: TaskSection | null = linkedHere && isTaskSection(linkedSectionParam) ? linkedSectionParam : null;
+  const linkedTaskId = linkedHere ? linkedTaskParam : null;
   const openTaskCount = useMemo(() => {
     const out: Partial<Record<TaskSection, number>> = {};
     for (const t of bookingTasks) {

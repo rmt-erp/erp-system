@@ -1,7 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import { Package, ExternalLink, Lock, Eye, Filter } from 'lucide-react';
 import { Booking } from '@/lib/api/bookingApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
@@ -9,6 +11,8 @@ import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { additionalKindOfDay } from '@/lib/booking-additional';
 import { useItineraryAccess } from '@/hooks/use-itinerary-access';
+import { bookingTasksApi } from '@/lib/api/bookingTasksApi';
+import { parseItineraryScope, taskScopeOf } from '@/lib/task-sections';
 
 /**
  * Itinerary tab on the booking detail page. Shown as a day-by-day trip-sheet
@@ -48,7 +52,26 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
   const salesView = access.mode === 'sales';
   const taskView = access.mode === 'task';
 
-  const [tab, setTab] = useState<'main' | 'additional'>('main');
+  // A task notification / My Tasks card opens the Itinerary tab with ?scope=main|additional&section=…&task=… — show the half
+  // (Main itinerary / Additional booking itinerary) the task was assigned from. Links without a scope fall back to the task itself.
+  const searchParams = useSearchParams();
+  const onItineraryLink = !readOnly && searchParams?.get('tab')?.toLowerCase() === 'itinerary';
+  const linkedScopeParam = onItineraryLink ? parseItineraryScope(searchParams?.get('scope')) : null;
+  const linkedTaskId = onItineraryLink ? searchParams?.get('task') : null;
+  const { data: linkedLookup = [] } = useQuery({
+    queryKey: ['booking-tasks', booking.id],
+    queryFn: () => bookingTasksApi.list(booking.id),
+    enabled: !!linkedTaskId && !linkedScopeParam,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const linkedTask = linkedTaskId ? linkedLookup.find((t) => t.id === linkedTaskId) : undefined;
+  const linkedScope = linkedScopeParam ?? (linkedTask ? taskScopeOf(linkedTask) : null);
+
+  const [tab, setTab] = useState<'main' | 'additional'>(linkedScope ?? 'main');
+  useEffect(() => {
+    if (linkedScope) setTab(linkedScope);
+  }, [linkedScope, linkedTaskId]);
   const { mainDays, additionalDays } = useMemo(
     () => ({
       mainDays: days.filter((d: any) => additionalKindOfDay(d) === null),
@@ -63,6 +86,9 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
   // only the tab that holds the last day of the whole booking may use the return date.
   const lastDayOfBooking = days.reduce((max: number, d: any) => Math.max(max, Number(d?.dayNumber) || 0), 0);
   const shownHasLastDay = shownDays.some((d: any) => Number(d?.dayNumber) === lastDayOfBooking);
+  // The half of the Itinerary tab the table below stands for (a booking made only of additional days is all "additional").
+  const tableScope: 'main' | 'additional' =
+    split ? activeTab : days.length > 0 && additionalDays.length === days.length ? 'additional' : 'main';
   const shownReturnDate = !split || shownHasLastDay ? (booking.returnDate ?? null) : null;
 
   return (
@@ -158,6 +184,7 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
         )}
         <BookingItineraryTable
           key={activeTab}
+          itineraryScope={tableScope}
           bookingId={booking.id}
           days={shownDays}
           departureDate={booking.departureDate ?? null}

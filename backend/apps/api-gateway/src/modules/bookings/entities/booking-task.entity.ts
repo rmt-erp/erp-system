@@ -129,6 +129,15 @@ export class BookingTask {
     @Column({ name: 'itinerary_title', type: 'varchar', nullable: true })
     itineraryTitle: string | null;
 
+    /**
+     * Which half of the booking's Itinerary tab a section task was assigned from: 'main' (the trip itself) or
+     * 'additional' (the Additional booking itinerary — pre / post nights, airport transfers). The two are kept
+     * apart everywhere: counts, the "Assigned tasks" list, access to the table and the notification link.
+     * Null on older tasks and on non-section tasks — read as 'main'.
+     */
+    @Column({ name: 'itinerary_scope', type: 'varchar', length: 12, nullable: true })
+    itineraryScope: string | null;
+
     /** Departments this task is routed to (ids from Settings → Departments). */
     @Column({ name: 'department_ids', type: 'jsonb', default: () => "'[]'" })
     departmentIds: string[];

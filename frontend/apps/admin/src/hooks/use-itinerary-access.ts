@@ -4,7 +4,14 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/auth.store';
 import { bookingTasksApi } from '@/lib/api/bookingTasksApi';
-import { departmentHandlesAllVendors, isTaskSection, sectionForDepartment, type TaskSection } from '@/lib/task-sections';
+import {
+  departmentHandlesAllVendors,
+  isTaskSection,
+  sectionForDepartment,
+  taskScopeOf,
+  type ItineraryScope,
+  type TaskSection,
+} from '@/lib/task-sections';
 import { isSalesDepartment } from '@/hooks/use-is-sales';
 
 /**
@@ -61,7 +68,7 @@ export interface ItineraryAccess {
  * The task list the API returns is already limited to tasks this user may see (assigned to them or
  * routed to their department).
  */
-export function useItineraryAccess(bookingId: string | undefined): ItineraryAccess {
+export function useItineraryAccess(bookingId: string | undefined, scope?: ItineraryScope): ItineraryAccess {
   const hydrated = useAuthStore((s) => s._hasHydrated);
   const user = useAuthStore((s) => s.user);
   const hasTablePermission = useAuthStore((s) => s.hasPermission(ITINERARY_UPDATE_PERMISSION));
@@ -105,6 +112,8 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
     if (permissionSection) found.add(permissionSection);
     for (const t of tasks ?? []) {
       if (!t.section || !isTaskSection(t.section)) continue;
+      // Main and Additional booking itinerary are separate: a task from one never unlocks columns in the other.
+      if (scope && taskScopeOf(t) !== scope) continue;
       if (t.status === 'done' || t.status === 'cancelled') continue;
       if (userId && t.authorId === userId) continue; // sent BY this user, not assigned TO them
       // The API also returns tasks an Admin / department head merely OVERSEES (view-only). Those must not
@@ -118,5 +127,5 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
     return sections.length > 0
       ? { mode: 'task', sections, hydrated }
       : { mode: 'none', sections: [], hydrated };
-  }, [hydrated, user, userId, departmentId, isFullRole, isSales, isOperation, taskGated, permissionSection, isLoading, isError, tasks]);
+  }, [hydrated, user, userId, departmentId, isFullRole, isSales, isOperation, taskGated, permissionSection, isLoading, isError, tasks, scope]);
 }

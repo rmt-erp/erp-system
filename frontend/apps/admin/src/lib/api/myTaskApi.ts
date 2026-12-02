@@ -1,7 +1,7 @@
 import { apiClient } from './client';
 import type { BookingTaskPriority, BookingTaskStatus } from './bookingApi';
 import type { TaskAssignee } from './bookingTasksApi';
-import { communicationTaskHref, isTaskSection, sectionTaskHref, type TaskSection } from '../task-sections';
+import { communicationTaskHref, isTaskSection, sectionTaskHref, type ItineraryScope, type TaskSection } from '../task-sections';
 
 /**
  * Cross-booking task inbox ("My Tasks"). The backend only ever returns tasks
@@ -40,6 +40,8 @@ export interface MyTask {
   /** Multi-package bookings: the itinerary a section request was sent for (null = whole booking). */
   itineraryId: string | null;
   itineraryTitle: string | null;
+  /** Which half of the booking's Itinerary tab the task was assigned from (null / missing = main). */
+  itineraryScope?: ItineraryScope | null;
   dueDate: string | null;
   departmentNames: string[];
   assignees: TaskAssignee[];
@@ -77,8 +79,10 @@ export const myTasksApi = {
  * Where clicking a task should go: a section ("Assign Task") task opens the booking's Itinerary tab
  * at the exact band it was assigned from; any other task opens its chat on the Communication tab.
  */
-export const taskHref = (t: Pick<MyTask, 'bookingId' | 'id' | 'section'>) =>
-  isTaskSection(t.section) ? sectionTaskHref(t.bookingId, t.section, t.id) : communicationTaskHref(t.bookingId, t.id);
+export const taskHref = (t: Pick<MyTask, 'bookingId' | 'id' | 'section'> & { itineraryScope?: ItineraryScope | null }) =>
+  isTaskSection(t.section)
+    ? sectionTaskHref(t.bookingId, t.section, t.id, t.itineraryScope)
+    : communicationTaskHref(t.bookingId, t.id);
 
 /**
  * The itinerary a task belongs to, for tasks about block bookings: the one the request was sent for (multi-itinerary

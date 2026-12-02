@@ -4,7 +4,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingTaskStatus, BookingTaskPriority, VENDOR_RESPONSE_STATUSES } from '../entities/booking-task.entity';
-import { TASK_SECTIONS, TaskSection } from '../utils/task-section.util';
+import { TASK_SECTIONS, TaskSection, ITINERARY_SCOPES, ItineraryScope } from '../utils/task-section.util';
 
 export class CreateTaskDto {
   @ApiProperty({ description: 'Department ids (Settings → Departments) this task is routed to — at least one', type: [String] })
@@ -52,6 +52,15 @@ export class AssignSectionTaskDto {
   @IsOptional()
   @IsUUID()
   itineraryId?: string;
+
+  @ApiPropertyOptional({
+    enum: ITINERARY_SCOPES,
+    default: 'main',
+    description: "Which Itinerary-tab half the task is assigned from: the 'main' itinerary or the 'additional' booking itinerary.",
+  })
+  @IsOptional()
+  @IsIn(ITINERARY_SCOPES as unknown as string[])
+  itineraryScope?: ItineraryScope;
 
   @ApiPropertyOptional({ enum: BookingTaskPriority, default: BookingTaskPriority.MEDIUM })
   @IsOptional()

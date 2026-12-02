@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { bookingApi, type BookingTaskPriority } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
-import { departmentOwnsSection, TASK_SECTION_LABEL, type TaskSection } from "@/lib/task-sections";
+import { departmentOwnsSection, ITINERARY_SCOPE_LABEL, TASK_SECTION_LABEL, type ItineraryScope, type TaskSection } from "@/lib/task-sections";
 import { SectionTasksView } from "./SectionTasksView";
 
 const PRIORITIES: { value: BookingTaskPriority; label: string; active: string }[] = [
@@ -67,6 +67,11 @@ interface AssignSectionTaskButtonProps {
    * department's band, or no edit permission) so the people a task was sent TO can still see it in the table.
    */
   viewOnly?: boolean;
+  /**
+   * Which half of the booking's Itinerary tab this button sits on: the "main" itinerary (default) or the
+   * "additional" booking itinerary. Tasks are created for, listed under and opened on THAT half only.
+   */
+  itineraryScope?: ItineraryScope;
 }
 
 /**
@@ -101,6 +106,7 @@ export function AssignSectionTaskButton({
   blockBookings,
   scopeLabel,
   viewOnly = false,
+  itineraryScope = "main",
 }: AssignSectionTaskButtonProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -175,6 +181,7 @@ export function AssignSectionTaskButton({
     mutationFn: async (): Promise<{ created: unknown[]; failed: number; bookingIds: string[] }> => {
       const base = {
         section,
+        itineraryScope,
         note: note.trim() || undefined,
         priority,
         assigneeIds: onlySelected && picked.length ? picked : undefined,
@@ -301,7 +308,10 @@ export function AssignSectionTaskButton({
       >
         <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
           <DialogHeader className="shrink-0 border-b border-slate-100 px-6 pb-4 pt-6 pr-12">
-            <DialogTitle>{tasksTab ? `Tasks — ${label}` : `Assign Task — ${label}`}</DialogTitle>
+            <DialogTitle>
+              {tasksTab ? `Tasks — ${label}` : `Assign Task — ${label}`}
+              {!blockMode && itineraryScope === "additional" ? ` · ${ITINERARY_SCOPE_LABEL.additional}` : ""}
+            </DialogTitle>
             <DialogDescription>
               {tasksTab
                 ? `${bookingNumber ? `Booking file ${bookingNumber}. ` : ""}Every task assigned from the ${label} section of this itinerary, with its conversation.`
@@ -352,7 +362,7 @@ export function AssignSectionTaskButton({
           {tasksTab ? (
             <>
               <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-                <SectionTasksView bookingId={bookingId} section={section} onCreateNew={showTabs ? () => setTab("new") : undefined} />
+                <SectionTasksView bookingId={bookingId} section={section} itineraryScope={itineraryScope} onCreateNew={showTabs ? () => setTab("new") : undefined} />
               </div>
               <DialogFooter className="shrink-0 border-t border-slate-100 px-6 py-4">
                 <Button type="button" variant="outline" onClick={() => setOpen(false)}>

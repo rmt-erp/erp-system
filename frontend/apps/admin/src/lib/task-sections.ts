@@ -51,6 +51,25 @@ export const TASK_SECTION_CHIP: Record<TaskSection, string> = {
  */
 export const OPERATION_HANDOFF_SECTIONS: readonly TaskSection[] = ["stay", "transport", "flight", "permit"];
 
+/**
+ * Which half of the booking's Itinerary tab a task was assigned from: the trip itself ("main") or the
+ * "Additional booking itinerary" (pre / post nights, airport transfers). Tasks of the two halves are kept
+ * completely apart. Mirrors ITINERARY_SCOPES in backend utils/task-section.util.ts.
+ */
+export type ItineraryScope = "main" | "additional";
+
+/** Older tasks (and any task without a scope) belong to the main itinerary. */
+export const taskScopeOf = (t: { itineraryScope?: string | null } | null | undefined): ItineraryScope =>
+  t?.itineraryScope === "additional" ? "additional" : "main";
+
+export const parseItineraryScope = (v: string | null | undefined): ItineraryScope | null =>
+  v === "additional" ? "additional" : v === "main" ? "main" : null;
+
+export const ITINERARY_SCOPE_LABEL: Record<ItineraryScope, string> = {
+  main: "Main itinerary",
+  additional: "Additional booking itinerary",
+};
+
 export const isTaskSection = (v: unknown): v is TaskSection =>
   typeof v === "string" && v in TASK_SECTION_LABEL;
 
@@ -115,11 +134,17 @@ export const sectionTaskHeadline = (bookingNumber: string | null | undefined) =>
   `You have a new task for booking file ${bookingNumber || "—"}`;
 
 /** Opens the booking's Itinerary tab, scrolled to — and highlighting — the section the task was assigned from. */
-export const sectionTaskHref = (bookingId: string, section: TaskSection, taskId: string) =>
+export const sectionTaskHref = (
+  bookingId: string,
+  section: TaskSection,
+  taskId: string,
+  scope: ItineraryScope | string | null = "main",
+) =>
   // An Operation Team task covers the whole booking — no band to scroll to, so it opens the task chat.
+  // `scope` picks the Main / Additional booking itinerary tab the task was assigned from.
   section === "operation"
     ? `/bookings/${bookingId}?tab=communication&task=${taskId}`
-    : `/bookings/${bookingId}?tab=itinerary&section=${section}&task=${taskId}`;
+    : `/bookings/${bookingId}?tab=itinerary&scope=${scope === "additional" ? "additional" : "main"}&section=${section}&task=${taskId}`;
 
 /** Opens the task's chat on the booking's Communication tab. */
 export const communicationTaskHref = (bookingId: string, taskId: string) =>
