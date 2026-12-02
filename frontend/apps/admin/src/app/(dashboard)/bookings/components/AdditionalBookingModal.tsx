@@ -1377,19 +1377,21 @@ export function AdditionalBookingModal({
                 </button>
               </li>
             ) : (
-              <li key={p.uid} className="flex items-center gap-2 text-xs text-slate-700">
-                <span className="text-slate-400">{KIND_ICON[p.kind]}</span>
-                <span className="min-w-0 flex-1 truncate">
-                  <span className="font-medium">{KIND_LABEL[p.kind]}</span>
-                  <span className="text-slate-500"> · {pendingWhen(p)}</span>
-                  {Object.values(replacedBy).includes(p.uid) && <span className="text-amber-700"> · edited transfer</span>}
-                  {p.service && <span className="text-slate-500"> · {p.service.name}</span>}
+              <li key={p.uid} className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+                <span className="mt-0.5 text-slate-400">{KIND_ICON[p.kind]}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-slate-800">{formatIsoDate(p.date)}</span>
+                  <span className="block truncate text-xs text-slate-600">{p.service?.name || KIND_LABEL[p.kind]}</span>
+                  <span className="block text-[11px] text-slate-400">
+                    {KIND_LABEL[p.kind]}
+                    {Object.values(replacedBy).includes(p.uid) && <span className="font-medium text-amber-700"> · edited transfer — replaces the saved one when you save</span>}
+                  </span>
                 </span>
                 <button
                   type="button"
-                  aria-label={`Remove ${KIND_LABEL[p.kind]}`}
+                  aria-label={`Remove ${KIND_LABEL[p.kind]} ${formatIsoDate(p.date)}`}
                   onClick={() => removePending(p.uid)}
-                  className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-slate-700"
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

@@ -644,13 +644,9 @@ export class BookingRevisionService {
     // tentative, or one an earlier additional booking took back from Confirmed). `wasLocked` tells them apart: only a
     // booking that is locked right now is taken back to Tentative and has its existing lines pinned as Confirmed.
     const wasLocked = LOCKED_BOOKING_STATUSES.includes(booking.status);
-    if (!wasLocked) {
-      if (booking.status === BookingStatus.CANCELLED) {
-        throw new BadRequestException('A cancelled booking cannot get an additional booking.');
-      }
-      if (booking.bookingType === 'block') {
-        throw new BadRequestException('A block booking gets an additional booking only once it is confirmed.');
-      }
+    // Block bookings are treated like any other booking here: confirmed or not, they can get an additional booking.
+    if (!wasLocked && booking.status === BookingStatus.CANCELLED) {
+      throw new BadRequestException('A cancelled booking cannot get an additional booking.');
     }
 
     const currentDays: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
