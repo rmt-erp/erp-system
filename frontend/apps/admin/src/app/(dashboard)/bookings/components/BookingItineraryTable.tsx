@@ -533,7 +533,14 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
           : [];
         // A night that carries its own room list always shows that one, even when its hotel line has no room types to choose from.
         const ownList = nightRoomPax.length > 0;
-        const roomPax = ownList ? nightRoomPax : useBooked ? bookedRoomPax : [];
+        const isExtensionDay = day?._nightExtension === "pre" || day?._nightExtension === "post";
+        // The trip's own hotel stays (main itinerary) follow the booking's room sharing — also when the rooms have no type yet
+        // or the stay is priced as a package. A pre / post night never borrows the trip's rooms: it shows its own list or none.
+        const roomPax = ownList
+          ? nightRoomPax
+          : isExtensionDay || hasOwnRooms
+            ? []
+            : bookedRoomPax.filter((r) => r.paxIds.length > 0);
         return {
           name: h.vendorName,
           detail: useBooked ? bookedLabel : selectedRoomLabel(h),
@@ -1895,6 +1902,8 @@ interface BookingItineraryTableProps {
   roomAssignments?: BookingRoomAssignment[];
   /** The booking's pax details — their flight number / date / time feed the "View more" panel of International / Mountain transport. */
   paxDetails?: BookingPaxDetail[];
+  /** The table shows the additional booking itinerary (pre / post nights, airport transfers): no "Email vendor" on its Stay band. */
+  hideStayVendorEmail?: boolean;
 }
 
 // ── Horizontal scroll with a scrollbar on BOTH the top and the bottom ───────
@@ -1997,7 +2006,7 @@ function DualScrollbar({ children }: { children: ReactNode }) {
   );
 }
 
-export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails }: BookingItineraryTableProps) {
+export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails, hideStayVendorEmail = false }: BookingItineraryTableProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
@@ -3092,7 +3101,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // table) or as the LAST columns (department view). See `stayLast`.
   const stayBannerTh = (
     <th colSpan={5} data-task-section="stay" className={`sec-stay px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>
-      <BannerContent label="Stay" action={bandActions("stay", "stay")} />
+      <BannerContent label="Stay" action={bandActions("stay", hideStayVendorEmail ? undefined : "stay")} />
     </th>
   );
   const stayHeadThs = (

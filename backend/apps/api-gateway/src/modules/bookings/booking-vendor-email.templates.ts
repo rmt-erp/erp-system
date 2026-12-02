@@ -748,6 +748,8 @@ export interface StayGroupContext {
   membersByRoomType: Map<string, string[]>;
   /** Room type name → most pax sharing one such room (rooming list) — tells Single / Twin when the name does not. */
   occupancyByRoomType: Map<string, number>;
+  /** Pax id → name, so the extra-night tables can name the pax who share each room of a night. */
+  paxNameById?: Map<string, string>;
   /** 'final' adds CLIENT NAME, calls the reference "QT REF NO" and shows the tour leader's phone. Default 'preliminary'. */
   variant?: 'preliminary' | 'final';
 }
@@ -799,29 +801,94 @@ const EXTRA_CELL_STYLE =
 /** The extra-night table is recognised by its title cell — the editor drops classes / data attributes. */
 const EXTRA_TABLE_MARKER = /<t[hd](?:\s[^>]*)?>\s*(?:<[^>]+>\s*)*EXTRA NIGHT BOOKINGS\b/i;
 
+/** One block of the extra-night table: the group members of ONE room, its room type and its dates. */
+function extraNightBlockHtml(members: string[], roomType: string, dateText: string): string {
+  const rowCount = Math.max(1, members.length);
+  const span = rowCount > 1 ? ` rowspan="${rowCount}"` : '';
+  return Array.from({ length: rowCount }, (_, i) => {
+    const member = `<td style="${EXTRA_CELL_STYLE}">${members[i] ? escapeHtml(members[i]) : '&nbsp;'}</td>`;
+    const merged =
+      i === 0
+        ? `<td${span} style="${EXTRA_CELL_STYLE}">${roomType ? escapeHtml(roomType.toUpperCase()) : '—'}</td><td${span} style="${EXTRA_CELL_STYLE}">${escapeHtml(dateText)}</td>`
+        : '';
+    return `<tr>${member}${merged}</tr>`;
+  }).join('');
+}
+
 /**
- * "EXTRA NIGHT BOOKINGS - PRE NIGHT" (or POST NIGHT): one block per room type — the group members sleeping in it, the
- * room type and the dates ("2026-01-08 to 2026-01-09": first night's check-in to last night's check-out).
+ * Blocks for nights that know who sleeps in which room: one block per room (pax of the same room share one room-type
+ * cell and one date cell). The same room with the same pax on back-to-back nights is ONE block with the whole date
+ * range; pax who stay on different dates, or in different rooms, get their own blocks.
+ */
+function extraNightRoomBlocks(nightLines: VendorEmailLine[], ctx: StayGroupContext): string[] {
+  interface Entry { date: string | null; roomNo: number; roomType: string; paxIds: string[] }
+  const groups = new Map<string, Entry[]>();
+  for (const l of nightLines) {
+    for (const r of l.nightRooms ?? []) {
+      const key = `${r.roomTypeName}|${r.paxIds.length ? [...r.paxIds].sort().join(',') : `empty-${r.roomNo}`}`;
+      const list = groups.get(key) ?? [];
+      list.push({ date: l.date, roomNo: r.roomNo, roomType: r.roomTypeName, paxIds: r.paxIds });
+      groups.set(key, list);
+    }
+  }
+
+  const blocks: { start: string; roomNo: number; roomType: string; paxIds: string[]; dateText: string }[] = [];
+  for (const list of groups.values()) {
+    const dates = [...new Set(list.map((e) => e.date).filter((d): d is string => !!d))].sort();
+    const first = list[0];
+    if (dates.length === 0) {
+      blocks.push({ start: '9999-99-99', roomNo: first.roomNo, roomType: first.roomType, paxIds: first.paxIds, dateText: '—' });
+      continue;
+    }
+    // Back-to-back nights are one run; a gap starts another.
+    const runs: string[][] = [];
+    for (const d of dates) {
+      const run = runs[runs.length - 1];
+      if (run && addDaysIso(run[run.length - 1], 1) === d) run.push(d);
+      else runs.push([d]);
+    }
+    for (const run of runs) {
+      const entry = list.find((e) => e.date === run[0]) ?? first;
+      blocks.push({
+        start: run[0],
+        roomNo: entry.roomNo,
+        roomType: entry.roomType,
+        paxIds: entry.paxIds,
+        dateText: `${run[0]} to ${addDaysIso(run[run.length - 1], 1)}`,
+      });
+    }
+  }
+  blocks.sort((a, b) => a.start.localeCompare(b.start) || a.roomNo - b.roomNo);
+  return blocks.map((b) =>
+    extraNightBlockHtml(
+      b.paxIds.map((id) => ctx.paxNameById?.get(id)?.trim() || 'Pax'),
+      b.roomType,
+      b.dateText,
+    ),
+  );
+}
+
+/**
+ * "EXTRA NIGHT BOOKINGS - PRE NIGHT" (or POST NIGHT): the group members sleeping in each room (one row per member),
+ * the room type and the dates ("2026-01-08 to 2026-01-09": first night's check-in to last night's check-out).
+ * Nights that carry no room-by-room pax list (older bookings) keep the old layout: one block per room type listing the
+ * booking's rooming list.
  */
 function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[], ctx: StayGroupContext): string {
   if (nightLines.length === 0) return '';
-  const dates = [...new Set(nightLines.map((l) => l.date).filter((d): d is string => !!d))].sort();
-  const dateText = dates.length ? `${dates[0]} to ${addDaysIso(dates[dates.length - 1], 1)}` : '—';
-  const roomTypes = [...new Set(nightLines.flatMap((l) => (l.stay?.rooms ?? []).map((r) => r.name)))];
+  const withRooms = nightLines.filter((l) => (l.nightRooms ?? []).length > 0);
+  const legacyLines = nightLines.filter((l) => (l.nightRooms ?? []).length === 0);
 
-  const blocks = (roomTypes.length ? roomTypes : ['']).map((name) => {
-    const members = name ? ctx.membersByRoomType.get(name) ?? [] : [];
-    const rowCount = Math.max(1, members.length);
-    return Array.from({ length: rowCount }, (_, i) => {
-      const member = `<td style="${EXTRA_CELL_STYLE}">${members[i] ? escapeHtml(members[i]) : '&nbsp;'}</td>`;
-      const span = rowCount > 1 ? ` rowspan="${rowCount}"` : '';
-      const merged =
-        i === 0
-          ? `<td${span} style="${EXTRA_CELL_STYLE}">${name ? escapeHtml(name.toUpperCase()) : '—'}</td><td${span} style="${EXTRA_CELL_STYLE}">${escapeHtml(dateText)}</td>`
-          : '';
-      return `<tr>${member}${merged}</tr>`;
-    }).join('');
-  });
+  const blocks: string[] = withRooms.length ? extraNightRoomBlocks(withRooms, ctx) : [];
+
+  if (legacyLines.length > 0) {
+    const dates = [...new Set(legacyLines.map((l) => l.date).filter((d): d is string => !!d))].sort();
+    const dateText = dates.length ? `${dates[0]} to ${addDaysIso(dates[dates.length - 1], 1)}` : '—';
+    const roomTypes = [...new Set(legacyLines.flatMap((l) => (l.stay?.rooms ?? []).map((r) => r.name)))];
+    for (const name of roomTypes.length ? roomTypes : ['']) {
+      blocks.push(extraNightBlockHtml(name ? ctx.membersByRoomType.get(name) ?? [] : [], name, dateText));
+    }
+  }
 
   const title = `EXTRA NIGHT BOOKINGS - ${kind === 'pre' ? 'PRE' : 'POST'} NIGHT`;
   return (

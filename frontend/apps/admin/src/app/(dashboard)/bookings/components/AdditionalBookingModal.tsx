@@ -1240,33 +1240,69 @@ export function AdditionalBookingModal({
 
   // The additions waiting to be saved. Shown at the TOP of the Pre night / Post night / Airport steps, right under the
   // ones already in the booking, so a night that was just added appears where the saved nights are listed.
+  /** A pre / post night waiting to be added, written like the saved nights: the hotel, its room category and the rooms picked. */
+  const pendingNightStay = (p: PendingAddition): string =>
+    hotelsFor(p)
+      .map((h, i) => {
+        const choice = p.choices[i] ?? defaultNightChoice(h);
+        const rooms = choice.rooms.length > 0 ? choice.rooms.map((r) => `${r.qty} × ${r.roomTypeName}`).join(', ') : hotelRoomsText(h);
+        const category = rooms ? (choice.category ?? (h?.selectedInventoryName ? String(h.selectedInventoryName) : '')) : '';
+        return [String(h?.vendorName ?? '').trim(), category, rooms].filter(Boolean).join(' · ');
+      })
+      .filter(Boolean)
+      .join(' / ');
+  /** Date title of a night waiting to be added: "12 Apr 2027", or "12 Apr 2027 → 14 Apr 2027 · 3 nights" for several nights. */
+  const pendingNightTitle = (p: PendingAddition): string =>
+    p.nights <= 1 ? formatIsoDate(p.date) : `${formatIsoDate(p.date)} → ${formatIsoDate(addDaysIso(p.date, p.nights - 1))} · ${p.nights} nights`;
+
   const pendingList =
     pending.length > 0 ? (
       <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/60 px-4 py-3">
         <p className="text-xs font-semibold text-slate-800">To be added ({pending.length})</p>
-        <ul className="space-y-1">
-          {pending.map((p) => (
-            <li key={p.uid} className="flex items-center gap-2 text-xs text-slate-700">
-              <span className="text-slate-400">{KIND_ICON[p.kind]}</span>
-              <span className="min-w-0 flex-1 truncate">
-                <span className="font-medium">{KIND_LABEL[p.kind]}</span>
-                <span className="text-slate-500"> · {pendingWhen(p)}</span>
-                {Object.values(replacedBy).includes(p.uid) && <span className="text-amber-700"> · {isNight(p.kind) ? 'edited night' : 'edited transfer'}</span>}
-                {p.service && <span className="text-slate-500"> · {p.service.name}</span>}
-                {isNight(p.kind) && hotelsFor(p).length > 0 && (
-                  <span className="text-slate-500"> · {hotelsFor(p).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean).join(', ')}</span>
-                )}
-              </span>
-              <button
-                type="button"
-                aria-label={`Remove ${KIND_LABEL[p.kind]}`}
-                onClick={() => removePending(p.uid)}
-                className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-slate-700"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </li>
-          ))}
+        <ul className="space-y-2">
+          {pending.map((p) =>
+            isNight(p.kind) ? (
+              <li key={p.uid} className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+                <span className="mt-0.5 text-slate-400">
+                  <Moon className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-slate-800">{pendingNightTitle(p)}</span>
+                  <span className="block truncate text-xs text-slate-600">{pendingNightStay(p) || KIND_LABEL[p.kind]}</span>
+                  <span className="block text-[11px] text-slate-400">
+                    {KIND_LABEL[p.kind]}
+                    {Object.values(replacedBy).includes(p.uid) && <span className="font-medium text-amber-700"> · edited night — replaces the saved one when you save</span>}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${KIND_LABEL[p.kind]} ${pendingNightTitle(p)}`}
+                  onClick={() => removePending(p.uid)}
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ) : (
+              <li key={p.uid} className="flex items-center gap-2 text-xs text-slate-700">
+                <span className="text-slate-400">{KIND_ICON[p.kind]}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="font-medium">{KIND_LABEL[p.kind]}</span>
+                  <span className="text-slate-500"> · {pendingWhen(p)}</span>
+                  {Object.values(replacedBy).includes(p.uid) && <span className="text-amber-700"> · edited transfer</span>}
+                  {p.service && <span className="text-slate-500"> · {p.service.name}</span>}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${KIND_LABEL[p.kind]}`}
+                  onClick={() => removePending(p.uid)}
+                  className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ),
+          )}
         </ul>
       </div>
     ) : null;
