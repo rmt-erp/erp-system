@@ -50,6 +50,7 @@ import { DateField, FlightFields, selectClass } from './FlightFields';
 import { PaxDetailsForm } from '../new/[itineraryId]/components/PaxDetailsForm';
 import { toast } from '@/hooks/use-toast';
 import { MAX_EXTRA_NIGHTS, clampNights } from '@/lib/booking-nights';
+import { isBookingLocked } from '@/lib/booking-lock';
 import { vendorApi } from '@/lib/api/vendorApi';
 import { buildHotelInventoryFromVendor } from '@/app/(dashboard)/itinerary/components/PriceVerify';
 import { fetchInventoryRoomTypes } from '@/app/(dashboard)/itinerary/plan/[id]/components/planHelpers';
@@ -1349,7 +1350,11 @@ export function AdditionalBookingModal({
       }
       if (paxChanged) notes.unshift(`Traveller details of ${editedPaxIds.length} pax were updated in the same version.`);
       if (additions.length > 0) {
-        notes.push('The booking is open again (Tentative): the new lines are waiting for their department on the Itinerary tab, and it is confirmed again once every line is Confirmed.');
+        notes.push(
+          isBookingLocked(booking)
+            ? 'The booking is open again (Tentative): the new lines are waiting for their department on the Itinerary tab, and it is confirmed again once every line is Confirmed.'
+            : 'The new lines are waiting for their department on the Itinerary tab. The booking keeps its status.',
+        );
       }
       toast({
         title:
@@ -1369,6 +1374,39 @@ export function AdditionalBookingModal({
     }
   };
 
+  // The additions waiting to be saved. Shown at the TOP of the Pre night / Post night / Airport steps, right under the
+  // ones already in the booking, so a night that was just added appears where the saved nights are listed.
+  const pendingList =
+    pending.length > 0 ? (
+      <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/60 px-4 py-3">
+        <p className="text-xs font-semibold text-slate-800">To be added ({pending.length})</p>
+        <ul className="space-y-1">
+          {pending.map((p) => (
+            <li key={p.uid} className="flex items-center gap-2 text-xs text-slate-700">
+              <span className="text-slate-400">{KIND_ICON[p.kind]}</span>
+              <span className="min-w-0 flex-1 truncate">
+                <span className="font-medium">{KIND_LABEL[p.kind]}</span>
+                <span className="text-slate-500"> · {pendingWhen(p)}</span>
+                {Object.values(replacedBy).includes(p.uid) && <span className="text-amber-700"> · {isNight(p.kind) ? 'edited night' : 'edited transfer'}</span>}
+                {p.service && <span className="text-slate-500"> · {p.service.name}</span>}
+                {isNight(p.kind) && hotelsFor(p).length > 0 && (
+                  <span className="text-slate-500"> · {hotelsFor(p).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean).join(', ')}</span>
+                )}
+              </span>
+              <button
+                type="button"
+                aria-label={`Remove ${KIND_LABEL[p.kind]}`}
+                onClick={() => removePending(p.uid)}
+                className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+
   const parent = PARENT[step];
   const onDetails = step === 'details';
 
@@ -1382,7 +1420,7 @@ export function AdditionalBookingModal({
       title={STEP_TITLE[step]}
       description={
         step === 'type'
-          ? `${booking.bookingNumber} is confirmed and locked. An additional booking adds new days to it and is saved as a new version.`
+          ? `${booking.bookingNumber} ${isBookingLocked(booking) ? 'is confirmed and locked' : 'is not confirmed yet'}. An additional booking adds new days to it and is saved as a new version.`
           : 'Add as many as you need, each on its own date. You can press Next at any time. Nothing is saved yet.'
       }
     >
@@ -1446,6 +1484,7 @@ export function AdditionalBookingModal({
               onRestore={restoreSavedNight}
               onApply={applySavedNightEdit}
             />
+            {pendingList}
             <AddNights
               kind="pre_night"
               hotels={hotelsOf('pre_night')}
@@ -1474,6 +1513,7 @@ export function AdditionalBookingModal({
               onRestore={restoreSavedNight}
               onApply={applySavedNightEdit}
             />
+            {pendingList}
             <AddNights
               kind="post_night"
               hotels={hotelsOf('post_night')}
@@ -1508,17 +1548,20 @@ export function AdditionalBookingModal({
           <AirportStep
             kind="airport_arrival"
             saved={
-              <SavedTransfersEditor
-                kind="airport_arrival"
-                transfers={shownTransfers}
-                pax={editedPax}
-                removed={removedDays}
-                replaced={Object.keys(replacedBy).map(Number)}
-                disabled={saving}
-                onDelete={deleteSavedTransfer}
-                onRestore={restoreSavedTransfer}
-                onApply={applySavedTransferEdit}
-              />
+              <>
+                <SavedTransfersEditor
+                  kind="airport_arrival"
+                  transfers={shownTransfers}
+                  pax={editedPax}
+                  removed={removedDays}
+                  replaced={Object.keys(replacedBy).map(Number)}
+                  disabled={saving}
+                  onDelete={deleteSavedTransfer}
+                  onRestore={restoreSavedTransfer}
+                  onApply={applySavedTransferEdit}
+                />
+                {pendingList}
+              </>
             }
             pendingByService={pendingByService}
             disabledReason={limitReason}
@@ -1530,17 +1573,20 @@ export function AdditionalBookingModal({
           <AirportStep
             kind="airport_departure"
             saved={
-              <SavedTransfersEditor
-                kind="airport_departure"
-                transfers={shownTransfers}
-                pax={editedPax}
-                removed={removedDays}
-                replaced={Object.keys(replacedBy).map(Number)}
-                disabled={saving}
-                onDelete={deleteSavedTransfer}
-                onRestore={restoreSavedTransfer}
-                onApply={applySavedTransferEdit}
-              />
+              <>
+                <SavedTransfersEditor
+                  kind="airport_departure"
+                  transfers={shownTransfers}
+                  pax={editedPax}
+                  removed={removedDays}
+                  replaced={Object.keys(replacedBy).map(Number)}
+                  disabled={saving}
+                  onDelete={deleteSavedTransfer}
+                  onRestore={restoreSavedTransfer}
+                  onApply={applySavedTransferEdit}
+                />
+                {pendingList}
+              </>
             }
             pendingByService={pendingByService}
             disabledReason={limitReason}
@@ -1548,36 +1594,9 @@ export function AdditionalBookingModal({
           />
         )}
 
-        {/* Part 1 — what is waiting to be saved */}
-        {!onDetails && pending.length > 0 && (
-          <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/60 px-4 py-3">
-            <p className="text-xs font-semibold text-slate-800">To be added ({pending.length})</p>
-            <ul className="space-y-1">
-              {pending.map((p) => (
-                <li key={p.uid} className="flex items-center gap-2 text-xs text-slate-700">
-                  <span className="text-slate-400">{KIND_ICON[p.kind]}</span>
-                  <span className="min-w-0 flex-1 truncate">
-                    <span className="font-medium">{KIND_LABEL[p.kind]}</span>
-                    <span className="text-slate-500"> · {pendingWhen(p)}</span>
-                    {Object.values(replacedBy).includes(p.uid) && <span className="text-amber-700"> · {isNight(p.kind) ? 'edited night' : 'edited transfer'}</span>}
-                    {p.service && <span className="text-slate-500"> · {p.service.name}</span>}
-                    {isNight(p.kind) && hotelsFor(p).length > 0 && (
-                      <span className="text-slate-500"> · {hotelsFor(p).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean).join(', ')}</span>
-                    )}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${KIND_LABEL[p.kind]}`}
-                    onClick={() => removePending(p.uid)}
-                    className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-slate-700"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        {/* Part 1 — what is waiting to be saved: on the Pre night / Post night / Airport steps it sits at the TOP, under
+            the saved ones (see `pendingList`); on the other steps it stays here at the bottom. */}
+        {(step === 'type' || step === 'prebooked' || step === 'transport') && pendingList}
 
         </div>
 
@@ -1665,6 +1684,8 @@ export function AdditionalBookingModal({
                     onChange={setEditedPax}
                     hideFlights={!hasTransferAdds}
                     hideRoom
+                    /* Pre night, post night and transport never need these, so they are not shown here. */
+                    hideIdentity
                     renderPaxExtra={(p) => (
                       <>
                         {showNights && (

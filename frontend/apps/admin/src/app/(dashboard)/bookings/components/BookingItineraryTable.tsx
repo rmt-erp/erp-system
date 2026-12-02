@@ -2438,7 +2438,21 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const ret = returnDate ? new Date(returnDate + "T00:00:00") : null;
   const lastDayNumber = rows.length > 0 ? rows[rows.length - 1].dayNumber : null;
 
+  /**
+   * The date the user chose for a day added with "Additional booking" (pre night, post night, airport transfer), or null
+   * for every other day. Those days show EXACTLY that date — not the date of their place in the trip.
+   */
+  function chosenDateForDay(dayNumber: number): Date | null {
+    const day = (days ?? []).find((d) => Number(d?.dayNumber) === dayNumber);
+    const raw = typeof day?._additionalDate === "string" ? day._additionalDate.trim().slice(0, 10) : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+    const d = new Date(raw + "T00:00:00");
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
   function dateForDay(dayNumber: number): Date | null {
+    const chosen = chosenDateForDay(dayNumber);
+    if (chosen) return chosen;
     if (!dep) return null;
     if (ret && dayNumber === lastDayNumber) return ret;
     return addDays(dep, dayNumber - 1);

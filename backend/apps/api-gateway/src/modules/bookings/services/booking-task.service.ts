@@ -1369,6 +1369,8 @@ export class BookingTaskService {
       bookingId: string;
       revisionNumber: number;
       items: { kind: 'pre_night' | 'post_night' | 'airport_arrival' | 'airport_departure'; dayNumber: number; detail: string }[];
+      /** false when the booking was not confirmed yet (the note then does not call it a confirmed booking). Default true. */
+      bookingWasConfirmed?: boolean;
     },
     user?: RequestUser | null,
   ): Promise<TaskSection[]> {
@@ -1390,7 +1392,7 @@ export class BookingTaskService {
         if (items.length === 0) continue;
         const list = items.map((i) => `${label[i.kind]} (Day ${i.dayNumber}${i.detail ? ` · ${i.detail}` : ''})`).join('; ');
         const note =
-          `ADDITIONAL BOOKING (version ${p.revisionNumber}) — ${actor} added to this confirmed booking: ${list}. ` +
+          `ADDITIONAL BOOKING (version ${p.revisionNumber}) — ${actor} added to this ${p.bookingWasConfirmed === false ? '' : 'confirmed '}booking: ${list}. ` +
           `Please arrange the ${g.work} and confirm the new ${g.noun} line(s) on the Itinerary tab. Only the new lines are Pending.`;
         try {
           await this.assignSection(

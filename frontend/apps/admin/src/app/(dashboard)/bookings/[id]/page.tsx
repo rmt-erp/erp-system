@@ -298,7 +298,9 @@ export default function BookingDetailPage() {
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {canEditBooking && locked && <AdditionalBookingButton booking={booking} />}
+            {/* Additional booking: on a confirmed booking AND on one that is not confirmed yet (draft / tentative — also one an
+                earlier additional booking took back from Confirmed). Never on a cancelled booking; a block booking gets it once confirmed. */}
+            {canEditBooking && booking.status !== 'cancelled' && (locked || !isBlock) && <AdditionalBookingButton booking={booking} />}
             {canEditBooking && locked && <AmendBookingButton booking={booking} />}
             {/* A locked booking is changed through an amendment, so the Edit button is hidden for it.
                 Until the booking is confirmed, whoever created it (Sales included) can edit it. */}
