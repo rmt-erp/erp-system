@@ -119,7 +119,26 @@ export function useVendorInvoiceAttachments({
   const logoUrl = logoQuery.data?.logoUrl ? resolveStaticUrl(logoQuery.data.logoUrl) : undefined;
   const clientAddress = agentQuery.data?.agencyAddress ?? null;
 
-  const loading = enabled && !bookingFailed && (!booking || latest.isLoading);
+  // The logo is converted once and shared by the preview and the attachment. A failure is reported (not swallowed) so
+  // the dialog can say why the invoice has no letterhead logo.
+  const pdfLogoQuery = useQuery({
+    queryKey: ["invoice-pdf-logo", logoUrl],
+    queryFn: async () => {
+      try {
+        return { logo: await loadLogoForPdf(logoUrl), error: null as string | null };
+      } catch (e: any) {
+        console.warn("[invoice pdf] logo could not be embedded:", e?.message);
+        return { logo: null, error: (e?.message as string) ?? "unknown error" };
+      }
+    },
+    enabled: enabled && !!logoUrl,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+  });
+  const logoError = pdfLogoQuery.data?.error ?? null;
+  const logoMissing = !logoQuery.isLoading && !logoUrl && !!logoQuery.data; // company has no logo set
+
+  const loading = enabled && !bookingFailed && (!booking || latest.isLoading || logoQuery.isLoading || pdfLogoQuery.isLoading);
   const ready = !!booking && latest.ready && !latest.isLoading;
   const currency = latest.currency || booking?.currency || "USD";
 
@@ -149,7 +168,7 @@ export function useVendorInvoiceAttachments({
   const buildPdf = useCallback(
     async (kind: InvoiceAttachmentKind): Promise<BuiltInvoicePdf> => {
       if (!booking) throw new Error("The booking has not loaded yet.");
-      const logo = await loadLogoForPdf(logoUrl);
+      const logo = pdfLogoQuery.data?.logo ?? null;
       const clientName = booking.agentName || booking.customerName || "";
       const groupName = booking.bookingFileName || booking.itineraryTitle || "";
       const tripCode = booking.bookingFileName || booking.bookingNumber || "";
@@ -245,7 +264,7 @@ export function useVendorInvoiceAttachments({
         bytes: buildInvoicePdf(model),
       };
     },
-    [booking, logoUrl, clientAddress, currency, totalInvoice, hotelLines, hotelTotal, vendorName],
+    [booking, pdfLogoQuery.data, clientAddress, currency, totalInvoice, hotelLines, hotelTotal, vendorName],
   );
 
   /** The files to put on the email — what the user ticked, nothing else. */
@@ -269,6 +288,8 @@ export function useVendorInvoiceAttachments({
     setAttachTotal,
     loading,
     failed: bookingFailed,
+    logoError,
+    logoMissing,
     ready,
     currency,
     hotelLines,
@@ -438,6 +459,14 @@ export function VendorInvoiceAttachmentsCard({
         <div className="mt-2 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-700">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {error}
+        </div>
+      )}
+      {!invoice.loading && (invoice.logoError || invoice.logoMissing) && (
+        <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          {invoice.logoMissing
+            ? "The booking agent's company has no logo set, so the invoice goes out without one."
+            : `The company logo couldn't be added to the PDF (${invoice.logoError}). The invoice still works, just without the logo.`}
         </div>
       )}
       {!invoice.loading && !invoice.attachHotel && !invoice.attachTotal && (
