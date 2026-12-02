@@ -29,6 +29,7 @@ import {
   summarizeDayChange,
 } from '../utils/booking-revision.util';
 import { planPaxEdits, planTripAmendment, shiftItineraryDates, toIsoDate } from '../utils/booking-trip-amend.util';
+import { canonicalizeLegacyNights } from '../utils/booking-legacy-nights.util';
 import {
   AmendLinePlan,
   alignRowsToItems,
@@ -102,6 +103,34 @@ const SUMMARY_COLUMNS: (keyof BookingRevision)[] = [
   'id', 'bookingId', 'revisionNumber', 'kind', 'scope', 'amendedDayNumbers',
   'costingChanged', 'changes', 'reason', 'createdBy', 'createdByName', 'createdAt',
 ];
+
+/** One row of the report of {@link BookingRevisionService#normalizeLegacyNights}. */
+export interface LegacyNightsRow {
+  bookingId: string;
+  bookingNumber: string | null;
+  status: BookingStatus | null;
+  /** converted = pre / post nights moved into the itinerary days; skipped = left exactly as it was; failed = an error (nothing written). */
+  result: 'converted' | 'skipped' | 'failed';
+  /** Why it was skipped / failed. */
+  reason?: string;
+  preNights?: number;
+  postNights?: number;
+  /** How many days of the trip itself got a new number (pre nights push them later). Statuses, vouchers, tickets … follow. */
+  daysRenumbered?: number;
+  /** The booking has a saved PDF body: it was NOT touched, so regenerate it from the PDF tab if it should show the nights. */
+  hasSavedPdf?: boolean;
+  /** The booking already has saved versions (amendments); older versions keep the numbering they were saved with. */
+  revisionCount?: number;
+}
+
+export interface LegacyNightsReport {
+  applied: boolean;
+  total: number;
+  converted: number;
+  skipped: number;
+  failed: number;
+  rows: LegacyNightsRow[];
+}
 
 @Injectable()
 export class BookingRevisionService {
@@ -1059,6 +1088,84 @@ export class BookingRevisionService {
       const next = remapDayList(mail.dayNumbers, map);
       if (next) await em.update(BookingVendorEmail, { id: mail.id }, { dayNumbers: next });
     }
+  }
+
+  // ── Bookings made on the New Booking page with pre / post nights ────────────
+
+  /**
+   * One-off conversion of the bookings that already exist. Until now, pre / post nights picked on the New Booking
+   * page were kept next to the itinerary (Booking.addedItems) instead of in its days, so the booking's Itinerary
+   * tab and the Additional booking window never saw them. This moves them into the days, tagged like every other
+   * pre / post night (see utils/booking-legacy-nights.util.ts), in the SAME transaction as the renumbering of
+   * everything keyed by a day number (line statuses, supplier rows, tickets, vouchers, vendor emails, PDF images /
+   * overrides) — the routine "Additional booking" already uses when it puts a night in front of a trip.
+   *
+   * Nothing else changes: not the price, the costing, the status, the dates, the pax, the PDF text, no
+   * notification, no task, no new version. A booking that is not a clear case (deleted days of the older Edit
+   * page, damaged days …) is skipped and reported. Safe to run again: a converted booking is no longer a
+   * candidate. `apply: false` (the default of the endpoint) only reports what would happen.
+   */
+  async normalizeLegacyNights(opts: { apply: boolean; bookingNumber?: string; limit?: number }): Promise<LegacyNightsReport> {
+    const qb = this.repo.manager
+      .getRepository(Booking)
+      .createQueryBuilder('b')
+      .select(['b.id', 'b.bookingNumber'])
+      // jsonb::text of a night day always contains the marker key; the exact check is done in JS below.
+      .where('CAST(b.addedItems AS TEXT) LIKE :marker', { marker: '%_nightExtension%' })
+      .orderBy('b.createdAt', 'ASC');
+    if (opts.bookingNumber) qb.andWhere('b.bookingNumber = :bn', { bn: opts.bookingNumber });
+    if (opts.limit && opts.limit > 0) qb.take(opts.limit);
+    const candidates = await qb.getMany();
+
+    const rows: LegacyNightsRow[] = [];
+    for (const c of candidates) {
+      try {
+        rows.push(await this.normalizeLegacyNightsOne(c.id, opts.apply));
+      } catch (e: any) {
+        this.logger.error(`Legacy nights conversion failed for booking ${c.bookingNumber ?? c.id}: ${e?.message ?? e}`);
+        rows.push({ bookingId: c.id, bookingNumber: c.bookingNumber ?? null, status: null, result: 'failed', reason: String(e?.message ?? e) });
+      }
+    }
+    const count = (r: LegacyNightsRow['result']) => rows.filter((x) => x.result === r).length;
+    return { applied: opts.apply, total: rows.length, converted: count('converted'), skipped: count('skipped'), failed: count('failed'), rows };
+  }
+
+  private async normalizeLegacyNightsOne(bookingId: string, apply: boolean): Promise<LegacyNightsRow> {
+    return this.repo.manager.transaction(async (em): Promise<LegacyNightsRow> => {
+      const booking = await em.findOne(Booking, { where: { id: bookingId }, ...(apply ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
+      if (!booking) return { bookingId, bookingNumber: null, status: null, result: 'skipped', reason: 'not-found' };
+      const base = { bookingId, bookingNumber: booking.bookingNumber ?? null, status: booking.status };
+
+      const res = canonicalizeLegacyNights({
+        itinerarySnapshot: booking.itinerarySnapshot as any,
+        addedItems: booking.addedItems,
+        deletedDayNumbers: booking.deletedDayNumbers,
+        originalItineraryIds: booking.itineraryIds?.length ? booking.itineraryIds : booking.itineraryId ? [booking.itineraryId] : [],
+        departureDate: booking.departureDate,
+        returnDate: booking.returnDate,
+      });
+      if (res.status !== 'converted') return { ...base, result: 'skipped', reason: res.reason };
+
+      const revisionCount = await em.count(BookingRevision, { where: { bookingId } });
+      const row: LegacyNightsRow = {
+        ...base,
+        result: 'converted',
+        preNights: res.preNights,
+        postNights: res.postNights,
+        daysRenumbered: res.mapping.size,
+        hasSavedPdf: !!booking.pdfBodyHtml,
+        revisionCount,
+      };
+      if (!apply) return row;
+
+      // Day-keyed data moves first (it reads the booking's own columns), then the days themselves are replaced.
+      await this.moveStoredDayNumbers(em, booking, res.mapping);
+      booking.itinerarySnapshot = res.days as any;
+      booking.addedItems = res.addedItems;
+      booking.deletedDayNumbers = [];
+      await em.save(booking);
+      return row;
+    });
   }
 
   // ── Amend trip details: travel dates, pax size, travellers ─────────────────

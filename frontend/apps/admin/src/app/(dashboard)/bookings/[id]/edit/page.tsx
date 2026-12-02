@@ -1069,7 +1069,21 @@ function EditBookingPage() {
   }
 
   function handleDeleteDay(dayNumber: number) {
-    commit((p) => withDays(p, deleteDay(p.days, dayNumber)));
+    commit((p) => {
+      const out = withDays(p, deleteDay(p.days, dayNumber));
+      // Removing a PRE night must never move the trip's real start date. Dates run on from the departure date, so
+      // after a pre night goes, the departure date moves LATER by one and the return date stays put — the
+      // itinerary's own first day (and every day after it) keeps the date it had. Any pre nights that are left
+      // simply sit directly in front of it. Other deletions behave exactly as before.
+      const removed = p.days.find((d) => d.dayNumber === dayNumber) as any;
+      if (removed?._nightExtension !== "pre" || !p.departureDate) return out;
+      const startIdx = p.days.findIndex((d) => !(d as any)._nightExtension);
+      if (startIdx < 0) return out;
+      const tripStart = shiftIsoDate(p.departureDate, startIdx); // date of the itinerary's first day — stays fixed
+      const preLeft = out.days.findIndex((d) => !(d as any)._nightExtension);
+      if (preLeft < 0) return out;
+      return { ...out, departureDate: shiftIsoDate(tripStart, -preLeft), returnDate: p.returnDate };
+    });
     say(`Day ${dayNumber} deleted.`);
   }
 

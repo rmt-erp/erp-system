@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useId, useState } from 'react';
-import { BedDouble, Building2, ChevronDown, Moon, X } from 'lucide-react';
+import { BedDouble, Building2, ChevronDown, Moon, Pencil, X } from 'lucide-react';
 import type { BookingPaxDetail } from '@/lib/api/bookingApi';
 import { toast } from '@/hooks/use-toast';
 import {
@@ -785,6 +785,22 @@ export function setPaxStays<T extends NightAddition>(item: T, hotels: any[], pax
   return withLines(item, hotels, next);
 }
 
+/** "Edit rooms" of a saved night: opens the hotel / room inventory / room types editor of that night. */
+function EditRoomsButton({ open, disabled, onClick }: { open: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-expanded={open}
+      onClick={onClick}
+      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Pencil className="h-3 w-3" />
+      {open ? 'Close' : 'Edit rooms'}
+    </button>
+  );
+}
+
 function NightStayRow<T extends NightAddition>({
   item,
   hotels,
@@ -794,6 +810,7 @@ function NightStayRow<T extends NightAddition>({
   loadingRooms,
   saved = false,
   changed = false,
+  editSlot,
   onChange,
 }: {
   item: T;
@@ -806,9 +823,15 @@ function NightStayRow<T extends NightAddition>({
   saved?: boolean;
   /** A saved night whose pax were changed and not saved yet. */
   changed?: boolean;
+  /**
+   * A saved night only: the editor of its hotel, room inventory and room types. Given, the row gets an "Edit rooms" button
+   * that opens it right here; `close` shuts it again. Without it, nothing changes.
+   */
+  editSlot?: (close: () => void) => React.ReactNode;
   onChange: (next: T) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [editingRooms, setEditingRooms] = useState(false);
   const panelId = useId();
   const views = linesOf(item, hotels);
   const placeableViews = views.filter((v) => v.placeable);
@@ -854,6 +877,9 @@ function NightStayRow<T extends NightAddition>({
         <div className="flex items-center gap-2">
           <p className="min-w-0 flex-1 text-xs font-semibold text-slate-800">{title}</p>
           {badge}
+          {saved && editSlot && (
+            <EditRoomsButton open={editingRooms} disabled={disabled} onClick={() => setEditingRooms((v) => !v)} />
+          )}
         </div>
         <p className="text-[11px] text-slate-500">
           {loadingRooms
@@ -862,6 +888,7 @@ function NightStayRow<T extends NightAddition>({
               ? `${hotelNames || 'This night'} has no rooms saved on it, so pax cannot be assigned to this night here.`
               : `${hotelNames} has no room types or rooms set up, so this night keeps the rooms of the trip stay for everyone.`}
         </p>
+        {saved && editSlot && editingRooms && <div className="mt-2">{editSlot(() => setEditingRooms(false))}</div>}
       </div>
     );
   }
@@ -894,7 +921,10 @@ function NightStayRow<T extends NightAddition>({
           {badge}
           <ChevronDown className={`mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
         </button>
+        {saved && editSlot && <EditRoomsButton open={editingRooms} disabled={disabled} onClick={() => setEditingRooms((v) => !v)} />}
       </div>
+
+      {saved && editSlot && editingRooms && <div className="border-t border-slate-100 px-3 py-2.5">{editSlot(() => setEditingRooms(false))}</div>}
 
       {expanded && (
         <div id={panelId} className="space-y-3 border-t border-slate-100 px-3 py-2.5">
@@ -929,6 +959,7 @@ export function PaxNightStays<T extends NightAddition>({
   existing = [],
   existingEdits,
   onExistingChange,
+  renderSavedEdit,
   hotelsFor,
   disabled,
   loadingRooms,
@@ -947,6 +978,13 @@ export function PaxNightStays<T extends NightAddition>({
   existingEdits?: Record<number, EditableNight>;
   /** A pax was ticked / unticked / moved on a saved night. */
   onExistingChange?: (next: EditableNight) => void;
+  /**
+   * Opt-in. The editor of a saved night's hotel, room inventory and room types (see SavedNIghtsEditor.tsx). Given, every
+   * saved night in the pax card has an "Edit rooms" button that opens it; applying it replaces the saved night by the
+   * edited one, like Edit on the Pre night / Post night step. Without it, saved nights only offer who sleeps in which
+   * booked room, as before.
+   */
+  renderSavedEdit?: (night: ExistingNightView, close: () => void) => React.ReactNode;
   hotelsFor: (item: T) => any[];
   disabled: boolean;
   loadingRooms: boolean;
@@ -1027,6 +1065,7 @@ export function PaxNightStays<T extends NightAddition>({
                 loadingRooms={false}
                 saved
                 changed={nightIsChanged(e, existingEdits)}
+                editSlot={renderSavedEdit ? (close) => renderSavedEdit(e, close) : undefined}
                 onChange={(next) => onExistingChange?.(next)}
               />
             ),

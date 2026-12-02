@@ -15,6 +15,8 @@ import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { ItineraryService, RequestUser } from '../../itinerary/services/itinerary.service';
 import { calculateItineraryCosting } from '../utils/booking-costing.util';
 import { combineBookingItineraryDays, applyDeletedDayNumbers } from '../utils/booking-itinerary-combine.util';
+import { canonicalizeLegacyNights } from '../utils/booking-legacy-nights.util';
+import { remapPackageOffsets } from '../utils/booking-additional.util';
 import { BookingPdfService } from './booking-pdf.service';
 import { BookingOperationAccessService } from './booking-operation-access.service';
 import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
@@ -868,6 +870,27 @@ export class BookingsService {
       : calculateItineraryCosting(combinedDays, groupSize, currency);
     const grandTotal = costing.totalsByCurrency[currency] ?? Object.values(costing.totalsByCurrency)[0] ?? 0;
 
+    // Pre / post nights picked on the New Booking page arrive inside `addedItems` (day-number keyed, plus
+    // `_insertedDayNumbers` for the leading pre nights). Stored like that they never reach the booking's
+    // itinerary: the Itinerary tab and the Additional booking window read itinerarySnapshot only. So they are
+    // stored the way nights added on the Edit page or with "Additional booking" are: as ordinary days of the
+    // snapshot marked `_nightExtension` (pre nights in front, post nights at the end, everything renumbered
+    // 1..N), which the Itinerary tab shows under "Additional booking itinerary" and the window lists as
+    // existing nights. The costing above is NOT touched — it already counted these nights — and a booking
+    // without nights is stored exactly as before.
+    const nights = canonicalizeLegacyNights({
+      itinerarySnapshot: combinedDays,
+      addedItems: dto.addedItems,
+      deletedDayNumbers: [], // already applied to combinedDays above
+      originalItineraryIds: itineraryIds,
+      departureDate: dto.departureDate,
+      returnDate: dto.returnDate,
+    });
+    const storedDays = nights.status === 'converted' ? nights.days : combinedDays;
+    const storedAddedItems = nights.status === 'converted' ? nights.addedItems : dto.addedItems ?? {};
+    // Package offsets count the days in front of each package: pre nights push them later.
+    const storedPackages = nights.status === 'converted' ? remapPackageOffsets(packages, nights.mapping) ?? packages : packages;
+
     // Pax size defaults to the largest group size across the selected
     // packages when the office doesn't override it (matches
     // ItineraryService#mergeItineraries' own "biggest leg wins" rule).
@@ -883,8 +906,8 @@ export class BookingsService {
         blockTourLeaderRooms: isBlock ? dto.blockTourLeaderRooms ?? 0 : 0,
         itineraryId: sources[0].id,
         itineraryIds,
-        packages,
-        itinerarySnapshot: combinedDays,
+        packages: storedPackages,
+        itinerarySnapshot: storedDays,
         itineraryTitle: combinedTitle,
         destination: combinedDestination,
         // CRM funnel link — copied straight across from the *first* selected
@@ -944,7 +967,7 @@ export class BookingsService {
         // the booking even existed yet. Same shape/convention as an edit
         // made later on the booking Edit page (BookingAddedServicesAccordion),
         // just captured at creation time instead of afterwards.
-        addedItems: dto.addedItems ?? {},
+        addedItems: storedAddedItems,
         totalAmount: grandTotal,
         balanceAmount: grandTotal,
         currency,

@@ -1,18 +1,9 @@
 "use client";
 
 import React from "react";
-import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Moon, Plane, PlaneLanding, PlaneTakeoff, Clock } from "lucide-react";
+import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Plane, PlaneLanding, PlaneTakeoff, Clock } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
-import type { InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { nextFreePaxId } from "@/lib/booking-pax";
-import {
-  NIGHTS,
-  staysNight,
-  usedNightRooms,
-  setNightStay,
-  setNightRoomNo,
-  setNightRoomType,
-} from "@/lib/booking-night-stay";
 
 const cardStyle: React.CSSProperties = {
   background: "#F8FAFC",
@@ -67,13 +58,6 @@ interface PaxDetailsFormProps {
    */
   roomLabelForPax?: (paxId: string) => string | null | undefined;
   /**
-   * Opt-in (block booking → QT Generate only). When given, every pax card ends with a Pre-night and a
-   * Post-night block: tick whether the pax stays that night, pick the room type and the room number
-   * (pax with the same room number share the room). Left out everywhere else, so those forms look and
-   * behave exactly as before.
-   */
-  nightStays?: { roomTypes: InventoryRoomTypeItem[]; disabled?: boolean };
-  /**
    * Opt-in. When given, whatever it returns is shown at the bottom of every pax card, full width (Additional booking
    * uses it for the pre-night / post-night stays of the pax). Left out everywhere else, so those forms look and behave
    * exactly as before.
@@ -96,112 +80,6 @@ interface PaxDetailsFormProps {
   hideDietary?: boolean;
 }
 
-/** Pre-night / post-night block at the bottom of a pax card. */
-function NightStayFields({
-  paxList, pax, roomTypes, disabled, onChange,
-}: {
-  paxList: BookingPaxDetail[];
-  pax: BookingPaxDetail;
-  roomTypes: InventoryRoomTypeItem[];
-  disabled?: boolean;
-  onChange: (next: BookingPaxDetail[]) => void;
-}) {
-  const labelOf = new Map(paxList.map((p) => [p.id, p.label] as const));
-
-  return (
-    <div style={{ gridColumn: "1 / -1", borderTop: "1px dashed #CBD5E1", paddingTop: 12, marginTop: 2 }}>
-      <div style={{ ...fieldLabelStyle, marginBottom: 8 }}>
-        <Moon size={11} />Pre-night &amp; post-night stay
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
-        {NIGHTS.map(({ key, label }) => {
-          const stays = staysNight(pax, key);
-          const cur = pax[key];
-          const used = usedNightRooms(paxList, key, pax.id);
-          // A pax can be in any of 1…N rooms (N = number of pax); numbers others already use show who is in them.
-          const maxRoom = Math.max(paxList.length, 1, cur?.roomNo ?? 0, ...Array.from(used.keys()));
-          const options = Array.from({ length: maxRoom }, (_, i) => i + 1);
-          const roomType = roomTypes.find((rt) => rt.id === cur?.roomTypeId);
-          const inRoom = cur?.roomNo
-            ? paxList.filter((p) => p.id !== pax.id && staysNight(p, key) && p[key]?.roomNo === cur.roomNo).length + 1
-            : 0;
-          const over = !!roomType?.capacity && inRoom > roomType.capacity;
-
-          return (
-            <div
-              key={key}
-              style={{
-                border: `1px solid ${stays ? "#BFDBFE" : "#E2E8F0"}`,
-                background: stays ? "#EFF6FF" : "#fff",
-                borderRadius: 10, padding: 10, display: "flex", flexDirection: "column", gap: 8,
-              }}
-            >
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, fontWeight: 700, color: "#0F172A", cursor: disabled ? "default" : "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={stays}
-                  disabled={disabled}
-                  onChange={(e) => onChange(setNightStay(paxList, pax.id, key, e.target.checked))}
-                />
-                Stays {label.toLowerCase()}
-              </label>
-
-              {stays && (
-                <>
-                  <div>
-                    <label style={{ ...fieldLabelStyle, marginBottom: 4 }}>Room type</label>
-                    <select
-                      style={inputStyle}
-                      value={cur?.roomTypeId ?? ""}
-                      disabled={disabled}
-                      onChange={(e) =>
-                        onChange(setNightRoomType(paxList, pax.id, key, roomTypes.find((rt) => rt.id === e.target.value) ?? null))
-                      }
-                    >
-                      <option value="">Select room type…</option>
-                      {roomTypes.map((rt) => (
-                        <option key={rt.id} value={rt.id}>
-                          {rt.name}{rt.capacity ? ` (up to ${rt.capacity} pax)` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label style={{ ...fieldLabelStyle, marginBottom: 4 }}>Room no. (same number = shared room)</label>
-                    <select
-                      style={inputStyle}
-                      value={cur?.roomNo ?? ""}
-                      disabled={disabled}
-                      onChange={(e) => onChange(setNightRoomNo(paxList, pax.id, key, Number(e.target.value)))}
-                    >
-                      {options.map((n) => {
-                        const room = used.get(n);
-                        const mates = paxList
-                          .filter((p) => p.id !== pax.id && staysNight(p, key) && p[key]?.roomNo === n)
-                          .map((p) => labelOf.get(p.id) ?? p.id);
-                        return (
-                          <option key={n} value={n}>
-                            Room {n}{room?.roomTypeName ? ` · ${room.roomTypeName}` : ""}{mates.length ? ` · with Pax ${mates.join(", ")}` : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-                  {over && (
-                    <div style={{ fontSize: 11, color: "#B91C1C" }}>
-                      {inRoom} pax in this room, but {roomType?.name} only holds {roomType?.capacity}.
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 /**
  * Renders one details form per pax. The number of forms is fixed by
  * paxList's length (driven by the itinerary's pax size) — this component
@@ -209,7 +87,7 @@ function NightStayFields({
  * pax entries and it doesn't assign rooms (see RoomAssignmentSection, since
  * a room is normally shared across several pax rather than owned by one).
  */
-export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays, renderPaxExtra, hideFlights, hideRoom, hideIdentity, hideDietary }: PaxDetailsFormProps) {
+export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, renderPaxExtra, hideFlights, hideRoom, hideIdentity, hideDietary }: PaxDetailsFormProps) {
   function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
     const next = paxList.slice();
     next[index] = { ...next[index], ...patch };
@@ -420,16 +298,6 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays,
                 />
               </Field>
             </div>
-            )}
-
-            {nightStays && (
-              <NightStayFields
-                paxList={paxList}
-                pax={pax}
-                roomTypes={nightStays.roomTypes}
-                disabled={nightStays.disabled}
-                onChange={onChange}
-              />
             )}
 
             {renderPaxExtra && (() => {

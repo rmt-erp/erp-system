@@ -170,7 +170,7 @@ function RoomsFields({
 }
 
 /** The editor of ONE saved night. Starts from the night as saved; "Apply" hands the result to the modal. */
-function SavedNightEditPanel({
+export function SavedNightEditPanel({
   night,
   inventoryByVendor,
   nprPerUsd,
@@ -312,14 +312,19 @@ export function SavedNightsEditor({
   onApply: (night: ExistingNightView, edit: SavedNightEdit) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
-  const list = nights.filter((n) => n.kind === kind);
+  // A deleted (or replaced) night leaves the list at once — it is no longer shown crossed out. It is removed from the
+  // booking when Save is pressed; until then "Undo" is on the pax details window ("Saved nights to be removed").
+  const all = nights.filter((n) => n.kind === kind);
+  const list = all.filter((n) => !removed.includes(n.dayNumber));
   const label = KIND_LABEL[kind].toLowerCase();
 
   return (
     <div className="space-y-1.5">
       <p className="text-xs font-semibold text-slate-700">Already in this booking ({list.length})</p>
       {list.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">No {label} has been added to this booking yet.</p>
+        <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
+          {all.length > 0 ? `Every saved ${label} was deleted. It is removed from the booking when you save.` : `No ${label} has been added to this booking yet.`}
+        </p>
       ) : (
         <ul className="space-y-2">
           {list.map((n) => {

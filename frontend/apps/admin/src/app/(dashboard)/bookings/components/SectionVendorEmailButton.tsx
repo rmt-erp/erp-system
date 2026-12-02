@@ -658,8 +658,6 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                       <Input
                         value={subject}
                         onChange={(e) => setSubject(e.target.value)}
-                        disabled={!!compose.replyTo}
-                        title={compose.replyTo ? "Replies keep the subject of the thread's first email" : undefined}
                         className="h-9 text-sm"
                       />
                     </div>

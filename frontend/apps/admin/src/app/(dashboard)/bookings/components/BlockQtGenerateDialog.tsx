@@ -9,8 +9,6 @@ import { blockWorkflowApi, type BlockQtResult } from '@/lib/api/blockWorkflowApi
 import { Modal } from '@/components/ui/modal';
 import { toast } from '@/hooks/use-toast';
 import { removePaxByIds, relabelPax, paxHasDetails } from '@/lib/booking-pax';
-import { nightStayProblems } from '@/lib/booking-night-stay';
-import { NightStaySummary } from './NightStaySummary';
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from '../new/[itineraryId]/components/PaxDetailsForm';
 import { PaxSizeField, PaxRemovalDialog } from '../new/[itineraryId]/components/PaxRemoval';
 import {
@@ -26,7 +24,6 @@ import {
 //   • pax size (adults / children / infants),
 //   • one details form per traveller,
 //   • room types (pick a type, tick the pax sharing it),
-//   • each pax's pre-night / post-night stay (room type + room number, at the bottom of the pax's card),
 // and then ONE button: it generates the QT ref number and locks the booking. That is all — no department
 // is given a task or an e-mail here.
 //
@@ -74,7 +71,6 @@ function qtProblems(pax: BookingPaxDetail[], rooms: BookingRoomAssignment[], pax
   if (typeless.length) out.push(`Choose a room type for room ${typeless.join(', ')}.`);
   const empty = rooms.map((r, i) => (r.paxIds.length ? null : i + 1)).filter((n): n is number => n !== null);
   if (empty.length) out.push(`Room ${empty.join(', ')} has nobody in it — tick its pax or remove the room.`);
-  out.push(...nightStayProblems(pax));
   return out;
 }
 
@@ -232,7 +228,7 @@ export function BlockQtGenerateDialog({
         }}
         size="xl"
         title="QT Generate"
-        description="Add the pax details, room types and pre-night / post-night stays. Generating the QT creates the booking ref number and locks the booking."
+        description="Add the pax details and room types. Generating the QT creates the booking ref number and locks the booking."
       >
         <div className="space-y-5 max-h-[68vh] overflow-y-auto pr-1">
           {/* QT ref number */}
@@ -292,7 +288,6 @@ export function BlockQtGenerateDialog({
               paxList={pax}
               onChange={setPax}
               roomLabelForPax={roomLabelForPax}
-              nightStays={{ roomTypes, disabled: saving }}
             />
           </section>
 
@@ -310,9 +305,6 @@ export function BlockQtGenerateDialog({
             </p>
             <RoomAssignmentSection paxList={pax} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
           </section>
-
-          {/* Pre-night / post-night: total rooms and who stays */}
-          <NightStaySummary pax={stampedPax} showWhenEmpty />
 
           {problems.length > 0 && (
             <ul className="space-y-0.5 text-xs text-rose-600">

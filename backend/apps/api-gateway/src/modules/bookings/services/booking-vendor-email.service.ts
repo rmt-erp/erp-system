@@ -636,7 +636,7 @@ export class BookingVendorEmailService {
     // a saved template — the shared "default" one included — is only used when the sender picks it by hand.
     // The flight preliminary and final emails likewise always open with the built-in Ticketing format.
     const builtInIsDefault =
-      (section === 'stay' && (kind === VendorEmailKind.PRELIMINARY || kind === VendorEmailKind.FINAL)) ||
+      (section === 'stay' && (kind === VendorEmailKind.PRELIMINARY || kind === VendorEmailKind.FINAL || kind === VendorEmailKind.AMENDMENT)) ||
       (section === 'flight' && (kind === VendorEmailKind.PRELIMINARY || kind === VendorEmailKind.FINAL));
     const chosen =
       (templateId ? saved.find((t) => t.id === templateId) : null) ??
@@ -703,7 +703,10 @@ export class BookingVendorEmailService {
     // Every email after the first one is a reply in the same thread (same subject with "Re: " in front — mail
     // clients only group messages with a matching subject), whatever its kind or saved template.
     const thread = await this.vendorThread(booking.id, q.vendorId, q.section);
-    const subject = thread ? withRe(thread.first.subject) : mergeVendorSubject(subjectSrc, fields);
+    // The Stay amendment has its own subject ("Amended Booking …") instead of the thread's first subject. Whatever the
+    // subject is, the sender can edit it in the dialog and the edited text is what goes out (see send()).
+    const keepOwnSubject = q.section === 'stay' && q.kind === VendorEmailKind.AMENDMENT;
+    const subject = thread && !keepOwnSubject ? withRe(thread.first.subject) : mergeVendorSubject(subjectSrc, fields);
 
     return {
       kind: q.kind,
@@ -852,8 +855,9 @@ export class BookingVendorEmailService {
     // Every email after the first replies into this vendor's thread of this booking (see vendorThread).
     const thread = await this.vendorThread(booking.id, dto.vendorId, dto.section);
     const replyTarget = thread?.last ?? null;
-    // Same subject as the thread's first email ("Re: …") — the subject the compose screen showed.
-    const subject = thread ? withRe(thread.first.subject) : mergedSubject;
+    // The subject the sender saw (and may have edited) in the compose dialog — the compose step already starts from
+    // the thread's "Re: …" subject where there is one.
+    const subject = mergedSubject;
 
     const styledBody = styleBareTables(mergedBody);
     const html = renderDesignedEmailHtml({ design, subjectLine: subject, bodyHtml: signature ? signature.appendTo(styledBody) : styledBody });
@@ -909,6 +913,8 @@ export class BookingVendorEmailService {
         threadScope: vendorThreadScope(booking.id, dto.vendorId, dto.section),
         inReplyTo: replyTarget ? vendorMessageId(replyTarget.id) : undefined,
         subject,
+        // The subject is the one typed in the dialog, even inside a running thread (it is still sent as a reply).
+        keepSubject: true,
         html,
         // The signature image rides along inline; it is deliberately NOT in `attachments`, which also feeds the log's file list.
         attachments: attachments.length || signature ? [...attachments, ...(signature ? [signature.attachment] : [])] : undefined,

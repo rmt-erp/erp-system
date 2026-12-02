@@ -150,7 +150,7 @@ export default function BookingDetailPage() {
   // still open Edit, but every field there is read-only.
   const canEditBooking = useCanEditBooking(booking);
   // Additional booking is open to the user who created the booking, anyone assigned to it (named on an open task, or in a
-  // department an open task is routed to) and Super Admin / Admin / Sales Admin — whether or not the booking is confirmed.
+  // department an open task is routed to) and Super Admin / Admin / Sales Admin — whatever the booking's status or type.
   // The API answers it (GET …/revisions/additional-access), the same rule the additional booking endpoint enforces.
   const { data: additionalAccess } = useQuery({
     queryKey: ['booking-additional-access', bookingId],
@@ -320,11 +320,10 @@ export default function BookingDetailPage() {
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {/* Additional booking: always available — on a confirmed booking AND on one that is not confirmed yet (draft / tentative,
-                even one that was just created). For the creator, users assigned to the booking, and Super Admin / Admin / Sales Admin
-                (plus the agent's sales team and an Operation member holding the booking). Never on a cancelled booking; a block
-                booking gets it once confirmed. */}
-            {canAddAdditional && booking.status !== 'cancelled' && (locked || !isBlock) && <AdditionalBookingButton booking={booking} />}
+            {/* Additional booking: no status / type conditions — shown on every booking (draft, tentative, confirmed, cancelled,
+                block or not). Only WHO matters: the creator, Super Admin and users assigned to the booking (canAddAdditional;
+                the API applies the same rule). */}
+            {canAddAdditional && <AdditionalBookingButton booking={booking} />}
             {canEditBooking && locked && <AmendBookingButton booking={booking} />}
             {/* A locked booking is changed through an amendment, so the Edit button is hidden for it.
                 Until the booking is confirmed, whoever created it (Sales included) can edit it. */}

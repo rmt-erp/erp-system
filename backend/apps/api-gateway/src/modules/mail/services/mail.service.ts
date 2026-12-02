@@ -75,6 +75,12 @@ export interface SendMailOptions {
    * hotel on another booking gets its own thread. Without it, behaviour is unchanged.
    */
   threadScope?: string;
+  /**
+   * Opt-in. In a running conversation the e-mail normally goes out with the conversation's subject ("Re: <first subject>").
+   * With this set, the subject given in `subject` is used as it is (the e-mail is still sent as a reply inside the
+   * conversation). Without it, behaviour is unchanged.
+   */
+  keepSubject?: boolean;
 }
 
 @Injectable()
@@ -245,7 +251,7 @@ export class MailService {
     const keyInfo = this.threadKeyOf(fromEmail, options.to, options.threadScope);
     const thread = threading ? await this.findThread(keyInfo.key) : null;
     const threadIds = thread ? thread.messageIds.split(' ').filter(Boolean) : [];
-    const subject = thread ? withRe(thread.rootSubject) : options.subject;
+    const subject = thread && !options.keepSubject ? withRe(thread.rootSubject) : options.subject;
     // A scoped conversation always replies to its newest message; otherwise an explicit parent wins.
     const lastThreadId = threadIds.length ? threadIds[threadIds.length - 1] : undefined;
     const inReplyTo =
