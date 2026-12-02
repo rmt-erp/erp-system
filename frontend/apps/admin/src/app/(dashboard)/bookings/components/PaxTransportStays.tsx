@@ -198,6 +198,7 @@ export function PaxTransportStays<T extends TransferAddition>({
   disabled,
   onChange,
   onlyKind,
+  compact = false,
   customSlot,
 }: {
   pax: BookingPaxDetail;
@@ -214,6 +215,8 @@ export function PaxTransportStays<T extends TransferAddition>({
   onChange: (next: T) => void;
   /** The kind the user came here to work on. When set, ONLY that kind is listed (saved and new). */
   onlyKind?: TransferKind | null;
+  /** Opened straight from the Transport step: no "nothing yet" text, the form below is all there is. */
+  compact?: boolean;
   /** The "Custom transport" form of this pax (see PaxCustomTransport.tsx). */
   customSlot?: React.ReactNode;
 }) {
@@ -254,7 +257,7 @@ export function PaxTransportStays<T extends TransferAddition>({
       <div className="flex flex-wrap items-center gap-2">
         <PlaneLanding className="h-3 w-3 text-slate-500" />
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-          {groups.length === 1 ? `${groups[0].label} transport` : 'Airport arrival & departure transport'}
+          {groups.length === 1 ? `${groups[0].label} transport` : onlyKind ? `${onlyKind === 'airport_arrival' ? 'Airport arrival' : 'Airport departure'} transport` : 'Airport arrival & departure transport'}
         </p>
         {added.length > 0 && (
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
@@ -262,7 +265,7 @@ export function PaxTransportStays<T extends TransferAddition>({
           </span>
         )}
       </div>
-      {groups.length === 0 && (
+      {groups.length === 0 && !compact && (
         <p className="text-[11px] text-slate-400">
           {onlyKind === 'airport_arrival'
             ? 'There is no airport arrival in this booking and none is being added yet.'
