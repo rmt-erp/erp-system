@@ -24,6 +24,7 @@ import {
   ExistingNightsList,
   NightOverview,
   PaxNightStays,
+  currentNight,
   existingNightViews,
   nightIsChanged,
   nightUpdatePayload,
@@ -32,7 +33,7 @@ import {
   type NightUpdatePayload,
 } from './PaxNightStays';
 import { PaxCustomNight, type CustomNightSpec } from './PaxCustomNight';
-import { SavedNightsEditor, type SavedNightEdit } from './SavedNIghtsEditor';
+import { SavedNightEditPanel, SavedNightsEditor, type SavedNightEdit } from './SavedNIghtsEditor';
 import {
   ExistingTransfersList,
   PaxTransportStays,
@@ -44,6 +45,8 @@ import {
   type TransferUpdatePayload,
 } from './PaxTransportStays';
 import { PaxCustomTransport, type CustomTransferSpec } from './PaxCustomTransport';
+import { SavedTransfersEditor, type SavedTransferEdit } from './SavedTransfersEditor';
+import { AirportServicePicker } from './AirportServicePicker';
 import { DateField, FlightFields, selectClass } from './FlightFields';
 import { PaxDetailsForm } from '../new/[itineraryId]/components/PaxDetailsForm';
 import { toast } from '@/hooks/use-toast';
@@ -101,10 +104,14 @@ import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking
 //               │   marks the saved one "to be removed"; Delete marks it "to be removed". Undo until Save. The save sends
 //               │   `removeDayNumbers` with the additions, so it is still ONE version.
 //               │   Add as many as needed; "Next" is always open.
-//               └─ Transport ─┬─ Airport arrival   → opens the pax window straight away (arrival fields only)
-//                             └─ Airport departure → opens the pax window straight away (departure fields only)
-//                             No saved transfers and no "To be added" list are shown first: in the pax window each pax
-//                             picks the transport service, the date and their own flight (see PaxCustomTransport.tsx).
+//               └─ Transport ─┬─ Airport arrival   → its own step (arrival only)
+//                             └─ Airport departure → its own step (departure only)
+//                             The step shows, at the TOP, every transfer of that kind already in the booking, each with
+//                             Edit (date, transport service) and Delete (see SavedTransfersEditor.tsx). Edit puts a NEW
+//                             version of the transfer on "To be added" (same pax, same flights) and marks the saved one
+//                             "to be removed"; Delete marks it "to be removed". Undo until Save. Below that: "To be added",
+//                             then the form to add a transfer (transport service + date). "Next" opens the pax window,
+//                             where each pax ticks the transfers they take (saved or new) and enters their flight.
 //   Ground sales (not available yet)
 //   Every "Add" only puts the addition on the "To be added" list. "Next" opens part 2.
 //
@@ -141,10 +148,10 @@ import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking
 //   and renumbers the rest.
 // ─────────────────────────────────────────────────────────────────────────────
 
-type Step = 'type' | 'prebooked' | 'pre_night' | 'post_night' | 'transport' | 'details';
+type Step = 'type' | 'prebooked' | 'pre_night' | 'post_night' | 'transport' | 'airport_arrival' | 'airport_departure' | 'details';
 
-/** Where the pax window was opened from: a step, or (straight from Transport) the kind of transfer being added. */
-type ReturnStep = Step | 'airport_arrival' | 'airport_departure';
+/** Where the pax window was opened from: the step the user pressed Next on. */
+type ReturnStep = Step;
 
 const MAX_PENDING = 30;
 
@@ -199,6 +206,8 @@ const STEP_TITLE: Record<Step, string> = {
   pre_night: 'Pre night',
   post_night: 'Post night',
   transport: 'Transport',
+  airport_arrival: 'Airport arrival',
+  airport_departure: 'Airport departure',
   details: 'Pax details',
 };
 
@@ -208,6 +217,8 @@ const PARENT: Record<Step, Step | null> = {
   pre_night: 'prebooked',
   post_night: 'prebooked',
   transport: 'prebooked',
+  airport_arrival: 'transport',
+  airport_departure: 'transport',
   details: null, // Back from the details goes to the step the user pressed Next on (see returnStep)
 };
 
@@ -650,6 +661,61 @@ function AddNights({
   );
 }
 
+/** Part 1 — airport arrival / departure: the transport service and the date of the transfer. */
+function AddTransfer({
+  kind,
+  disabledReason,
+  onAdd,
+}: {
+  kind: 'airport_arrival' | 'airport_departure';
+  disabledReason: string | null;
+  onAdd: (date: string, service: AirportService) => void;
+}) {
+  const [date, setDate] = useState('');
+  const [service, setService] = useState<AirportService | null>(null);
+  const label = KIND_LABEL[kind].toLowerCase();
+  const dateOk = isIsoDate(date);
+  const blockedReason = disabledReason ?? (!service ? 'Choose a transport service first' : !dateOk ? 'Choose a date first' : null);
+
+  const submit = () => {
+    if (blockedReason || !service) return;
+    onAdd(date, service);
+    // The service stays selected, so several transfers with the same service only need a new date.
+    setDate('');
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-semibold text-slate-700">Add {label}</p>
+      <div className="space-y-3 rounded-xl border border-slate-200 px-4 py-3">
+        <p className="text-xs text-slate-500">
+          Choose the transport service and the date of the transfer. Add as many as you need. You can press Next at any time; who takes each transfer, and
+          their flight number, date and time, are set in the next step.
+        </p>
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium text-slate-600">Transport service</p>
+          <AirportServicePicker kind={kind} value={service} disabled={!!disabledReason} onPick={setService} />
+        </div>
+        <div className="max-w-xs">
+          <DateField id={`additional-${kind}-date`} label="Date of the transfer" value={date} disabled={!!disabledReason} onChange={setDate} />
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!!blockedReason}
+            title={blockedReason ?? undefined}
+            onClick={submit}
+            className="ml-auto flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3 py-2 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add {label}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Part 2 ───────────────────────────────────────────────────────────────────
 
 /** The traveller fields this window can edit. Rooms and night stays are not edited on a pax card here. */
@@ -764,8 +830,6 @@ export function AdditionalBookingModal({
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('type');
   const [returnStep, setReturnStep] = useState<ReturnStep>('type');
-  // True when the pax window was opened straight from the Transport step (Airport arrival / Airport departure).
-  const [directTransport, setDirectTransport] = useState(false);
   const [pending, setPending] = useState<PendingAddition[]>([]);
   // The hotel picked with "Update" for the NEXT night added of each kind (null = the trip's own hotel).
   const [pickedHotels, setPickedHotels] = useState<Record<'pre_night' | 'post_night', any[] | null>>({ pre_night: null, post_night: null });
@@ -871,7 +935,6 @@ export function AdditionalBookingModal({
   const reset = () => {
     setStep('type');
     setReturnStep('type');
-    setDirectTransport(false);
     setPending([]);
     setEditedPax(pax);
     setNightEdits({});
@@ -990,13 +1053,52 @@ export function AdditionalBookingModal({
     setNightEdits(({ [night.dayNumber]: _gone, ...rest }) => rest);
   };
 
-  // ── Saved airport transfers: undo a removal (listed on the pax details window) ──
+  // ── Saved airport transfers: delete, undo, edit (Airport arrival / Airport departure steps) ──
+  const deleteSavedTransfer = (dayNumber: number) => {
+    setError(null);
+    setRemovedDays((l) => (l.includes(dayNumber) ? l : [...l, dayNumber]));
+    setTransferEdits(({ [dayNumber]: _gone, ...rest }) => rest);
+  };
   /** Undo a delete, or undo an edit (the edited version leaves the "To be added" list). */
   const restoreSavedTransfer = (dayNumber: number) => {
     const uid = replacedBy[dayNumber];
     if (uid) setPending((p) => p.filter((x) => x.uid !== uid));
     setReplacedBy(({ [dayNumber]: _gone, ...rest }) => rest);
     setRemovedDays((l) => l.filter((n) => n !== dayNumber));
+  };
+  /**
+   * "Apply" of the editor: the saved transfer is replaced by a new version — the date and transport service as edited,
+   * the same pax on it and the same flights (as they stand now, including what was ticked / typed in the pax cards).
+   */
+  const applySavedTransfer = (transfer: ExistingTransfer, edit: SavedTransferEdit) => {
+    if (!isIsoDate(edit.date)) return;
+    if (room < 1) {
+      toast({ title: 'Too many additions', description: `At most ${MAX_PENDING} days can be added at once.` });
+      return;
+    }
+    setError(null);
+    const uid = nextUid();
+    // A flight that had no date of its own takes the date of the transfer.
+    const paxFlights: PaxFlights = Object.fromEntries(
+      Object.entries(transfer.paxFlights).map(([id, f]) => [id, f.included && !isIsoDate(f.date) ? { ...f, date: edit.date } : f]),
+    );
+    setPending((p) => [
+      ...p,
+      {
+        uid,
+        kind: transfer.kind,
+        date: edit.date,
+        nights: 1,
+        service: edit.service,
+        choices: [],
+        sharing: [],
+        flight: { ...transfer.flight, date: transfer.flight.date || edit.date },
+        paxFlights,
+      },
+    ]);
+    setReplacedBy((r) => ({ ...r, [transfer.dayNumber]: uid }));
+    setRemovedDays((l) => (l.includes(transfer.dayNumber) ? l : [...l, transfer.dayNumber]));
+    setTransferEdits(({ [transfer.dayNumber]: _gone, ...rest }) => rest);
   };
   // A transfer made from the "Custom transport" form of a pax card. Only that pax is on it; nobody else is.
   const addCustomTransfer = (spec: CustomTransferSpec) => {
@@ -1061,16 +1163,7 @@ export function AdditionalBookingModal({
         return { ...x, choices: lines.map((l) => l.choice), sharing: lines.map((l) => l.sharing) };
       }),
     );
-    setDirectTransport(false);
     setReturnStep(step);
-    setStep('details');
-  };
-
-  /** Airport arrival / Airport departure: straight to the pax form, with only that kind's fields. */
-  const openTransportForm = (kind: 'airport_arrival' | 'airport_departure') => {
-    setError(null);
-    setDirectTransport(true);
-    setReturnStep(kind);
     setStep('details');
   };
 
@@ -1171,9 +1264,9 @@ export function AdditionalBookingModal({
           : [
             buildAirportItem(p.kind as 'airport_arrival' | 'airport_departure', p.service!, {
               date: p.date,
-              // A transfer has ONE date: every flight on it is on the transfer's date.
               flight: { ...p.flight, date: p.date },
-              paxFlights: Object.fromEntries(Object.entries(p.paxFlights).map(([id, f]) => [id, { ...f, date: p.date }])),
+              // Each pax keeps the flight date they entered; a flight with no date takes the date of the transfer.
+              paxFlights: Object.fromEntries(Object.entries(p.paxFlights).map(([id, f]) => [id, { ...f, date: isIsoDate(f.date) ? f.date : p.date }])),
               paxIds: pax.map((x) => x.id),
             }),
           ],
@@ -1432,16 +1525,41 @@ export function AdditionalBookingModal({
             <OptionCard
               icon={<PlaneLanding className="w-4 h-4" />}
               title="Airport arrival"
-              description="Adds a new day at the start of the itinerary."
-              onClick={() => openTransportForm('airport_arrival')}
+              description="Choose the transport service and date. Adds a new day at the start of the itinerary."
+              onClick={() => {
+                setError(null);
+                setStep('airport_arrival');
+              }}
             />
             <OptionCard
               icon={<PlaneTakeoff className="w-4 h-4" />}
               title="Airport departure"
-              description="Adds a new day at the end of the itinerary."
-              onClick={() => openTransportForm('airport_departure')}
+              description="Choose the transport service and date. Adds a new day at the end of the itinerary."
+              onClick={() => {
+                setError(null);
+                setStep('airport_departure');
+              }}
             />
           </div>
+        )}
+
+        {(step === 'airport_arrival' || step === 'airport_departure') && (
+          <>
+            {/* The transfers already in the booking come FIRST: each can be edited (date, service) or deleted. */}
+            <SavedTransfersEditor
+              kind={step}
+              transfers={shownTransfers}
+              pax={editedPax}
+              removed={removedDays}
+              replaced={Object.keys(replacedBy).map(Number)}
+              disabled={saving}
+              onDelete={deleteSavedTransfer}
+              onRestore={restoreSavedTransfer}
+              onApply={applySavedTransfer}
+            />
+            {pendingList}
+            <AddTransfer key={step} kind={step} disabledReason={limitReason} onAdd={(d, s) => addAirport(step, d, s)} />
+          </>
         )}
 
         {/* Part 1 — what is waiting to be saved: on the Pre night / Post night / Airport steps it sits at the TOP, under
@@ -1532,7 +1650,7 @@ export function AdditionalBookingModal({
                   <PaxDetailsForm
                     paxList={editedPax}
                     onChange={setEditedPax}
-                    hideFlights={!hasTransferAdds || directTransport}
+                    hideFlights={!hasTransferAdds || transportFlow}
                     hideRoom
                     /* Pre night, post night and transport never need these, so they are not shown here. */
                     hideIdentity
@@ -1547,6 +1665,26 @@ export function AdditionalBookingModal({
                             existing={liveNights}
                             existingEdits={nightEdits}
                             onExistingChange={updateExistingNight}
+                            renderSavedEdit={(n, close) =>
+                              !isIsoDate(n.date) ? (
+                                <p className="text-[11px] text-slate-500">This night has no recorded date, so it cannot be edited here — delete it and add it again.</p>
+                              ) : roomsLoading ? (
+                                <p className="text-[11px] text-slate-500">Loading the room types of this hotel…</p>
+                              ) : (
+                                <SavedNightEditPanel
+                                  /* Starts from the night as it stands now, so who was ticked in it is carried over. */
+                                  night={{ ...n, baseline: currentNight(n, nightEdits) }}
+                                  inventoryByVendor={inventoryByVendor}
+                                  nprPerUsd={nprPerUsd}
+                                  disabled={saving}
+                                  onCancel={close}
+                                  onApply={(edit) => {
+                                    close();
+                                    applySavedNightEdit(n, edit);
+                                  }}
+                                />
+                              )
+                            }
                             onlyKind={onlyKind}
                             hotelsFor={hotelsFor}
                             disabled={saving}
@@ -1575,18 +1713,16 @@ export function AdditionalBookingModal({
                             pax={p}
                             allPax={editedPax}
                             transfers={pending.filter((x) => !isNight(x.kind))}
-                            existing={directTransport ? [] : liveTransfers}
+                            existing={liveTransfers}
                             existingEdits={transferEdits}
                             onExistingChange={updateExistingTransfer}
                             onlyKind={onlyTransferKind}
-                            compact={directTransport}
                             disabled={saving}
                             onChange={updatePending}
                             customSlot={
                               <PaxCustomTransport
                                 defaultKind={onlyTransferKind ?? 'airport_arrival'}
-                                lockKind={directTransport}
-                                alwaysOpen={directTransport}
+                                lockKind={!!onlyTransferKind}
                                 pax={p}
                                 transfers={pending.filter((x) => !isNight(x.kind))}
                                 daysLeft={room}
@@ -1683,7 +1819,6 @@ export function AdditionalBookingModal({
             />
             <ExistingTransfersList
               transfers={liveTransfers.filter((t) => {
-                if (directTransport) return false;
                 const changed = transferIsChanged(t, transferEdits, pax.map((x) => x.id));
                 if (onlyTransferKind) return t.kind === onlyTransferKind || changed;
                 if (nightFlow) return changed;
@@ -1715,10 +1850,7 @@ export function AdditionalBookingModal({
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
           <button
             type="button"
-            onClick={() => {
-              setStep(directTransport ? 'transport' : (returnStep as Step));
-              setDirectTransport(false);
-            }}
+            onClick={() => setStep(returnStep)}
             disabled={saving}
             className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50 rounded-lg px-3.5 py-2 transition-colors disabled:opacity-50"
           >

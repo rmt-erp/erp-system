@@ -199,6 +199,18 @@ const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
 };
 
 /**
+ * Stay (hotel) variant of the AMENDMENT email — exactly the content of the stay preliminary email (same opening,
+ * trip details, visit dates, extra-night tables and sales contacts); only the subject says "Amended Booking"
+ * instead of "Preliminary Booking".
+ */
+const STAY_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
+  name: 'Amendment – stay (standard)',
+  // "Amended Booking <Booking File Name> (<Booking Reference>)".
+  subject: 'Amended Booking {{fileAndReference}}',
+  bodyHtml: STAY_PRELIMINARY_TEMPLATE.bodyHtml,
+};
+
+/**
  * Stay (hotel) variant of the FINAL booking email — the same group format as the preliminary one, with:
  *   - "final booking" in the opening sentence
  *   - QT REF NO and CLIENT NAME ("Attached Rooming List") in the trip block, and the tour leader's phone after the name
@@ -278,6 +290,7 @@ const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 export function defaultVendorTemplate(kind: VendorEmailKind, section: VendorEmailSection): BuiltInVendorTemplate {
   if (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) return STAY_PRELIMINARY_TEMPLATE;
   if (section === 'stay' && kind === VendorEmailKind.FINAL) return STAY_FINAL_TEMPLATE;
+  if (section === 'stay' && kind === VendorEmailKind.AMENDMENT) return STAY_AMENDMENT_TEMPLATE;
   if (section === 'flight' && kind === VendorEmailKind.PRELIMINARY) return FLIGHT_PRELIMINARY_TEMPLATE;
   if (section === 'flight' && kind === VendorEmailKind.FINAL) return FLIGHT_FINAL_TEMPLATE;
   if (section === 'suppliers') return DEFAULT_SUPPLIER_VENDOR_TEMPLATES[kind] ?? DEFAULT_VENDOR_TEMPLATES[kind];
@@ -914,6 +927,9 @@ function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[]
  * the tour leader's phone after the name.
  *
  *   Date of 1st Visit:  Arrival Date / Departure Date   (the "Date of … Visit" heading only when the hotel is visited more than once)
+ *
+ * A hotel with NO room selected on the itinerary leaves out ROOMS REQUIRED and ROOM CATEGORY, and each visit shows
+ * "Date of Service" and "Time of Service: TBA" instead of the Arrival / Departure dates.
  *   EXTRA NIGHT BOOKINGS - PRE NIGHT / POST NIGHT tables (only when the booking has extra nights)
  */
 export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGroupContext): string {
@@ -938,6 +954,9 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
     return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
   });
   const roomParts = codes.map((c) => `${pad2(countByCode.get(c)!)} ${c}`);
+  // No room selected on this hotel (on any visit, pre / post nights included): no room lines, and the dates read
+  // "Date of Service" / "Time of Service" instead of Arrival / Departure.
+  const hasRooms = roomsByName.size > 0;
 
   const tl = ctx.tourLeader;
   const title = tl ? tl.title.trim().toUpperCase() || 'TOUR LEADER' : '';
@@ -951,9 +970,10 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
   const details = [
     `<strong>TRIP CODE: ${e(ctx.bookingFileName || '—')}</strong>`,
     `NO OF PAX: ${e(paxText)}`,
-    `ROOMS REQUIRED: ${e(roomsText)}`,
+    // A hotel with no room selected on the itinerary has no room details to show.
+    ...(hasRooms ? [`ROOMS REQUIRED: ${e(roomsText)}`] : []),
     `MEAL PLAN: ${e(meals.map(mealPlanText).join(', ') || '—')}`,
-    `ROOM CATEGORY: ${e([...roomsByName.keys()].join(' + ') || '—')}`,
+    ...(hasRooms ? [`ROOM CATEGORY: ${e([...roomsByName.keys()].join(' + ') || '—')}`] : []),
     `${isFinal ? 'QT REF NO' : 'BOOKING REF NO'}: ${e(ctx.bookingReference || '—')}`,
     ...(isFinal ? ['CLIENT NAME: Attached Rooming List'] : []),
     ...(tl ? [`NAME OF ${e(title)}: ${e(tl.name.trim() || 'To be Advised')}${leaderContact ? ` ${e(leaderContact)}` : ''}`] : []),
@@ -961,6 +981,8 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
 
   const visitBlocks = visits.map((v, i) => {
     const heading = visits.length > 1 ? `<strong>Date of ${ordinal(i + 1)} Visit:</strong><br/>` : '';
+    // Time of service is not known yet — "TBA" for now.
+    if (!hasRooms) return `<p>${heading}Date of Service: ${e(formatEmailDateDmy(v.checkIn))}<br/>Time of Service: TBA</p>`;
     return `<p>${heading}Arrival Date: ${e(formatEmailDateDmy(v.checkIn))}<br/>Departure Date: ${e(formatEmailDateDmy(v.checkOut))}</p>`;
   });
 
