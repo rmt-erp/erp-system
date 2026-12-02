@@ -139,6 +139,8 @@ export interface SendVendorEmailPayload {
   bodyHtml: string;
   templateId?: string;
   attachVouchers?: boolean;
+  /** Final hotel email: the Rooming List (.xlsx) built from the booking page's Guest Lists, base64-encoded. */
+  extraAttachments?: { filename: string; contentBase64: string }[];
   /** Add the sender's saved email signature image (Profile → Email Signature) at the end of the email. */
   includeSignature?: boolean;
 }

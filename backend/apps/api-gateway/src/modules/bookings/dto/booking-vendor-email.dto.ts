@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsBoolean,
@@ -10,7 +11,9 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { VENDOR_EMAIL_SECTIONS, VendorEmailKind, VendorEmailSection } from '../entities/booking-vendor-email.entity';
 
@@ -44,6 +47,21 @@ export class VendorEmailComposeQueryDto {
   @IsOptional()
   @IsUUID()
   templateId?: string;
+}
+
+/** A file the compose dialog built in the browser (the Rooming List Excel of a final hotel email), sent as base64. */
+export class VendorEmailExtraAttachmentDto {
+  @ApiProperty({ example: 'GPAANEA260109-O1-rooming-list.xlsx' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(150)
+  filename: string;
+
+  @ApiProperty({ description: 'The file, base64-encoded (max about 5 MB once decoded).' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(8_000_000)
+  contentBase64: string;
 }
 
 /** POST bookings/:bookingId/vendor-emails/send */
@@ -110,4 +128,15 @@ export class SendBookingVendorEmailDto {
   @IsOptional()
   @IsBoolean()
   includeSignature?: boolean;
+
+  @ApiPropertyOptional({
+    type: [VendorEmailExtraAttachmentDto],
+    description: 'Final booking of a hotel (stay) only: the Rooming List (.xlsx) the dialog built from the booking page\'s Guest Lists.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(2)
+  @ValidateNested({ each: true })
+  @Type(() => VendorEmailExtraAttachmentDto)
+  extraAttachments?: VendorEmailExtraAttachmentDto[];
 }

@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  BedDouble,
   CheckCircle2,
   FileSpreadsheet,
   Layers,
@@ -32,7 +33,9 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
-import type { BookingPackageInfo } from "@/lib/api/bookingApi";
+import { bookingApi, type BookingPackageInfo } from "@/lib/api/bookingApi";
+import { useVendorInvoiceAttachments, VendorInvoiceAttachmentsCard } from "./VendorEmailInvoiceAttachments";
+import { buildGuestListModel, buildGuestListWorkbook, guestListFileName } from "@/lib/export/RoomingListExcel";
 import {
   bookingVendorEmailApi,
   FINAL_EMAIL_LEAD_DAYS,
@@ -161,6 +164,14 @@ interface SectionVendorEmailButtonProps {
   packages?: BookingPackageInfo[];
 }
 
+/** Bytes → base64 (in chunks, so a larger file does not overflow the call stack). */
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
 /**
  * "Email vendor" on the Stay / Transport / Flight / Activity-suppliers bands of the booking's
  * Itinerary table. It opens a compose screen for ONE vendor of ONE booking: pick the email
@@ -189,6 +200,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const [subject, setSubject] = useState("");
   const [bodyHtml, setBodyHtml] = useState("");
   const [attachVouchers, setAttachVouchers] = useState(true);
+  const [attachRooming, setAttachRooming] = useState(true);
   const signature = useEmailSignatureChoice(open);
 
   const vendorsQuery = useQuery({
@@ -228,6 +240,27 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   });
   const compose = composeQuery.data;
 
+  // Final hotel email: the booking's pax decide whether there is a Rooming List (Excel) to attach.
+  const bookingQuery = useQuery({
+    queryKey: ["booking-rooming-list", bookingId, nonce],
+    queryFn: () => bookingApi.getOne(bookingId),
+    enabled: open && section === "stay" && kind === "final",
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const roomingPaxCount = bookingQuery.data?.paxDetails?.length ?? 0;
+
+  // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default on) and/or
+  // the booking's Total Invoice (default off). Built from the booking's latest pricing sheet, previewable before sending.
+  const invoice = useVendorInvoiceAttachments({
+    bookingId,
+    booking: bookingQuery.data,
+    vendorName: compose?.vendor.name ?? vendors.find((v) => v.vendorId === vendorId)?.vendorName ?? "",
+    enabled: open && section === "stay" && kind === "final" && !!vendorId,
+    bookingFailed: bookingQuery.isError,
+  });
+
   // A fresh draft arrived → load it into the form.
   useEffect(() => {
     if (!compose) return;
@@ -237,11 +270,31 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     setSubject(compose.subject);
     setBodyHtml(compose.bodyHtml);
     setAttachVouchers(true);
+    setAttachRooming(true);
+    invoice.setAttachHotel(true);
+    invoice.setAttachTotal(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compose]);
 
   const sendMutation = useMutation({
-    mutationFn: () =>
-      bookingVendorEmailApi.send(bookingId, {
+    mutationFn: async () => {
+      // Final hotel email: the same Rooming List (Excel) as Guest Lists → Rooming List on the booking page, built from the
+      // latest pax / room-sharing data.
+      let extraAttachments: { filename: string; contentBase64: string }[] | undefined;
+      if (kind === "final" && section === "stay" && attachRooming) {
+        const latest = await bookingApi.getOne(bookingId);
+        if ((latest.paxDetails ?? []).length > 0) {
+          const model = buildGuestListModel(latest);
+          const buffer = await buildGuestListWorkbook("rooming", model);
+          extraAttachments = [{ filename: guestListFileName("rooming", model), contentBase64: arrayBufferToBase64(buffer) }];
+        }
+      }
+      // Final hotel email: the ticked invoice PDF(s) — this hotel's Product Wise Invoice and/or the Total Invoice.
+      if (kind === "final" && section === "stay") {
+        const invoiceFiles = await invoice.buildAttachments();
+        if (invoiceFiles.length) extraAttachments = [...(extraAttachments ?? []), ...invoiceFiles];
+      }
+      return bookingVendorEmailApi.send(bookingId, {
         kind,
         section,
         vendorId: vendorId as string,
@@ -254,11 +307,16 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
         templateId: compose?.templateId ?? undefined,
         attachVouchers: kind === "final" && compose?.vouchers.supported ? attachVouchers : undefined,
         includeSignature: signature.include,
-      }),
+        extraAttachments,
+      });
+    },
     onSuccess: (res) => {
       const bits: string[] = [];
       if (res.voucherNumbers.length) bits.push(`Voucher${res.voucherNumbers.length > 1 ? "s" : ""} attached: ${res.voucherNumbers.join(", ")}.`);
-      if (res.attachments?.some((f) => /\.xlsx$/i.test(f))) bits.push("Room details Excel attached.");
+      if (res.attachments?.some((f) => /^Room-Details.*\.xlsx$/i.test(f))) bits.push("Room details Excel attached.");
+      if (res.attachments?.some((f) => /rooming-list\.xlsx$/i.test(f))) bits.push("Rooming list attached.");
+      const invoicePdfs = res.attachments?.filter((f) => /^Invoice-.*\.pdf$/i.test(f)) ?? [];
+      if (invoicePdfs.length) bits.push(`Invoice${invoicePdfs.length > 1 ? "s" : ""} attached: ${invoicePdfs.join(", ")}.`);
       if (res.requestsMovedToOngoing > 0)
         bits.push(
           `${res.requestsMovedToOngoing} Sales request${res.requestsMovedToOngoing > 1 ? "s" : ""} moved to On going.`,
@@ -297,9 +355,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const invalidAddresses = [...to, ...cc, ...bcc].filter((e) => !EMAIL_RE.test(e));
   const stillAmendmentPlaceholder = kind === "amendment" && stripHtml(bodyHtml).includes(AMENDMENT_NOTE_MARKER);
   const alreadySent = selectedVendor?.sent[kind];
-  // The Stay preliminary email carries the borderless "Booking details" table — show it that way in the editor too,
-  // so the draft looks like what the hotel receives (the editor otherwise draws a grid around every table).
-  const plainTables = section === "stay" && kind === "preliminary";
+  // The Stay preliminary email can carry the "Extra night bookings" table (black grid, blue title row) — show it that
+  // way in the editor too, so the draft looks like what the hotel receives (the editor strips table colours).
+  const extraNightTables = section === "stay" && kind === "preliminary";
   // The vendor's invoice is approved → its services are blocked, so no Amendment email (Preliminary / Final still go out).
   const amendmentLocked = kind === "amendment" && !!selectedVendor?.serviceBlocked;
   const canSend =
@@ -310,7 +368,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     subject.trim().length > 0 &&
     stripHtml(bodyHtml).length > 0 &&
     !stillAmendmentPlaceholder &&
-    !amendmentLocked;
+    !amendmentLocked &&
+    !(kind === "final" && section === "stay" && invoice.blocking);
 
   return (
     <>
@@ -636,7 +695,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
 
                   <div className="space-y-1">
                     <Label className="text-xs">Message</Label>
-                    <div className={`vendor-email-body overflow-hidden rounded-lg border border-input ${plainTables ? "vendor-plain-tables" : ""}`}>
+                    <div className={`vendor-email-body overflow-hidden rounded-lg border border-input ${extraNightTables ? "vendor-extra-night-tables" : ""}`}>
                       <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={260} compact />
                     </div>
                     <p className="text-[11px] text-slate-400">
@@ -669,6 +728,37 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                         </div>
                       </div>
                     </div>
+                  )}
+
+                  {kind === "final" && section === "stay" && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2">
+                          <BedDouble className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                          <div>
+                            <p className="text-xs font-semibold text-slate-800">Rooming list (Excel)</p>
+                            <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                              {bookingQuery.isLoading
+                                ? "Checking the booking's pax details…"
+                                : roomingPaxCount === 0
+                                  ? "This booking has no pax details yet, so there is no rooming list to attach. The email says \"Attached Rooming List\" — add the pax first."
+                                  : attachRooming
+                                    ? "The same Rooming List as Guest Lists → Rooming List (Excel) on the booking page is attached when you send."
+                                    : "No rooming list will be attached."}
+                            </p>
+                          </div>
+                        </div>
+                        <Switch
+                          checked={attachRooming && roomingPaxCount > 0}
+                          onCheckedChange={setAttachRooming}
+                          disabled={bookingQuery.isLoading || roomingPaxCount === 0 || sendMutation.isPending}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {kind === "final" && section === "stay" && (
+                    <VendorInvoiceAttachmentsCard invoice={invoice} vendorName={compose.vendor.name} disabled={sendMutation.isPending} />
                   )}
 
                   {kind === "final" && (
@@ -732,15 +822,21 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
               margin: 0 0 1em 0;
               line-height: 1.45;
             }
-            .vendor-plain-tables .rte-shell .ck-editor__editable table,
-            .vendor-plain-tables .rte-shell .ck-editor__editable table td,
-            .vendor-plain-tables .rte-shell .ck-editor__editable table th {
-              border: 1px solid transparent !important;
+            .vendor-extra-night-tables .rte-shell .ck-editor__editable table,
+            .vendor-extra-night-tables .rte-shell .ck-editor__editable table td,
+            .vendor-extra-night-tables .rte-shell .ck-editor__editable table th {
+              border: 2px solid #000 !important;
               background: transparent !important;
-              text-align: left;
+              text-align: center;
             }
-            .vendor-plain-tables .rte-shell .ck-editor__editable table th {
+            .vendor-extra-night-tables .rte-shell .ck-editor__editable table th {
               font-weight: 700;
+            }
+            .vendor-extra-night-tables .rte-shell .ck-editor__editable table tr:first-child th,
+            .vendor-extra-night-tables .rte-shell .ck-editor__editable table tr:first-child td {
+              background: #3b7ddd !important;
+              color: #1b2b4b;
+              text-transform: uppercase;
             }
           `}</style>
 
