@@ -373,7 +373,7 @@ export class BookingVendorEmailService {
     // Nth guide status row of that day, and the row's supplier name is the person chosen (it starts out as the guide
     // SERVICE name, which does not count as a choice).
     const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
-    const rows = (await this.supplierStatus.list(booking.id).catch(() => [])).filter((r) => r.supplierType === SupplierType.GUIDE);
+    const rows = (await this.supplierStatus.list(booking.id).catch((): any[] => [])).filter((r) => r.supplierType === SupplierType.GUIDE);
     const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
     const picks: { roleName: string; assigned: string }[] = [];
     days.forEach((day, idx) => {
@@ -609,6 +609,7 @@ export class BookingVendorEmailService {
                 variant: stayExtras.kind === VendorEmailKind.FINAL ? 'final' : 'preliminary',
                 membersByRoomType: rooming.members,
                 occupancyByRoomType: rooming.occupancy,
+                paxNameById: new Map((booking.paxDetails ?? []).map((p) => [p.id, p.paxName?.trim() || (p.label ? `Pax ${p.label}` : '')] as [string, string])),
               });
             })()
           : '',

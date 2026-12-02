@@ -165,6 +165,8 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
           readOnly={readOnly}
           roomAssignments={booking.roomAssignments ?? []}
           paxDetails={booking.paxDetails ?? []}
+          // "Email vendor" on the Stay band is for the main itinerary only.
+          hideStayVendorEmail={shownDays.length > 0 && shownDays.every((d: any) => additionalKindOfDay(d) !== null)}
         />
       </div>
     </div>
