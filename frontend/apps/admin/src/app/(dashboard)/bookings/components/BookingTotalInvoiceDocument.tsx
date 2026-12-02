@@ -26,7 +26,7 @@ const LABEL_BG = '#B7DEE8';
 const BANNER = '#ED1C24';
 
 // Letterhead + banking details exactly as printed on the invoice format.
-const COMPANY = {
+export const COMPANY = {
   name: 'Royal Mountain Travel',
   poBox: 'P.O. Box: 2490',
   address: 'Lal Durbar Marg, Kathmandu, NEPAL',
@@ -34,7 +34,7 @@ const COMPANY = {
   emails: ['info@royalmt.com.np', 'accounts@royalmt.com.np'],
 };
 
-const BANK = {
+export const BANK = {
   accountName: 'Royal Mountain Travel Pvt. Ltd.',
   bankName: 'Nepal Investment Mega Bank Ltd',
   bankAddressLines: ['Durbar Marg, Kathmandu', 'Nepal'],
@@ -51,13 +51,106 @@ function round2(n: number) {
   return Math.round(n * 100) / 100;
 }
 
-interface InvoiceRow {
+export interface InvoiceRow {
   description: string;
   particulars: string;
   invoiceDescription: string;
   qty: number;
   unitPrice: number;
   total: number;
+}
+
+/**
+ * The pure maths behind the Total Invoice: Trip Cost, one "Single supplementary" row per single-room traveller, and
+ * the Airport Arrival / Departure transfers. Shared by the on-screen document below and by the PDF the Email vendor
+ * dialog attaches, so both always show the same figures.
+ */
+export function buildTotalInvoiceRows({
+  booking,
+  lines,
+  itinerary,
+  nprPerUsd,
+  agentNames,
+}: {
+  booking: Booking;
+  lines: InvoiceTableLine[];
+  itinerary?: any | null;
+  nprPerUsd?: number;
+  agentNames?: string[];
+}): { rows: InvoiceRow[]; grandTotal: number; paxSize: number } {
+  const paxSize = Math.max(1, booking.paxSize ?? booking.adultsCount ?? 1);
+
+  // Single supplement, per single-room traveller — the same figure the pricing sheet shows on its "Single Supplement" row.
+  let singleSupplement = 0;
+  if (itinerary?.days?.length) {
+    const stored = String(itinerary.gitFitType ?? '').toLowerCase();
+    const gitFitType: GitFitType =
+      stored === 'git' || stored === 'fit' || stored === 'nett' ? (stored as GitFitType) : paxSize > 6 ? 'git' : 'fit';
+    try {
+      singleSupplement = round2(buildSingleSupplementBreakdown(itinerary.days, nprPerUsd ?? 135, gitFitType, agentNames ?? []).total || 0);
+    } catch {
+      singleSupplement = 0;
+    }
+  }
+
+  // Pax who are alone in a "Single" room.
+  const isSingle = (name?: string | null) => /single/i.test(name ?? '');
+  const nameOf = (id: string) => booking.paxDetails?.find((p) => p.id === id)?.paxName?.trim() || '';
+  const singleIds: string[] = [];
+  for (const r of booking.roomAssignments ?? []) {
+    if (r.paxIds?.length === 1 && isSingle(r.roomTypeName)) singleIds.push(r.paxIds[0]);
+  }
+  if (!singleIds.length && !(booking.roomAssignments ?? []).length) {
+    for (const p of booking.paxDetails ?? []) if (isSingle(p.roomTypeName)) singleIds.push(p.id);
+  }
+  const singlePax = singleIds.map(nameOf);
+
+  const out: InvoiceRow[] = [];
+  const isAirportTransfer = (l: InvoiceTableLine) => l.category === 'transport' && /airport/i.test(l.label);
+  const arrival = lines.filter((l) => isAirportTransfer(l) && /arriv/i.test(l.label));
+  const departure = lines.filter((l) => isAirportTransfer(l) && /depart/i.test(l.label) && !arrival.includes(l));
+  const transferSet = new Set<InvoiceTableLine>([...arrival, ...departure]);
+
+  const tripCost = round2(lines.filter((l) => !transferSet.has(l)).reduce((s, l) => s + (l.total || 0), 0));
+  out.push({
+    description: '',
+    particulars: 'Trip Cost',
+    invoiceDescription: 'Trip Cost',
+    qty: paxSize,
+    unitPrice: round2(tripCost / paxSize),
+    total: tripCost,
+  });
+
+  if (singleSupplement > 0) {
+    singlePax.forEach((name) => {
+      out.push({
+        description: name,
+        particulars: 'Single supplementary',
+        invoiceDescription: 'Single room',
+        qty: 1,
+        unitPrice: singleSupplement,
+        total: singleSupplement,
+      });
+    });
+  }
+
+  const pushTransfer = (group: InvoiceTableLine[], particulars: string, invoiceDescription: string) => {
+    if (!group.length) return;
+    const total = round2(group.reduce((s, l) => s + (l.total || 0), 0));
+    const qty = Math.max(...group.map((l) => l.quantity || 0), 1);
+    out.push({ description: '', particulars, invoiceDescription, qty, unitPrice: round2(total / qty), total });
+  };
+  pushTransfer(arrival, 'Airport Arrival transfer', 'Group Arrival transfer');
+  pushTransfer(departure, 'Airport Departure transfer', 'Group Departure transfer');
+
+  return { rows: out, grandTotal: round2(out.reduce((s, r) => s + r.total, 0)), paxSize };
+}
+
+/** "One Thousand Dollars and 50/100 Only." — the In Words line of the Total Invoice. */
+export function totalInvoiceAmountInWords(grandTotal: number, currency: string): string {
+  const wholeUnits = Math.floor(grandTotal);
+  const cents = String(Math.round((grandTotal - wholeUnits) * 100)).padStart(2, '0');
+  return `${numberToWords(wholeUnits)} ${currency === 'USD' ? 'Dollars' : currency} and ${cents}/100 Only.`;
 }
 
 const labelCell: React.CSSProperties = {
@@ -96,82 +189,11 @@ export function BookingTotalInvoiceDocument({
   const [logoFailed, setLogoFailed] = useState(false);
   useEffect(() => setLogoFailed(false), [logoUrl]);
 
-  const paxSize = Math.max(1, booking.paxSize ?? booking.adultsCount ?? 1);
-
-  // Single supplement, per single-room traveller — the same figure the pricing sheet shows on its
-  // "Single Supplement" row.
-  const singleSupplement = useMemo(() => {
-    if (!itinerary?.days?.length) return 0;
-    const stored = String(itinerary.gitFitType ?? '').toLowerCase();
-    const gitFitType: GitFitType =
-      stored === 'git' || stored === 'fit' || stored === 'nett' ? (stored as GitFitType) : paxSize > 6 ? 'git' : 'fit';
-    try {
-      return round2(buildSingleSupplementBreakdown(itinerary.days, nprPerUsd ?? 135, gitFitType, agentNames ?? []).total || 0);
-    } catch {
-      return 0;
-    }
-  }, [itinerary, nprPerUsd, agentNames, paxSize]);
-
-  // Pax who are alone in a "Single" room.
-  const singlePax = useMemo(() => {
-    const isSingle = (name?: string | null) => /single/i.test(name ?? '');
-    const nameOf = (id: string) => booking.paxDetails?.find((p) => p.id === id)?.paxName?.trim() || '';
-    const ids: string[] = [];
-    for (const r of booking.roomAssignments ?? []) {
-      if (r.paxIds?.length === 1 && isSingle(r.roomTypeName)) ids.push(r.paxIds[0]);
-    }
-    if (!ids.length && !(booking.roomAssignments ?? []).length) {
-      for (const p of booking.paxDetails ?? []) if (isSingle(p.roomTypeName)) ids.push(p.id);
-    }
-    return ids.map(nameOf);
-  }, [booking.roomAssignments, booking.paxDetails]);
-
-  const rows: InvoiceRow[] = useMemo(() => {
-    const out: InvoiceRow[] = [];
-    const isAirportTransfer = (l: InvoiceTableLine) => l.category === 'transport' && /airport/i.test(l.label);
-    const arrival = lines.filter((l) => isAirportTransfer(l) && /arriv/i.test(l.label));
-    const departure = lines.filter((l) => isAirportTransfer(l) && /depart/i.test(l.label) && !arrival.includes(l));
-    const transferSet = new Set<InvoiceTableLine>([...arrival, ...departure]);
-
-    const tripCost = round2(lines.filter((l) => !transferSet.has(l)).reduce((s, l) => s + (l.total || 0), 0));
-    out.push({
-      description: '',
-      particulars: 'Trip Cost',
-      invoiceDescription: 'Trip Cost',
-      qty: paxSize,
-      unitPrice: round2(tripCost / paxSize),
-      total: tripCost,
-    });
-
-    if (singleSupplement > 0) {
-      singlePax.forEach((name) => {
-        out.push({
-          description: name,
-          particulars: 'Single supplementary',
-          invoiceDescription: 'Single room',
-          qty: 1,
-          unitPrice: singleSupplement,
-          total: singleSupplement,
-        });
-      });
-    }
-
-    const pushTransfer = (group: InvoiceTableLine[], particulars: string, invoiceDescription: string) => {
-      if (!group.length) return;
-      const total = round2(group.reduce((s, l) => s + (l.total || 0), 0));
-      const qty = Math.max(...group.map((l) => l.quantity || 0), 1);
-      out.push({ description: '', particulars, invoiceDescription, qty, unitPrice: round2(total / qty), total });
-    };
-    pushTransfer(arrival, 'Airport Arrival transfer', 'Group Arrival transfer');
-    pushTransfer(departure, 'Airport Departure transfer', 'Group Departure transfer');
-
-    return out;
-  }, [lines, paxSize, singleSupplement, singlePax]);
-
-  const grandTotal = round2(rows.reduce((s, r) => s + r.total, 0));
-  const wholeUnits = Math.floor(grandTotal);
-  const cents = String(Math.round((grandTotal - wholeUnits) * 100)).padStart(2, '0');
-  const amountInWords = `${numberToWords(wholeUnits)} ${currency === 'USD' ? 'Dollars' : currency} and ${cents}/100 Only.`;
+  const { rows, grandTotal, paxSize } = useMemo(
+    () => buildTotalInvoiceRows({ booking, lines, itinerary, nprPerUsd, agentNames }),
+    [booking, lines, itinerary, nprPerUsd, agentNames],
+  );
+  const amountInWords = totalInvoiceAmountInWords(grandTotal, currency);
 
   const clientName = booking.agentName || booking.customerName || '';
   const groupName = booking.bookingFileName || booking.itineraryTitle || '';

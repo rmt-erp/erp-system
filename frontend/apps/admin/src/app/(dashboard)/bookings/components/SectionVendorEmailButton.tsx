@@ -34,6 +34,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
 import { bookingApi, type BookingPackageInfo } from "@/lib/api/bookingApi";
+import { useVendorInvoiceAttachments, VendorInvoiceAttachmentsCard } from "./VendorEmailInvoiceAttachments";
 import { buildGuestListModel, buildGuestListWorkbook, guestListFileName } from "@/lib/export/RoomingListExcel";
 import {
   bookingVendorEmailApi,
@@ -250,6 +251,16 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   });
   const roomingPaxCount = bookingQuery.data?.paxDetails?.length ?? 0;
 
+  // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default on) and/or
+  // the booking's Total Invoice (default off). Built from the booking's latest pricing sheet, previewable before sending.
+  const invoice = useVendorInvoiceAttachments({
+    bookingId,
+    booking: bookingQuery.data,
+    vendorName: compose?.vendor.name ?? vendors.find((v) => v.vendorId === vendorId)?.vendorName ?? "",
+    enabled: open && section === "stay" && kind === "final" && !!vendorId,
+    bookingFailed: bookingQuery.isError,
+  });
+
   // A fresh draft arrived → load it into the form.
   useEffect(() => {
     if (!compose) return;
@@ -260,6 +271,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     setBodyHtml(compose.bodyHtml);
     setAttachVouchers(true);
     setAttachRooming(true);
+    invoice.setAttachHotel(true);
+    invoice.setAttachTotal(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compose]);
 
   const sendMutation = useMutation({
@@ -274,6 +288,11 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
           const buffer = await buildGuestListWorkbook("rooming", model);
           extraAttachments = [{ filename: guestListFileName("rooming", model), contentBase64: arrayBufferToBase64(buffer) }];
         }
+      }
+      // Final hotel email: the ticked invoice PDF(s) — this hotel's Product Wise Invoice and/or the Total Invoice.
+      if (kind === "final" && section === "stay") {
+        const invoiceFiles = await invoice.buildAttachments();
+        if (invoiceFiles.length) extraAttachments = [...(extraAttachments ?? []), ...invoiceFiles];
       }
       return bookingVendorEmailApi.send(bookingId, {
         kind,
@@ -296,6 +315,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
       if (res.voucherNumbers.length) bits.push(`Voucher${res.voucherNumbers.length > 1 ? "s" : ""} attached: ${res.voucherNumbers.join(", ")}.`);
       if (res.attachments?.some((f) => /^Room-Details.*\.xlsx$/i.test(f))) bits.push("Room details Excel attached.");
       if (res.attachments?.some((f) => /rooming-list\.xlsx$/i.test(f))) bits.push("Rooming list attached.");
+      const invoicePdfs = res.attachments?.filter((f) => /^Invoice-.*\.pdf$/i.test(f)) ?? [];
+      if (invoicePdfs.length) bits.push(`Invoice${invoicePdfs.length > 1 ? "s" : ""} attached: ${invoicePdfs.join(", ")}.`);
       if (res.requestsMovedToOngoing > 0)
         bits.push(
           `${res.requestsMovedToOngoing} Sales request${res.requestsMovedToOngoing > 1 ? "s" : ""} moved to On going.`,
@@ -347,7 +368,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     subject.trim().length > 0 &&
     stripHtml(bodyHtml).length > 0 &&
     !stillAmendmentPlaceholder &&
-    !amendmentLocked;
+    !amendmentLocked &&
+    !(kind === "final" && section === "stay" && invoice.blocking);
 
   return (
     <>
@@ -733,6 +755,10 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                         />
                       </div>
                     </div>
+                  )}
+
+                  {kind === "final" && section === "stay" && (
+                    <VendorInvoiceAttachmentsCard invoice={invoice} vendorName={compose.vendor.name} disabled={sendMutation.isPending} />
                   )}
 
                   {kind === "final" && (
