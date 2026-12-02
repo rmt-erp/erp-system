@@ -1121,6 +1121,10 @@ export const bookingApi = {
   createTripRevision: (bookingId: string, payload: CreateTripRevisionPayload) =>
     apiClient.post<CreateTripRevisionResult>(`/bookings/${bookingId}/revisions/trip-details`, payload).then((r) => r.data),
 
+  /** May the signed-in user make an additional booking on this booking? (creator, assigned users, admins …) */
+  getAdditionalAccess: (bookingId: string) =>
+    apiClient.get<{ canAdd: boolean }>(`/bookings/${bookingId}/revisions/additional-access`).then((r) => r.data),
+
   createAdditional: (bookingId: string, payload: CreateAdditionalBookingPayload) =>
     apiClient.post<CreateAdditionalBookingResult>(`/bookings/${bookingId}/revisions/additional`, payload).then((r) => r.data),
 

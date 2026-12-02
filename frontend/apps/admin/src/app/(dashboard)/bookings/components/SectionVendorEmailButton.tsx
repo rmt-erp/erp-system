@@ -696,7 +696,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                   <div className="space-y-1">
                     <Label className="text-xs">Message</Label>
                     <div className={`vendor-email-body overflow-hidden rounded-lg border border-input ${extraNightTables ? "vendor-extra-night-tables" : ""}`}>
-                      <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={260} compact />
+                      {/* preserveFormatting: an e-mail (or memo) pasted here keeps its fonts, colours, tables, spacing and links exactly as it was. */}
+                      <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={260} compact preserveFormatting />
                     </div>
                     <p className="text-[11px] text-slate-400">
                       Covers {compose.serviceCount} service{compose.serviceCount === 1 ? "" : "s"}

@@ -155,7 +155,13 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Give plain <a> tags in the office's body the design's accent color, since CKEditor doesn't set one itself. */
+/**
+ * Give plain <a> tags in the office's body the design's accent color, since CKEditor doesn't set one itself.
+ * A link that already has a style of its own (pasted from another e-mail) is left exactly as it is — adding a second
+ * style attribute would make the browser ignore the pasted one.
+ */
 function wrapLinksWithAccent(html: string, accent: string): string {
-  return html.replace(/<a\s/gi, `<a style="color:${accent};" `);
+  return html.replace(/<a\s([^>]*)>/gi, (m: string, attrs: string) =>
+    /(^|\s)style\s*=/i.test(attrs) ? m : `<a style="color:${accent};" ${attrs}>`,
+  );
 }

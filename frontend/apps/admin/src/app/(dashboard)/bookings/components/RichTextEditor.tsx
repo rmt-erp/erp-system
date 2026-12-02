@@ -55,12 +55,27 @@ import {
   MediaEmbed,
   PageBreak,
   GeneralHtmlSupport,
+  // "Keep formatting" mode (see `preserveFormatting`): what an e-mail pasted from Gmail / Outlook is made of.
+  Underline,
+  Strikethrough,
+  Subscript,
+  Superscript,
+  Alignment,
+  Font,
+  Indent,
+  IndentBlock,
+  HorizontalLine,
+  RemoveFormat,
+  TableProperties,
+  TableCellProperties,
+  TableColumnResize,
 } from 'ckeditor5';
 
 import 'ckeditor5/ckeditor5.css';
 
 import { AlertTriangle, CheckCircle2, Loader2, Sparkles, Wand2, X } from 'lucide-react';
 import { aiAssistApi, type GrammarIssue } from '@/lib/api/aiAssistApi';
+import { RichHtmlStyles } from './RichHtmlStyles';
 
 interface RichTextEditorProps {
   /** Current HTML content. */
@@ -103,7 +118,76 @@ interface RichTextEditorProps {
    * TemplateFormDialog) keep their existing free-form image support.
    */
   disableImageInsert?: boolean;
+  /**
+   * "Keep formatting" mode, for surfaces where people paste a finished e-mail and expect it to stay exactly as it was
+   * (the booking Memo tab and the vendor-email compose dialog). Pasted fonts, sizes, colours, alignment, table borders /
+   * widths / cell colours, spacing and links are all kept (inline styles included) instead of being flattened to the
+   * editor's own few styles, and the toolbar gets the matching controls. Scripts, event handlers and javascript: links
+   * are still refused. Off by default, so the PDF editor and the other editors behave exactly as before.
+   */
+  preserveFormatting?: boolean;
 }
+
+/** Everything the "keep formatting" mode adds on top of the normal editor. */
+const PRESERVE_PLUGINS = [
+  Underline,
+  Strikethrough,
+  Subscript,
+  Superscript,
+  Alignment,
+  Font,
+  Indent,
+  IndentBlock,
+  HorizontalLine,
+  RemoveFormat,
+  TableProperties,
+  TableCellProperties,
+  TableColumnResize,
+  GeneralHtmlSupport,
+];
+
+const PRESERVE_TOOLBAR = {
+  items: [
+    'heading', 'fontFamily', 'fontSize', 'fontColor', 'fontBackgroundColor', '|',
+    'bold', 'italic', 'underline', 'strikethrough', 'removeFormat', '|',
+    'alignment', '|',
+    'bulletedList', 'numberedList', 'outdent', 'indent', '|',
+    'link', 'insertTable', 'blockQuote', 'horizontalLine', 'insertImage', '|',
+    'undo', 'redo',
+  ],
+  shouldNotGroupWhenFull: true,
+};
+
+/**
+ * Keep every element, class, attribute and inline style a pasted e-mail carries (that is what makes the result look
+ * the same), but never anything that can run code or leave the page: scripts, styles blocks, frames, forms,
+ * Office-namespace tags (<o:p>, <v:shape> …) and on* event handlers.
+ */
+const PRESERVE_HTML_SUPPORT = {
+  allow: [{ name: /.*/, attributes: true, classes: true, styles: true }],
+  disallow: [
+    { name: /^(script|style|iframe|frame|frameset|object|embed|applet|link|meta|base|form|input|button|textarea|select|noscript|template|svg|math)$/i },
+    { name: /^[a-z]+:[a-z]+$/i },
+    { name: /.*/, attributes: [{ key: /^on/i, value: true }] },
+  ],
+};
+
+const PRESERVE_FONT_FAMILY = {
+  supportAllValues: true,
+  options: [
+    'default',
+    'Calibri, Carlito, sans-serif',
+    'Arial, Helvetica, sans-serif',
+    'Verdana, Geneva, sans-serif',
+    'Tahoma, Geneva, sans-serif',
+    'Times New Roman, Times, serif',
+    'Georgia, serif',
+    'Courier New, Courier, monospace',
+  ],
+};
+
+// supportAllValues: a pasted 11pt / 10.5pt / small stays exactly that instead of snapping to the nearest listed size.
+const PRESERVE_FONT_SIZE = { options: [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32], supportAllValues: true };
 
 /** Minimal CKEditor upload adapter that proxies to the booking's image endpoint. */
 class BookingImageUploadAdapter {
@@ -412,6 +496,7 @@ export function RichTextEditor({
   compact = false,
   enableAiAssist = true,
   disableImageInsert = false,
+  preserveFormatting = false,
 }: RichTextEditorProps) {
   // CKEditor's `data` prop only seeds the editor's INITIAL content — once
   // mounted, it's an uncontrolled component, and changing `value` again
@@ -725,7 +810,11 @@ export function RichTextEditor({
   }, [popover, issueCount]);
 
   return (
-    <div className="rte-shell" style={{ ['--rte-min-height' as any]: `${minHeight}px`, position: 'relative' }}>
+    <div
+      className={`rte-shell${preserveFormatting ? ' rte-preserve' : ''}`}
+      style={{ ['--rte-min-height' as any]: `${minHeight}px`, position: 'relative' }}
+    >
+      {preserveFormatting && <RichHtmlStyles />}
       {enableAiAssist && (
         <div className="rte-assist-bar">
           <div className="rte-assist-bar-left">
@@ -884,9 +973,12 @@ export function RichTextEditor({
                 FileRepository,
                 MediaEmbed,
                 PageBreak,
+                ...(preserveFormatting ? PRESERVE_PLUGINS : []),
               ],
           placeholder: placeholder ?? 'Start writing the itinerary document…',
-          toolbar: disableImageInsert
+          toolbar: preserveFormatting && !disableImageInsert
+            ? PRESERVE_TOOLBAR
+            : disableImageInsert
             ? [
                 'heading', '|',
                 'bold', 'italic', '|',
@@ -923,9 +1015,13 @@ export function RichTextEditor({
             'pageBreak', '|',
             'undo', 'redo',
           ],
-          table: {
-            contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells'],
-          },
+          table: preserveFormatting
+            ? {
+                contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells', 'tableProperties', 'tableCellProperties'],
+              }
+            : {
+                contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells'],
+              },
           // The hyperlinks the backend auto-generates for hotel/airline/
           // transport/guide/permit/activity-supplier/itinerary names (see
           // linkedName() in itinerary-pdf.service.ts) are absolute
@@ -1068,7 +1164,14 @@ export function RichTextEditor({
             ],
           },
             }),
-        }}
+          ...(preserveFormatting && !disableImageInsert
+            ? {
+                fontFamily: PRESERVE_FONT_FAMILY,
+                fontSize: PRESERVE_FONT_SIZE,
+                htmlSupport: PRESERVE_HTML_SUPPORT,
+              }
+            : {}),
+        } as any}
         onReady={(editor) => {
           editorInstanceRef.current = editor;
           if (onUploadImage && !disableImageInsert) {
