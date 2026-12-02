@@ -66,6 +66,16 @@ function dayDateLabel(departureDate: string | null | undefined, dayNumber: numbe
   return d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
+/** "Mon, 1 Dec" style label of the date chosen for a day added with Additional booking, or null when it has none. */
+function chosenDateLabel(day: any): string | null {
+  const iso = typeof day?._additionalDate === 'string' ? day._additionalDate.trim().slice(0, 10) : '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
 /**
  * The days offered in the picker. Uses booking.itinerarySnapshot with its
  * stored day numbers: that is exactly the list the amendment endpoint
@@ -83,7 +93,8 @@ function buildDayRows(booking: Booking): DayRow[] {
       return {
         dayNumber,
         title: (typeof d.title === 'string' && d.title.trim()) || `Day ${dayNumber}`,
-        dateLabel: dayDateLabel(booking.departureDate, dayNumber),
+        // A pre night / post night / transfer added with Additional booking shows the date that was chosen for it.
+        dateLabel: chosenDateLabel(d) ?? dayDateLabel(booking.departureDate, dayNumber),
         tags: [
           count(d.hotelSelections, 'hotel'),
           count(d.transportSelections, 'transfer'),
