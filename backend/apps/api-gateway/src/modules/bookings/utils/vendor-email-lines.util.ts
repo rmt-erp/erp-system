@@ -42,6 +42,12 @@ export interface VendorEmailLine {
    * the itinerary's arrival / departure and its night count never include them.
    */
   nightKind?: 'pre' | 'post' | null;
+  /**
+   * Stays only, Pre / Post nights only: room by room, which pax sleep in it on this night (`_nightRooms` of the hotel
+   * line). Lets the extra-night tables of the emails name the pax who share each room. null / undefined when the night
+   * has no such list (older bookings, bookings without pax details).
+   */
+  nightRooms?: { roomNo: number; roomTypeName: string; paxIds: string[] }[] | null;
 }
 
 /** What one hotel stay needs for the "Booking details" table of the stay email. */
@@ -225,6 +231,19 @@ function mealPlansOf(selection: any, roomNames: string[]): string[] {
   return [...new Set(codes)];
 }
 
+/** The room-by-room pax list a Pre / Post night keeps on its hotel line, cleaned up; null when it has none. */
+function nightRoomsOfHotel(h: any): { roomNo: number; roomTypeName: string; paxIds: string[] }[] | null {
+  if (!Array.isArray(h?._nightRooms)) return null;
+  const rooms = (h._nightRooms as any[])
+    .map((r, i) => ({
+      roomNo: Number(r?.roomNo) || i + 1,
+      roomTypeName: String(r?.roomTypeName ?? '').trim(),
+      paxIds: Array.isArray(r?.paxIds) ? (r.paxIds as unknown[]).filter((id): id is string => typeof id === 'string' && !!id) : [],
+    }))
+    .filter((r) => r.roomTypeName);
+  return rooms.some((r) => r.paxIds.length > 0) ? rooms : null;
+}
+
 function pushLine(out: VendorEmailLine[], base: Omit<VendorEmailLine, 'details' | 'notes' | 'service'>, extra: Pick<VendorEmailLine, 'service' | 'details' | 'notes'> & { stay?: VendorStayInfo | null }) {
   out.push({ ...base, ...extra, notes: extra.notes?.toString().trim() || null });
 }
@@ -287,7 +306,7 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
         const rooms = roomCounts(booking, h);
         // The "· N nights" label shows when the line spans more than one night (package / explicit range) — as before for explicit ranges.
         const showNights = nights > 1 || explicitNights != null;
-        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
+        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, nightRooms: isNightExtension ? nightRoomsOfHotel(h) : null, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
           // An extra Pre / Post night says so in the services table; the itinerary's own nights are labelled as before.
           service: isNightExtension
             ? `Accommodation · ${day._nightExtension === 'pre' ? 'Pre-night' : 'Post-night'}`
