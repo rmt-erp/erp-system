@@ -447,42 +447,67 @@ export function pdfBytesToBlobUrl(bytes: Uint8Array): string {
 }
 
 /**
- * Fetches a logo image and re-encodes it as a baseline JPEG (flattened on white) that can be embedded in the PDF.
- * Returns null on any failure (offline, CORS, unsupported image) — the invoice is then simply produced without a logo.
+ * Loads a logo image and re-encodes it as a baseline JPEG (flattened on white) that can be embedded in the PDF.
+ *
+ * Reading an image's pixels needs a CORS-enabled response (an <img> tag does not), so this tries, in order:
+ *   1. fetch() with the cache bypassed (a copy cached by a plain <img> has no CORS headers and would be refused),
+ *   2. an <img crossOrigin="anonymous"> load.
+ * Throws an Error describing the failure so the UI can tell the user why the logo is missing.
  */
 export async function loadLogoForPdf(url: string | undefined | null): Promise<PdfLogo | null> {
-  if (!url || typeof document === 'undefined') return null;
+  if (!url) return null;
+  if (typeof document === 'undefined') return null;
+
+  const decode = (src: string) =>
+    new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('the image could not be decoded'));
+      el.src = src;
+    });
+
+  const toJpeg = (img: HTMLImageElement): PdfLogo => {
+    const nw = img.naturalWidth || 600; // SVGs without intrinsic size report 0
+    const nh = img.naturalHeight || 200;
+    const scale = Math.min(1, 600 / nw); // plenty for a ~190pt-wide logo, keeps the attachment small
+    const width = Math.max(1, Math.round(nw * scale));
+    const height = Math.max(1, Math.round(nh * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas is not available');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    const jpegBase64 = canvas.toDataURL('image/jpeg', 0.9).split(',')[1]; // throws SecurityError if the canvas is tainted
+    if (!jpegBase64) throw new Error('the image could not be converted');
+    return { jpegBase64, width, height };
+  };
+
+  let firstError = 'unknown error';
   try {
-    const res = await fetch(url, { credentials: 'omit' });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
+    const res = await fetch(url, { credentials: 'omit', cache: 'reload' });
+    if (!res.ok) throw new Error(`the server answered ${res.status}`);
+    const objectUrl = URL.createObjectURL(await res.blob());
     try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('logo decode failed'));
-        el.src = objectUrl;
-      });
-      const maxW = 600; // plenty for a 190pt-wide logo, keeps the attachment small
-      const scale = Math.min(1, maxW / (img.naturalWidth || maxW));
-      const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-      const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      const jpegBase64 = dataUrl.split(',')[1];
-      return jpegBase64 ? { jpegBase64, width, height } : null;
+      return toJpeg(await decode(objectUrl));
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
-  } catch {
-    return null;
+  } catch (e: any) {
+    firstError = e?.message ?? firstError;
+  }
+
+  try {
+    return toJpeg(await decode(url));
+  } catch (e: any) {
+    const msg = e?.name === 'SecurityError' ? 'the server does not allow reading the image (CORS)' : (e?.message ?? firstError);
+    throw new Error(
+      firstError.toLowerCase().includes('failed to fetch')
+        ? 'the server does not allow reading the image (CORS)'
+        : `${msg}${firstError !== msg ? ` / ${firstError}` : ''}`,
+    );
   }
 }
