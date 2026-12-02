@@ -45,6 +45,8 @@ const paxLabel = (p: BookingPaxDetail) => (p.paxName?.trim() ? `${p.paxName.trim
 
 export function PaxCustomTransport<T extends TransferAddition>({
   defaultKind = 'airport_arrival',
+  lockKind = false,
+  alwaysOpen = false,
   pax,
   transfers,
   daysLeft,
@@ -54,6 +56,10 @@ export function PaxCustomTransport<T extends TransferAddition>({
 }: {
   /** The kind the form starts with (the kind the user is working on). */
   defaultKind?: TransferKindOption;
+  /** The kind cannot be switched (airport arrival opened from the Transport step shows only arrival fields). */
+  lockKind?: boolean;
+  /** The form is always open (no "Custom transport" button, no Cancel) and clears itself after each add. */
+  alwaysOpen?: boolean;
   pax: BookingPaxDetail;
   /** Every transfer already on the "To be added" list. */
   transfers: T[];
@@ -63,7 +69,7 @@ export function PaxCustomTransport<T extends TransferAddition>({
   onCreate: (spec: CustomTransferSpec) => void;
   onUpdate: (next: T) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(alwaysOpen);
   const [kind, setKind] = useState<TransferKindOption>(defaultKind);
   const [date, setDate] = useState('');
   const [service, setService] = useState<AirportService | null>(null);
@@ -80,7 +86,7 @@ export function PaxCustomTransport<T extends TransferAddition>({
   const reason = !service ? 'Choose a transport service' : !dateOk ? 'Choose a date first' : !match && daysLeft < 1 ? 'No more days can be added' : null;
 
   const close = () => {
-    setOpen(false);
+    setOpen(alwaysOpen);
     setDate('');
     setService(null);
     setFlightEdit(null);
@@ -98,7 +104,7 @@ export function PaxCustomTransport<T extends TransferAddition>({
     close();
   };
 
-  if (!open) {
+  if (!open && !alwaysOpen) {
     return (
       <button
         type="button"
@@ -119,12 +125,15 @@ export function PaxCustomTransport<T extends TransferAddition>({
     <div className="space-y-3 rounded-xl border border-slate-300 bg-slate-50/60 px-3 py-3" role="group" aria-label={`Custom transport for ${paxLabel(pax)}`}>
       <div className="flex items-center gap-2">
         <Bus className="h-3.5 w-3.5 text-slate-500" />
-        <p className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800">Custom transport for {paxLabel(pax)}</p>
-        <button type="button" onClick={close} aria-label="Cancel custom transport" className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700">
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <p className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800">{alwaysOpen ? `${KIND_LABEL[kind]} for ${paxLabel(pax)}` : `Custom transport for ${paxLabel(pax)}`}</p>
+        {!alwaysOpen && (
+          <button type="button" onClick={close} aria-label="Cancel custom transport" className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
+      {!lockKind && (
       <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="radiogroup" aria-label="Airport arrival or airport departure">
         {(['airport_arrival', 'airport_departure'] as const).map((k) => (
           <button
@@ -144,6 +153,7 @@ export function PaxCustomTransport<T extends TransferAddition>({
           </button>
         ))}
       </div>
+      )}
 
       <div className="space-y-1">
         <p className="text-[11px] font-medium text-slate-600">Transport service</p>
@@ -168,19 +178,21 @@ export function PaxCustomTransport<T extends TransferAddition>({
 
       <div className="flex flex-wrap items-center gap-2">
         {reason && <span className="text-[11px] text-amber-700">{reason}</span>}
-        <button
-          type="button"
-          onClick={close}
-          className="ml-auto rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-white hover:text-slate-900"
-        >
-          Cancel
-        </button>
+        {!alwaysOpen && (
+          <button
+            type="button"
+            onClick={close}
+            className="ml-auto rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-white hover:text-slate-900"
+          >
+            Cancel
+          </button>
+        )}
         <button
           type="button"
           disabled={!!reason || disabled}
           title={reason ?? undefined}
           onClick={add}
-          className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+          className={`${alwaysOpen ? 'ml-auto ' : ''}flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400`}
         >
           <Plus className="h-3.5 w-3.5" />
           {match ? `Put ${paxLabel(pax)} on this transfer` : `Add ${label}`}

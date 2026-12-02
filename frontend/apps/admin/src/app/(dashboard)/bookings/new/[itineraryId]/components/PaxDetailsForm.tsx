@@ -92,6 +92,8 @@ interface PaxDetailsFormProps {
    * pax stays as it is. Left out everywhere else, so those forms look and behave exactly as before.
    */
   hideIdentity?: boolean;
+  /** Opt-in (Additional booking). Hides the Dietary Restriction field of every pax card. The saved value is kept as it is. */
+  hideDietary?: boolean;
 }
 
 /** Pre-night / post-night block at the bottom of a pax card. */
@@ -207,7 +209,7 @@ function NightStayFields({
  * pax entries and it doesn't assign rooms (see RoomAssignmentSection, since
  * a room is normally shared across several pax rather than owned by one).
  */
-export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays, renderPaxExtra, hideFlights, hideRoom, hideIdentity }: PaxDetailsFormProps) {
+export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays, renderPaxExtra, hideFlights, hideRoom, hideIdentity, hideDietary }: PaxDetailsFormProps) {
   function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
     const next = paxList.slice();
     next[index] = { ...next[index], ...patch };
@@ -407,6 +409,7 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays,
             </div>
             )}
 
+            {!hideDietary && (
             <div style={{ gridColumn: "1 / -1" }}>
               <Field icon={Utensils} label="Dietary Restriction">
                 <input
@@ -417,6 +420,7 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, nightStays,
                 />
               </Field>
             </div>
+            )}
 
             {nightStays && (
               <NightStayFields
