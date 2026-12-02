@@ -745,7 +745,7 @@ function AdditionDetails({
       ) : (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-500">This booking has no pax details, so one flight is saved for the whole transfer.</p>
-          <FlightFields idPrefix={item.uid} flight={item.flight} disabled={disabled} onChange={(flight) => onChange({ ...item, flight })} />
+          <FlightFields idPrefix={item.uid} flight={item.flight} disabled={disabled} hideDate onChange={(flight) => onChange({ ...item, flight: { ...flight, date: item.date } })} />
         </div>
       )}
     </div>
@@ -1171,8 +1171,9 @@ export function AdditionalBookingModal({
           : [
             buildAirportItem(p.kind as 'airport_arrival' | 'airport_departure', p.service!, {
               date: p.date,
-              flight: p.flight,
-              paxFlights: p.paxFlights,
+              // A transfer has ONE date: every flight on it is on the transfer's date.
+              flight: { ...p.flight, date: p.date },
+              paxFlights: Object.fromEntries(Object.entries(p.paxFlights).map(([id, f]) => [id, { ...f, date: p.date }])),
               paxIds: pax.map((x) => x.id),
             }),
           ],

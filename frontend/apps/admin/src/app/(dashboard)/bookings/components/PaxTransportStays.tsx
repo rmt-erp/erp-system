@@ -170,9 +170,11 @@ function TransferRow({
         <div className="space-y-1.5 border-t border-slate-100 px-3 py-2.5">
           <FlightFields
             idPrefix={`${model.key}-${pax.id}`}
-            flight={entry}
+            flight={model.saved ? entry : { ...entry, date: model.date }}
             disabled={disabled}
-            onChange={(f) => patch({ number: f.number, date: f.date, time: f.time })}
+            // A transfer being added has ONE date (the transfer's); a saved one keeps its own flight date editable.
+            hideDate={!model.saved}
+            onChange={(f) => patch({ number: f.number, date: model.saved ? f.date : model.date, time: f.time })}
           />
           {!cleanFlightNumber(entry.number) && <p className="text-[11px] text-amber-700">No flight number yet — you can still save and add it later.</p>}
         </div>

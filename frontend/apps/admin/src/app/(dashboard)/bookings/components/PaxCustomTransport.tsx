@@ -81,7 +81,8 @@ export function PaxCustomTransport<T extends TransferAddition>({
 
   // The same transfer, when another pax (or an earlier add) already has it on the list.
   const match = dateOk && service ? transfers.find((t) => t.kind === kind && t.date === date && t.service?.id === service.id) : undefined;
-  const flight: PaxFlightEntry = flightEdit ?? match?.paxFlights?.[pax.id] ?? paxStartFlight(pax, kind, date);
+  // The flight has no date of its own: it is the date of the transfer.
+  const flight: PaxFlightEntry = { ...(flightEdit ?? match?.paxFlights?.[pax.id] ?? paxStartFlight(pax, kind, date)), date };
 
   const reason = !service ? 'Choose a transport service' : !dateOk ? 'Choose a date first' : !match && daysLeft < 1 ? 'No more days can be added' : null;
 
@@ -94,7 +95,7 @@ export function PaxCustomTransport<T extends TransferAddition>({
 
   const add = () => {
     if (reason || disabled || !service) return;
-    const entry: PaxFlightEntry = { ...flight, number: cleanFlightNumber(flight.number), included: true };
+    const entry: PaxFlightEntry = { ...flight, date, number: cleanFlightNumber(flight.number), included: true };
     if (match) onUpdate({ ...match, paxFlights: setPaxFlight(match.paxFlights, pax.id, entry) });
     else onCreate({ kind, date, service, paxId: pax.id, flight: entry });
     toast({
@@ -161,7 +162,7 @@ export function PaxCustomTransport<T extends TransferAddition>({
       </div>
 
       <div className="max-w-xs">
-        <DateField id={`${idBase}-date`} label="Date of the transfer" value={date} disabled={disabled} onChange={setDate} />
+        <DateField id={`${idBase}-date`} label="Date" value={date} disabled={disabled} onChange={setDate} />
       </div>
 
       {match && (
@@ -172,7 +173,7 @@ export function PaxCustomTransport<T extends TransferAddition>({
 
       <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Flight of {paxLabel(pax)}</p>
-        <FlightFields idPrefix={idBase} flight={flight} disabled={disabled} onChange={(f) => setFlightEdit({ ...flight, number: f.number, date: f.date, time: f.time })} />
+        <FlightFields idPrefix={idBase} flight={flight} disabled={disabled} hideDate onChange={(f) => setFlightEdit({ ...flight, number: f.number, date, time: f.time })} />
         <p className="text-[11px] text-slate-400">The flight can be left empty and added later.</p>
       </div>
 
