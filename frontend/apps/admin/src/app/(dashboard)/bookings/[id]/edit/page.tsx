@@ -171,6 +171,18 @@ function newDayUid(): string {
 
 const uidOf = (d: any): string => d?._uid as string;
 
+/**
+ * A pre night: marked `_nightExtension: "pre"` (every night added on the Edit page / New booking / Additional booking),
+ * or — for older bookings whose night lost its marker — titled "Pre-night …" / a blank inserted pre-night day.
+ * A day marked as anything else (post night, airport transfer) is never a pre night.
+ */
+function isPreNightDay(d: any): boolean {
+  if (!d) return false;
+  if (d._nightExtension) return d._nightExtension === "pre";
+  if (d._airportTransfer) return false;
+  return !!d._insertedBlank || /^\s*pre[\s-]?night\b/i.test(String(d.title ?? ""));
+}
+
 /** Gives every day a stable id (kept through merge / move / renumber) — React keys, open state and PDF-override bookkeeping use it. */
 function ensureUids(days: ItineraryDay[]): ItineraryDay[] {
   let changed = false;
@@ -1077,29 +1089,25 @@ function EditBookingPage() {
   function handleDeleteDay(dayNumber: number) {
     commit((p) => {
       const out = withDays(p, deleteDay(p.days, dayNumber));
-      // Removing a PRE night must never move the trip's real start date. Dates run on from the departure date, so
-      // after a pre night goes, the departure date moves LATER by one and the return date stays put — the
-      // itinerary's own first day (and every day after it) keeps the date it had. Any pre nights that are left
-      // simply sit directly in front of it. Other deletions behave exactly as before.
-      const removed = p.days.find((d) => d.dayNumber === dayNumber) as any;
-      if (removed?._nightExtension !== "pre" || !p.departureDate) return out;
-      const startIdx = p.days.findIndex((d) => !(d as any)._nightExtension);
-      if (startIdx < 0) return out;
-      const tripStart = shiftIsoDate(p.departureDate, startIdx); // date of the itinerary's first day — stays fixed
-      const preLeft = out.days.findIndex((d) => !(d as any)._nightExtension);
-      if (preLeft < 0) return out;
-      // The pre nights AFTER the removed one already keep their dates (the departure date moves later by one).
-      // The pre nights BEFORE it would slide a day later with it, so each of them is pinned to the date it has now:
-      // removing pre night 5 of 4 / 5 / 6 leaves 4 and 6 exactly where they were (5 is simply empty), and removing 6
-      // leaves 4 and 5 as they were instead of moving them to 5 and 6.
+      // Removing a PRE night must never move any other day's date. Dates run on from the departure date (day N =
+      // departure + N − 1) unless a day carries its own pinned date (`_additionalDate`), so:
+      //   • every day AFTER the removed one moves up one place, so the departure date moves one day LATER — each of those
+      //     days (the arrival / trip days) keeps exactly the date it had; the return date stays put;
+      //   • every day BEFORE it (the pre nights in front of it) would slide a day later with the departure date, so each
+      //     one without a pinned date is pinned to the date it has right now: removing pre night 2 of 1 Jan / 2 Jan, with
+      //     the arrival on 3 Jan, leaves 1 Jan and 3 Jan exactly as they were.
+      // This does not depend on what sits in front of the trip (a pre night, an airport arrival …) — it only looks at
+      // where the removed day was. Other deletions behave exactly as before.
       const removedIdx = p.days.findIndex((d) => d.dayNumber === dayNumber);
+      const removed = (removedIdx >= 0 ? p.days[removedIdx] : null) as any;
+      if (!isPreNightDay(removed) || !p.departureDate) return out;
       const pinned = out.days.map((d, i) => {
         if (i >= removedIdx) return d;
         const existing = (d as any)._additionalDate;
-        if (typeof existing === "string" && existing.trim()) return d; // already pinned earlier — keep it
+        if (typeof existing === "string" && /^\d{4}-\d{2}-\d{2}$/.test(existing.trim().slice(0, 10))) return d; // already pinned — keep it
         return { ...d, _additionalDate: shiftIsoDate(p.departureDate as string, i) } as ItineraryDay;
       });
-      return { ...out, days: pinned, departureDate: shiftIsoDate(tripStart, -preLeft), returnDate: p.returnDate };
+      return { ...out, days: pinned, departureDate: shiftIsoDate(p.departureDate, 1), returnDate: p.returnDate };
     });
     say(`Day ${dayNumber} deleted.`);
   }
@@ -1134,8 +1142,15 @@ function EditBookingPage() {
       const out = withDays(p, r.days);
       if (kind === "pre") {
         // The new first nights take the dates BEFORE departure; the return date stays where it was.
+        // If the night that was first until now has a pinned date (a pre night in front of it was deleted earlier), the
+        // new nights are dated directly before THAT date instead, so no two nights land on the same date.
+        const firstPin = String((p.days[0] as any)?._additionalDate ?? "").trim().slice(0, 10);
+        const days = /^\d{4}-\d{2}-\d{2}$/.test(firstPin)
+          ? out.days.map((d, i) => (i < r.added ? ({ ...d, _additionalDate: shiftIsoDate(firstPin, i - r.added) } as ItineraryDay) : d))
+          : out.days;
         return {
           ...out,
+          days,
           departureDate: p.departureDate ? shiftIsoDate(p.departureDate, -r.added) : p.departureDate,
           returnDate: p.returnDate,
         };
