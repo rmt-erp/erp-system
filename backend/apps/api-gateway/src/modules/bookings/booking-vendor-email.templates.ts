@@ -200,14 +200,14 @@ const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
 
 /**
  * Stay (hotel) variant of the AMENDMENT email — exactly the content of the stay preliminary email (same opening,
- * trip details, visit dates, extra-night tables and sales contacts); only the subject says "Amended Booking"
- * instead of "Preliminary Booking".
+ * trip details, visit dates, extra-night tables and sales contacts); wherever the preliminary email says
+ * "Preliminary booking" this one says "Amended booking" (subject and opening sentence). Nothing else differs.
  */
 const STAY_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
   name: 'Amendment – stay (standard)',
   // "Amended Booking <Booking File Name> (<Booking Reference>)".
   subject: 'Amended Booking {{fileAndReference}}',
-  bodyHtml: STAY_PRELIMINARY_TEMPLATE.bodyHtml,
+  bodyHtml: STAY_PRELIMINARY_TEMPLATE.bodyHtml.replace('find the Preliminary booking for', 'find the Amended booking for'),
 };
 
 /**

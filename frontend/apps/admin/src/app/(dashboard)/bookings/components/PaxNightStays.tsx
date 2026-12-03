@@ -182,6 +182,8 @@ export function PaxRoomInventory({
     return p ? paxLabel(p) : id;
   };
   const radioName = `${uid}-${pax.id}-${index}`;
+  // Changing the category moves the whole night, so it is only offered while nobody else sleeps in its rooms.
+  const othersInRooms = slots.some((sl) => (line.sharing[sl.key] ?? []).some((id) => id !== pax.id));
 
   // Rooms the pax can be in: the ones with a free bed, plus the one they are already in (so it shows as selected).
   const joinable = joinableRooms(slots, line.sharing, pax.id, canAdd);
@@ -217,7 +219,13 @@ export function PaxRoomInventory({
       {categories.length > 1 && (
         <label className="block space-y-1">
           <span className="text-[11px] font-medium text-slate-600">Room category at {hotelNameOf(hotel)} — the same for every pax on this night</span>
-          <select value={line.choice.category ?? ''} disabled={disabled} onChange={(e) => changeCategory(e.target.value)} className={selectClass}>
+          <select
+            value={line.choice.category ?? ''}
+            disabled={disabled || othersInRooms}
+            title={othersInRooms ? 'Other pax already sleep on this night in this category — a night is booked in one category, so it cannot be changed from here' : undefined}
+            onChange={(e) => changeCategory(e.target.value)}
+            className={selectClass}
+          >
             {categories.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -347,9 +355,11 @@ const beds = (n: number) => `${n} bed${n === 1 ? '' : 's'}`;
  * can share a twin opened by Pax A and another pax a triple opened by Pax B, on the same night.
  * It writes the same `choice` / `sharing` the night always had (lib/booking-night-pax.ts), so the save is unchanged.
  *
- * One night is booked in ONE inventory. Every inventory is listed, and picking a room type of another one switches
- * the night to it — unless a pax who shares the night sleeps in a room type the other inventory does not offer; that
- * inventory then says who is in the way instead of silently moving them.
+ * One night is booked in ONE inventory. Every inventory is listed. A pax's pick only ever changes THAT pax: while
+ * nobody else sleeps on the night, picking a room type of another inventory moves the night to it; as soon as another
+ * pax sleeps in a room of the night's inventory, the other inventories are marked "In use" and say who is in the way —
+ * their rooms are never silently moved into another inventory just because it has a room type of the same name
+ * (a "Twin" of Deluxe is not the "Twin" of Super Deluxe).
  */
 function PaxHotelTree({
   uid,
@@ -383,10 +393,9 @@ function PaxHotelTree({
     ? `${placement.slot.roomTypeName} · Room ${placement.slot.roomNo}${placement.mates.length ? ` · with ${placement.mates.map(labelOf).join(', ')}` : ' · alone'}`
     : 'No room chosen yet';
 
-  // Room types of the OTHER pax on this night (a room type is what keeps them in their room when the inventory changes).
-  const otherTypes = new Set(
-    slots.filter((s) => (line.sharing[s.key] ?? []).some((id) => id !== pax.id)).map((s) => s.roomTypeName),
-  );
+  // The OTHER pax who already sleep on this night. Their rooms belong to the night's inventory, so while any of them is
+  // placed, another inventory cannot be picked from here: that would move THEIR rooms into it as well.
+  const otherPaxIds = Array.from(new Set(slots.flatMap((s) => (line.sharing[s.key] ?? []).filter((id) => id !== pax.id))));
 
   const pickNewRoom = (category: string | null, roomTypeName: string) => {
     let base = line;
@@ -444,8 +453,8 @@ function PaxHotelTree({
       <div className="space-y-2" role="radiogroup" aria-label={`Room types of ${category ?? hotelNameOf(hotel)}`}>
         {locked && (
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
-            This night is booked in <span className="font-medium">{activeCategory}</span>. {blockers.join(', ')} sleep{blockers.length === 1 ? 's' : ''} in a room type that {category} does not offer, so
-            this inventory cannot be used until they are moved.
+            This night is booked in <span className="font-medium">{activeCategory}</span>, where {blockers.join(', ')} already sleep{blockers.length === 1 ? 's' : ''}. A night is booked in one
+            inventory, so {category} cannot be used until {blockers.length === 1 ? 'they are' : 'they are all'} taken out of their room{blockers.length === 1 ? '' : 's'} (untick the night in their card).
           </p>
         )}
         <p className="text-[11px] font-semibold text-slate-500">Room types — opens a new room</p>
@@ -521,17 +530,8 @@ function PaxHotelTree({
       {categories.map((category) => {
         const isActive = category === activeCategory;
         const options = roomOptionsOf(hotel, category);
-        const blockerTypes = isActive ? [] : [...otherTypes].filter((t) => !options.some((o) => o.roomTypeName === t));
-        const locked = blockerTypes.length > 0;
-        const blockers = locked
-          ? Array.from(
-              new Set(
-                slots
-                  .filter((s) => blockerTypes.includes(s.roomTypeName))
-                  .flatMap((s) => (line.sharing[s.key] ?? []).filter((id) => id !== pax.id).map(labelOf)),
-              ),
-            )
-          : [];
+        const locked = !isActive && otherPaxIds.length > 0;
+        const blockers = locked ? otherPaxIds.map(labelOf) : [];
         const mineHere = isActive && !!placement;
         return (
           <Disclosure

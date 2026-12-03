@@ -9,7 +9,6 @@ import {
   buildPaxFlightList,
   cleanFlightNumber,
   flightText,
-  formatIsoDate,
   groupPaxByFlight,
   includedPaxIds,
   paxFlightOf,
@@ -41,7 +40,7 @@ import { FlightFields } from './FlightFields';
 export interface TransferAddition {
   uid: string;
   kind: AdditionalKind;
-  /** yyyy-MM-dd of the transfer. */
+  /** Always '' — a transfer has no date of its own (each pax enters their flight date). */
   date: string;
   service?: { id: string; name: string };
   paxFlights: PaxFlights;
@@ -126,7 +125,7 @@ function TransferRow({
   const ids = allPax.map((p) => p.id);
   const flights = model.flights;
   const entry = paxFlightOf(flights, pax.id, model.date);
-  const title = `${KIND_LABEL[model.kind]} · ${formatIsoDate(model.date) || 'Date not recorded'}`;
+  const title = model.serviceName || 'Transport';
   const patch = (next: Partial<PaxFlightEntry>) => onChange(setPaxFlight(flights, pax.id, { ...entry, ...next }));
   const others = includedPaxIds(flights, ids).filter((id) => id !== pax.id);
   const badge = model.saved ? model.changed ? <Pill tone="amber">Changed</Pill> : <Pill>In booking</Pill> : undefined;
@@ -148,7 +147,7 @@ function TransferRow({
             {title}
           </p>
           <p className="truncate text-[11px] text-slate-500">
-            {model.serviceName || 'Transport'}
+            {KIND_LABEL[model.kind]}
             {entry.included ? '' : ' · Not on this transfer'}
           </p>
         </div>
@@ -170,8 +169,7 @@ function TransferRow({
         <div className="space-y-1.5 border-t border-slate-100 px-3 py-2.5">
           <FlightFields
             idPrefix={`${model.key}-${pax.id}`}
-            // A transfer being added starts the flight date with the date of the transfer; a saved one shows the date saved for the pax.
-            flight={model.saved ? entry : { ...entry, date: entry.date || model.date }}
+            flight={entry}
             disabled={disabled}
             onChange={(f) => patch({ number: f.number, date: f.date, time: f.time })}
           />
@@ -277,7 +275,7 @@ export function PaxTransportStays<T extends TransferAddition>({
         </p>
       )}
       {groups.map((g) => {
-        // Earlier transfers and new transfers of this kind, in date order.
+        // Earlier transfers first, then the new ones.
         const rows = [
           ...g.before.map((e) => {
             const cur = currentTransfer(e, existingEdits);
@@ -326,7 +324,7 @@ export function PaxTransportStays<T extends TransferAddition>({
               />
             ),
           })),
-        ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.order - b.order));
+        ].sort((a, b) => a.order - b.order);
 
         const savedSelected = g.before.filter((e) => takes(currentTransfer(e, existingEdits).paxFlights, e.date ?? '')).length;
         const groupNew = g.added.filter((t) => takes(t.paxFlights, t.date)).length;
@@ -422,16 +420,13 @@ export function TransferOverview<T extends TransferAddition>({
       <div className="flex items-start gap-2">
         <span className="mt-0.5 text-slate-400">{icon(item.kind)}</span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-900">{KIND_LABEL[item.kind]}</p>
-          <p className="text-[11px] text-slate-500">
-            {formatIsoDate(item.date)}
-            {item.service ? ` · ${item.service.name}` : ''}
-          </p>
+          <p className="text-sm font-semibold text-slate-900">{item.service?.name || KIND_LABEL[item.kind]}</p>
+          <p className="text-[11px] text-slate-500">{KIND_LABEL[item.kind]}</p>
         </div>
         <button
           type="button"
           disabled={disabled}
-          aria-label={`Remove ${KIND_LABEL[item.kind]} ${formatIsoDate(item.date)}`}
+          aria-label={`Remove ${KIND_LABEL[item.kind]} ${item.service?.name ?? ''}`}
           onClick={() => onRemove(item.uid)}
           className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
         >
@@ -469,10 +464,8 @@ export function ExistingTransfersList({
             <div className="flex items-start gap-2">
               <span className="mt-0.5 text-slate-400">{icon(t.kind)}</span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-slate-900">{KIND_LABEL[t.kind]}</p>
-                <p className="text-[11px] text-slate-500">
-                  {formatIsoDate(t.date) || 'Date not recorded'} · {t.service.name}
-                </p>
+                <p className="text-sm font-semibold text-slate-900">{t.service.name}</p>
+                <p className="text-[11px] text-slate-500">{KIND_LABEL[t.kind]}</p>
               </div>
               {changed ? <Pill tone="amber">Changed — saved with the additions</Pill> : <Pill>In booking</Pill>}
             </div>

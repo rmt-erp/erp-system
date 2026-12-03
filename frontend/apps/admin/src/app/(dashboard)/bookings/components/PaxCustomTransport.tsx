@@ -7,26 +7,24 @@ import { toast } from '@/hooks/use-toast';
 import {
   KIND_LABEL,
   cleanFlightNumber,
-  formatIsoDate,
-  isIsoDate,
   paxStartFlight,
   setPaxFlight,
   type AirportService,
   type PaxFlightEntry,
 } from '@/lib/booking-additional';
-import { DateField, FlightFields } from './FlightFields';
+import { FlightFields } from './FlightFields';
 import { AirportServicePicker } from './AirportServicePicker';
 import type { TransferAddition } from './PaxTransportStays';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // "Custom transport" — an airport transfer added from the card of ONE pax.
 //
-//   Kind (airport arrival / airport departure) · transport service · date · this pax's flight
+//   Kind (airport arrival / airport departure) · transport service · this pax's flight (number, date, time)
 //
 // It is the transport twin of "Custom pre / post night". Adding puts an ordinary transfer on the "To be added" list with
-// THIS pax on it (nobody else is). When the SAME transfer (same kind, date and service) is already on the list, this pax
-// is put on it instead, so two pax who enter the same date and service end up on one transfer, each with their own
-// flight. Add as many as you need.
+// THIS pax on it (nobody else is). When the SAME transfer (same kind and service) is already on the list, this pax
+// is put on it instead, so two pax who choose the same service end up on one transfer, each with their own
+// flight. A transfer has no date of its own. Add as many as you need.
 // ─────────────────────────────────────────────────────────────────────────────
 
 type TransferKindOption = 'airport_arrival' | 'airport_departure';
@@ -34,7 +32,6 @@ type TransferKindOption = 'airport_arrival' | 'airport_departure';
 /** What the modal needs to make a new transfer out of the form. */
 export interface CustomTransferSpec {
   kind: TransferKindOption;
-  date: string;
   service: AirportService;
   /** The flight of the pax who made it (they are the only one on the new transfer). */
   paxId: string;
@@ -71,36 +68,32 @@ export function PaxCustomTransport<T extends TransferAddition>({
 }) {
   const [open, setOpen] = useState(alwaysOpen);
   const [kind, setKind] = useState<TransferKindOption>(defaultKind);
-  const [date, setDate] = useState('');
   const [service, setService] = useState<AirportService | null>(null);
   // null = not touched yet: the flight starts with the flight this pax already has saved, else the transfer's date.
   const [flightEdit, setFlightEdit] = useState<PaxFlightEntry | null>(null);
 
   const label = KIND_LABEL[kind].toLowerCase();
-  const dateOk = isIsoDate(date);
 
   // The same transfer, when another pax (or an earlier add) already has it on the list.
-  const match = dateOk && service ? transfers.find((t) => t.kind === kind && t.date === date && t.service?.id === service.id) : undefined;
-  // The flight has no date of its own: it is the date of the transfer.
-  const flight: PaxFlightEntry = { ...(flightEdit ?? match?.paxFlights?.[pax.id] ?? paxStartFlight(pax, kind, date)), date };
+  const match = service ? transfers.find((t) => t.kind === kind && t.service?.id === service.id) : undefined;
+  const flight: PaxFlightEntry = flightEdit ?? match?.paxFlights?.[pax.id] ?? paxStartFlight(pax, kind);
 
-  const reason = !service ? 'Choose a transport service' : !dateOk ? 'Choose a date first' : !match && daysLeft < 1 ? 'No more days can be added' : null;
+  const reason = !service ? 'Choose a transport service' : !match && daysLeft < 1 ? 'No more days can be added' : null;
 
   const close = () => {
     setOpen(alwaysOpen);
-    setDate('');
     setService(null);
     setFlightEdit(null);
   };
 
   const add = () => {
     if (reason || disabled || !service) return;
-    const entry: PaxFlightEntry = { ...flight, date, number: cleanFlightNumber(flight.number), included: true };
+    const entry: PaxFlightEntry = { ...flight, number: cleanFlightNumber(flight.number), included: true };
     if (match) onUpdate({ ...match, paxFlights: setPaxFlight(match.paxFlights, pax.id, entry) });
-    else onCreate({ kind, date, service, paxId: pax.id, flight: entry });
+    else onCreate({ kind, service, paxId: pax.id, flight: entry });
     toast({
       title: match ? `${paxLabel(pax)} added to a ${label} that was already on the list` : `${KIND_LABEL[kind]} added for ${paxLabel(pax)}`,
-      description: `${formatIsoDate(date)} · ${service.name}`,
+      description: service.name,
     });
     close();
   };
@@ -161,19 +154,15 @@ export function PaxCustomTransport<T extends TransferAddition>({
         <AirportServicePicker kind={kind} value={service} disabled={disabled} onPick={setService} />
       </div>
 
-      <div className="max-w-xs">
-        <DateField id={`${idBase}-date`} label="Date" value={date} disabled={disabled} onChange={setDate} />
-      </div>
-
       {match && (
         <p className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-800">
-          This transfer is already on the list ({KIND_LABEL[match.kind]} · {formatIsoDate(match.date)} · {match.service?.name}). {paxLabel(pax)} joins it with the flight below.
+          This transfer is already on the list ({KIND_LABEL[match.kind]} · {match.service?.name}). {paxLabel(pax)} joins it with the flight below.
         </p>
       )}
 
       <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Flight of {paxLabel(pax)}</p>
-        <FlightFields idPrefix={idBase} flight={flight} disabled={disabled} hideDate onChange={(f) => setFlightEdit({ ...flight, number: f.number, date, time: f.time })} />
+        <FlightFields idPrefix={idBase} flight={flight} disabled={disabled} onChange={(f) => setFlightEdit({ ...flight, number: f.number, date: f.date, time: f.time })} />
         <p className="text-[11px] text-slate-400">The flight can be left empty and added later.</p>
       </div>
 
