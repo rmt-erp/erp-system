@@ -207,6 +207,25 @@ function roomCounts(booking: Booking, selection: any): { name: string; count: nu
   return booked.length === 1 ? [{ name: booked[0].name, count: 1 }] : [];
 }
 
+/** Number of rooms explicitly assigned on a hotel selection (0 when none, or when it has no assignment at all). */
+function assignedRoomCount(h: any): number {
+  const list = Array.isArray(h?._assignedRoomTypes) ? h._assignedRoomTypes : Array.isArray(h?._assignedRooms) ? h._assignedRooms : [];
+  return list.filter((r: any) => typeof r?.roomTypeName === 'string' && r.roomTypeName.trim()).length;
+}
+
+/**
+ * A hotel line that only provides services — nobody sleeps there, so it has no rooms. True when it has no assigned
+ * room AND either its room list was deliberately left empty (not a package stay), or another hotel line of the same
+ * day carries the rooms. Older rows with no room assignment at all and no other room-carrying hotel are unchanged.
+ */
+function isServicesOnlyHotel(h: any, dayHotels: any[]): boolean {
+  if (assignedRoomCount(h) > 0) return false;
+  const hasPackages = Array.isArray(h?._assignedPackages) && h._assignedPackages.length > 0;
+  const explicitEmpty = (Array.isArray(h?._assignedRoomTypes) || Array.isArray(h?._assignedRooms)) && !hasPackages;
+  const otherHotelHasRooms = dayHotels.some((o) => o !== h && assignedRoomCount(o) > 0);
+  return explicitEmpty || otherHotelHasRooms;
+}
+
 /** Meal-plan codes that hotels put in a room-type name ("Deluxe Double MAP"). */
 const MEAL_CODE_RE = /(?<![A-Za-z])(CP|MAP|AP|EP|BB|HB|FB|AI|RO)(?![A-Za-z])/i;
 
@@ -298,12 +317,17 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
           ? (h.packageLines as any[]).map((p) => (p?.duration ? `${p.name} (${p.duration})` : p?.name)).filter(Boolean)
           : (h.mealLines ?? []).map((m: any) => m?.name).filter(Boolean);
         const addOns: string[] = (h.productLines ?? []).map((p: any) => p?.name).filter(Boolean);
+        // A hotel line with NO room (only a package / meals & extras, e.g. a sound bath at a wellness centre while the
+        // guests sleep at another hotel the same day) must not be given the booking's rooming list or the hotel's room
+        // rates — no rooms means no "ROOMS REQUIRED" / "ROOM CATEGORY" lines and "Date of Service" instead of arrival /
+        // departure dates (see buildStayGroupDetailsHtml).
+        const servicesOnly = isServicesOnlyHotel(h, day?.hotelSelections ?? []);
         const details = [
-          ...roomLines(booking, h),
+          ...(servicesOnly ? [] : roomLines(booking, h)),
           ...(packages.length ? [`Meal plan / package: ${packages.join(', ')}`] : []),
           ...(addOns.length ? [`Add-ons: ${addOns.join(', ')}`] : []),
         ];
-        const rooms = roomCounts(booking, h);
+        const rooms = servicesOnly ? [] : roomCounts(booking, h);
         // The "· N nights" label shows when the line spans more than one night (package / explicit range) — as before for explicit ranges.
         const showNights = nights > 1 || explicitNights != null;
         pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, nightRooms: isNightExtension ? nightRoomsOfHotel(h) : null, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
