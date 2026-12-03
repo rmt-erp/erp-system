@@ -3164,33 +3164,8 @@ export function computeTourLeaderItemsCosting(
       });
     });
 
-    // Airline — Tour Leader costing intentionally excludes "foreigner"
-    // sectors here (unlike the main Pricing Sheet, which now shows the
-    // foreigner sector's real per-person USD fare — see airlineCostPerPax).
-    (day.airlineSelections ?? []).forEach((a: any, selIndex: number) => {
-      if (!a.vendorId || !a._pricing) return;
-      if (a._tourLeaderExcluded) return;
-      const pricing = a._pricing as Extract<SelectionPricing, { type: "airline" }>;
-      if (pricing.airlineType === "foreigner") return;
-      let unitPrice = pricing.pricePerPerson ?? 0;
-      const manualUnit = tourLeaderManualUnitPrice(a);
-      if (manualUnit !== null) unitPrice = manualUnit;
-      if (a._tourLeaderZeroed) unitPrice = 0;
-      if (unitPrice <= 0 && manualUnit === null && !a._tourLeaderZeroed && (a._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
-      const totalUsd = unitPrice * tourLeaderCount;
-      lines.push({
-        dayNumber: day.dayNumber,
-        category: "Airline",
-        label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
-        unitPrice,
-        totalUsd,
-        costs: buildTourLeaderColumnCosts(a, totalUsd, paxList),
-        _dayIndex: dayIndex,
-        _selIndex: selIndex,
-        _selectionType: "airline",
-        isManualPrice: manualUnit !== null,
-      });
-    });
+    // Airline — intentionally NOT part of Tour Leader costing: airfare rows are never listed in, or added to, the
+    // Tour Leader section (the tour leader's flights are not costed here).
 
     // Activity Suppliers — use the agent-converted price only when the
     // itinerary's selected agent matches the vendor's agentPricing entry,
