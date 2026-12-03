@@ -31,6 +31,8 @@ export interface MyTask {
   /** The booking's primary itinerary and its (combined) title. */
   bookingItineraryId?: string | null;
   bookingItineraryTitle?: string | null;
+  /** The booking's arrival (departure) date, yyyy-MM-dd. Optional so an older API response still type-checks. */
+  bookingDepartureDate?: string | null;
   title: string;
   description: string | null;
   status: BookingTaskStatus;

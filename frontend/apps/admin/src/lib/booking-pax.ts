@@ -12,6 +12,35 @@ import type { BookingPaxDetail, BookingRoomAssignment } from '@/lib/api/bookingA
  * contiguous.
  */
 
+// ── Pax name = first name + LAST NAME ───────────────────────────────────────
+//
+// `paxName` is still the one full-name string every other screen, PDF and e-mail reads, so none of them change.
+// It is now built from two parts: `firstName` as typed and `lastName` in CAPITAL LETTERS ("Asha" + "RAI" → "Asha RAI").
+// A pax saved before the split has only `paxName`; its two parts are worked out from it for display only and are
+// written back only if somebody edits that pax's name, so old data is never rewritten behind anyone's back.
+
+/** Full name from its two parts: first name as typed, last name in capitals, single space between, no stray spaces. */
+export function composePaxName(firstName?: string | null, lastName?: string | null): string {
+  const first = (firstName ?? '').replace(/\s+/g, ' ').trim();
+  const last = (lastName ?? '').replace(/\s+/g, ' ').trim().toUpperCase();
+  return [first, last].filter(Boolean).join(' ');
+}
+
+/** Splits an old single-field name: the last word becomes the last name, everything before it the first name. */
+export function splitPaxName(full?: string | null): { firstName: string; lastName: string } {
+  const words = (full ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return { firstName: words[0] ?? '', lastName: '' };
+  return { firstName: words.slice(0, -1).join(' '), lastName: words[words.length - 1].toUpperCase() };
+}
+
+/** The two parts to show in the form: the saved ones when the pax has them, otherwise split from `paxName`. */
+export function paxNameParts(p: Pick<BookingPaxDetail, 'paxName' | 'firstName' | 'lastName'>): { firstName: string; lastName: string } {
+  if (p.firstName != null || p.lastName != null) {
+    return { firstName: p.firstName ?? '', lastName: (p.lastName ?? '').toUpperCase() };
+  }
+  return splitPaxName(p.paxName);
+}
+
 /** Smallest unused `pax-N` id (N >= from). Never collides with an existing id. */
 export function nextFreePaxId(used: Iterable<string>, from = 1): string {
   const taken = new Set(used);

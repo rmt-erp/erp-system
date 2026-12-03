@@ -27,7 +27,12 @@ export type BookingStatus =
 export interface BookingPaxDetail {
   id: string;
   label: string;
+  /** Full name = first name + LAST NAME ("Asha RAI"). Every screen, PDF and e-mail reads this one. */
   paxName: string;
+  /** First name as typed. Optional — bookings saved before the name was split only have `paxName`. */
+  firstName?: string | null;
+  /** Last name, always in capital letters. Optional — bookings saved before the name was split only have `paxName`. */
+  lastName?: string | null;
   /**
    * Traveller's own email. Not collected on the new-booking pax form (a
    * shared booking contact email covers PDF delivery by default — see

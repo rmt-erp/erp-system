@@ -15,6 +15,9 @@
 //   • canAdd = false → the hotel has no room rates, so the night keeps the rooms of the trip stay. Those rooms are
 //                      fixed; pax can only move between them.
 //
+// A room's capacity is informational only: nothing here ever refuses a pax because a room is "full" — staff can put any
+// number of pax in any room, and pax are never dropped from a room just because it holds more than its beds.
+//
 // Nothing here mutates its input.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -72,17 +75,13 @@ export function defaultRoomTypeName(options: RoomTypeOption[]): string | null {
 }
 
 /**
- * Puts the line in order: every pax in one room only, no room above its capacity, and — for a hotel with room types —
- * no empty rooms (the rooms are renumbered per type, so "Double#2" becomes "Double#1" when the first one is gone).
+ * Puts the line in order: every pax in one room only and — for a hotel with room types — no empty rooms (the rooms
+ * are renumbered per type, so "Double#2" becomes "Double#1" when the first one is gone). A room may hold more pax than
+ * its capacity: nobody is cut off.
  */
 export function tidyLine(options: RoomTypeOption[], line: NightLine, canAdd: boolean): NightLine {
   const slots = expandRooms(line.choice.rooms, options);
-  const clean = pruneSharing(slots, line.sharing);
-  const capped: PaxSharing = {};
-  for (const s of slots) {
-    const ids = (clean[s.key] ?? []).slice(0, s.capacity);
-    if (ids.length > 0) capped[s.key] = ids;
-  }
+  const capped = pruneSharing(slots, line.sharing);
   if (!canAdd) return { choice: line.choice, sharing: capped };
 
   const rows: NightRoomRow[] = [];
@@ -123,15 +122,14 @@ export function placedCount(slots: RoomSlot[], sharing: PaxSharing, paxIds: stri
 }
 
 /**
- * The rooms this pax can move into: not their own, with a free bed. For a hotel with room types, only rooms that
- * somebody already opened ("share room with Pax 1"); for a fixed-rooms hotel every room with a free bed, empty or not.
- * A room that is full is not offered — it comes back as soon as somebody leaves it.
+ * The rooms this pax can move into: not their own. For a hotel with room types, only rooms that somebody already
+ * opened ("share room with Pax 1"); for a fixed-rooms hotel every room, empty or not. A room is never hidden or
+ * disabled because it is "full" — the number of beds is only shown, not enforced.
  */
 export function joinableRooms(slots: RoomSlot[], sharing: PaxSharing, paxId: string, canAdd: boolean): RoomSlot[] {
   return slots.filter((s) => {
     const ids = sharing[s.key] ?? [];
     if (ids.includes(paxId)) return false;
-    if (ids.length >= s.capacity) return false;
     return canAdd ? ids.length > 0 : true;
   });
 }
@@ -141,13 +139,12 @@ export function removePaxFromLine(options: RoomTypeOption[], line: NightLine, pa
   return tidyLine(options, { choice: line.choice, sharing: withoutPax(line.sharing, paxId) }, canAdd);
 }
 
-/** The pax moves into room `slotKey` (a room with a free bed). Unchanged when the room does not exist or is full. */
+/** The pax moves into room `slotKey` (whatever it holds already). Unchanged when the room does not exist. */
 export function placePaxInRoom(options: RoomTypeOption[], line: NightLine, paxId: string, slotKey: string, canAdd: boolean): NightLine {
   const slot = lineSlots(options, line.choice).find((s) => s.key === slotKey);
   if (!slot) return line;
   const ids = line.sharing[slotKey] ?? [];
   if (ids.includes(paxId)) return line;
-  if (ids.length >= slot.capacity) return line;
   // togglePaxInRoom takes the pax out of the room they were in and puts them here.
   return tidyLine(options, { choice: line.choice, sharing: togglePaxInRoom(line.sharing, slotKey, paxId) }, canAdd);
 }
@@ -165,15 +162,19 @@ export function placePaxInNewRoom(options: RoomTypeOption[], line: NightLine, pa
   };
 }
 
-/** A pax who has just been ticked in gets a starting room: a new double (or the hotel's first type), or the first free bed. */
+/**
+ * A pax who has just been ticked in gets a starting room: a new double (or the hotel's first type), or — in a
+ * fixed-rooms hotel — the first room with a free bed, else the room with the fewest pax (never "no room left").
+ */
 export function placePaxByDefault(options: RoomTypeOption[], line: NightLine, paxId: string, canAdd: boolean): NightLine {
   if (canAdd) {
     const type = defaultRoomTypeName(options);
     return type ? placePaxInNewRoom(options, line, paxId, type) : line;
   }
   const slots = lineSlots(options, line.choice);
-  const free = joinableRooms(slots, line.sharing, paxId, false)[0];
-  return free ? placePaxInRoom(options, line, paxId, free.key, false) : line;
+  const others = joinableRooms(slots, line.sharing, paxId, false);
+  const target = others.find((s) => (line.sharing[s.key] ?? []).length < s.capacity) ?? [...others].sort((a, b) => (line.sharing[a.key] ?? []).length - (line.sharing[b.key] ?? []).length)[0];
+  return target ? placePaxInRoom(options, line, paxId, target.key, false) : line;
 }
 
 /** The starting arrangement of a night: pax fill the rooms the trip stay has, in order, up to each room's capacity. */
@@ -183,14 +184,37 @@ export function seedLine(options: RoomTypeOption[], line: NightLine, paxIds: str
 }
 
 /**
- * Switches the room category of the line. Pax stay in rooms whose type the new category also offers (a room above the
- * new capacity keeps only as many pax as it holds); the others are taken out of their room.
+ * Switches the room category of the line. Pax stay in rooms whose type the new category also offers; a pax whose room
+ * type the new category does not offer is moved into the first room of the new category (nobody loses their bed).
  */
 export function changeLineCategory(hotel: any, line: NightLine, category: string): NightLine {
   const choice = changeNightCategory(hotel, line.choice, category);
   const options = roomOptionsOf(hotel, choice.category);
   const slots = expandRooms(choice.rooms, options);
-  return tidyLine(options, { choice, sharing: pruneSharing(slots, line.sharing) }, hasRoomChoice(hotel));
+  return tidyLine(options, { choice, sharing: keepPaxInRooms(slots, line.sharing) }, hasRoomChoice(hotel));
+}
+
+/**
+ * Like pruneSharing, but a pax whose room no longer exists is not dropped: they move into the first room that is left
+ * (e.g. when the number of rooms is reduced, or a room type is removed). Pax who are in no room stay in no room.
+ */
+export function keepPaxInRooms(slots: RoomSlot[], sharing: PaxSharing): PaxSharing {
+  const kept = pruneSharing(slots, sharing);
+  if (slots.length === 0) return kept;
+  const placed = new Set(Object.values(kept).flat());
+  const orphans = Object.values(sharing)
+    .flat()
+    .filter((id, i, all) => !placed.has(id) && all.indexOf(id) === i);
+  if (orphans.length === 0) return kept;
+  const first = slots[0].key;
+  return { ...kept, [first]: [...(kept[first] ?? []), ...orphans] };
+}
+
+/** Moves ONE pax into room `slotKey`, or out of every room of the line when `slotKey` is null. Nobody else is touched. */
+export function movePaxToRoom(sharing: PaxSharing, paxId: string, slotKey: string | null): PaxSharing {
+  const next = withoutPax(sharing, paxId);
+  if (slotKey) next[slotKey] = [...(next[slotKey] ?? []), paxId];
+  return Object.fromEntries(Object.entries(next).filter(([, ids]) => ids.length > 0));
 }
 
 /** Pax of `before` that are no longer in a room in `after` — to tell the user who a category change moved out. */

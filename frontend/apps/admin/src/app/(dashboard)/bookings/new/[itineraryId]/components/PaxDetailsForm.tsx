@@ -3,7 +3,7 @@
 import React from "react";
 import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Plane, PlaneLanding, PlaneTakeoff, Clock } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
-import { nextFreePaxId } from "@/lib/booking-pax";
+import { nextFreePaxId, composePaxName, paxNameParts } from "@/lib/booking-pax";
 
 const cardStyle: React.CSSProperties = {
   background: "#F8FAFC",
@@ -94,6 +94,18 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, renderPaxEx
     onChange(next);
   }
 
+  /**
+   * Name edits go through here: the two parts are kept on the pax and `paxName` (the full name the rest of the app
+   * reads) is rebuilt from them, with the last name in capitals. The part that was not touched is taken from what the
+   * pax already has — or, for a pax saved before the name was split, from its old single-field name.
+   */
+  function updateName(index: number, part: Partial<{ firstName: string; lastName: string }>) {
+    const cur = paxNameParts(paxList[index]);
+    const firstName = part.firstName ?? cur.firstName;
+    const lastName = (part.lastName ?? cur.lastName).toUpperCase();
+    updatePax(index, { firstName, lastName, paxName: composePaxName(firstName, lastName) });
+  }
+
   if (!paxList.length) {
     return (
       <div style={{ fontSize: 12, color: "#94A3B8", textAlign: "center", padding: "12px 0" }}>
@@ -120,16 +132,31 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, renderPaxEx
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
-            <div style={{ gridColumn: "1 / -1" }}>
-              <Field icon={User} label="Pax Name (as per passport) *">
-                <input
-                  style={inputStyle}
-                  value={pax.paxName}
-                  onChange={(e) => updatePax(i, { paxName: e.target.value })}
-                  placeholder="Full name as printed on passport"
-                />
-              </Field>
-            </div>
+            {(() => {
+              const parts = paxNameParts(pax);
+              return (
+                <>
+                  <Field icon={User} label="First Name (as per passport) *">
+                    <input
+                      style={inputStyle}
+                      value={parts.firstName}
+                      onChange={(e) => updateName(i, { firstName: e.target.value })}
+                      placeholder="First name"
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field icon={User} label="Last Name (as per passport) *">
+                    <input
+                      style={{ ...inputStyle, textTransform: "uppercase" }}
+                      value={parts.lastName}
+                      onChange={(e) => updateName(i, { lastName: e.target.value })}
+                      placeholder="LAST NAME"
+                      autoComplete="off"
+                    />
+                  </Field>
+                </>
+              );
+            })()}
 
             {!hideIdentity && (
               <>
@@ -319,6 +346,8 @@ export function buildEmptyPaxList(size: number): BookingPaxDetail[] {
       id: `pax-${i + 1}`,
       label: String(i + 1),
       paxName: "",
+      firstName: "",
+      lastName: "",
       email: null,
       nationality: null,
       gender: "",
@@ -348,6 +377,8 @@ export function resizePaxList(current: BookingPaxDetail[], size: number): Bookin
       id: nextFreePaxId(grown.map((x) => x.id), i + 1),
       label: String(i + 1),
       paxName: "",
+      firstName: "",
+      lastName: "",
       email: null,
       nationality: null,
       gender: "",

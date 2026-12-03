@@ -4,11 +4,11 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRightLeft, Ban, BadgeCheck, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, XCircle,
+  ArrowRightLeft, Ban, BadgeCheck, CalendarDays, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, XCircle,
 } from "lucide-react";
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
-import { myTasksApi, taskHref, taskItinerary, taskTableHref, type MyTask } from "@/lib/api/myTaskApi";
+import { myTasksApi, taskHref, taskItinerary, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
 import { MarginRequestsPanel } from "./MarginRequestsPanel";
 import {
@@ -58,15 +58,46 @@ const RELATION_LABEL: Record<MyTask["relation"], string> = {
 
 const isOpen = (t: MyTask) => t.status !== "done" && t.status !== "cancelled";
 
-/**
- * Where clicking a task card goes. A task Sales handed to the Operation Team opens the task itself (its chat on
- * the booking's Communication tab) — not the Bookings table or the Itinerary. Every other task keeps opening
- * the Bookings table of its kind, as before.
- */
-const cardHref = (t: MyTask) =>
-  t.section === "operation" && t.relation !== "assigned_by_me" ? taskHref(t) : taskTableHref(t);
+// Clicking a task card opens the task itself — the same place as its "Open task" link (the booking's Itinerary
+// section for a section task, otherwise its chat on the Communication tab).
 
-type FilterKey = "all" | "open" | "unseen";
+type FilterKey = "all" | "open" | "unseen" | "booking";
+
+// ── Dates ──────────────────────────────────────────────────────────────────
+
+/** yyyy-MM-dd → a local Date (never shifted by the time zone); null when missing or not a date. */
+function parseDay(v?: string | null): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? "");
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+const fmtDay = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+/** The booking's arrival date (what the Bookings table calls the arrival / departure date). */
+const arrivalOf = (t: MyTask): Date | null => parseDay(t.bookingDepartureDate);
+
+/** Newest sent first — the order of the "All" list. */
+const bySentNewestFirst = (a: MyTask, b: MyTask) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+
+/**
+ * The order of the "Booking date" list: bookings arriving today or later come first, the nearest one first
+ * (1 Jul, then 2 Aug, …); bookings whose arrival has already passed follow, the most recent first; a booking with
+ * no date goes last. Tasks of the same date keep the newest-sent first.
+ */
+function bookingDateOrder(todayMs: number) {
+  const rank = (ms: number | null) => (ms === null ? 2 : ms >= todayMs ? 0 : 1);
+  return (a: MyTask, b: MyTask) => {
+    const am = arrivalOf(a)?.getTime() ?? null;
+    const bm = arrivalOf(b)?.getTime() ?? null;
+    const ra = rank(am);
+    const rb = rank(bm);
+    if (ra !== rb) return ra - rb;
+    if (am !== null && bm !== null && am !== bm) return ra === 0 ? am - bm : bm - am;
+    return bySentNewestFirst(a, b);
+  };
+}
 type ViewKey = "tasks" | "history";
 
 /** "027QT00123" — or, when the booking has a file name of its own, "FileName (027QT00123)". */
@@ -127,9 +158,6 @@ function groupTasks(tasks: MyTask[]): Entry[] {
   return entries;
 }
 
-const entryOpen = (e: Entry) => e.tasks.some(isOpen);
-const entryUnseen = (e: Entry) => e.tasks.some((t) => t.unseen);
-
 /** Clicking a task counts as having looked at it — clears the "New" mark and the navbar blink. */
 function useMarkSeen() {
   const qc = useQueryClient();
@@ -144,7 +172,7 @@ function useMarkSeen() {
 
 // ── Row ────────────────────────────────────────────────────────────────────
 
-function TaskRow({ task }: { task: MyTask }) {
+function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: boolean }) {
   const markSeen = useMarkSeen();
   const status = STATUS_META[task.status];
   const priority = PRIORITY_META[task.priority];
@@ -174,9 +202,9 @@ function TaskRow({ task }: { task: MyTask }) {
         task.unseen ? "border-orange-300 bg-orange-50/40" : "border-border",
       )}
     >
-    {/* Opens the Bookings table for this kind of booking (Block / Confirm / All) — except a task handed to the Operation Team, which opens the task itself. */}
+    {/* Opens the task itself — the same place as "Open task" below. */}
     <Link
-      href={cardHref(task)}
+      href={taskHref(task)}
       prefetch={false}
       onClick={() => markSeen([task])}
       className="flex gap-3 p-4"
@@ -234,6 +262,12 @@ function TaskRow({ task }: { task: MyTask }) {
 
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
           <span className="font-medium text-foreground/80">{bookingLabel}</span>
+          {showArrival && (
+            <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
+              <CalendarDays className="h-3 w-3" />
+              {arrivalOf(task) ? `Arrival ${fmtDay(arrivalOf(task)!)}` : "Arrival date not set"}
+            </span>
+          )}
           <span>{relationLabel}</span>
           {people && <span>{people}</span>}
           <span className="inline-flex items-center gap-1">
@@ -262,7 +296,7 @@ function TaskRow({ task }: { task: MyTask }) {
 
 // ── Group card (one itinerary-level request sent for several block bookings) ──
 
-function TaskGroupCard({ tasks }: { tasks: MyTask[] }) {
+function TaskGroupCard({ tasks, showArrival = false }: { tasks: MyTask[]; showArrival?: boolean }) {
   const markSeen = useMarkSeen();
   const head = tasks[0];
   const section = isTaskSection(head.section) ? head.section : null;
@@ -297,7 +331,7 @@ function TaskGroupCard({ tasks }: { tasks: MyTask[] }) {
       )}
     >
       <Link
-        href={cardHref(head)}
+        href={taskHref(head)}
         prefetch={false}
         onClick={() => markSeen(tasks)}
         className="flex gap-3 p-4 pb-2"
@@ -344,6 +378,17 @@ function TaskGroupCard({ tasks }: { tasks: MyTask[] }) {
           )}
 
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+            {showArrival && (() => {
+              const days = tasks.map(arrivalOf).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime());
+              const first = days[0];
+              const last = days[days.length - 1];
+              return (
+                <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
+                  <CalendarDays className="h-3 w-3" />
+                  {!first ? "Arrival date not set" : first.getTime() === last.getTime() ? `Arrival ${fmtDay(first)}` : `Arrivals ${fmtDay(first)} – ${fmtDay(last)}`}
+                </span>
+              );
+            })()}
             <span>{relationLabel}</span>
             {people && <span>{people}</span>}
             <span className="inline-flex items-center gap-1">
@@ -386,7 +431,8 @@ function TaskGroupCard({ tasks }: { tasks: MyTask[] }) {
 export default function MyTasksPage() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [query, setQuery] = useState("");
-  // "Tasks" = unresolved tasks only; "History" = every task (resolved and cancelled included).
+  // "Tasks" = the working list, split by the chips below (All / Open / New activity / Booking date);
+  // "History" = every task, most recently updated first.
   const [view, setView] = useState<ViewKey>("tasks");
   // Status (the real task statuses) and created-date filters; they apply to whichever tab is open.
   const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
@@ -399,54 +445,83 @@ export default function MyTasksPage() {
     refetchOnWindowFocus: true,
   });
 
-  // The Tasks tab only shows unresolved tasks (resolved and cancelled ones move to History).
-  // The API returns every task because other screens (e.g. the Operation desk) need them, so filter here.
-  const activeTasks = useMemo(() => tasks.filter(isOpen), [tasks]);
+  // Start of today (local), used to tell upcoming bookings from past ones. Re-read whenever the list refreshes, so
+  // it rolls over at midnight without a page reload.
+  const todayStart = useMemo(() => {
+    const n = new Date();
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks]);
+
+  // The API returns every task (other screens, e.g. the Operation desk, need them all), so each list is made here.
+  // All: every task, in the order it was sent (newest first).
+  const tasksBySent = useMemo(() => [...tasks].sort(bySentNewestFirst), [tasks]);
+  // Open: only the tasks that are still open (not resolved, not cancelled), in the API's order (new activity first).
+  const openTasks = useMemo(() => tasks.filter(isOpen), [tasks]);
+  // New activity: the open tasks somebody else did something on since the user last looked.
+  const unseenTasks = useMemo(() => openTasks.filter((t) => t.unseen), [openTasks]);
+  // Booking date: every task, ordered by the arrival date of its booking — nearest first.
+  const tasksByBookingDate = useMemo(() => [...tasks].sort(bookingDateOrder(todayStart)), [tasks, todayStart]);
+  // History: every task, most recently updated first.
+  const historyTasks = useMemo(() => [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [tasks]);
 
   // One card per itinerary-level request (see groupTasks); every other task stays its own card.
-  const entries = useMemo(() => groupTasks(activeTasks), [activeTasks]);
-
-  // History: every task, most recently updated first, grouped the same way.
-  const historyTasks = useMemo(() => [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [tasks]);
   const historyEntries = useMemo(() => groupTasks(historyTasks), [historyTasks]);
+  const counts = useMemo(
+    () => ({
+      all: groupTasks(tasksBySent).length,
+      open: groupTasks(openTasks).length,
+      unseen: groupTasks(unseenTasks).length,
+      booking: groupTasks(tasksByBookingDate).length,
+    }),
+    [tasksBySent, openTasks, unseenTasks, tasksByBookingDate],
+  );
+
+  // Open and New activity only ever hold unresolved tasks, so a Resolved / Cancelled / Unresolved filter can't apply there.
+  const openOnlyChip = view === "tasks" && (filter === "open" || filter === "unseen");
+  const statusOptions = openOnlyChip ? TASKS_TAB_STATUS_OPTIONS : HISTORY_TAB_STATUS_OPTIONS;
 
   const filtersActive = statusFilter !== "all" || isDateFilterActive(dateFilter);
   const clearFilters = () => {
     setStatusFilter("all");
     setDateFilter(DEFAULT_TASK_DATE_FILTER);
   };
-  // The Tasks tab only lists unresolved tasks, so a Resolved / Cancelled / Unresolved filter can't carry over to it.
+  const changeFilter = (next: FilterKey) => {
+    setFilter(next);
+    if ((next === "open" || next === "unseen") && !isTasksTabStatusFilter(statusFilter)) setStatusFilter("all");
+  };
   const changeView = (next: ViewKey) => {
     setView(next);
-    if (next === "tasks" && !isTasksTabStatusFilter(statusFilter)) setStatusFilter("all");
+    if (next === "tasks" && (filter === "open" || filter === "unseen") && !isTasksTabStatusFilter(statusFilter)) {
+      setStatusFilter("all");
+    }
   };
 
-  // Status / date filters are applied to the tasks first, then the rest are grouped into cards as before.
+  // The tasks of the list that is showing; status / date filters are applied to them first, then the rest are
+  // grouped into cards as before.
   const filteredEntries = useMemo(() => {
-    if (!filtersActive) return view === "history" ? historyEntries : entries;
-    const base = view === "history" ? historyTasks : activeTasks;
+    const base =
+      view === "history"
+        ? historyTasks
+        : filter === "open"
+        ? openTasks
+        : filter === "unseen"
+        ? unseenTasks
+        : filter === "booking"
+        ? tasksByBookingDate
+        : tasksBySent;
     return groupTasks(
-      base.filter((t) => taskStatusMatches(statusFilter, t.status) && taskDateMatches(t.createdAt, dateFilter)),
+      filtersActive
+        ? base.filter((t) => taskStatusMatches(statusFilter, t.status) && taskDateMatches(t.createdAt, dateFilter))
+        : base,
     );
-  }, [filtersActive, view, historyEntries, entries, historyTasks, activeTasks, statusFilter, dateFilter]);
-
-  const counts = useMemo(
-    () => ({
-      all: entries.length,
-      open: entries.filter(entryOpen).length,
-      unseen: entries.filter(entryUnseen).length,
-    }),
-    [entries],
-  );
+  }, [view, filter, historyTasks, openTasks, unseenTasks, tasksByBookingDate, tasksBySent, filtersActive, statusFilter, dateFilter]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return filteredEntries.filter((e) => {
-      // The Open / New activity chips belong to the Tasks tab; History lists everything.
-      if (view === "tasks" && filter === "open" && !entryOpen(e)) return false;
-      if (view === "tasks" && filter === "unseen" && !entryUnseen(e)) return false;
-      if (!q) return true;
-      return e.tasks.some((t) => {
+    if (!q) return filteredEntries;
+    return filteredEntries.filter((e) =>
+      e.tasks.some((t) => {
         const hay = [
           t.title, t.description, t.bookingNumber, t.bookingFileName, t.customerName, t.authorName,
           t.itineraryTitle, t.bookingItineraryTitle,
@@ -455,25 +530,30 @@ export default function MyTasksPage() {
           ...t.departmentNames, ...t.assignees.map((a) => a.name),
         ].filter(Boolean).join(" ").toLowerCase();
         return hay.includes(q);
-      });
-    });
-  }, [filteredEntries, view, filter, query]);
+      }),
+    );
+  }, [filteredEntries, query]);
 
   const FILTERS: { key: FilterKey; label: string }[] = [
     { key: "all", label: "All" },
     { key: "open", label: "Open" },
     { key: "unseen", label: "New activity" },
+    { key: "booking", label: "Booking date" },
   ];
+  // How many tasks exist at all — tells "nothing here yet" apart from "nothing matches this view".
+  const totalForView = view === "history" ? historyEntries.length : counts.all;
+  const showArrival = view === "tasks" && filter === "booking";
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-5 p-4 lg:p-6">
       <div>
         <h1 className="text-xl font-semibold text-foreground">My Tasks</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Unresolved tasks you created or that were assigned to you or your department, across all bookings — resolved and cancelled tasks are in the History tab. Click one to open the bookings
-          table it belongs to — Block Booking for block bookings, Confirm Booking for normal ones. A request sent for several
-          block bookings of an itinerary is shown as one card listing its booking files. &ldquo;Open task&rdquo; (or a booking
-          file) opens that booking&apos;s own task.
+          Tasks you created or that were assigned to you or your department, across all bookings. <strong>All</strong> lists every
+          task in the order it was sent, <strong>Open</strong> only the ones still open, and <strong>Booking date</strong> orders
+          them by the arrival date of their booking, nearest first. Click a task to open it — the booking&apos;s own task
+          section. A request sent for several block bookings of an itinerary is shown as one card listing its booking files;
+          each file opens that booking&apos;s own task.
         </p>
       </div>
 
@@ -483,7 +563,7 @@ export default function MyTasksPage() {
       {/* Tasks (unresolved only) / History (every task) */}
       <div className="flex gap-1 self-start rounded-lg bg-muted p-1 w-fit">
         {([
-          { key: "tasks", label: "Tasks", count: entries.length },
+          { key: "tasks", label: "Tasks", count: counts.all },
           { key: "history", label: "History", count: historyEntries.length },
         ] as const).map((t) => (
           <button
@@ -507,7 +587,7 @@ export default function MyTasksPage() {
             <button
               key={f.key}
               type="button"
-              onClick={() => setFilter(f.key)}
+              onClick={() => changeFilter(f.key)}
               className={cn(
                 "rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors",
                 filter === f.key
@@ -542,7 +622,7 @@ export default function MyTasksPage() {
           aria-label="Filter by status"
           className="h-9 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-orange-400"
         >
-          {(view === "tasks" ? TASKS_TAB_STATUS_OPTIONS : HISTORY_TAB_STATUS_OPTIONS).map((o) => (
+          {statusOptions.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
         </select>
@@ -598,22 +678,30 @@ export default function MyTasksPage() {
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-card p-10 text-center">
           <Inbox className="h-8 w-8 text-muted-foreground/50" />
           <p className="text-sm font-medium text-foreground">
-            {(view === "history" ? historyEntries : entries).length === 0
-              ? view === "history" ? "No task history yet" : "No unresolved tasks"
+            {totalForView === 0
+              ? view === "history" ? "No task history yet" : "No tasks yet"
               : "No tasks match this view"}
           </p>
           <p className="text-[13px] text-muted-foreground">
-            {(view === "history" ? historyEntries : entries).length === 0
+            {totalForView === 0
               ? view === "history"
                 ? "Every task you create or that is assigned to you will be listed here."
-                : "Tasks you create or that are assigned to you will show up here until they are resolved."
+                : "Tasks you create or that are assigned to you will show up here."
               : "Try a different filter or search term."}
           </p>
         </div>
       ) : (
         <div className="space-y-2.5">
+          {showArrival && (
+            <p className="text-[12px] text-muted-foreground">
+              Ordered by the booking&apos;s arrival date — the nearest upcoming booking first, then bookings that have already
+              arrived, and bookings with no date last.
+            </p>
+          )}
           {visible.map((e) =>
-            e.tasks.length > 1 ? <TaskGroupCard key={e.key} tasks={e.tasks} /> : <TaskRow key={e.key} task={e.tasks[0]} />,
+            e.tasks.length > 1
+              ? <TaskGroupCard key={e.key} tasks={e.tasks} showArrival={showArrival} />
+              : <TaskRow key={e.key} task={e.tasks[0]} showArrival={showArrival} />,
           )}
         </div>
       )}

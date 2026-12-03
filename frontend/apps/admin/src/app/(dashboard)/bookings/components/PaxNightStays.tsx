@@ -3,7 +3,6 @@
 import React, { useId, useState } from 'react';
 import { BedDouble, Building2, ChevronDown, Moon, Pencil, X } from 'lucide-react';
 import type { BookingPaxDetail } from '@/lib/api/bookingApi';
-import { toast } from '@/hooks/use-toast';
 import {
   KIND_LABEL,
   addDaysIso,
@@ -26,7 +25,6 @@ import {
   isPlaceable,
   joinableRooms,
   lineSlots,
-  paxLeftOut,
   paxPlacement,
   placePaxByDefault,
   placePaxInGroup,
@@ -44,9 +42,8 @@ import { dayHotels } from '@/lib/booking-nights';
 //
 //   PaxNightStays  → the bottom of ONE pax card: every night that is being added, with a tick for "this pax stays".
 //                    Opening a night shows the hotel's room inventory:
-//                      · Share a room      — rooms another pax already opened and that still have a free bed
-//                                            ("Share with Pax 1"). A room that is full is not offered; it comes back
-//                                            when somebody leaves it.
+//                      · Share a room      — rooms another pax already opened ("Share with Pax 1"). The beds of a room
+//                                            are shown but never enforced: any number of pax can share a room.
 //                      · Book a new room   — every room type of the hotel (a hotel without room rates only has the
 //                                            rooms of the trip stay, which are fixed).
 //   NightOverview  → one compact card per night in the Additions list: the rooms and who sleeps in each.
@@ -199,7 +196,7 @@ export function PaxRoomInventory({
   const roomText = (slot: RoomSlot) => {
     const others = (line.sharing[slot.key] ?? []).filter((id) => id !== pax.id);
     const taken = (line.sharing[slot.key] ?? []).length;
-    const beds = `${taken} of ${slot.capacity} bed${slot.capacity === 1 ? '' : 's'} taken`;
+    const beds = `${taken} pax · ${slot.capacity} bed${slot.capacity === 1 ? '' : 's'}`;
     return {
       title: others.length > 0 ? `Share with ${others.map(labelOf).join(', ')}` : `Room ${slot.roomNo} · ${slot.roomTypeName}`,
       detail: others.length > 0 ? `Room ${slot.roomNo} · ${slot.roomTypeName} · ${beds}` : `${slot.roomTypeName} · empty · ${slot.capacity} bed${slot.capacity === 1 ? '' : 's'}`,
@@ -208,13 +205,7 @@ export function PaxRoomInventory({
 
   const changeCategory = (category: string) => {
     const next = changeLineCategory(hotel, line, category);
-    const left = paxLeftOut(line.sharing, next.sharing);
-    if (left.length > 0) {
-      toast({
-        title: 'Some pax lost their room',
-        description: `${left.map(labelOf).join(', ')} — the ${category} category does not offer their room type. Choose a room for them again.`,
-      });
-    }
+    // Pax whose room type the new category does not offer are moved into its first room (see changeLineCategory).
     onChange(next);
   };
 
@@ -282,7 +273,6 @@ export function PaxRoomInventory({
         </div>
       )}
 
-      {!canAdd && rooms.length === 0 && <p className="text-[11px] text-amber-700">Every room of this stay is full.</p>}
       {!canAdd && (
         <p className="text-[11px] text-slate-400">
           This hotel has no room rates to choose from, so the night keeps the rooms of the trip stay ({hotelRoomsText(hotel) || 'as booked'}).
@@ -356,7 +346,7 @@ const beds = (n: number) => `${n} bed${n === 1 ? '' : 's'}`;
  *   · the hotel's room inventories (room categories), each a dropdown — when the hotel has none, its room types are
  *     shown directly, with no inventory level;
  *   · inside an inventory: EVERY room type of it ("Sleeps 3"), and straight after them "Share room with Pax A" /
- *     "Share room with Pax B" for every room another pax already opened in THAT inventory (a full room is shown, disabled).
+ *     "Share room with Pax B" for every room another pax already opened in THAT inventory (a room is never blocked for being "full").
  * Picking a room type opens a NEW room for this pax; picking "Share room with …" puts the pax in that room, so a pax
  * can share a twin opened by Pax A and another pax a triple opened by Pax B, on the same night.
  *
@@ -417,16 +407,15 @@ function PaxHotelTree({
           {slots.map((slot) => {
             const ids = line.sharing[slot.key] ?? [];
             const mine = ids.includes(pax.id);
-            const full = !mine && ids.length >= slot.capacity;
             const others = ids.filter((id) => id !== pax.id);
             return (
               <RoomChoice
                 key={slot.key}
                 name={radioName}
                 checked={mine}
-                disabled={disabled || full}
+                disabled={disabled}
                 title={others.length > 0 ? `Share room with ${others.map(labelOf).join(', ')}` : `Room ${slot.roomNo} · ${slot.roomTypeName}`}
-                detail={`Room ${slot.roomNo} · ${slot.roomTypeName} · Sleeps ${slot.capacity} · ${ids.length} of ${slot.capacity} taken${full ? ' · Full' : ''}`}
+                detail={`Room ${slot.roomNo} · ${slot.roomTypeName} · ${slot.capacity} bed${slot.capacity === 1 ? '' : 's'} · ${ids.length} pax`}
                 onSelect={() => onChange(placePaxInRoom(view.options, line, pax.id, slot.key, false))}
               />
             );
@@ -480,15 +469,14 @@ function PaxHotelTree({
               const ids = catView.line.sharing[slot.key] ?? [];
               const others = ids.filter((id) => id !== pax.id);
               const mine = ids.includes(pax.id);
-              const isFull = !mine && ids.length >= slot.capacity;
               return (
                 <RoomChoice
                   key={slot.key}
                   name={radioName}
                   checked={mine && !placement?.owner}
-                  disabled={disabled || isFull}
+                  disabled={disabled}
                   title={`Share room with ${others.map(labelOf).join(', ')}`}
-                  detail={`${slot.roomTypeName} · Room ${slot.roomNo} · ${ids.length} of ${slot.capacity} ${slot.capacity === 1 ? 'bed' : 'beds'} taken${isFull ? ' · Full' : ''}`}
+                  detail={`${slot.roomTypeName} · Room ${slot.roomNo} · ${slot.capacity} ${slot.capacity === 1 ? 'bed' : 'beds'} · ${ids.length} pax`}
                   onSelect={() => onPick({ kind: 'share', lineIndex: catView.index, slotKey: slot.key })}
                 />
               );
@@ -846,13 +834,8 @@ function NightStayRow<T extends NightAddition>({
   const toggle = (on: boolean) => {
     const next = setPaxStays(item, hotels, pax.id, on);
     if (on) {
-      if (!paxStaysOn(next, hotels, pax.id)) {
-        toast({
-          title: 'No room is free',
-          description: `${paxLabel(pax)} could not be placed in a room on this night. Free a bed in one of its rooms first.`,
-        });
-        return;
-      }
+      // A room is never "full", so a ticked pax is always placed; this only guards a night with no room at all.
+      if (!paxStaysOn(next, hotels, pax.id)) return;
       setExpanded(true);
     }
     onChange(next);

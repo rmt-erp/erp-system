@@ -287,6 +287,19 @@ export class BookingVendorEmailService {
     return lines;
   }
 
+  /**
+   * Room CATEGORY of a stay = the hotel's room inventory the rooms were picked from. It is read from the stay itself
+   * (`selectedInventoryName` / `hotelInventory`); a stay saved without that snapshot gets the hotel's first room inventory
+   * (Vendor → Room inventory), the same fallback the plan page's room picker uses. Stays with no rooms are left alone.
+   */
+  private fillStayRoomCategory(lines: VendorEmailLine[], vendor: Vendor | null): void {
+    const fallback = (vendor?.hotelRooms ?? []).map((r) => r?.name?.trim()).find((n): n is string => !!n) ?? null;
+    if (!fallback) return;
+    for (const l of lines) {
+      if (l.stay && !l.stay.category && l.stay.rooms.length > 0) l.stay.category = fallback;
+    }
+  }
+
   /** The booking's quotation (QT) reference number, or '' when it did not come from a quotation. */
   private async qtRefFor(booking: Booking): Promise<string> {
     if (!booking.quotationId) return '';
@@ -657,6 +670,7 @@ export class BookingVendorEmailService {
       await this.invoices.assertVendorUnlocked(booking.id, q.section, q.vendorId, lines[0].vendorName, user);
     }
     const vendor = await this.vendorRepo.findOne({ where: { id: q.vendorId } });
+    this.fillStayRoomCategory(lines, vendor);
     const vendorInfo = { name: vendor?.name ?? lines[0].vendorName, contactPerson: vendor?.contactPerson ?? null };
 
     const { saved, chosen, builtInIsDefault } = await this.pickTemplate(q.kind, q.section, q.templateId);
@@ -755,6 +769,7 @@ export class BookingVendorEmailService {
       await this.invoices.assertVendorUnlocked(booking.id, dto.section, dto.vendorId, lines[0].vendorName, user);
     }
     const vendor = await this.vendorRepo.findOne({ where: { id: dto.vendorId } });
+    this.fillStayRoomCategory(lines, vendor);
     const vendorInfo = { name: vendor?.name ?? lines[0].vendorName, contactPerson: vendor?.contactPerson ?? null };
 
     // Sent AS the office user (so the vendor's reply reaches that person) — same rule as emailing the customer PDF.
