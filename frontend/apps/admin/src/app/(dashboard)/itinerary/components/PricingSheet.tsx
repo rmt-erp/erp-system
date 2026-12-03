@@ -1847,9 +1847,10 @@ function SingleSupplementVerifyBody({
  * reverts to the auto calculation.
  */
 function TourLeaderPriceOverridePopover({
-  value, onSave,
-}: { value: number | null; onSave: (value: number | null) => void }) {
+  value, onSave, variant = "hotel",
+}: { value: number | null; onSave: (value: number | null) => void; variant?: "hotel" | "item" }) {
   const [open, setOpen] = useState(false);
+  const isItem = variant === "item";
   const [draft, setDraft] = useState<string>(value != null ? String(value) : "");
   const isOverridden = value != null;
 
@@ -1868,9 +1869,13 @@ function TourLeaderPriceOverridePopover({
         <button
           type="button"
           title={
-            isOverridden
-              ? `Nepalese Tour Leader room price manually set to ${fmtUSD(value!)} — click to change or clear`
-              : "Set a fixed Nepalese Tour Leader room price for this hotel (overrides the auto room-price calculation)"
+            isItem
+              ? (isOverridden
+                  ? `Tour Leader price manually set to ${fmtUSD(value!)} per leader — click to change or clear`
+                  : "Set a custom Tour Leader price for this item (overrides the auto-assigned price)")
+              : (isOverridden
+                  ? `Nepalese Tour Leader room price manually set to ${fmtUSD(value!)} — click to change or clear`
+                  : "Set a fixed Nepalese Tour Leader room price for this hotel (overrides the auto room-price calculation)")
           }
           style={{
             background: "none", border: "none", cursor: "pointer", padding: 0,
@@ -1882,12 +1887,12 @@ function TourLeaderPriceOverridePopover({
       </PopoverTrigger>
       <PopoverContent align="end" style={{ width: 270, maxWidth: "94vw", padding: 12 }}>
         <div style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", marginBottom: 4 }}>
-          Nepalese Tour Leader Room Price
+          {isItem ? "Tour Leader Price (per leader)" : "Nepalese Tour Leader Room Price"}
         </div>
         <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8, lineHeight: 1.4 }}>
-          Some properties charge a fixed rate for a Nepalese Tour Leader instead of the group's own room rate.
-          Set it here to override the auto-calculated price for this hotel — it's still split across the
-          group's pax columns the same way.
+          {isItem
+            ? "Set a custom price per tour leader to override the auto-assigned price for this item. It is multiplied by the number of tour leaders and still split across the group's pax columns the same way."
+            : "Some properties charge a fixed rate for a Nepalese Tour Leader instead of the group's own room rate. Set it here to override the auto-calculated price for this hotel — it's still split across the group's pax columns the same way."}
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ fontSize: 12, color: "#475569" }}>$</span>
@@ -1897,7 +1902,7 @@ function TourLeaderPriceOverridePopover({
             step="0.01"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Auto (room price)"
+            placeholder={isItem ? "Auto (assigned price)" : "Auto (room price)"}
             style={{ flex: 1, fontSize: 12, padding: "4px 6px", border: "1px solid #CBD5E1", borderRadius: 4 }}
           />
         </label>
@@ -2204,7 +2209,7 @@ function DataRow({
    * read-only viewer can still see a hotel has a manual price without being
    * able to change it.
    */
-  priceOverride?: { value: number | null; onSave?: (value: number | null) => void };
+  priceOverride?: { value: number | null; onSave?: (value: number | null) => void; variant?: "hotel" | "item" };
 }) {
   const s = alt ? STYLE.alt : STYLE.white;
 
@@ -2242,10 +2247,12 @@ function DataRow({
           {verify && verify.length > 0 && <PriceVerifyPopover entries={verify} />}
           {priceOverride && (
             priceOverride.onSave ? (
-              <TourLeaderPriceOverridePopover value={priceOverride.value} onSave={priceOverride.onSave} />
+              <TourLeaderPriceOverridePopover value={priceOverride.value} onSave={priceOverride.onSave} variant={priceOverride.variant} />
             ) : priceOverride.value != null ? (
               <span
-                title={`Nepalese Tour Leader room price manually set to ${fmtUSD(priceOverride.value)}`}
+                title={priceOverride.variant === "item"
+                  ? `Tour Leader price manually set to ${fmtUSD(priceOverride.value)} per leader`
+                  : `Nepalese Tour Leader room price manually set to ${fmtUSD(priceOverride.value)}`}
                 style={{ display: "inline-flex", alignItems: "center" }}
               >
                 <Pencil size={12} style={{ color: "#B45309" }} />
@@ -2538,9 +2545,16 @@ export interface PricingSheetProps {
    * control read-only.
    */
   onSetTourLeaderRoomPrice?: (line: TourLeaderHotelLine, value: number | null) => void;
+  /**
+   * Sets (or, passed `null`, clears) a custom per-tour-leader price for a
+   * Tour Leader Permit / Airline / Activity Supplier row, overriding the
+   * auto-assigned unit price — see computeTourLeaderItemsCosting's
+   * `_tourLeaderManualUnitPrice`. Omit to render the control read-only.
+   */
+  onSetTourLeaderItemPrice?: (line: TourLeaderItemLine, value: number | null) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, onSetTransportCellPrice, onSetPartnerInboundCellPrice, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, onSetTransportCellPrice, onSetPartnerInboundCellPrice, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice, onSetTourLeaderItemPrice }: PricingSheetProps) {
   const isAdminTier = useIsAdminTier();
   const isSuperAdmin = useIsSuperAdmin();
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
@@ -3176,7 +3190,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     const rowKey = `item-${i}`;
                     const tlCount = itinerary.tourLeaderCount ?? 0;
                     const tlBreakdowns = paxList.map((pax) => [
-                      `[${line.category}] unit price ${fmtUSD(line.unitPrice)} × ${tlCount} tour leader(s) = ${fmtUSD(line.totalUsd)}`,
+                      `[${line.category}] ${line.isManualPrice ? "manual " : ""}unit price ${fmtUSD(line.unitPrice)} × ${tlCount} tour leader(s) = ${fmtUSD(line.totalUsd)}`,
                       `÷ ${pax} pax in this column = ${fmtUSD(pax > 0 ? line.totalUsd / pax : 0)}`,
                       "(Unless this column was individually zeroed — hover the ✕ button to change it.)",
                     ]);
@@ -3196,6 +3210,13 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         rowHovered={!readOnly && hoveredTourLeaderRowRemove === rowKey}
                         onRowHover={(v) => setHoveredTourLeaderRowRemove(v ? rowKey : null)}
                         onRemoveRow={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("item", line, "remove")}
+                        priceOverride={{
+                          value: line.isManualPrice ? line.unitPrice : null,
+                          variant: "item",
+                          onSave: readOnly || !onSetTourLeaderItemPrice
+                            ? undefined
+                            : (value) => onSetTourLeaderItemPrice(line, value),
+                        }}
                       />
                     );
                   })}
