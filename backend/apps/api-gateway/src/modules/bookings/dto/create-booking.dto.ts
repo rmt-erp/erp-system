@@ -108,9 +108,21 @@ export class BookingPaxDetailDto {
   @IsOptional()
   label?: string;
 
-  @ApiProperty({ description: 'Pax name exactly as printed on passport' })
+  @ApiProperty({ description: 'Full name exactly as printed on passport. Built from firstName + lastName when those are sent.' })
   @IsString()
   paxName: string;
+
+  @ApiPropertyOptional({ description: 'First name as on the passport. Optional — bookings saved before the name was split only have paxName.' })
+  @IsString()
+  @MaxLength(150)
+  @IsOptional()
+  firstName?: string;
+
+  @ApiPropertyOptional({ description: 'Last name as on the passport. Always stored in capital letters. Optional — see firstName.' })
+  @IsString()
+  @MaxLength(150)
+  @IsOptional()
+  lastName?: string;
 
   @ApiPropertyOptional({ description: "Traveller's own email — used as a send-to address for the itinerary PDF" })
   @IsEmail()

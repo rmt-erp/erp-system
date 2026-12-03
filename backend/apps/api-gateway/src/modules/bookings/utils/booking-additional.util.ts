@@ -126,7 +126,7 @@ function normalizeRoomSharing(raw: unknown): { roomTypeName: string; paxIds: str
 /**
  * Room-by-room list of a night (`_nightRooms` on a hotel line): { roomNo, roomTypeName, paxIds } per physical room.
  *   • the room type has to be one the line carries (`_assignedRoomTypes`), and a type has no more rooms than its quantity;
- *   • a pax is in ONE room only, and a room never holds more pax than its capacity;
+ *   • a pax is in ONE room only; a room's capacity is NOT enforced (staff may put any number of pax in a room);
  *   • room numbers are whole numbers, listed once, in order.
  * Returns undefined when nothing usable is left. A broken list is refused (not silently fixed) so nobody is told
  * the wrong person sleeps in the wrong room.
@@ -135,12 +135,10 @@ function normalizeNightRooms(raw: unknown, hotel: any): { roomNo: number; roomTy
   if (!Array.isArray(raw)) return undefined;
   const carried: any[] = asList(hotel?._assignedRoomTypes);
   const quantityOf = new Map<string, number>();
-  const capacityOf = new Map<string, number>();
   for (const r of carried) {
     const name = text(r?.roomTypeName);
     if (!name) continue;
     quantityOf.set(name, Number(r?._quantity) >= 1 ? Math.floor(Number(r._quantity)) : 1);
-    capacityOf.set(name, Number(r?.capacity) >= 1 ? Math.floor(Number(r.capacity)) : 1);
   }
   const hotelName = text(hotel?.vendorName) || 'the hotel';
   const seenNo = new Set<number>();
@@ -163,10 +161,6 @@ function normalizeNightRooms(raw: unknown, hotel: any): { roomNo: number; roomTy
     for (const id of paxIds) {
       if (seenPax.has(id)) throw new RevisionValidationError(`A pax cannot sleep in two rooms at ${hotelName} on the same night`);
       seenPax.add(id);
-    }
-    const cap = capacityOf.get(roomTypeName);
-    if (cap && paxIds.length > cap) {
-      throw new RevisionValidationError(`Room ${roomNo} (${roomTypeName}) at ${hotelName} holds ${cap} pax but ${paxIds.length} were placed in it`);
     }
     out.push({ roomNo, roomTypeName, paxIds });
   }
@@ -429,7 +423,7 @@ function paxRoomsOfDay(day: any): Map<string, NightRoomRef> {
  * Applies `updates` to the pre / post nights in `days` (day numbers as they are in `days`). Pure — nothing is mutated.
  *   • only a pre night / post night can be updated, each day once, each hotel line once;
  *   • the hotel line has to carry its rooms, and EVERY booked room has to be listed (a room may be empty);
- *   • the room rules of a new night apply: room types and quantities as booked, one room per pax, no room over capacity;
+ *   • the room rules of a new night apply: room types and quantities as booked, one room per pax (capacity is not enforced);
  *   • the pax have to be pax of the booking.
  * A hotel line whose rooms end up with nobody in them carries no `_nightRooms` any more (the same as a night that was
  * saved without pax).

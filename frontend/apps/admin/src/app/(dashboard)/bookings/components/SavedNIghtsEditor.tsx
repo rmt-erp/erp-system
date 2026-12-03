@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import { Building2, Check, Moon, Pencil, Plus, RotateCcw, Trash2, Loader2, X } from 'lucide-react';
-import { selectClass } from './FlightFields';
+import { DateField, selectClass } from './FlightFields';
 import { HotelCard } from './AdditionalHotelPicker';
-import { hotelNameOf, type ExistingNightView } from './PaxNightStays';
+import { hotelNameOf, paxLabel, type ExistingNightView } from './PaxNightStays';
+import type { BookingPaxDetail } from '@/lib/api/bookingApi';
 import {
   KIND_LABEL,
   MAX_ROOMS_PER_TYPE,
@@ -16,20 +17,23 @@ import {
   hotelCategories,
   hotelRoomsText,
   isIsoDate,
-  pruneSharing,
   renameRoomType,
   roomOptionsOf,
   withVendorInventory,
   type NightHotelChoice,
   type PaxSharing,
 } from '@/lib/booking-additional';
+import { hotelGroups, keepPaxInRooms, movePaxToRoom } from '@/lib/booking-night-pax';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The pre nights / post nights that are ALREADY in the booking, on the Pre night / Post night step.
 //
-//   Edit   → the hotel (Update to search another), the room inventory (category) and the room types / number of rooms.
+//   Edit   → the hotel (Update to search another), the room inventory (category), the room types / number of rooms and
+//            WHO SLEEPS WHERE (move a pax to another room, share a room, take a pax out). A room's beds are shown but
+//            never enforced — any number of pax can share a room.
 //            "Save changes" replaces the saved night by its edited version in the booking AT ONCE (one version).
-//            Pax who slept in the night stay in it when the hotel is the same and their room type still exists.
+//            Pax who slept in the night stay in it when the hotel is the same; a pax whose room is removed moves to the
+//            first room that is left (nobody is dropped).
 //   Delete → asks "Delete?" and then removes the night from the booking AT ONCE (one version).
 //
 // The server refuses a removal when the night has a valid voucher or a price on the invoice (it says which).
@@ -37,6 +41,8 @@ import {
 
 /** What "Apply" hands back for one saved night. */
 export interface SavedNightEdit {
+  /** yyyy-MM-dd — the date of the night as edited (the saved date unless the user changed it). */
+  date: string;
   /** The hotel line(s) of the new night (carrying their rate card), without the old pax-in-room lists. */
   hotels: any[];
   choices: NightHotelChoice[];
@@ -77,7 +83,7 @@ function RoomsFields({
     );
   }
 
-  const commit = (next: NightHotelChoice, nextSharing: PaxSharing = sharing) => onChange(next, pruneSharing(slotsOf(hotel, next), nextSharing));
+  const commit = (next: NightHotelChoice, nextSharing: PaxSharing = sharing) => onChange(next, keepPaxInRooms(slotsOf(hotel, next), nextSharing));
   const used = new Set(choice.rooms.map((r) => r.roomTypeName));
   const nextFree = options.find((o) => !used.has(o.roomTypeName));
 
@@ -168,12 +174,66 @@ function RoomsFields({
   );
 }
 
+/**
+ * Who sleeps in which room of ONE hotel line: one dropdown per pax ("Not staying" or any room). Moving a pax to a room
+ * that already has pax in it makes them share it; a room is never refused for being "full".
+ */
+function PaxRoomAssign({
+  hotel,
+  choice,
+  sharing,
+  pax,
+  disabled,
+  onAssign,
+}: {
+  hotel: any;
+  choice: NightHotelChoice;
+  sharing: PaxSharing;
+  pax: BookingPaxDetail[];
+  disabled: boolean;
+  onAssign: (paxId: string, slotKey: string | null) => void;
+}) {
+  const slots = slotsOf(hotel, choice);
+  if (pax.length === 0 || slots.length === 0) return null;
+  const roomOf = new Map<string, string>();
+  for (const s of slots) for (const id of sharing[s.key] ?? []) if (!roomOf.has(id)) roomOf.set(id, s.key);
+  const countIn = (key: string) => (sharing[key] ?? []).length;
+
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[11px] font-semibold text-slate-600">Who sleeps where</p>
+      <ul className="space-y-1.5">
+        {pax.map((p) => (
+          <li key={p.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2">
+            <span className="truncate text-[11px] font-medium text-slate-700">{paxLabel(p)}</span>
+            <select
+              value={roomOf.get(p.id) ?? ''}
+              disabled={disabled}
+              aria-label={`Room of ${paxLabel(p)} at ${hotelNameOf(hotel)}`}
+              onChange={(e) => onAssign(p.id, e.target.value || null)}
+              className={selectClass}
+            >
+              <option value="">Not staying</option>
+              {slots.map((s) => (
+                <option key={s.key} value={s.key}>
+                  Room {s.roomNo} · {s.roomTypeName} ({countIn(s.key)} pax · {s.capacity} bed{s.capacity === 1 ? '' : 's'})
+                </option>
+              ))}
+            </select>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** The editor of ONE saved night. Starts from the night as saved; "Apply" hands the result to the modal. */
 export function SavedNightEditPanel({
   night,
   inventoryByVendor,
   nprPerUsd,
   disabled,
+  pax = [],
   onApply,
   onCancel,
 }: {
@@ -181,6 +241,8 @@ export function SavedNightEditPanel({
   inventoryByVendor: Map<string, any[]>;
   nprPerUsd?: number | null;
   disabled: boolean;
+  /** The booking's pax (as edited) — used to choose who sleeps in which room of the night. */
+  pax?: BookingPaxDetail[];
   onApply: (edit: SavedNightEdit) => void;
   onCancel: () => void;
 }) {
@@ -189,6 +251,8 @@ export function SavedNightEditPanel({
   const originalChoices = original.map((h) => defaultNightChoice(h));
   const originalSharing = night.baseline.sharing;
 
+  // The date of the night is editable too; it starts as saved.
+  const [date, setDate] = useState<string>(isIsoDate(night.date) ? night.date : '');
   const [hotels, setHotels] = useState<any[]>(original);
   const [picked, setPicked] = useState(false);
   const [choices, setChoices] = useState<NightHotelChoice[]>(originalChoices);
@@ -210,11 +274,27 @@ export function SavedNightEditPanel({
     setSharing(originalSharing);
   };
 
+  // Puts ONE pax in a room of hotel line `i` (or out of it). A pax sleeps in one room of a hotel only, so they leave
+  // the other lines of the same hotel.
+  const assign = (i: number, paxId: string, slotKey: string | null) =>
+    setSharing((all) => {
+      const group = hotelGroups(hotels).find((g) => g.includes(i)) ?? [i];
+      return hotels.map((_, j) => {
+        const cur = all[j] ?? {};
+        if (j === i) return movePaxToRoom(cur, paxId, slotKey);
+        return slotKey && group.includes(j) ? movePaxToRoom(cur, paxId, null) : cur;
+      });
+    });
+
   const missingRooms = hotels.some((h, i) => hasRoomChoice(h) && (choices[i]?.rooms.length ?? 0) === 0);
   const carried = new Set(sharing.flatMap((s) => Object.values(s).flat())).size;
 
   return (
     <div className="space-y-3 rounded-lg border border-slate-300 bg-slate-50/60 px-3 py-3">
+      <div className="max-w-[14rem]">
+        <DateField id={`saved-night-date-${night.dayNumber}`} label="Date" value={date} onChange={setDate} disabled={disabled} />
+      </div>
+
       <HotelCard
         label={label}
         hotels={hotels}
@@ -241,15 +321,23 @@ export function SavedNightEditPanel({
               setSharing((all) => hotels.map((_, j) => (j === i ? s : (all[j] ?? {}))));
             }}
           />
+          <PaxRoomAssign
+            hotel={h}
+            choice={choices[i] ?? defaultNightChoice(h)}
+            sharing={sharing[i] ?? {}}
+            pax={pax}
+            disabled={disabled}
+            onAssign={(paxId, slotKey) => assign(i, paxId, slotKey)}
+          />
         </div>
       ))}
 
       <p className="text-[11px] text-slate-500">
         {picked
-          ? 'A different hotel: the pax of this night are not carried over — tick them again in their card.'
+          ? 'A different hotel: the pax of this night are not carried over — choose who sleeps where above, or tick them again in their card.'
           : carried > 0
-            ? `${carried} pax stay in their rooms (a pax whose room type is changed away stays with that room).`
-            : 'Nobody is placed in this night yet; choose who stays in the pax cards.'}{' '}
+            ? `${carried} pax stay in their rooms (a pax whose room is removed moves to the first room that is left).`
+            : 'Nobody is placed in this night yet; choose who sleeps where above, or tick them in the pax cards.'}{' '}
         “Save changes” replaces the saved night in the booking right away.
       </p>
 
@@ -263,15 +351,79 @@ export function SavedNightEditPanel({
         </button>
         <button
           type="button"
-          disabled={disabled || missingRooms || hotels.length === 0}
-          title={missingRooms ? 'Choose at least one room type' : undefined}
-          onClick={() => onApply({ hotels, choices, sharing })}
+          disabled={disabled || missingRooms || hotels.length === 0 || !isIsoDate(date)}
+          title={!isIsoDate(date) ? 'Choose a date first' : missingRooms ? 'Choose at least one room type' : undefined}
+          onClick={() => onApply({ date, hotels, choices, sharing })}
           className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
         >
           <Check className="h-3.5 w-3.5" />
           Save changes
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The pax of ONE saved night: for each hotel, room by room (room number + type), which pax sleep in it — so it is clear
+ * who shares with whom. Read-only; to change who stays, use the pax cards. Nothing is shown for a booking with no pax details.
+ */
+function SavedNightPaxDetails({ night, pax }: { night: ExistingNightView; pax: BookingPaxDetail[] }) {
+  if (pax.length === 0) return null;
+  const nameOf = (id: string) => {
+    const p = pax.find((x) => x.id === id);
+    return p ? paxLabel(p) : 'Pax';
+  };
+  const stayingIds = new Set(night.hotels.flatMap((h) => h.rooms.flatMap((r) => r.paxIds)));
+  const staying = pax.filter((p) => stayingIds.has(p.id)).length;
+  const notStaying = pax.filter((p) => !stayingIds.has(p.id));
+  const hasRooms = night.hotels.some((h) => h.rooms.length > 0);
+
+  return (
+    <div className="border-t border-slate-100 px-4 py-2.5 space-y-2">
+      <p className="text-[11px] font-semibold text-slate-700">
+        Pax details <span className="font-normal text-slate-500">· {staying} of {pax.length} pax staying</span>
+      </p>
+      {!hasRooms ? (
+        <p className="text-[11px] text-slate-500">No rooms were saved on this night, so no pax are assigned to it.</p>
+      ) : (
+        night.hotels.map((h, hi) => (
+          <div key={`${h.name}-${hi}`} className="space-y-1">
+            {night.hotels.length > 1 && (
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
+                <Building2 className="h-3 w-3 text-slate-400" />
+                {h.name}
+              </p>
+            )}
+            {h.rooms.length === 0 ? (
+              <p className="text-[11px] text-slate-500">No rooms were saved for {h.name}.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-[11px]">
+                {h.rooms.map((r) => (
+                  <li key={`${r.roomNo}-${r.roomTypeName}`} className="flex items-start gap-2 px-2.5 py-1.5">
+                    <span className="w-40 shrink-0 font-medium text-slate-800">
+                      Room {r.roomNo} · {r.roomTypeName}
+                    </span>
+                    <span className="min-w-0 flex-1 text-slate-600">
+                      {r.paxIds.length > 0 ? (
+                        <>
+                          {r.paxIds.map(nameOf).join(', ')}
+                          {r.paxIds.length > 1 && <span className="text-slate-400"> — sharing</span>}
+                        </>
+                      ) : (
+                        <span className="text-slate-400">Empty</span>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))
+      )}
+      {hasRooms && notStaying.length > 0 && (
+        <p className="text-[11px] text-slate-400">Not staying this night: {notStaying.map(paxLabel).join(', ')}</p>
+      )}
     </div>
   );
 }
@@ -287,6 +439,7 @@ export function SavedNightsEditor({
   nprPerUsd,
   disabled,
   loadingRooms,
+  pax = [],
   onDelete,
   onApply,
 }: {
@@ -297,6 +450,8 @@ export function SavedNightsEditor({
   nprPerUsd?: number | null;
   disabled: boolean;
   loadingRooms: boolean;
+  /** The booking's pax — used to show, for each saved night, which pax sleep in which room. */
+  pax?: BookingPaxDetail[];
   onDelete: (dayNumber: number) => void;
   onApply: (night: ExistingNightView, edit: SavedNightEdit) => void;
 }) {
@@ -387,6 +542,8 @@ export function SavedNightsEditor({
                   )}
                 </div>
 
+                <SavedNightPaxDetails night={n} pax={pax} />
+
                 {open && (
                   <div className="border-t border-slate-100 px-4 py-3">
                     {loadingRooms ? (
@@ -397,6 +554,7 @@ export function SavedNightsEditor({
                         inventoryByVendor={inventoryByVendor}
                         nprPerUsd={nprPerUsd}
                         disabled={disabled}
+                        pax={pax}
                         onCancel={() => setEditing(null)}
                         onApply={(edit) => {
                           setEditing(null);

@@ -611,6 +611,8 @@ interface StayVisit {
   checkIn: string | null;
   checkOut: string | null;
   rooms: Map<string, number>;
+  /** Room CATEGORIES (the hotel's room inventory names) the rooms come from — not room types. */
+  categories: Set<string>;
   meals: Set<string>;
 }
 
@@ -651,11 +653,12 @@ function groupStayVisits(lines: VendorEmailLine[]): {
       v = last!;
       if (n.checkOut && (!v.checkOut || n.checkOut > v.checkOut)) v.checkOut = n.checkOut;
     } else {
-      v = { checkIn: n.checkIn, checkOut: n.checkOut, rooms: new Map(), meals: new Set() };
+      v = { checkIn: n.checkIn, checkOut: n.checkOut, rooms: new Map(), categories: new Set(), meals: new Set() };
       visits.push(v);
     }
     // Same room type on several nights of one visit is the same rooms, not extra rooms.
     for (const r of n.l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
+    if (n.l.stay?.category) v.categories.add(n.l.stay.category);
     for (const m of n.l.stay?.mealPlans ?? []) v.meals.add(m);
   }
 
@@ -664,6 +667,7 @@ function groupStayVisits(lines: VendorEmailLine[]): {
     if (!v) return;
     for (const l of extra) {
       for (const r of l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
+      if (l.stay?.category) v.categories.add(l.stay.category);
       for (const m of l.stay?.mealPlans ?? []) v.meals.add(m);
     }
   };
@@ -716,7 +720,7 @@ export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsC
         ...(post ? [['Post-night Date', post] as [string, string]] : []),
         [hasExtras ? 'No. of Nights (excl. pre/post-night)' : 'No. of Nights', nightCount ? String(nightCount) : '—'],
         ['No. of Rooms', roomCount ? String(roomCount) : '—'],
-        ['Room Category', [...st.rooms.entries()].map(([n, c]) => `${c} ${n}`).join(' + ') || '—'],
+        ['Room Category', [...st.categories].join(' + ') || '—'],
         ['No. of Guests', ctx.guests || '—'],
         ['Meal Plan', [...st.meals].join(', ') || '—'],
       ];
@@ -919,7 +923,7 @@ function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[]
  *   NO OF PAX: 06 + 01 (CEO)                       "+ 01 (title)" only when the itinerary has a tour leader
  *   ROOMS REQUIRED: 03 TWN + 01 SGL (CEO ON FOC)   the tour leader's room is added only with a tour leader
  *   MEAL PLAN: EP BASIS
- *   ROOM CATEGORY: <room types booked on the itinerary>
+ *   ROOM CATEGORY: <the hotel's room category (room inventory) the rooms were picked from — not the room types>
  *   BOOKING REF NO: <QT number>
  *   NAME OF CEO: To be Advised                     only with a tour leader — the selected guide, else "To be Advised"
  *
@@ -939,9 +943,12 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
   // Whole-trip room list: the most rooms of a type any visit needs (the same room type on two visits is the same rooms).
   const roomsByName = new Map<string, number>();
   const meals: string[] = [];
+  // Room CATEGORIES (the hotel's room inventory the rooms were picked from) — the room types sit inside them.
+  const categories: string[] = [];
   for (const v of visits) {
     for (const [name, count] of v.rooms) roomsByName.set(name, Math.max(roomsByName.get(name) ?? 0, count));
     for (const m of v.meals) if (!meals.includes(m)) meals.push(m);
+    for (const c of v.categories) if (!categories.includes(c)) categories.push(c);
   }
   const countByCode = new Map<string, number>();
   for (const [name, count] of roomsByName) {
@@ -973,7 +980,7 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
     // A hotel with no room selected on the itinerary has no room details to show.
     ...(hasRooms ? [`ROOMS REQUIRED: ${e(roomsText)}`] : []),
     `MEAL PLAN: ${e(meals.map(mealPlanText).join(', ') || '—')}`,
-    ...(hasRooms ? [`ROOM CATEGORY: ${e([...roomsByName.keys()].join(' + ') || '—')}`] : []),
+    ...(hasRooms ? [`ROOM CATEGORY: ${e(categories.join(' + ') || '—')}`] : []),
     `${isFinal ? 'QT REF NO' : 'BOOKING REF NO'}: ${e(ctx.bookingReference || '—')}`,
     ...(isFinal ? ['CLIENT NAME: Attached Rooming List'] : []),
     ...(tl ? [`NAME OF ${e(title)}: ${e(tl.name.trim() || 'To be Advised')}${leaderContact ? ` ${e(leaderContact)}` : ''}`] : []),

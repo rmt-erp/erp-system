@@ -34,6 +34,9 @@ async function bootstrap() {
   });
 
   // ── Body size limit ───────────────────────────────────────────────────────
+  // Booking memos have no text limit (long emails with embedded pictures), so their routes get a much larger body
+  // allowance. This must be registered BEFORE the global parser below: once a body is parsed, later parsers skip it.
+  app.use(/^\/api\/(v\d+\/)?bookings\/[^/]+\/memos/, express.json({ limit: '200mb', strict: false }));
   app.use(express.json({ limit: '10mb', strict: false }));
   app.use(express.urlencoded({ limit: '10mb', extended: true }));
 

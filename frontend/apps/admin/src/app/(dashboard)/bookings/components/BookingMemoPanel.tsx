@@ -18,8 +18,6 @@ const RichTextEditor = dynamic(() => import('./RichTextEditor').then((m) => m.Ri
 });
 
 const TITLE_MAX = 200;
-/** Same limit as the API (MEMO_TEXT_MAX) — the memo is HTML, so it is far longer than the words in it. */
-const HTML_MAX = 200000;
 
 const errMsg = (e: any, fallback: string) =>
   e?.response?.data?.message
@@ -111,11 +109,9 @@ export function BookingMemoPanel({ bookingId }: { bookingId: string }) {
     onError: (e: any) => toast({ title: 'Could not remove the memo', description: errMsg(e, 'Please try again.'), variant: 'destructive' }),
   });
 
-  const tooLong = html.length > HTML_MAX;
-  const canSave = title.trim().length > 0 && hasRichContent(html) && !tooLong && !save.isPending;
-  const editTooLong = editHtml.length > HTML_MAX;
+  const canSave = title.trim().length > 0 && hasRichContent(html) && !save.isPending;
   const editDirty = editTitle !== editBase.title || editHtml !== editBase.html;
-  const canUpdate = editTitle.trim().length > 0 && hasRichContent(editHtml) && !editTooLong && editDirty && !update.isPending;
+  const canUpdate = editTitle.trim().length > 0 && hasRichContent(editHtml) && editDirty && !update.isPending;
   const myId = (user as any)?.id as string | undefined;
   const canManage = (m: BookingMemo) => isAdmin || (!!myId && m.authorId === myId);
 
@@ -245,7 +241,6 @@ export function BookingMemoPanel({ bookingId }: { bookingId: string }) {
                     enableAiAssist={false}
                   />
                 </div>
-                {tooLong && <p className="mt-1 text-[11px] text-rose-600">This memo is too long to save — remove some content or large pictures.</p>}
               </div>
 
               <div className="flex justify-end">
@@ -373,7 +368,6 @@ export function BookingMemoPanel({ bookingId }: { bookingId: string }) {
                           enableAiAssist={false}
                         />
                       </div>
-                      {editTooLong && <p className="mt-1 text-[11px] text-rose-600">This memo is too long to save — remove some content or large pictures.</p>}
                     </div>
                     <div className="flex justify-end gap-2">
                       <button
