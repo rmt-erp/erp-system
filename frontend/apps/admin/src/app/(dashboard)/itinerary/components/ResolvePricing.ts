@@ -3110,6 +3110,22 @@ export interface TourLeaderItemLine {
   _selIndex: number;
   /** Which array `_selIndex` refers to — lets the UI locate the underlying selection. */
   _selectionType: "permit" | "airline" | "activitySupplier";
+  /** True when `unitPrice` came from the selection's `_tourLeaderManualUnitPrice` rather than the auto-assigned price. */
+  isManualPrice?: boolean;
+}
+
+/**
+ * Manual per-tour-leader price for a Permit / Airline / Activity Supplier
+ * selection (set from the pencil icon on that Tour Leader row in the pricing
+ * sheet). When present it REPLACES the auto-assigned unit price for the tour
+ * leader line; the total is still `unit × tourLeaderCount`, split per pax
+ * column as usual. Returns null when no valid override is set.
+ */
+function tourLeaderManualUnitPrice(sel: any): number | null {
+  const v = sel?._tourLeaderManualUnitPrice;
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 export function computeTourLeaderItemsCosting(
@@ -3129,8 +3145,10 @@ export function computeTourLeaderItemsCosting(
       if (p._tourLeaderExcluded) return;
       const pricing = p._pricing as Extract<SelectionPricing, { type: "permit" }>;
       let unitPrice = permitCostPerPax(pricing, selectedAgentNames);
+      const manualUnit = tourLeaderManualUnitPrice(p);
+      if (manualUnit !== null) unitPrice = manualUnit;
       if (p._tourLeaderZeroed) unitPrice = 0;
-      if (unitPrice <= 0 && !p._tourLeaderZeroed && (p._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
+      if (unitPrice <= 0 && manualUnit === null && !p._tourLeaderZeroed && (p._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
       const totalUsd = unitPrice * tourLeaderCount;
       lines.push({
         dayNumber: day.dayNumber,
@@ -3142,6 +3160,7 @@ export function computeTourLeaderItemsCosting(
         _dayIndex: dayIndex,
         _selIndex: selIndex,
         _selectionType: "permit",
+        isManualPrice: manualUnit !== null,
       });
     });
 
@@ -3154,8 +3173,10 @@ export function computeTourLeaderItemsCosting(
       const pricing = a._pricing as Extract<SelectionPricing, { type: "airline" }>;
       if (pricing.airlineType === "foreigner") return;
       let unitPrice = pricing.pricePerPerson ?? 0;
+      const manualUnit = tourLeaderManualUnitPrice(a);
+      if (manualUnit !== null) unitPrice = manualUnit;
       if (a._tourLeaderZeroed) unitPrice = 0;
-      if (unitPrice <= 0 && !a._tourLeaderZeroed && (a._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
+      if (unitPrice <= 0 && manualUnit === null && !a._tourLeaderZeroed && (a._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
       const totalUsd = unitPrice * tourLeaderCount;
       lines.push({
         dayNumber: day.dayNumber,
@@ -3167,6 +3188,7 @@ export function computeTourLeaderItemsCosting(
         _dayIndex: dayIndex,
         _selIndex: selIndex,
         _selectionType: "airline",
+        isManualPrice: manualUnit !== null,
       });
     });
 
@@ -3200,8 +3222,10 @@ export function computeTourLeaderItemsCosting(
         const refPaxPi = paxList.length ? Math.max(...paxList) : 1;
         unitPrice = getPaxPrice(sup, refPaxPi);
       }
+      const manualUnit = tourLeaderManualUnitPrice(sup);
+      if (manualUnit !== null) unitPrice = manualUnit;
       if (sup._tourLeaderZeroed) unitPrice = 0;
-      if (unitPrice <= 0 && !sup._tourLeaderZeroed && (sup._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
+      if (unitPrice <= 0 && manualUnit === null && !sup._tourLeaderZeroed && (sup._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
       const totalUsd = unitPrice * tourLeaderCount;
       lines.push({
         dayNumber: day.dayNumber,
@@ -3213,6 +3237,7 @@ export function computeTourLeaderItemsCosting(
         _dayIndex: dayIndex,
         _selIndex: selIndex,
         _selectionType: "activitySupplier",
+        isManualPrice: manualUnit !== null,
       });
     });
   });

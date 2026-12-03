@@ -506,6 +506,53 @@ export default function PricingPage() {
     }
   }, [id, itinerary, nprPerUsd, agentNames]);
 
+  // Set (or clear) a custom per-tour-leader price for one Tour Leader
+  // Permit / Airline / Activity Supplier row — see
+  // TourLeaderPriceOverridePopover (variant "item") in PricingSheet.tsx and
+  // ResolvePricing.ts's computeTourLeaderItemsCosting. Passing `null` clears
+  // the override and reverts the row to its auto-assigned price.
+  const handleSetTourLeaderItemPrice = useCallback(async (
+    line: TourLeaderItemLine,
+    value: number | null,
+  ) => {
+    if (!itinerary) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const day = newDays[line._dayIndex];
+    const arrayKey =
+      line._selectionType === "permit" ? "permitSelections" :
+      line._selectionType === "airline" ? "airlineSelections" :
+      "activitySupplierSelections";
+    const target = day?.[arrayKey]?.[line._selIndex];
+    if (!target) return;
+
+    if (value == null) {
+      delete target._tourLeaderManualUnitPrice;
+    } else {
+      target._tourLeaderManualUnitPrice = value;
+      // A custom price replaces a previously "zeroed" row too.
+      delete target._tourLeaderZeroed;
+    }
+
+    // Materialize before persisting — see handleDeleteGuideCell above.
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+
+    // Optimistic update
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    // Persist to backend
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to save tour leader item price override", e);
+      // Revert on failure
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: "#E8E8E8" }}>
       <div style={{ textAlign: "center" }}>
@@ -638,6 +685,7 @@ export default function PricingPage() {
           onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
           onDeleteTourLeaderCell={handleDeleteTourLeaderCell}
           onSetTourLeaderRoomPrice={handleSetTourLeaderRoomPrice}
+          onSetTourLeaderItemPrice={handleSetTourLeaderItemPrice}
         />
       </div>
     </>
