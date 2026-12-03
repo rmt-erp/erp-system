@@ -527,13 +527,20 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
       date: null, // resolved later once departure date is known
       accommodation: (day?.hotelSelections ?? []).map((h: any, i: number) => {
         const isPackageStay = Array.isArray(h?._assignedPackages) && h._assignedPackages.length > 0;
+        // Services-only hotel line: another hotel line of the SAME day carries the actual rooms (where the pax stay), and this
+        // line has none of its own (only a package / meals & extras, e.g. a sound bath at a wellness centre). Nobody sleeps
+        // here, so it must never be given the booking's room sharing.
+        const dayHasRoomStay = (day?.hotelSelections ?? []).some(
+          (o: any, oi: number) => oi !== i && selectedRoomLines(o).length > 0,
+        );
+        const isServicesOnly = dayHasRoomStay && selectedRoomLines(h).length === 0 && !(Array.isArray(h?._nightRooms) && h._nightRooms.length > 0);
         // A pre / post night added with its own rooms (Additional booking) shows THOSE rooms, not the trip-wide room sharing.
         const hasOwnRooms = h?._nightRoomsChosen === true;
         // A stay whose rooms were deliberately left empty on the itinerary (only meals / extras were picked) has NO room:
         // the booking-wide room sharing must not be painted onto it. (`_assignedRoomTypes` missing = older itinerary → unchanged.)
         const explicitRooms = h?._assignedRoomTypes ?? h?._assignedRooms;
         const noRoomSelected = !isPackageStay && !hasOwnRooms && Array.isArray(explicitRooms) && selectedRoomLines(h).length === 0;
-        const useBooked = bookedLines.length > 0 && !isPackageStay && !hasOwnRooms && !noRoomSelected;
+        const useBooked = bookedLines.length > 0 && !isPackageStay && !hasOwnRooms && !noRoomSelected && !isServicesOnly;
         // Room by room, who sleeps where: a pre / post night keeps its own list on the hotel line (`_nightRooms`); the
         // trip's hotel stays follow the booking's room sharing. Package stays have no rooms, so there is nothing to show.
         const nightRoomPax: StayRoomPax[] = Array.isArray(h?._nightRooms)
@@ -550,7 +557,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         // or the stay is priced as a package. A pre / post night never borrows the trip's rooms: it shows its own list or none.
         const roomPax = ownList
           ? nightRoomPax
-          : isExtensionDay || hasOwnRooms || noRoomSelected
+          : isExtensionDay || hasOwnRooms || noRoomSelected || isServicesOnly
             ? []
             : bookedRoomPax.filter((r) => r.paxIds.length > 0);
         return {

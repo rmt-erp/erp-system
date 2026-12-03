@@ -217,7 +217,12 @@ export interface NightSpec {
 }
 
 /** Identifies the hotel line(s) by vendor — two hotels picked separately for the same vendor are the same hotel. */
-export const hotelsKey = (hotels: any[]): string => hotels.map((h) => String(h?.vendorId ?? h?.vendorName ?? '')).join('|');
+export const hotelsKey = (hotels: any[]): string =>
+  // Lines of the SAME hotel in different room categories (see placePaxInGroup) are still that one hotel.
+  hotels
+    .map((h) => String(h?.vendorId ?? h?.vendorName ?? ''))
+    .filter((k, i, all) => all.indexOf(k) === i)
+    .join('|');
 
 /** The night of `list` that is the same night as `spec`, if there is one. */
 export function findMatchingNight<T extends { kind: AdditionalKind; date: string; nights: number }>(
@@ -237,4 +242,134 @@ export function findMatchingNight<T extends { kind: AdditionalKind; date: string
 export function startingLine(hotel: any): NightLine {
   if (canAddRooms(hotel)) return { choice: { category: hotelCategoryOf(hotel), rooms: [] }, sharing: {} };
   return { choice: defaultNightChoice(hotel), sharing: {} };
+}
+
+// ── One night, several room categories ──────────────────────────────────────
+//
+// A hotel line of a night is booked in ONE room category. Pax of the same night may still sleep in different
+// categories (Pax 1 in Super Deluxe, Pax 2 in Deluxe): the night then carries one hotel line PER category, all of the
+// same hotel, each with its own rooms and its own pax. That is an ordinary night with several hotel lines, so nothing
+// about saving, the itinerary or the vouchers changes. The lines of one hotel are called a "group" here; the pax cards
+// show a group as ONE hotel with its categories, and the lines are created and removed for the user:
+//   · a pax picks a category nobody uses yet → an empty line of the group is moved to it, else a new line is added;
+//   · a line that nobody sleeps in any more is removed (a group always keeps at least one line).
+
+/** The part of a night these helpers read and write. */
+export interface NightItemLike {
+  choices: NightHotelChoice[];
+  sharing: PaxSharing[];
+  /** The hotel line(s) of the night when they were picked / split; null or missing = the hotel of the trip. */
+  customHotels?: any[] | null;
+}
+
+/** What a pax picks inside a hotel group: a NEW room of a type, or a room another pax already opened. */
+export type GroupPick =
+  | { kind: 'new'; category: string | null; roomTypeName: string }
+  | { kind: 'share'; lineIndex: number; slotKey: string };
+
+const hotelLineKey = (h: any): string => String(h?.vendorId ?? h?.vendorName ?? '');
+
+/** Indexes of the hotel lines of a night, grouped by hotel (first line first). A line without a hotel id is its own group. */
+export function hotelGroups(hotels: any[]): number[][] {
+  const groups: number[][] = [];
+  const byKey = new Map<string, number[]>();
+  hotels.forEach((h, i) => {
+    const key = hotelLineKey(h);
+    if (!key) {
+      groups.push([i]);
+      return;
+    }
+    const g = byKey.get(key);
+    if (g) g.push(i);
+    else {
+      const fresh = [i];
+      byKey.set(key, fresh);
+      groups.push(fresh);
+    }
+  });
+  return groups;
+}
+
+const lineHasPax = (sharing: PaxSharing | undefined): boolean => Object.values(sharing ?? {}).some((ids) => ids.length > 0);
+
+/**
+ * Takes out the lines of a hotel group that nobody sleeps in, as long as another line of the group has somebody (an
+ * all-empty group keeps its first line). Returns the item as it was when nothing had to go.
+ */
+export function pruneEmptyLines<T extends NightItemLike>(item: T, hotels: any[]): T {
+  const drop = new Set<number>();
+  for (const g of hotelGroups(hotels)) {
+    if (g.length < 2) continue;
+    const filled = g.filter((i) => lineHasPax(item.sharing[i]));
+    if (filled.length === 0) g.slice(1).forEach((i) => drop.add(i));
+    else g.filter((i) => !filled.includes(i)).forEach((i) => drop.add(i));
+  }
+  if (drop.size === 0) return item;
+  const keep = (_: unknown, i: number) => !drop.has(i);
+  return {
+    ...item,
+    choices: hotels.map((h, i) => item.choices[i] ?? defaultNightChoice(h)).filter(keep),
+    sharing: hotels.map((_, i) => item.sharing[i] ?? {}).filter(keep),
+    customHotels: hotels.filter(keep),
+  };
+}
+
+/**
+ * Puts ONE pax in a room of a hotel group, touching nobody else. The pax leaves whatever room they had in the group,
+ * then:
+ *   · `new`   → takes a new room of that type in `category`. A category that already has a line of the group uses it;
+ *               else an empty line of the group is moved to the category (the night is simply booked in it); else the
+ *               other pax keep their category and the group gets one more hotel line for this one.
+ *   · `share` → joins the room another pax opened (in whichever category it is).
+ * Lines nobody sleeps in any more are removed afterwards (pruneEmptyLines).
+ */
+export function placePaxInGroup<T extends NightItemLike>(item: T, hotels: any[], group: number[], paxId: string, pick: GroupPick): T {
+  const hs = [...hotels];
+  const choices = hotels.map((h, i) => item.choices[i] ?? defaultNightChoice(h));
+  const sharing = hotels.map((_, i) => item.sharing[i] ?? {});
+
+  // 1. the pax leaves their room in every line of the group
+  for (const i of group) {
+    const l = removePaxFromLine(roomOptionsOf(hs[i], choices[i].category), { choice: choices[i], sharing: sharing[i] }, paxId, canAddRooms(hs[i]));
+    choices[i] = l.choice;
+    sharing[i] = l.sharing;
+  }
+
+  // 2. the pax goes into the line of the pick
+  let target = -1;
+  let placed: NightLine | null = null;
+  if (pick.kind === 'share') {
+    target = pick.lineIndex;
+    if (!group.includes(target)) return item;
+    placed = placePaxInRoom(roomOptionsOf(hs[target], choices[target].category), { choice: choices[target], sharing: sharing[target] }, paxId, pick.slotKey, true);
+  } else {
+    const category = pick.category;
+    target = group.find((i) => (choices[i].category ?? null) === (category ?? null)) ?? -1;
+    if (target < 0) {
+      const empty = group.find((i) => !lineHasPax(sharing[i]));
+      if (empty !== undefined) {
+        // Nobody else sleeps in this line, so the whole line simply moves to the category.
+        target = empty;
+        if (category) {
+          const moved = changeLineCategory(hs[target], { choice: choices[target], sharing: sharing[target] }, category);
+          choices[target] = moved.choice;
+          sharing[target] = moved.sharing;
+        }
+      } else {
+        // The others stay where they are: this pax gets a hotel line of their own in the new category, next to the group.
+        const at = Math.max(...group) + 1;
+        hs.splice(at, 0, { ...hs[group[0]], ...(category ? { selectedInventoryName: category } : {}) });
+        choices.splice(at, 0, { category, rooms: [] });
+        sharing.splice(at, 0, {});
+        target = at;
+      }
+    }
+    placed = placePaxInNewRoom(roomOptionsOf(hs[target], choices[target].category), { choice: choices[target], sharing: sharing[target] }, paxId, pick.roomTypeName);
+  }
+  choices[target] = placed.choice;
+  sharing[target] = placed.sharing;
+
+  const structureChanged = hs.length !== hotels.length;
+  const next = { ...item, choices, sharing, ...(structureChanged ? { customHotels: hs } : {}) } as T;
+  return pruneEmptyLines(next, hs);
 }
