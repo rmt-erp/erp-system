@@ -37,7 +37,12 @@ export interface BookingPaxDetail {
     id: string;
     /** Display label, e.g. "1", "2", "3" — one per pax, in form order. */
     label: string;
+    /** Full name = first name + LAST NAME. Every e-mail, voucher, PDF and list reads this one. */
     paxName: string;
+    /** First name. Optional — bookings saved before the name was split only have `paxName`. */
+    firstName?: string;
+    /** Last name, stored in capital letters. Optional — see `firstName`. */
+    lastName?: string;
     /** Traveller's own email — used as a send-to address for the itinerary PDF. */
     email: string | null;
     nationality: string | null;

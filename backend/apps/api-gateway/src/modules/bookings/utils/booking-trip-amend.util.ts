@@ -11,11 +11,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { RevisionValidationError } from './booking-revision.util';
+import { paxNameFields } from './pax-name.util';
 
 export interface TripPax {
   id: string;
   label: string;
   paxName: string;
+  /** Optional — only present when the name was entered as first + last name, so older pax keep exactly the same shape. */
+  firstName?: string;
+  lastName?: string;
   email: string | null;
   nationality: string | null;
   gender: 'male' | 'female' | 'other' | '' | null;
@@ -177,7 +181,9 @@ function normalizePax(raw: any, fallbackLabel: string): TripPax {
   return {
     id: String(raw?.id ?? '').trim(),
     label: str(raw?.label) ?? fallbackLabel,
-    paxName: typeof raw?.paxName === 'string' ? raw.paxName : '',
+    // Full name (rebuilt from first + last name when those were sent; otherwise exactly as sent) and, only when
+    // sent, the two parts — so a pax that never had them keeps exactly the same shape as before.
+    ...paxNameFields(raw),
     email: str(raw?.email),
     nationality: str(raw?.nationality),
     gender: raw?.gender === 'male' || raw?.gender === 'female' || raw?.gender === 'other' ? raw.gender : raw?.gender === '' ? '' : null,
@@ -202,7 +208,8 @@ function normalizePax(raw: any, fallbackLabel: string): TripPax {
 
 function paxEqual(a: TripPax, b: TripPax): boolean {
   return (
-    a.paxName === b.paxName && a.email === b.email && a.nationality === b.nationality && a.gender === b.gender &&
+    a.paxName === b.paxName && (a.firstName ?? '') === (b.firstName ?? '') && (a.lastName ?? '') === (b.lastName ?? '') &&
+    a.email === b.email && a.nationality === b.nationality && a.gender === b.gender &&
     a.dob === b.dob && a.passportNo === b.passportNo && a.passportExpiry === b.passportExpiry &&
     a.dietaryRestriction === b.dietaryRestriction && (a.maritalStatus ?? null) === (b.maritalStatus ?? null) &&
     (a.flightDate ?? null) === (b.flightDate ?? null) && (a.flightTime ?? null) === (b.flightTime ?? null) &&
@@ -274,8 +281,17 @@ export function planPaxEdits(currentPax: any[] | null | undefined, inputPax: any
     const edit = normalizePax(raw, String(old?.label ?? ''));
     const merged: any = { ...old };
     for (const f of EDITABLE_PAX_TEXT_FIELDS) {
-      if (f === 'paxName') merged.paxName = edit.paxName;
-      else if (f === 'maritalStatus') {
+      if (f === 'paxName') {
+        merged.paxName = edit.paxName;
+        // The two name parts travel with the full name: kept when sent, removed when not (the pax is then an old-style one).
+        if (edit.firstName !== undefined || edit.lastName !== undefined) {
+          merged.firstName = edit.firstName ?? '';
+          merged.lastName = edit.lastName ?? '';
+        } else {
+          delete merged.firstName;
+          delete merged.lastName;
+        }
+      } else if (f === 'maritalStatus') {
         if ((edit as any).maritalStatus) merged.maritalStatus = (edit as any).maritalStatus;
         else delete merged.maritalStatus;
       } else merged[f] = (edit as any)[f];

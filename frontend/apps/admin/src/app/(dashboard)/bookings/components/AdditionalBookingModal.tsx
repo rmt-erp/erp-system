@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { bookingApi, type Booking, type BookingPaxDetail, type CreateAdditionalBookingPayload } from '@/lib/api/bookingApi';
 import { Modal } from '@/components/ui/modal';
-import { HotelCard } from './AdditionalHotelPicker';
+// HotelCard is only used by the "update hotel" card of AddNights, which is hidden for now (commented out below).
+// import { HotelCard } from './AdditionalHotelPicker';
 import {
   ExistingNightsList,
   NightOverview,
@@ -75,9 +76,7 @@ import {
   isIsoDate,
   listExistingTransfers,
   nightSourceHotels,
-  overCapacityRooms,
   paxRoomMap,
-  pruneSharing,
   renameRoomType,
   roomOptionsOf,
   togglePaxInRoom,
@@ -91,7 +90,7 @@ import {
   type PaxSharing,
   type RoomSlot,
 } from '@/lib/booking-additional';
-import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking-night-pax';
+import { isPlaceable, keepPaxInRooms, lineSlots, placedCount, startingLine } from '@/lib/booking-night-pax';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // "Additional booking" on a LOCKED booking.
@@ -99,7 +98,7 @@ import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking
 // PART 1 — what and when
 //   Pre booked ─┬─ Pre night   → hotel (automatic, "Update" to search another) → ANY date + number of nights → "Add"
 //               ├─ Post night  → same as pre night
-//               │   Nights already in the booking are listed by DATE, each with Edit (hotel, room inventory, room types)
+//               │   Nights already in the booking are listed by DATE, each with Edit (hotel, room inventory, room types, who sleeps where)
 //               │   and Delete (see SavedNIghtsEditor.tsx). Both are saved AT ONCE (one version each): Delete sends
 //               │   `removeDayNumbers`; Edit sends `removeDayNumbers` + the new version of the night as an addition.
 //               │   Add as many as needed; "Next" is always open.
@@ -119,12 +118,12 @@ import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking
 //                (that stays in Amend → Trip details). Edits are saved together with the additions.
 //                The bottom of each card lists every pre night / post night being added, with a tick for whether THIS
 //                pax stays. Opening a night shows the hotel's room inventory: the first pax picks a room type, the next
-//                pax can "share with Pax 1" until the room is full (see PaxNightStays.tsx).
+//                pax can "share with Pax 1" — a room's beds are shown but never enforced (see PaxNightStays.tsx).
 //                The pre / post nights ALREADY in the booking are listed there too, with the pax who were saved in them
 //                ticked; ticking / unticking a pax or choosing another of the night's booked rooms is saved as an update of
 //                that night (the hotel, the booked rooms and the price do not change).
 //                Nobody starts in a night: each pax ticks it, then opens the hotel → room inventory → room types and picks one,
-//                or "Share room with Pax 1" (a room another pax opened and that still has a free bed). The pre / post nights
+//                or "Share room with Pax 1" (a room another pax opened — any number of pax may share it). The pre / post nights
 //                already in the booking are listed there too, read-only.
 //                "Custom pre / post night" (also in each card): this pax adds a night of their own — kind, hotel (Update
 //                to search another), any date, number of nights and a room from the hotel's inventory. When another pax
@@ -319,7 +318,7 @@ function HotelRoomsPicker({
   }
 
   const commit = (next: NightHotelChoice, nextSharing: PaxSharing = sharing) =>
-    onChange(next, pruneSharing(slotsOf(hotel, next), nextSharing));
+    onChange(next, keepPaxInRooms(slotsOf(hotel, next), nextSharing));
   const setRow = (index: number, patch: Partial<NightHotelChoice['rooms'][number]>) =>
     commit({ ...choice, rooms: choice.rooms.map((r, i) => (i === index ? { ...r, ...patch } : r)) });
   const changeType = (index: number, roomTypeName: string) => {
@@ -334,7 +333,6 @@ function HotelRoomsPicker({
 
   const where = paxRoomMap(slots, sharing);
   const placedCount = pax.filter((p) => where.has(p.id)).length;
-  const full = (slot: RoomSlot) => (sharing[slot.key] ?? []).length >= slot.capacity;
   const roomLabel = (slot: RoomSlot) => `Room ${slot.roomNo} · ${slot.roomTypeName}`;
 
   return (
@@ -459,14 +457,12 @@ function HotelRoomsPicker({
 
           {slots.map((slot) => {
             const picked = sharing[slot.key] ?? [];
-            const over = picked.length > slot.capacity;
-            const isFull = full(slot);
             return (
-              <div key={slot.key} className={`space-y-1.5 rounded-lg border p-2 ${over ? 'border-red-200 bg-red-50/40' : 'border-slate-200 bg-slate-50/70'}`}>
+              <div key={slot.key} className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-slate-800">{roomLabel(slot)}</span>
                   <span className="text-[11px] text-slate-500">
-                    {picked.length}/{slot.capacity} pax
+                    {picked.length} pax · {slot.capacity} bed{slot.capacity === 1 ? '' : 's'}
                   </span>
                   {picked.length > 1 && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
@@ -482,29 +478,20 @@ function HotelRoomsPicker({
                     const on = picked.includes(p.id);
                     const inRoom = where.get(p.id);
                     const elsewhere = !on && !!inRoom;
-                    const blocked = !on && isFull;
                     return (
                       <button
                         key={p.id}
                         type="button"
-                        disabled={disabled || blocked}
+                        disabled={disabled}
                         aria-pressed={on}
-                        title={
-                          blocked
-                            ? `${roomLabel(slot)} is full (${slot.capacity} pax)`
-                            : elsewhere
-                              ? `In Room ${inRoom!.roomNo} — ticking moves them here`
-                              : undefined
-                        }
+                        title={elsewhere ? `In Room ${inRoom!.roomNo} — ticking moves them here` : undefined}
                         onClick={() => commit(choice, togglePaxInRoom(sharing, slot.key, p.id))}
                         className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed ${
                           on
                             ? 'border-blue-700 bg-blue-700 text-white'
-                            : blocked
-                              ? 'border-slate-200 bg-slate-100 text-slate-300'
-                              : elsewhere
-                                ? 'border-slate-200 bg-slate-100 text-slate-500 hover:bg-slate-200'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            : elsewhere
+                              ? 'border-slate-200 bg-slate-100 text-slate-500 hover:bg-slate-200'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         {paxCaption(p)}
@@ -513,11 +500,6 @@ function HotelRoomsPicker({
                     );
                   })}
                 </div>
-                {over && (
-                  <p className="text-[11px] text-red-700">
-                    {picked.length} pax are in this room but a {slot.roomTypeName} holds {slot.capacity}. Move someone or add a room.
-                  </p>
-                )}
               </div>
             );
           })}
@@ -560,11 +542,9 @@ function HotelRoomsPicker({
 function AddNights({
   kind,
   hotels,
-  isCustomHotel,
-  nprPerUsd,
+  // isCustomHotel, nprPerUsd, onPickHotel and onResetHotel only feed the "update hotel" card, which is hidden for now.
+  defaultDate,
   disabledReason,
-  onPickHotel,
-  onResetHotel,
   onAdd,
 }: {
   kind: 'pre_night' | 'post_night';
@@ -572,13 +552,25 @@ function AddNights({
   hotels: any[];
   isCustomHotel: boolean;
   nprPerUsd?: number | null;
+  /**
+   * The date the form starts on (yyyy-MM-dd, or '' for none): for a pre night the day before the arrival date — or before
+   * the earliest pre night already in the booking / on the "To be added" list; for a post night the day after the departure
+   * date — or after the last post night. It follows that list until the user picks a date of their own.
+   */
+  defaultDate: string;
   disabledReason: string | null;
   onPickHotel: (lines: any[]) => void;
   onResetHotel: () => void;
   onAdd: (date: string, nights: number) => void;
 }) {
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState(defaultDate);
+  // True once the user has typed / picked a date themselves; the automatic date then stops overwriting it.
+  const [dateTouched, setDateTouched] = useState(false);
   const [value, setValue] = useState('1');
+
+  useEffect(() => {
+    if (!dateTouched) setDate(defaultDate);
+  }, [defaultDate, dateTouched]);
   const label = KIND_LABEL[kind].toLowerCase();
   const hotelNames = Array.from(new Set(hotels.map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean)));
 
@@ -592,12 +584,15 @@ function AddNights({
     if (disabled) return;
     onAdd(date, nights);
     setValue('1');
+    // The next night starts from the automatic date again (it moves on past the night just added).
+    setDateTouched(false);
   };
 
   return (
     <div className="space-y-1.5">
       <p className="text-xs font-semibold text-slate-700">Add {label}</p>
       <div className="rounded-xl border border-slate-200 px-4 py-3 space-y-3">
+        {/* Update hotel — hidden for now (kept so it can be switched back on):
         <HotelCard
           label={label}
           hotels={hotels}
@@ -607,10 +602,11 @@ function AddNights({
           onPick={onPickHotel}
           onReset={onResetHotel}
         />
+        */}
         <p className="text-xs text-slate-500">
           {hotelNames.length > 0
             ? `Add as many ${label}s as you need, each on any date, at ${hotelNames.join(', ')}. You can press Next at any time; the rooms and who shares them are set in the next step.`
-            : 'Choose a hotel with Update first — there is no hotel on the trip to extend.'}
+            : 'There is no hotel on the trip to extend.'}
         </p>
 
         <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3 items-end">
@@ -618,7 +614,10 @@ function AddNights({
             id={`additional-${kind}-date`}
             label={nights > 1 ? 'First night' : 'Date'}
             value={date}
-            onChange={setDate}
+            onChange={(next) => {
+              setDateTouched(true);
+              setDate(next);
+            }}
             disabled={hotels.length === 0 || !!disabledReason}
           />
           <label className="block space-y-1">
@@ -734,6 +733,8 @@ function paxPayload(p: BookingPaxDetail): BookingPaxDetail {
     id: p.id,
     label: p.label,
     paxName: p.paxName ?? '',
+    // Sent only when the pax has them (a pax saved before the name was split has just `paxName`), so old data stays as it is.
+    ...(p.firstName != null || p.lastName != null ? { firstName: p.firstName ?? '', lastName: (p.lastName ?? '').toUpperCase() } : {}),
     email: p.email || null,
     nationality: pick('nationality'),
     gender: (p.gender as BookingPaxDetail['gender']) ?? null,
@@ -1042,18 +1043,26 @@ export function AdditionalBookingModal({
     );
   };
 
-  /** "Save changes" of the editor: the saved night is replaced by a new version — same date, the hotel / rooms as edited. */
+  /** "Save changes" of the editor: the saved night is replaced by a new version — the date, hotel and rooms as edited. */
   const applySavedNightEdit = (night: ExistingNightView, edit: SavedNightEdit) => {
     if (!isIsoDate(night.date)) return;
+    // The date can be changed in the editor; fall back to the saved one if it is somehow not a valid date.
+    const newDate = isIsoDate(edit.date) ? edit.date : (night.date as string);
+    const dateChanged = newDate !== night.date;
     const items = buildNightItems(days, night.kind, 1, edit.choices, {
-      startDate: night.date as string,
+      startDate: newDate,
       sharing: edit.sharing,
       inventories: edit.hotels.map((h) => (Array.isArray(h?.hotelInventory) ? h.hotelInventory : null)),
       hotels: edit.hotels,
     });
     void commitNow(
       { additions: items.map(({ kind, day }) => ({ kind, day })), removeDayNumbers: [night.dayNumber] },
-      { done: 'Updated', description: `The ${KIND_LABEL[night.kind].toLowerCase()} of ${formatIsoDate(night.date as string)} was replaced by its edited version in the booking.` },
+      {
+        done: 'Updated',
+        description: dateChanged
+          ? `The ${KIND_LABEL[night.kind].toLowerCase()} of ${formatIsoDate(night.date as string)} was moved to ${formatIsoDate(newDate)} and replaced by its edited version in the booking.`
+          : `The ${KIND_LABEL[night.kind].toLowerCase()} of ${formatIsoDate(night.date as string)} was replaced by its edited version in the booking.`,
+      },
     );
   };
 
@@ -1153,19 +1162,7 @@ export function AdditionalBookingModal({
     (p) => isNight(p.kind) && hotelsFor(p).some((h, i) => hasRoomChoice(h) && (p.choices[i]?.rooms.length ?? 0) === 0),
   );
 
-  // A room can never hold more pax than it has beds.
-  const overCapacityText = useMemo(() => {
-    for (const p of pending) {
-      if (!isNight(p.kind)) continue;
-      const hotels = hotelsFor(p);
-      for (let i = 0; i < hotels.length; i++) {
-        const bad = overCapacityRooms(slotsOf(hotels[i], p.choices[i] ?? defaultNightChoice(hotels[i])), p.sharing[i] ?? {});
-        if (bad.length) return `${KIND_LABEL[p.kind]} · ${hotels[i]?.vendorName ?? 'Hotel'}: Room ${bad[0].roomNo} (${bad[0].roomTypeName}) has more pax than beds`;
-      }
-    }
-    return null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, preHotels, postHotels]);
+  // A room's beds are shown but never enforced: any number of pax may share a room, so nothing blocks Save here.
 
   // What the user came to the pax cards to work on. Only that family is shown there, so the section of the other one
   // (pre / post night rooms ↔ airport transport) stays out of the way:
@@ -1221,7 +1218,7 @@ export function AdditionalBookingModal({
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, preHotels, postHotels, pax, onlyKind, showNights]);
-  const blockingText = blankNameText ?? nobodyStaysText ?? overCapacityText ?? noPaxOnTransferText;
+  const blockingText = blankNameText ?? nobodyStaysText ?? noPaxOnTransferText;
 
   // Nothing to save until something is added, removed, or the pax of a saved night / transfer are changed.
   const nothingToSave = pending.length === 0 && nightUpdates.length === 0 && transferUpdates.length === 0;
@@ -1314,6 +1311,26 @@ export function AdditionalBookingModal({
   /** Date title of a night waiting to be added: "12 Apr 2027", or "12 Apr 2027 → 14 Apr 2027 · 3 nights" for several nights. */
   const pendingNightTitle = (p: PendingAddition): string =>
     p.nights <= 1 ? formatIsoDate(p.date) : `${formatIsoDate(p.date)} → ${formatIsoDate(addDaysIso(p.date, p.nights - 1))} · ${p.nights} nights`;
+
+  /**
+   * The date the Pre night / Post night form starts on. Pre night: the day before the arrival date, or before the earliest
+   * pre night already in the booking or on the "To be added" list. Post night: the day after the departure date, or after the
+   * last night of the latest post night in the booking / on the list. (Arrival date = booking.departureDate, departure date =
+   * booking.returnDate.)
+   */
+  const defaultNightDate = (kind: 'pre_night' | 'post_night'): string => {
+    const day = (v: unknown) => String(v ?? '').slice(0, 10);
+    const spans: { date: string; nights: number }[] = [
+      ...existingNights.filter((n) => n.kind === kind && isIsoDate(n.date)).map((n) => ({ date: n.date as string, nights: 1 })),
+      ...pending.filter((p) => p.kind === kind && isIsoDate(p.date)).map((p) => ({ date: p.date, nights: Math.max(1, p.nights) })),
+    ];
+    if (kind === 'pre_night') {
+      const earliest = spans.map((s) => s.date).sort()[0] ?? (isIsoDate(day(booking.departureDate)) ? day(booking.departureDate) : '');
+      return earliest ? addDaysIso(earliest, -1) : '';
+    }
+    const latest = spans.map((s) => addDaysIso(s.date, s.nights - 1)).sort().pop() ?? (isIsoDate(day(booking.returnDate)) ? day(booking.returnDate) : '');
+    return latest ? addDaysIso(latest, 1) : '';
+  };
 
   const pendingList =
     pending.length > 0 ? (
@@ -1437,12 +1454,14 @@ export function AdditionalBookingModal({
               nprPerUsd={nprPerUsd}
               disabled={saving}
               loadingRooms={roomsLoading}
+              pax={editedPax}
               onDelete={deleteSavedNight}
               onApply={applySavedNightEdit}
             />
             {pendingList}
             <AddNights
               kind="pre_night"
+              defaultDate={defaultNightDate('pre_night')}
               hotels={hotelsOf('pre_night')}
               isCustomHotel={!!pickedHotels.pre_night}
               nprPerUsd={nprPerUsd}
@@ -1463,12 +1482,14 @@ export function AdditionalBookingModal({
               nprPerUsd={nprPerUsd}
               disabled={saving}
               loadingRooms={roomsLoading}
+              pax={editedPax}
               onDelete={deleteSavedNight}
               onApply={applySavedNightEdit}
             />
             {pendingList}
             <AddNights
               kind="post_night"
+              defaultDate={defaultNightDate('post_night')}
               hotels={hotelsOf('post_night')}
               isCustomHotel={!!pickedHotels.post_night}
               nprPerUsd={nprPerUsd}
@@ -1634,6 +1655,7 @@ export function AdditionalBookingModal({
                                   inventoryByVendor={inventoryByVendor}
                                   nprPerUsd={nprPerUsd}
                                   disabled={saving}
+                                  pax={editedPax}
                                   onCancel={close}
                                   onApply={(edit) => {
                                     close();

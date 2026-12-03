@@ -56,6 +56,12 @@ export interface VendorStayInfo {
   rooms: { name: string; count: number }[];
   /** Meal plan(s) of the stay, e.g. "MAP" — selected meal lines / package, else a plan code found in the room name. */
   mealPlans: string[];
+  /**
+   * Room CATEGORY of the stay = the hotel's room inventory (Vendor → Room inventory) the rooms were picked from; the room
+   * types ("Deluxe Twin" …) sit INSIDE it. The inventory chosen on the stay, else the hotel's first one — the same rule the
+   * booking page's itinerary table uses. null when the stay has no rooms (package / services only) or no inventory is known.
+   */
+  category: string | null;
 }
 
 /** yyyy-MM-dd from a Date or a date-ish string, else null. */
@@ -161,16 +167,46 @@ function bookedRooms(selection: any): { name: string; count: number }[] {
   return [...byName.entries()].map(([name, count]) => ({ name, count }));
 }
 
+/**
+ * The rooms the pax were actually put in — the booking's rooming list (Edit / Amend → Room sharing): room type → number
+ * of rooms, most rooms first (same order and counting as the booking page's `roomTypeCounts`). Rooms with no type are left out.
+ */
+function roomingListCounts(booking: Booking): { name: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const ra of booking.roomAssignments ?? []) {
+    const n = typeof ra?.roomTypeName === 'string' ? ra.roomTypeName.trim() : '';
+    if (!n) continue;
+    counts.set(n, (counts.get(n) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
+}
+
+/**
+ * Whether a hotel line's rooms are the booking's rooming list rather than the room selection stored on the itinerary.
+ * Edit / Amend change the rooming list (room sharing) but never rewrite `_assignedRoomTypes` of the trip's hotel stays, so
+ * the itinerary table on the booking page — and therefore the emails — must follow the rooming list whenever there is one.
+ * The same exceptions as that table: Pre / Post nights (they carry their own rooms), stays with their own room list
+ * (`_nightRoomsChosen`), package stays, stays whose rooms were deliberately left empty, and services-only hotel lines.
+ */
+function followsRoomingList(booking: Booking, h: any, isNightExtension: boolean, servicesOnly: boolean): boolean {
+  if (isNightExtension || servicesOnly) return false;
+  if (Array.isArray(h?._assignedPackages) && h._assignedPackages.length > 0) return false;
+  if (h?._nightRoomsChosen === true) return false;
+  const explicit = h?._assignedRoomTypes ?? h?._assignedRooms;
+  if (Array.isArray(explicit) && assignedRoomCount(h) === 0) return false;
+  return roomingListCounts(booking).length > 0;
+}
+
 /** Rooms booked for the trip, grouped by room type — "Deluxe Double × 2 (A, B · C, D)". */
-function roomLines(booking: Booking, selection: any): string[] {
-  const booked = bookedRooms(selection);
+function roomLines(booking: Booking, selection: any, useRoomingList = false): string[] {
+  const booked = useRoomingList ? roomingListCounts(booking) : bookedRooms(selection);
   const wanted = new Set(booked.map((r) => r.name));
   const paxById = new Map((booking.paxDetails ?? []).map((p) => [p.id, p.paxName || `Pax ${p.label}`]));
 
   // Guest names per room come from the rooming list — only for the room types that are really booked.
   const byType = new Map<string, string[][]>();
   for (const ra of booking.roomAssignments ?? []) {
-    const type = ra.roomTypeName ?? '';
+    const type = (ra.roomTypeName ?? '').trim();
     if (!type || !wanted.has(type)) continue;
     if (!byType.has(type)) byType.set(type, []);
     byType.get(type)!.push((ra.paxIds ?? []).map((id) => paxById.get(id)).filter((n): n is string => !!n));
@@ -185,14 +221,18 @@ function roomLines(booking: Booking, selection: any): string[] {
 }
 
 /**
- * How many rooms of each type this stay needs — the room types booked on the itinerary (latest, see bookedRooms),
- * never the hotel's full list of room types. The rooming list can only RAISE the count of a booked type.
+ * How many rooms of each type this stay needs.
+ *   - A stay that follows the booking's rooming list (see followsRoomingList): exactly the rooming list — so every
+ *     Edit / Amendment of the room sharing shows up in the emails.
+ *   - Otherwise the room types booked on the itinerary (latest, see bookedRooms), never the hotel's full list of room
+ *     types. The rooming list can only RAISE the count of a booked type.
  */
-function roomCounts(booking: Booking, selection: any): { name: string; count: number }[] {
+function roomCounts(booking: Booking, selection: any, useRoomingList = false): { name: string; count: number }[] {
+  if (useRoomingList) return roomingListCounts(booking);
   const booked = bookedRooms(selection);
   const fromRoomingList = new Map<string, number>();
   for (const ra of booking.roomAssignments ?? []) {
-    const type = ra.roomTypeName ?? '';
+    const type = (ra.roomTypeName ?? '').trim();
     if (type) fromRoomingList.set(type, (fromRoomingList.get(type) ?? 0) + 1);
   }
   const hasAssignment =
@@ -205,6 +245,20 @@ function roomCounts(booking: Booking, selection: any): { name: string; count: nu
   const legacy = [...fromRoomingList.entries()].filter(([name]) => offered.size === 0 || offered.has(name));
   if (legacy.length > 0) return legacy.map(([name, count]) => ({ name, count }));
   return booked.length === 1 ? [{ name: booked[0].name, count: 1 }] : [];
+}
+
+/**
+ * Room CATEGORY of a hotel stay = the room inventory of the hotel (Vendor → Room inventory) its rooms were picked from —
+ * NOT a room type (the room types are inside the category). Resolved like the plan page's room picker and the booking page's
+ * itinerary table do: the inventory chosen on the stay, else the hotel's first one. null when the stay has no rooms.
+ */
+function roomCategoryOf(h: any, hasRooms: boolean): string | null {
+  if (!hasRooms) return null;
+  const chosen = typeof h?.selectedInventoryName === 'string' ? h.selectedInventoryName.trim() : '';
+  if (chosen) return chosen;
+  const inventory: any[] = Array.isArray(h?.hotelInventory) ? h.hotelInventory : [];
+  const first = typeof inventory[0]?.name === 'string' ? inventory[0].name.trim() : '';
+  return first || null;
 }
 
 /** Number of rooms explicitly assigned on a hotel selection (0 when none, or when it has no assignment at all). */
@@ -322,12 +376,16 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
         // rates — no rooms means no "ROOMS REQUIRED" / "ROOM CATEGORY" lines and "Date of Service" instead of arrival /
         // departure dates (see buildStayGroupDetailsHtml).
         const servicesOnly = isServicesOnlyHotel(h, day?.hotelSelections ?? []);
+        // Edit / Amend update the booking's rooming list, not the room selection stored on the trip's hotel stays — so a
+        // stay follows the rooming list (like the itinerary table on the booking page) unless it is a Pre / Post night,
+        // a package stay, or has its own rooms.
+        const useRoomingList = followsRoomingList(booking, h, isNightExtension, servicesOnly);
         const details = [
-          ...(servicesOnly ? [] : roomLines(booking, h)),
+          ...(servicesOnly ? [] : roomLines(booking, h, useRoomingList)),
           ...(packages.length ? [`Meal plan / package: ${packages.join(', ')}`] : []),
           ...(addOns.length ? [`Add-ons: ${addOns.join(', ')}`] : []),
         ];
-        const rooms = servicesOnly ? [] : roomCounts(booking, h);
+        const rooms = servicesOnly ? [] : roomCounts(booking, h, useRoomingList);
         // The "· N nights" label shows when the line spans more than one night (package / explicit range) — as before for explicit ranges.
         const showNights = nights > 1 || explicitNights != null;
         pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, nightRooms: isNightExtension ? nightRoomsOfHotel(h) : null, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
@@ -339,7 +397,7 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
               : 'Accommodation',
           details,
           notes: h.notes,
-          stay: { rooms, mealPlans: mealPlansOf(h, rooms.map((r) => r.name)) },
+          stay: { rooms, mealPlans: mealPlansOf(h, rooms.map((r) => r.name)), category: roomCategoryOf(h, rooms.length > 0) },
         });
       }
     }

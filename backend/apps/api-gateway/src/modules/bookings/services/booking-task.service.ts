@@ -110,6 +110,8 @@ export interface MyTaskItem {
   /** The booking's primary itinerary + combined title — lets itinerary-level block tasks be grouped and opened by itinerary. */
   bookingItineraryId: string | null;
   bookingItineraryTitle: string | null;
+  /** The booking's arrival (departure) date as YYYY-MM-DD — what the My Tasks "Booking date" view is ordered by. */
+  bookingDepartureDate: string | null;
   title: string;
   description: string | null;
   status: BookingTaskStatus;
@@ -151,6 +153,19 @@ export interface MyTasksSummary {
   /** Tasks with activity the user hasn't looked at yet — the navbar item blinks while this is > 0. */
   unseen: number;
 }
+
+/** A `date` column as YYYY-MM-DD (the driver gives a string; a Date is read in local time so the day never shifts). */
+const dateOnly = (d?: Date | string | null): string | null => {
+  if (!d) return null;
+  if (d instanceof Date) {
+    if (Number.isNaN(d.getTime())) return null;
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
+  }
+  const v = String(d).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+};
 
 const excerpt = (text: string, max = 140) => {
   const t = text.replace(/\s+/g, ' ').trim();
@@ -333,7 +348,7 @@ export class BookingTaskService {
         .groupBy('r.taskId')
         .getRawMany<{ taskId: string; count: string; lastReplyAt: Date | null; lastOtherAt: Date | null }>(),
       this.viewRepo.find({ where: { userId: uid, taskId: In(taskIds) } }),
-      this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'bookingFileName', 'customerName', 'bookingType', 'itineraryId', 'itineraryTitle'] }),
+      this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'bookingFileName', 'customerName', 'bookingType', 'itineraryId', 'itineraryTitle', 'departureDate'] }),
       // Newest thread line per task (chat message or system line) — DISTINCT ON keeps it to one query.
       this.replyRepo
         .createQueryBuilder('r')
@@ -388,6 +403,7 @@ export class BookingTaskService {
         bookingFileName: booking?.bookingFileName ?? null,
         bookingItineraryId: booking?.itineraryId ?? null,
         bookingItineraryTitle: booking?.itineraryTitle ?? null,
+        bookingDepartureDate: dateOnly(booking?.departureDate),
         title: t.title,
         description: t.description,
         status: t.status,

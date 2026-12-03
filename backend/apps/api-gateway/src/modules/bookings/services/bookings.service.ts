@@ -17,6 +17,7 @@ import { calculateItineraryCosting } from '../utils/booking-costing.util';
 import { combineBookingItineraryDays, applyDeletedDayNumbers } from '../utils/booking-itinerary-combine.util';
 import { canonicalizeLegacyNights } from '../utils/booking-legacy-nights.util';
 import { remapPackageOffsets } from '../utils/booking-additional.util';
+import { paxNameFields } from '../utils/pax-name.util';
 import { BookingPdfService } from './booking-pdf.service';
 import { BookingOperationAccessService } from './booking-operation-access.service';
 import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
@@ -935,7 +936,8 @@ export class BookingsService {
         paxDetails: (dto.paxDetails ?? []).map((p: BookingPaxDetailDto, i: number) => ({
           id: p.id ?? `pax-${i + 1}`,
           label: p.label ?? String(i + 1),
-          paxName: p.paxName,
+          // Full name, plus first / last name (last name in capitals) when the form sent them; an old-style pax is stored as sent.
+          ...paxNameFields(p),
           email: p.email ?? null,
           nationality: p.nationality ?? null,
           gender: p.gender ?? '',
@@ -1095,7 +1097,8 @@ export class BookingsService {
         paxDetails: (dto.paxDetails ?? []).map((p: BookingPaxDetailDto, i: number) => ({
           id: p.id ?? `pax-${i + 1}`,
           label: p.label ?? String(i + 1),
-          paxName: p.paxName,
+          // Full name, plus first / last name (last name in capitals) when the form sent them; an old-style pax is stored as sent.
+          ...paxNameFields(p),
           email: p.email ?? null,
           nationality: p.nationality ?? null,
           gender: p.gender ?? '',
@@ -1344,6 +1347,12 @@ export class BookingsService {
     // Who travels / who shares which room, before this save — compared afterwards to see whether every
     // booked service has to be confirmed again (see resetConfirmedStatusesAfterPaxChange).
     const paxRoomBefore = BookingsService.paxRoomSnapshot(booking);
+
+    // Pax names sent as first name + last name are stored with the last name in capitals and the full name rebuilt from
+    // them. A pax sent with only `paxName` (every booking saved before the split) is stored exactly as sent.
+    if (Array.isArray((restDto as any).paxDetails)) {
+      (restDto as any).paxDetails = (restDto as any).paxDetails.map((p: any) => ({ ...p, ...paxNameFields(p) }));
+    }
 
     Object.assign(booking, restDto);
     const saved = await this.bookingRepository.save(booking);

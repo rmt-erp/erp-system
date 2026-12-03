@@ -257,7 +257,7 @@ describe('additional booking: the date the user chose', () => {
     expect(plan.days[0].hotelSelections[0]._nightRoomSharing).toEqual([{ roomTypeName: 'Twin', paxIds: ['a', 'b'] }]);
   });
 
-  it('keeps the room-by-room list of a night and refuses a pax in two rooms / a room that is too full', () => {
+  it('keeps the room-by-room list of a night, refuses a pax in two rooms, and never refuses a room for being too full', () => {
     const twin = { ...hotel, _assignedRoomTypes: [{ roomTypeName: 'Twin', capacity: 2, _quantity: 2 }] };
     const night = (rooms: any[]) => ({ kind: 'pre_night' as const, day: { title: 'Pre-night', hotelSelections: [{ ...twin, _nightRooms: rooms }] } });
     const ok = planAdditions(trip, [night([{ roomNo: 2, roomTypeName: 'Twin', paxIds: ['c'] }, { roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b'] }])], '2027-04-01', '2027-04-02');
@@ -266,7 +266,9 @@ describe('additional booking: the date the user chose', () => {
       { roomNo: 2, roomTypeName: 'Twin', paxIds: ['c'] },
     ]);
     expect(() => planAdditions(trip, [night([{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a'] }, { roomNo: 2, roomTypeName: 'Twin', paxIds: ['a'] }])], '2027-04-01', '2027-04-02')).toThrow(RevisionValidationError);
-    expect(() => planAdditions(trip, [night([{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b', 'c'] }])], '2027-04-01', '2027-04-02')).toThrow(RevisionValidationError);
+    // No capacity limit: three pax in a twin is accepted as listed.
+    const crowded = planAdditions(trip, [night([{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b', 'c'] }])], '2027-04-01', '2027-04-02');
+    expect(crowded.days[0].hotelSelections[0]._nightRooms).toEqual([{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['a', 'b', 'c'] }]);
     expect(() => planAdditions(trip, [night([{ roomNo: 1, roomTypeName: 'Suite', paxIds: ['a'] }])], '2027-04-01', '2027-04-02')).toThrow(RevisionValidationError);
   });
 });
