@@ -22,15 +22,19 @@ import {
 import {
   canAddRooms,
   changeLineCategory,
+  hotelGroups,
   isPlaceable,
   joinableRooms,
   lineSlots,
   paxLeftOut,
   paxPlacement,
   placePaxByDefault,
+  placePaxInGroup,
   placePaxInNewRoom,
   placePaxInRoom,
+  pruneEmptyLines,
   removePaxFromLine,
+  type GroupPick,
   type NightLine,
 } from '@/lib/booking-night-pax';
 import { dayHotels } from '@/lib/booking-nights';
@@ -66,6 +70,8 @@ export interface NightAddition {
   /** One per hotel line of the night. */
   choices: NightHotelChoice[];
   sharing: PaxSharing[];
+  /** The hotel line(s) of the night once they were picked or split by room category (see placePaxInGroup). */
+  customHotels?: any[] | null;
 }
 
 export const paxLabel = (p: BookingPaxDetail) => (p.paxName?.trim() ? `${p.paxName.trim()} (Pax ${p.label})` : `Pax ${p.label}`);
@@ -350,39 +356,44 @@ const beds = (n: number) => `${n} bed${n === 1 ? '' : 's'}`;
  *   · the hotel's room inventories (room categories), each a dropdown — when the hotel has none, its room types are
  *     shown directly, with no inventory level;
  *   · inside an inventory: EVERY room type of it ("Sleeps 3"), and straight after them "Share room with Pax A" /
- *     "Share room with Pax B" for every room another pax already opened (a full room is shown, disabled).
+ *     "Share room with Pax B" for every room another pax already opened in THAT inventory (a full room is shown, disabled).
  * Picking a room type opens a NEW room for this pax; picking "Share room with …" puts the pax in that room, so a pax
  * can share a twin opened by Pax A and another pax a triple opened by Pax B, on the same night.
- * It writes the same `choice` / `sharing` the night always had (lib/booking-night-pax.ts), so the save is unchanged.
  *
- * One night is booked in ONE inventory. Every inventory is listed. A pax's pick only ever changes THAT pax: while
- * nobody else sleeps on the night, picking a room type of another inventory moves the night to it; as soon as another
- * pax sleeps in a room of the night's inventory, the other inventories are marked "In use" and say who is in the way —
- * their rooms are never silently moved into another inventory just because it has a room type of the same name
- * (a "Twin" of Deluxe is not the "Twin" of Super Deluxe).
+ * Every pax chooses their OWN category: Pax 1 can sleep in Super Deluxe while Pax 2 sleeps in Deluxe on the same night.
+ * The night then carries one hotel line per category in use (`views` = the lines of this hotel; see placePaxInGroup in
+ * lib/booking-night-pax.ts, which adds and removes those lines). A pax's pick only ever changes THAT pax.
+ * It writes the same `choice` / `sharing` the night always had, so the save is unchanged.
  */
 function PaxHotelTree({
   uid,
-  view,
+  views,
   pax,
   allPax,
   disabled,
   saved = false,
   onChange,
+  onPick,
 }: {
   uid: string;
-  view: LineView;
+  /** The hotel line(s) of this hotel on the night — more than one when pax sleep in different room categories. */
+  views: LineView[];
   pax: BookingPaxDetail;
   allPax: BookingPaxDetail[];
   disabled: boolean;
   /** A night that is already in the booking: its rooms are the ones booked, so they can only be chosen from. */
   saved?: boolean;
+  /** A hotel with fixed rooms: the pax moves between the rooms of its (single) line. */
   onChange: (next: NightLine) => void;
+  /** A hotel with room types: the pax picks a room (see placePaxInGroup). */
+  onPick: (pick: GroupPick) => void;
 }) {
-  const { hotel, line, canAdd, index, slots } = view;
+  const view = views[0];
+  const { hotel, canAdd, index, slots, line } = view;
   const categories = hotelCategories(hotel);
-  const activeCategory = line.choice.category ?? categories[0] ?? null;
-  const placement = paxPlacement(slots, line.sharing, pax.id);
+  // The line this pax sleeps in, if any (a pax is in one room only).
+  const mineView = views.find((v) => paxPlacement(v.slots, v.line.sharing, pax.id)) ?? null;
+  const placement = mineView ? paxPlacement(mineView.slots, mineView.line.sharing, pax.id) : null;
   const radioName = `${uid}-${pax.id}-${index}`;
   const labelOf = (id: string) => {
     const p = allPax.find((x) => x.id === id);
@@ -390,18 +401,8 @@ function PaxHotelTree({
   };
 
   const placedText = placement
-    ? `${placement.slot.roomTypeName} · Room ${placement.slot.roomNo}${placement.mates.length ? ` · with ${placement.mates.map(labelOf).join(', ')}` : ' · alone'}`
+    ? `${categories.length > 1 && mineView?.line.choice.category ? `${mineView.line.choice.category} · ` : ''}${placement.slot.roomTypeName} · Room ${placement.slot.roomNo}${placement.mates.length ? ` · with ${placement.mates.map(labelOf).join(', ')}` : ' · alone'}`
     : 'No room chosen yet';
-
-  // The OTHER pax who already sleep on this night. Their rooms belong to the night's inventory, so while any of them is
-  // placed, another inventory cannot be picked from here: that would move THEIR rooms into it as well.
-  const otherPaxIds = Array.from(new Set(slots.flatMap((s) => (line.sharing[s.key] ?? []).filter((id) => id !== pax.id))));
-
-  const pickNewRoom = (category: string | null, roomTypeName: string) => {
-    let base = line;
-    if (category && (category ?? null) !== (activeCategory ?? null)) base = changeLineCategory(hotel, line, category);
-    onChange(placePaxInNewRoom(roomOptionsOf(hotel, category), base, pax.id, roomTypeName));
-  };
 
   // ── A hotel with fixed rooms (no room rates): the rooms of the trip stay, with the free beds in them
   if (!canAdd) {
@@ -440,23 +441,20 @@ function PaxHotelTree({
     );
   }
 
+  /** The line of the night that is booked in `category` (none while nobody uses it). */
+  const lineOfCategory = (category: string | null): LineView | undefined =>
+    categories.length === 0 ? views[0] : views.find((v) => (v.line.choice.category ?? null) === (category ?? null));
+
   /** Room types, then "Share room with …" — the list inside one inventory (or the whole hotel when it has no inventory). */
-  const renderChoices = (category: string | null, locked: boolean, blockers: string[]) => {
-    const isActive = (category ?? null) === (activeCategory ?? null);
+  const renderChoices = (category: string | null) => {
+    const catView = lineOfCategory(category);
     const options = roomOptionsOf(hotel, category);
-    const shareRooms = isActive
-      ? slots
-          .filter((s) => (line.sharing[s.key] ?? []).some((id) => id !== pax.id))
-          .sort((a, b) => a.roomNo - b.roomNo)
+    const isMine = !!mineView && mineView === catView;
+    const shareRooms = catView
+      ? catView.slots.filter((s) => (catView.line.sharing[s.key] ?? []).some((id) => id !== pax.id)).sort((a, b) => a.roomNo - b.roomNo)
       : [];
     return (
       <div className="space-y-2" role="radiogroup" aria-label={`Room types of ${category ?? hotelNameOf(hotel)}`}>
-        {locked && (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
-            This night is booked in <span className="font-medium">{activeCategory}</span>, where {blockers.join(', ')} already sleep{blockers.length === 1 ? 's' : ''}. A night is booked in one
-            inventory, so {category} cannot be used until {blockers.length === 1 ? 'they are' : 'they are all'} taken out of their room{blockers.length === 1 ? '' : 's'} (untick the night in their card).
-          </p>
-        )}
         <p className="text-[11px] font-semibold text-slate-500">Room types — opens a new room</p>
         <div className="grid gap-1.5 sm:grid-cols-2">
           {options.length === 0 && <p className="text-[11px] text-slate-400">This inventory has no room types.</p>}
@@ -464,42 +462,38 @@ function PaxHotelTree({
             <RoomChoice
               key={o.roomTypeName}
               name={radioName}
-              checked={isActive && !!placement?.owner && placement.slot.roomTypeName === o.roomTypeName}
-              disabled={disabled || locked}
+              checked={isMine && !!placement?.owner && placement.slot.roomTypeName === o.roomTypeName}
+              disabled={disabled}
               title={o.roomTypeName}
               detail={`Sleeps ${o.capacity} · ${beds(o.capacity)}`}
-              onSelect={() => pickNewRoom(category, o.roomTypeName)}
+              onSelect={() => onPick({ kind: 'new', category, roomTypeName: o.roomTypeName })}
             />
           ))}
         </div>
 
-        {isActive && (
-          <>
-            <p className="text-[11px] font-semibold text-slate-500">Share a room another pax already opened</p>
-            {shareRooms.length === 0 ? (
-              <p className="text-[11px] text-slate-400">No room has been opened by another pax yet. Once a pax picks a room type, you can share it here.</p>
-            ) : (
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {shareRooms.map((slot) => {
-                  const ids = line.sharing[slot.key] ?? [];
-                  const others = ids.filter((id) => id !== pax.id);
-                  const mine = ids.includes(pax.id);
-                  const isFull = !mine && ids.length >= slot.capacity;
-                  return (
-                    <RoomChoice
-                      key={slot.key}
-                      name={radioName}
-                      checked={mine && !placement?.owner}
-                      disabled={disabled || isFull}
-                      title={`Share room with ${others.map(labelOf).join(', ')}`}
-                      detail={`${slot.roomTypeName} · Room ${slot.roomNo} · ${ids.length} of ${slot.capacity} ${slot.capacity === 1 ? 'bed' : 'beds'} taken${isFull ? ' · Full' : ''}`}
-                      onSelect={() => onChange(placePaxInRoom(options, line, pax.id, slot.key, true))}
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </>
+        <p className="text-[11px] font-semibold text-slate-500">Share a room another pax already opened</p>
+        {shareRooms.length === 0 || !catView ? (
+          <p className="text-[11px] text-slate-400">No room has been opened by another pax in {category ?? 'this hotel'} yet. Once a pax picks a room type, you can share it here.</p>
+        ) : (
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            {shareRooms.map((slot) => {
+              const ids = catView.line.sharing[slot.key] ?? [];
+              const others = ids.filter((id) => id !== pax.id);
+              const mine = ids.includes(pax.id);
+              const isFull = !mine && ids.length >= slot.capacity;
+              return (
+                <RoomChoice
+                  key={slot.key}
+                  name={radioName}
+                  checked={mine && !placement?.owner}
+                  disabled={disabled || isFull}
+                  title={`Share room with ${others.map(labelOf).join(', ')}`}
+                  detail={`${slot.roomTypeName} · Room ${slot.roomNo} · ${ids.length} of ${slot.capacity} ${slot.capacity === 1 ? 'bed' : 'beds'} taken${isFull ? ' · Full' : ''}`}
+                  onSelect={() => onPick({ kind: 'share', lineIndex: catView.index, slotKey: slot.key })}
+                />
+              );
+            })}
+          </div>
         )}
       </div>
     );
@@ -514,7 +508,7 @@ function PaxHotelTree({
           {hotelNameOf(hotel)}
           <span className="font-normal text-slate-500">· {placedText}</span>
         </p>
-        {renderChoices(null, false, [])}
+        {renderChoices(null)}
       </div>
     );
   }
@@ -528,21 +522,20 @@ function PaxHotelTree({
         <span className="font-normal text-slate-500">· {placedText}</span>
       </p>
       {categories.map((category) => {
-        const isActive = category === activeCategory;
+        const catView = lineOfCategory(category);
         const options = roomOptionsOf(hotel, category);
-        const locked = !isActive && otherPaxIds.length > 0;
-        const blockers = locked ? otherPaxIds.map(labelOf) : [];
-        const mineHere = isActive && !!placement;
+        const mineHere = !!mineView && mineView === catView;
+        const stayingHere = catView ? new Set(Object.values(catView.line.sharing).flat()).size : 0;
         return (
           <Disclosure
             key={category}
             title={category}
-            hint={`${options.length} room type${options.length === 1 ? '' : 's'}${isActive ? ' · booked inventory of this night' : ''}`}
+            hint={`${options.length} room type${options.length === 1 ? '' : 's'}${stayingHere > 0 ? ` · ${stayingHere} pax staying in this category` : ''}`}
             icon={<BedDouble className="h-3.5 w-3.5" />}
-            badge={mineHere ? <Pill tone="blue">Selected</Pill> : locked ? <Pill tone="amber">In use</Pill> : undefined}
+            badge={mineHere ? <Pill tone="blue">Selected</Pill> : undefined}
             defaultOpen={categories.length === 1 || mineHere}
           >
-            {renderChoices(category, locked, blockers)}
+            {renderChoices(category)}
           </Disclosure>
         );
       })}
@@ -776,13 +769,21 @@ const paxStaysOn = (item: NightAddition, hotels: any[], paxId: string): boolean 
  * not in yet (a new double, or the first free bed); unticking takes them out of their room. Only THIS pax is touched.
  */
 export function setPaxStays<T extends NightAddition>(item: T, hotels: any[], paxId: string, on: boolean): T {
-  const next = linesOf(item, hotels).map((v) => {
-    if (!v.placeable) return undefined;
-    const inRoom = !!paxPlacement(v.slots, v.line.sharing, paxId);
-    if (on) return inRoom ? undefined : placePaxByDefault(v.options, v.line, paxId, v.canAdd);
-    return inRoom ? removePaxFromLine(v.options, v.line, paxId, v.canAdd) : undefined;
-  });
-  return withLines(item, hotels, next);
+  const views = linesOf(item, hotels);
+  const next: (NightLine | undefined)[] = hotels.map(() => undefined);
+  // The lines of one hotel (one per room category in use) count as ONE hotel: a pax sleeps in one room of it only.
+  for (const group of hotelGroups(hotels)) {
+    const groupViews = group.map((i) => views[i]).filter((v) => v.placeable);
+    if (groupViews.length === 0) continue;
+    const inRoom = groupViews.filter((v) => paxPlacement(v.slots, v.line.sharing, paxId));
+    if (on) {
+      if (inRoom.length === 0) next[groupViews[0].index] = placePaxByDefault(groupViews[0].options, groupViews[0].line, paxId, groupViews[0].canAdd);
+    } else {
+      for (const v of inRoom) next[v.index] = removePaxFromLine(v.options, v.line, paxId, v.canAdd);
+    }
+  }
+  // A room category nobody sleeps in any more is dropped from the night.
+  return pruneEmptyLines(withLines(item, hotels, next), hotels);
 }
 
 /** "Edit rooms" of a saved night: opens the hotel / room inventory / room types editor of that night. */
@@ -866,7 +867,8 @@ function NightStayRow<T extends NightAddition>({
         .map((id) => allPax.find((x) => x.id === id))
         .filter(Boolean)
         .map((x) => paxLabel(x as BookingPaxDetail));
-      return `${placeableViews.length > 1 ? `${hotelNameOf(v.hotel)}: ` : ''}Room ${p.slot.roomNo} · ${p.slot.roomTypeName}${mates.length ? ` · with ${mates.join(', ')}` : ' · alone'}`;
+      const category = hotelCategories(v.hotel).length > 1 && v.line.choice.category ? `${v.line.choice.category} · ` : '';
+      return `${placeableViews.length > 1 ? `${hotelNameOf(v.hotel)}: ` : ''}${category}Room ${p.slot.roomNo} · ${p.slot.roomTypeName}${mates.length ? ` · with ${mates.join(', ')}` : ' · alone'}`;
     })
     .filter(Boolean)
     .join(' / ');
@@ -929,18 +931,24 @@ function NightStayRow<T extends NightAddition>({
       {expanded && (
         <div id={panelId} className="space-y-3 border-t border-slate-100 px-3 py-2.5">
           {!stays && <p className="text-[11px] text-slate-500">Not staying this night. Choose a room below to add {paxLabel(pax)} to it.</p>}
-          {placeableViews.map((v) => (
-            <PaxHotelTree
-              key={v.index}
-              uid={item.uid}
-              view={v}
-              pax={pax}
-              allPax={allPax}
-              disabled={disabled}
-              saved={saved}
-              onChange={(next) => commit(v.index, next)}
-            />
-          ))}
+          {hotelGroups(hotels).map((group) => {
+            // One tree per HOTEL: its lines (one per room category in use) are shown together.
+            const groupViews = group.map((i) => views[i]).filter((v) => v.placeable);
+            if (groupViews.length === 0) return null;
+            return (
+              <PaxHotelTree
+                key={groupViews[0].index}
+                uid={item.uid}
+                views={groupViews}
+                pax={pax}
+                allPax={allPax}
+                disabled={disabled}
+                saved={saved}
+                onChange={(next) => commit(groupViews[0].index, next)}
+                onPick={(pick) => onChange(placePaxInGroup(item, hotels, group, pax.id, pick))}
+              />
+            );
+          })}
         </div>
       )}
     </div>
@@ -1183,11 +1191,20 @@ export function NightOverview<T extends NightAddition>({
           );
         }
         const used = v.slots.filter((s) => (v.line.sharing[s.key] ?? []).length > 0 || !v.canAdd);
-        const placed = new Set(Object.values(v.line.sharing).flat());
+        // Pax of the same hotel may sleep in different room categories (one line each): "not staying" means in none of them.
+        const group = hotelGroups(hotels).find((g) => g.includes(v.index)) ?? [v.index];
+        const placed = new Set(group.flatMap((i) => Object.values(views[i]?.line.sharing ?? {}).flat()));
         const notStaying = pax.filter((p) => !placed.has(p.id));
+        const firstOfGroup = group[0] === v.index;
+        const category = group.length > 1 && v.line.choice.category ? ` · ${v.line.choice.category}` : '';
         return (
           <div key={v.index} className="space-y-1.5">
-            {hotels.length > 1 && <p className="text-xs font-semibold text-slate-800">{hotelNameOf(v.hotel)}</p>}
+            {hotels.length > 1 && (
+              <p className="text-xs font-semibold text-slate-800">
+                {hotelNameOf(v.hotel)}
+                {category}
+              </p>
+            )}
             {placed.size === 0 ? (
               <p className="text-[11px] text-red-700">Nobody is staying this night yet. Tick the night in a pax card above.</p>
             ) : (
@@ -1211,7 +1228,7 @@ export function NightOverview<T extends NightAddition>({
                 })}
               </ul>
             )}
-            {placed.size > 0 && notStaying.length > 0 && (
+            {placed.size > 0 && notStaying.length > 0 && firstOfGroup && (
               <p className="text-[11px] text-slate-500">Not staying: {notStaying.map(paxLabel).join(', ')}</p>
             )}
           </div>

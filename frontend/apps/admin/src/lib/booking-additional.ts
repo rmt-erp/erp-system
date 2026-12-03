@@ -907,9 +907,24 @@ export function buildAirportItem(
     images: [],
     _airportTransfer: kind === 'airport_arrival' ? 'arrival' : 'departure',
   };
-  if (isIsoDate(opts?.date)) day._additionalDate = opts!.date;
   const line = day.transportSelections[0];
   const paxIds = opts?.paxIds ?? [];
+  // The date of the day is the flight date the user entered: the itinerary shows exactly that date, and the "view more"
+  // pax rows (which match a pax's flight date against the day's date) then find the pax on it. An explicit `date`
+  // wins; else the earliest flight date of the pax on an arrival / the latest on a departure; else the single flight.
+  const flightDates: string[] = [];
+  if (opts?.paxFlights && paxIds.length > 0) {
+    for (const id of includedPaxIds(opts.paxFlights, paxIds)) {
+      const d = paxFlightOf(opts.paxFlights, id).date;
+      if (isIsoDate(d)) flightDates.push(d);
+    }
+  } else if (isIsoDate(opts?.flight?.date)) {
+    flightDates.push(opts!.flight!.date);
+  }
+  flightDates.sort();
+  const flightDay = kind === 'airport_arrival' ? flightDates[0] : flightDates[flightDates.length - 1];
+  if (isIsoDate(opts?.date)) day._additionalDate = opts!.date;
+  else if (isIsoDate(flightDay)) day._additionalDate = flightDay;
   if (opts?.paxFlights && paxIds.length > 0) {
     // Which pax take the transfer, and the flight each one is on (`_paxFlights`).
     const list = buildPaxFlightList(opts.paxFlights, paxIds);

@@ -1026,7 +1026,13 @@ function EditBookingPage() {
   }
 
   // ── Day-list actions (all instant, all undoable; stored when Save is pressed) ──
-  const dateFor = (n: number): string | null => (departureDate ? shiftIsoDate(departureDate, n - 1) : null);
+  // A day normally takes its date from its position (departure + day number − 1). A day with a pinned date
+  // (`_additionalDate`, set when a pre night in front of it is removed — see handleDeleteDay) keeps exactly that date.
+  const dateFor = (n: number): string | null => {
+    const pinned = (days.find((d) => d.dayNumber === n) as any)?._additionalDate;
+    if (typeof pinned === "string" && /^\d{4}-\d{2}-\d{2}$/.test(pinned.trim().slice(0, 10))) return pinned.trim().slice(0, 10);
+    return departureDate ? shiftIsoDate(departureDate, n - 1) : null;
+  };
   const openOnly = (uid: string | undefined) => {
     if (uid) setOpenUids((prev) => ({ ...prev, [uid]: true }));
   };
@@ -1082,7 +1088,18 @@ function EditBookingPage() {
       const tripStart = shiftIsoDate(p.departureDate, startIdx); // date of the itinerary's first day — stays fixed
       const preLeft = out.days.findIndex((d) => !(d as any)._nightExtension);
       if (preLeft < 0) return out;
-      return { ...out, departureDate: shiftIsoDate(tripStart, -preLeft), returnDate: p.returnDate };
+      // The pre nights AFTER the removed one already keep their dates (the departure date moves later by one).
+      // The pre nights BEFORE it would slide a day later with it, so each of them is pinned to the date it has now:
+      // removing pre night 5 of 4 / 5 / 6 leaves 4 and 6 exactly where they were (5 is simply empty), and removing 6
+      // leaves 4 and 5 as they were instead of moving them to 5 and 6.
+      const removedIdx = p.days.findIndex((d) => d.dayNumber === dayNumber);
+      const pinned = out.days.map((d, i) => {
+        if (i >= removedIdx) return d;
+        const existing = (d as any)._additionalDate;
+        if (typeof existing === "string" && existing.trim()) return d; // already pinned earlier — keep it
+        return { ...d, _additionalDate: shiftIsoDate(p.departureDate as string, i) } as ItineraryDay;
+      });
+      return { ...out, days: pinned, departureDate: shiftIsoDate(tripStart, -preLeft), returnDate: p.returnDate };
     });
     say(`Day ${dayNumber} deleted.`);
   }
@@ -1402,7 +1419,8 @@ function EditBookingPage() {
   } else {
     addDayOptions.push({ value: days.length + 1, label: `At the end (Day ${days.length + 1})` });
     for (let n = 1; n <= days.length; n++) {
-      const dt = n === 1 && departureDate ? shiftIsoDate(departureDate, -1) : dateFor(n);
+      const firstDate = n === 1 ? dateFor(1) : null;
+      const dt = n === 1 && firstDate ? shiftIsoDate(firstDate, -1) : dateFor(n);
       addDayOptions.push({ value: n, label: `Before Day ${n}${dt ? ` · ${fmtShortDate(dt)}` : ""}` });
     }
   }
