@@ -519,6 +519,44 @@ export function DayItemRow({
   const defaultHotelTab = !hasRoomEditor && hasPackageEditor ? "packages" : "rooms";
   const [hotelTab, setHotelTab] = useState<"rooms" | "packages" | "meals">(defaultHotelTab);
 
+  // Rooms currently selected on this hotel stay (empty = no room, e.g. only meals / extras were picked).
+  const selectedRooms: Array<{ roomTypeName: string; capacity?: number; _quantity?: number }> =
+    item.type === "hotel" ? (sel._assignedRoomTypes ?? sel._assignedRooms ?? []) : [];
+  const hasAssignedPackages = item.type === "hotel" && Array.isArray(sel._assignedPackages) && sel._assignedPackages.length > 0;
+
+  // Single place that writes a new room selection onto the hotel and rebuilds its price snapshot.
+  // Used by the Rooms tab editor and by the removable room chips in the row header.
+  const commitRoomSelection = (
+    newInventoryName: string | null,
+    newAssignedRoomTypes: any[],
+    newSeasonName: string | null,
+    autoAssigned?: boolean,
+  ) => {
+    const merged = {
+      ...sel,
+      selectedInventoryName: newInventoryName,
+      _assignedRoomTypes: newAssignedRoomTypes,
+      _assignedRooms: newAssignedRoomTypes,
+      _selectedSeasonName: newSeasonName,
+      _roomsAutoAssigned: autoAssigned ?? false,
+      _usePackagePricing: false,
+    };
+    // Rebuild the hotel's price snapshot from the NEW inventory/season/room-type selection — without this,
+    // the costing page keeps using whatever room-type pricing was captured at add-time.
+    merged._pricing = buildHotelPricing(merged, merged._nprPerUsd);
+    onUpdateSelection(merged);
+  };
+
+  // Remove one selected room type (the "×" on its chip). Marks auto-assign as done so a default room is never snapped back in.
+  const removeSelectedRoom = (roomTypeName: string) => {
+    commitRoomSelection(
+      sel.selectedInventoryName ?? null,
+      selectedRooms.filter((r) => r.roomTypeName !== roomTypeName),
+      (sel as any)._selectedSeasonName ?? null,
+      true,
+    );
+  };
+
   // Lazy-fetch packages & meal/extras when a hotel is expanded but has no data loaded yet.
   // This handles hotels that were added before package support, or hotels where
   // the list API didn't return the packages array.
@@ -622,8 +660,44 @@ export function DayItemRow({
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 13, color: "#0F172A" }}>{item.name}</div>
-          {item.summary && (
-            <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 1 }}>{item.summary}</div>
+          {item.type === "hotel" && !hasAssignedPackages && selectedRooms.length > 0 ? (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, marginTop: 4 }}>
+              {selectedRooms.map((r) => (
+                <span
+                  key={r.roomTypeName}
+                  style={{
+                    display: "inline-flex", alignItems: "center", gap: 4,
+                    fontSize: 11, fontWeight: 600, color: "#4F46E5",
+                    background: "#EEF2FF", border: "1px solid #C7D2FE",
+                    borderRadius: 6, padding: "1px 4px 1px 7px",
+                  }}
+                >
+                  {r._quantity ?? 1}× {r.roomTypeName}
+                  <button
+                    type="button"
+                    title={`Remove ${r.roomTypeName}`}
+                    aria-label={`Remove ${r.roomTypeName}`}
+                    draggable={false}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeSelectedRoom(r.roomTypeName);
+                    }}
+                    style={{
+                      background: "none", border: "none", cursor: "pointer", color: "#818CF8",
+                      padding: 1, borderRadius: 4, display: "flex", lineHeight: 1,
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.color = "#EF4444")}
+                    onMouseLeave={(e) => (e.currentTarget.style.color = "#818CF8")}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : (
+            item.summary && (
+              <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 1 }}>{item.summary}</div>
+            )
           )}
         </div>
 
@@ -792,25 +866,7 @@ export function DayItemRow({
                   assignedRoomTypes={sel._assignedRoomTypes ?? sel._assignedRooms ?? []}
                   hasAutoAssigned={(sel as any)._roomsAutoAssigned ?? false}
                   groupSize={groupSize}
-                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName, autoAssigned) => {
-                    const merged = {
-                      ...sel,
-                      selectedInventoryName: newInventoryName,
-                      _assignedRoomTypes: newAssignedRoomTypes,
-                      _assignedRooms: newAssignedRoomTypes,
-                      _selectedSeasonName: newSeasonName,
-                      _roomsAutoAssigned: autoAssigned ?? false,
-                      _usePackagePricing: false,
-                    };
-                    // Rebuild the hotel's price snapshot from the NEW
-                    // inventory/season/room-type selection — without this,
-                    // the costing page keeps using whatever room-type
-                    // pricing was captured at add-time (or a previous
-                    // season), even after the user overrides the room type
-                    // or switches season/inventory.
-                    merged._pricing = buildHotelPricing(merged, merged._nprPerUsd);
-                    onUpdateSelection(merged);
-                  }}
+                  onUpdate={commitRoomSelection}
                 />
               )}
 

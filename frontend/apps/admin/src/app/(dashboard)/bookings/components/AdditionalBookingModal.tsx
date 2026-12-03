@@ -100,9 +100,8 @@ import { isPlaceable, lineSlots, placedCount, startingLine } from '@/lib/booking
 //   Pre booked ─┬─ Pre night   → hotel (automatic, "Update" to search another) → ANY date + number of nights → "Add"
 //               ├─ Post night  → same as pre night
 //               │   Nights already in the booking are listed by DATE, each with Edit (hotel, room inventory, room types)
-//               │   and Delete (see SavedNIghtsEditor.tsx). Edit puts a NEW version of the night on "To be added" and
-//               │   marks the saved one "to be removed"; Delete marks it "to be removed". Undo until Save. The save sends
-//               │   `removeDayNumbers` with the additions, so it is still ONE version.
+//               │   and Delete (see SavedNIghtsEditor.tsx). Both are saved AT ONCE (one version each): Delete sends
+//               │   `removeDayNumbers`; Edit sends `removeDayNumbers` + the new version of the night as an addition.
 //               │   Add as many as needed; "Next" is always open.
 //               └─ Transport ─┬─ Airport arrival   → its own step (arrival only)
 //                             └─ Airport departure → its own step (departure only)
@@ -159,7 +158,7 @@ const MAX_PENDING = 30;
 interface PendingAddition {
   uid: string;
   kind: AdditionalKind;
-  /** yyyy-MM-dd — the (first) night, or the day of the transfer. */
+  /** yyyy-MM-dd — the (first) night. Empty for a transfer: it has no date of its own (the pax enter their flight dates). */
   date: string;
   /** Number of nights (always 1 for transport). */
   nights: number;
@@ -661,7 +660,7 @@ function AddNights({
   );
 }
 
-/** Part 1 — airport arrival / departure: the transport service and the date of the transfer. */
+/** Part 1 — airport arrival / departure: the transport service. A transfer has no date of its own; each pax enters their flight date. */
 function AddTransfer({
   kind,
   disabledReason,
@@ -669,19 +668,16 @@ function AddTransfer({
 }: {
   kind: 'airport_arrival' | 'airport_departure';
   disabledReason: string | null;
-  onAdd: (date: string, service: AirportService) => void;
+  onAdd: (service: AirportService) => void;
 }) {
-  const [date, setDate] = useState('');
   const [service, setService] = useState<AirportService | null>(null);
   const label = KIND_LABEL[kind].toLowerCase();
-  const dateOk = isIsoDate(date);
-  const blockedReason = disabledReason ?? (!service ? 'Choose a transport service first' : !dateOk ? 'Choose a date first' : null);
+  const blockedReason = disabledReason ?? (!service ? 'Choose a transport service first' : null);
 
   const submit = () => {
     if (blockedReason || !service) return;
-    onAdd(date, service);
-    // The service stays selected, so several transfers with the same service only need a new date.
-    setDate('');
+    onAdd(service);
+    setService(null);
   };
 
   return (
@@ -689,15 +685,12 @@ function AddTransfer({
       <p className="text-xs font-semibold text-slate-700">Add {label}</p>
       <div className="space-y-3 rounded-xl border border-slate-200 px-4 py-3">
         <p className="text-xs text-slate-500">
-          Choose the transport service and the date of the transfer. Add as many as you need. You can press Next at any time; who takes each transfer, and
+          Choose the transport service. Add as many as you need. You can press Next at any time; who takes each transfer, and
           their flight number, date and time, are set in the next step.
         </p>
         <div className="space-y-1">
           <p className="text-[11px] font-medium text-slate-600">Transport service</p>
           <AirportServicePicker kind={kind} value={service} disabled={!!disabledReason} onPick={setService} />
-        </div>
-        <div className="max-w-xs">
-          <DateField id={`additional-${kind}-date`} label="Date of the transfer" value={date} disabled={!!disabledReason} onChange={setDate} />
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -781,11 +774,8 @@ function AdditionDetails({
       <div className="flex items-start gap-2">
         <span className="mt-0.5 text-slate-400">{KIND_ICON[item.kind]}</span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-900">{KIND_LABEL[item.kind]}</p>
-          <p className="text-[11px] text-slate-500">
-            {pendingWhen(item)}
-            {item.service ? ` · ${item.service.name}` : ''}
-          </p>
+          <p className="text-sm font-semibold text-slate-900">{isNight(item.kind) ? KIND_LABEL[item.kind] : item.service?.name || KIND_LABEL[item.kind]}</p>
+          <p className="text-[11px] text-slate-500">{isNight(item.kind) ? pendingWhen(item) : KIND_LABEL[item.kind]}</p>
         </div>
       </div>
 
@@ -811,7 +801,7 @@ function AdditionDetails({
       ) : (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-500">This booking has no pax details, so one flight is saved for the whole transfer.</p>
-          <FlightFields idPrefix={item.uid} flight={item.flight} disabled={disabled} hideDate onChange={(flight) => onChange({ ...item, flight: { ...flight, date: item.date } })} />
+          <FlightFields idPrefix={item.uid} flight={item.flight} disabled={disabled} onChange={(flight) => onChange({ ...item, flight })} />
         </div>
       )}
     </div>
@@ -857,18 +847,14 @@ export function AdditionalBookingModal({
   // unticks or moves a pax on a saved night; the saved nights themselves are never changed in the browser.
   const [nightEdits, setNightEdits] = useState<Record<number, EditableNight>>({});
   const updateExistingNight = (next: EditableNight) => setNightEdits((prev) => ({ ...prev, [next.dayNumber]: next }));
-  // Saved nights that will be removed when Save is pressed (deleted, or replaced by an edited version), and, for an
-  // edited one, the uid of its new version on the "To be added" list (day number → uid).
-  const [removedDays, setRemovedDays] = useState<number[]>([]);
-  const [replacedBy, setReplacedBy] = useState<Record<number, string>>({});
-  // The saved nights that stay: these are what the pax cards list and what "who stays" updates are sent for.
-  const liveNights = useMemo(() => existingNights.filter((n) => !removedDays.includes(n.dayNumber)), [existingNights, removedDays]);
+  // Deleting or editing a SAVED night / transfer is not staged: it is saved at once, as its own version of the booking
+  // (see `commitNow`). So the saved nights listed here are always exactly what the booking has.
+  const liveNights = existingNights;
   const nightUpdates: NightUpdatePayload[] = useMemo(() => nightUpdatePayload(liveNights, nightEdits), [liveNights, nightEdits]);
   // Same for the saved airport transfers: what was changed on them (day number → the transfer with its pax as edited).
-  // Day numbers are unique across nights and transfers, so `removedDays` / `replacedBy` above serve both.
   const [transferEdits, setTransferEdits] = useState<Record<number, EditableTransfer>>({});
   const updateExistingTransfer = (next: EditableTransfer) => setTransferEdits((prev) => ({ ...prev, [next.dayNumber]: next }));
-  const liveTransfers = useMemo(() => existingTransfers.filter((t) => !removedDays.includes(t.dayNumber)), [existingTransfers, removedDays]);
+  const liveTransfers = existingTransfers;
   const transferUpdates: TransferUpdatePayload[] = useMemo(
     () => transferUpdatePayload(liveTransfers, transferEdits, pax.map((x) => x.id)),
     [liveTransfers, transferEdits, pax],
@@ -939,8 +925,6 @@ export function AdditionalBookingModal({
     setEditedPax(pax);
     setNightEdits({});
     setTransferEdits({});
-    setRemovedDays([]);
-    setReplacedBy({});
     setPickedHotels({ pre_night: null, post_night: null });
     setReason('');
     setError(null);
@@ -979,126 +963,123 @@ export function AdditionalBookingModal({
     ]);
   };
 
-  const addAirport = (kind: 'airport_arrival' | 'airport_departure', date: string, service: AirportService) => {
-    if (room < 1 || !isIsoDate(date)) return;
+  const addAirport = (kind: 'airport_arrival' | 'airport_departure', service: AirportService) => {
+    if (room < 1) return;
     setError(null);
     setPending((p) => [
       ...p,
       {
         uid: nextUid(),
         kind,
-        date,
+        date: '',
         nights: 1,
         service,
         choices: [],
         sharing: [],
-        flight: emptyFlight(date),
+        flight: emptyFlight(),
         // NOBODY starts on the transfer: the user ticks the pax who take it in the next step. A pax that already has an
         // arrival flight (airport arrival) / departure flight (airport departure) saved starts with that flight once
         // ticked, so it is shown and not wiped when the transfer is saved.
-        paxFlights: defaultPaxFlightsForKind(pax, kind === 'airport_arrival' ? 'arrival' : 'departure', date),
+        paxFlights: defaultPaxFlightsForKind(pax, kind === 'airport_arrival' ? 'arrival' : 'departure'),
       },
     ]);
   };
 
-  // Taking an edited night's new version off the list brings the saved night back (nothing was changed yet).
-  const removePending = (uid: string) => {
-    setPending((p) => p.filter((x) => x.uid !== uid));
-    const day = Object.entries(replacedBy).find(([, u]) => u === uid)?.[0];
-    if (day !== undefined) {
-      setReplacedBy(({ [Number(day)]: _gone, ...rest }) => rest);
-      setRemovedDays((l) => l.filter((n) => n !== Number(day)));
-    }
-  };
+  const removePending = (uid: string) => setPending((p) => p.filter((x) => x.uid !== uid));
   const updatePending = (next: PendingAddition) => setPending((p) => p.map((x) => (x.uid === next.uid ? next : x)));
 
-  // ── Saved pre / post nights: delete, undo, edit ───────────────────────────
-  const deleteSavedNight = (dayNumber: number) => {
-    setError(null);
-    setRemovedDays((l) => (l.includes(dayNumber) ? l : [...l, dayNumber]));
-    setNightEdits(({ [dayNumber]: _gone, ...rest }) => rest);
-  };
-  /** Undo a delete, or undo an edit (the edited version leaves the "To be added" list). */
-  const restoreSavedNight = (dayNumber: number) => {
-    const uid = replacedBy[dayNumber];
-    if (uid) setPending((p) => p.filter((x) => x.uid !== uid));
-    setReplacedBy(({ [dayNumber]: _gone, ...rest }) => rest);
-    setRemovedDays((l) => l.filter((n) => n !== dayNumber));
-  };
-  /** "Apply" of the editor: the saved night is replaced by a new version — same date, the hotel / rooms as edited. */
-  const applySavedNightEdit = (night: ExistingNightView, edit: SavedNightEdit) => {
-    if (!isIsoDate(night.date)) return;
-    if (room < 1) {
-      toast({ title: 'Too many additions', description: `At most ${MAX_PENDING} days can be added at once.` });
-      return;
+  // ── Saved pre / post nights and airport transfers: delete and edit are saved AT ONCE ───────────────────────────
+  // (They used to be staged until "Save", which made a deleted night disappear from this window while it stayed in the
+  // booking's itinerary.) Each one is ONE request = ONE new version of the booking:
+  //   Delete → removeDayNumbers: [day]
+  //   Edit   → removeDayNumbers: [day] + additions: [the new version of the same night / transfer]
+  // The server refuses a removal while the day has a valid voucher, a Confirmed line or a price on the invoice, and says
+  // which; the saved day then simply stays as it is.
+  const hasUnsavedWork = paxChanged || nightUpdates.length > 0 || transferUpdates.length > 0;
+
+  /** Sends ONE change of a saved day, waits until the booking on the page is the saved one, then tidies this window. */
+  const commitNow = async (payload: CreateAdditionalBookingPayload, what: { done: string; description: string }): Promise<boolean> => {
+    if (saving) return false;
+    // Day numbers move when a day is taken out, so anything typed against the old numbers cannot be kept.
+    if (
+      hasUnsavedWork &&
+      !window.confirm('Deleting or editing a saved night / transfer is saved right away. Your unsaved pax changes on saved nights, transfers and travellers in this window will be discarded. Continue?')
+    ) {
+      return false;
     }
+    setSaving(true);
     setError(null);
-    const uid = nextUid();
-    setPending((p) => [
-      ...p,
-      {
-        uid,
-        kind: night.kind,
-        date: night.date as string,
-        nights: 1,
-        customHotels: edit.hotels,
-        choices: edit.choices,
-        sharing: edit.sharing,
-        flight: emptyFlight(),
-        paxFlights: {},
-      },
-    ]);
-    setReplacedBy((r) => ({ ...r, [night.dayNumber]: uid }));
-    setRemovedDays((l) => (l.includes(night.dayNumber) ? l : [...l, night.dayNumber]));
-    setNightEdits(({ [night.dayNumber]: _gone, ...rest }) => rest);
+    try {
+      const result = await bookingApi.createAdditional(booking.id, { ...payload, ...(reason.trim() ? { reason: reason.trim() } : {}) });
+      // invalidateQueries resolves when the active queries (the booking itself) have been refetched.
+      await queryClient.invalidateQueries({
+        predicate: (q) => ['booking', 'bookings', 'booking-revisions'].includes(String(q.queryKey?.[0])),
+      });
+      // Everything keyed by a day number is stale now, and the travellers may have been re-synced by the server.
+      setNightEdits({});
+      setTransferEdits({});
+      setEditedPax(Array.isArray(result.booking?.paxDetails) ? result.booking.paxDetails : pax);
+      toast({
+        title: `${what.done} — saved as version ${result.revision.revisionNumber}`,
+        description: `${what.description} The price was not changed — amend the invoice separately if it should change.`,
+      });
+      return true;
+    } catch (e: any) {
+      const message = errMsg(e, 'Failed to save the change');
+      setError(message);
+      toast({ title: 'Nothing was changed', description: message });
+      return false;
+    } finally {
+      setSaving(false);
+    }
   };
 
-  // ── Saved airport transfers: delete, undo, edit (Airport arrival / Airport departure steps) ──
+  const deleteSavedNight = (dayNumber: number) => {
+    const night = existingNights.find((n) => n.dayNumber === dayNumber);
+    void commitNow(
+      { additions: [], removeDayNumbers: [dayNumber] },
+      { done: 'Removed', description: `The ${night ? KIND_LABEL[night.kind].toLowerCase() : 'night'} was removed from the booking and its itinerary.` },
+    );
+  };
+
+  /** "Save changes" of the editor: the saved night is replaced by a new version — same date, the hotel / rooms as edited. */
+  const applySavedNightEdit = (night: ExistingNightView, edit: SavedNightEdit) => {
+    if (!isIsoDate(night.date)) return;
+    const items = buildNightItems(days, night.kind, 1, edit.choices, {
+      startDate: night.date as string,
+      sharing: edit.sharing,
+      inventories: edit.hotels.map((h) => (Array.isArray(h?.hotelInventory) ? h.hotelInventory : null)),
+      hotels: edit.hotels,
+    });
+    void commitNow(
+      { additions: items.map(({ kind, day }) => ({ kind, day })), removeDayNumbers: [night.dayNumber] },
+      { done: 'Updated', description: `The ${KIND_LABEL[night.kind].toLowerCase()} of ${formatIsoDate(night.date as string)} was replaced by its edited version in the booking.` },
+    );
+  };
+
   const deleteSavedTransfer = (dayNumber: number) => {
-    setError(null);
-    setRemovedDays((l) => (l.includes(dayNumber) ? l : [...l, dayNumber]));
-    setTransferEdits(({ [dayNumber]: _gone, ...rest }) => rest);
+    const transfer = existingTransfers.find((t) => t.dayNumber === dayNumber);
+    void commitNow(
+      { additions: [], removeDayNumbers: [dayNumber] },
+      { done: 'Removed', description: `The ${transfer ? KIND_LABEL[transfer.kind].toLowerCase() : 'transfer'} was removed from the booking and its itinerary.` },
+    );
   };
-  /** Undo a delete, or undo an edit (the edited version leaves the "To be added" list). */
-  const restoreSavedTransfer = (dayNumber: number) => {
-    const uid = replacedBy[dayNumber];
-    if (uid) setPending((p) => p.filter((x) => x.uid !== uid));
-    setReplacedBy(({ [dayNumber]: _gone, ...rest }) => rest);
-    setRemovedDays((l) => l.filter((n) => n !== dayNumber));
-  };
+
   /**
-   * "Apply" of the editor: the saved transfer is replaced by a new version — the date and transport service as edited,
-   * the same pax on it and the same flights (as they stand now, including what was ticked / typed in the pax cards).
+   * "Save changes" of the editor: the saved transfer is replaced by a new version — the transport service as edited,
+   * the same pax on it and the same flights (as they stand now).
    */
   const applySavedTransfer = (transfer: ExistingTransfer, edit: SavedTransferEdit) => {
-    if (!isIsoDate(edit.date)) return;
-    if (room < 1) {
-      toast({ title: 'Too many additions', description: `At most ${MAX_PENDING} days can be added at once.` });
-      return;
-    }
-    setError(null);
-    const uid = nextUid();
-    // A flight that had no date of its own takes the date of the transfer.
-    const paxFlights: PaxFlights = Object.fromEntries(
-      Object.entries(transfer.paxFlights).map(([id, f]) => [id, f.included && !isIsoDate(f.date) ? { ...f, date: edit.date } : f]),
+    // A transfer has no date of its own: the pax and their flights (with their flight dates) are carried over as they are.
+    const item = buildAirportItem(transfer.kind, edit.service, {
+      flight: transfer.flight,
+      paxFlights: transfer.paxFlights,
+      paxIds: pax.map((x) => x.id),
+    });
+    void commitNow(
+      { additions: [{ kind: item.kind, day: item.day }], removeDayNumbers: [transfer.dayNumber] },
+      { done: 'Updated', description: `The ${KIND_LABEL[transfer.kind].toLowerCase()} was changed to ${edit.service.name} in the booking.` },
     );
-    setPending((p) => [
-      ...p,
-      {
-        uid,
-        kind: transfer.kind,
-        date: edit.date,
-        nights: 1,
-        service: edit.service,
-        choices: [],
-        sharing: [],
-        flight: { ...transfer.flight, date: transfer.flight.date || edit.date },
-        paxFlights,
-      },
-    ]);
-    setReplacedBy((r) => ({ ...r, [transfer.dayNumber]: uid }));
-    setRemovedDays((l) => (l.includes(transfer.dayNumber) ? l : [...l, transfer.dayNumber]));
-    setTransferEdits(({ [transfer.dayNumber]: _gone, ...rest }) => rest);
   };
   // A transfer made from the "Custom transport" form of a pax card. Only that pax is on it; nobody else is.
   const addCustomTransfer = (spec: CustomTransferSpec) => {
@@ -1109,14 +1090,14 @@ export function AdditionalBookingModal({
       {
         uid: nextUid(),
         kind: spec.kind,
-        date: spec.date,
+        date: '',
         nights: 1,
         service: spec.service,
         choices: [],
         sharing: [],
-        flight: emptyFlight(spec.date),
+        flight: emptyFlight(),
         paxFlights: {
-          ...defaultPaxFlightsForKind(editedPax, spec.kind === 'airport_arrival' ? 'arrival' : 'departure', spec.date),
+          ...defaultPaxFlightsForKind(editedPax, spec.kind === 'airport_arrival' ? 'arrival' : 'departure'),
           [spec.paxId]: { ...spec.flight, included: true },
         },
       },
@@ -1210,7 +1191,7 @@ export function AdditionalBookingModal({
     const ids = pax.map((p) => p.id);
     const bad = pending.find((p) => !isNight(p.kind) && includedPaxIds(p.paxFlights, ids).length === 0);
     if (!bad) return null;
-    const what = `${KIND_LABEL[bad.kind]} · ${formatIsoDate(bad.date)}${bad.service ? ` · ${bad.service.name}` : ''}`;
+    const what = `${KIND_LABEL[bad.kind]}${bad.service ? ` · ${bad.service.name}` : ''}`;
     // The transport section is not in the pax cards of a night flow, so say where to go instead.
     return !showTransfers || (onlyTransferKind && bad.kind !== onlyTransferKind)
       ? `${what}: nobody takes it yet — press Back, open ${KIND_LABEL[bad.kind]} and press Next to choose who takes it, or remove this transfer from the Additions list`
@@ -1243,7 +1224,7 @@ export function AdditionalBookingModal({
   const blockingText = blankNameText ?? nobodyStaysText ?? overCapacityText ?? noPaxOnTransferText;
 
   // Nothing to save until something is added, removed, or the pax of a saved night / transfer are changed.
-  const nothingToSave = pending.length === 0 && nightUpdates.length === 0 && transferUpdates.length === 0 && removedDays.length === 0;
+  const nothingToSave = pending.length === 0 && nightUpdates.length === 0 && transferUpdates.length === 0;
 
   const save = async () => {
     if (nothingToSave || saving || roomsMissing || blockingText) return;
@@ -1263,20 +1244,17 @@ export function AdditionalBookingModal({
           })
           : [
             buildAirportItem(p.kind as 'airport_arrival' | 'airport_departure', p.service!, {
-              date: p.date,
-              flight: { ...p.flight, date: p.date },
-              // Each pax keeps the flight date they entered; a flight with no date takes the date of the transfer.
-              paxFlights: Object.fromEntries(Object.entries(p.paxFlights).map(([id, f]) => [id, { ...f, date: isIsoDate(f.date) ? f.date : p.date }])),
+              // A transfer has no date of its own: each pax keeps the flight date they entered (or none).
+              flight: p.flight,
+              paxFlights: p.paxFlights,
               paxIds: pax.map((x) => x.id),
             }),
           ],
       );
-      if (additions.length === 0 && nightUpdates.length === 0 && transferUpdates.length === 0 && removedDays.length === 0) throw new Error('Nothing could be added — the booking has no hotel to extend.');
+      if (additions.length === 0 && nightUpdates.length === 0 && transferUpdates.length === 0) throw new Error('Nothing could be added — the booking has no hotel to extend.');
 
       const payload: CreateAdditionalBookingPayload = {
         additions: additions.map(({ kind, day }) => ({ kind, day })),
-        // Saved pre / post nights and airport transfers that are deleted or replaced by an edited version (same version as the additions).
-        ...(removedDays.length > 0 ? { removeDayNumbers: removedDays } : {}),
         // Who stays in which room of the nights that were already in the booking (same version as the additions).
         ...(nightUpdates.length > 0 ? { nightUpdates } : {}),
         // Who takes the airport transfers that were already in the booking, and on which flight (same version).
@@ -1290,15 +1268,6 @@ export function AdditionalBookingModal({
         predicate: (q) => ['booking', 'bookings', 'booking-revisions'].includes(String(q.queryKey?.[0])),
       });
       const notes = ['The price was not changed — amend the invoice separately if it should change.'];
-      if (removedDays.length > 0) {
-        const nightsGone = existingNights.filter((n) => removedDays.includes(n.dayNumber)).length;
-        const transfersGone = existingTransfers.filter((t) => removedDays.includes(t.dayNumber)).length;
-        const parts = [
-          nightsGone > 0 ? `${nightsGone} saved ${nightsGone === 1 ? 'night was' : 'nights were'}` : '',
-          transfersGone > 0 ? `${transfersGone} saved ${transfersGone === 1 ? 'transfer was' : 'transfers were'}` : '',
-        ].filter(Boolean);
-        notes.unshift(`${parts.join(' and ')} ${additions.length > 0 ? 'replaced or removed' : 'removed'}.`);
-      }
       if (nightUpdates.length > 0) {
         notes.unshift(`Who stays was updated on ${nightUpdates.length} saved ${nightUpdates.length === 1 ? 'night' : 'nights'}.`);
       }
@@ -1317,9 +1286,7 @@ export function AdditionalBookingModal({
         title:
           additions.length > 0
             ? `Additional booking saved as version ${result.revision.revisionNumber}`
-            : nightUpdates.length === 0 && transferUpdates.length === 0 && removedDays.length > 0
-              ? `Removed — saved as version ${result.revision.revisionNumber}`
-              : `Pax changes saved as version ${result.revision.revisionNumber}`,
+            : `Pax changes saved as version ${result.revision.revisionNumber}`,
         description: notes.join(' '),
       });
       onClose();
@@ -1364,7 +1331,6 @@ export function AdditionalBookingModal({
                   <span className="block truncate text-xs text-slate-600">{pendingNightStay(p) || KIND_LABEL[p.kind]}</span>
                   <span className="block text-[11px] text-slate-400">
                     {KIND_LABEL[p.kind]}
-                    {Object.values(replacedBy).includes(p.uid) && <span className="font-medium text-amber-700"> · edited night — replaces the saved one when you save</span>}
                   </span>
                 </span>
                 <button
@@ -1380,16 +1346,14 @@ export function AdditionalBookingModal({
               <li key={p.uid} className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
                 <span className="mt-0.5 text-slate-400">{KIND_ICON[p.kind]}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium text-slate-800">{formatIsoDate(p.date)}</span>
-                  <span className="block truncate text-xs text-slate-600">{p.service?.name || KIND_LABEL[p.kind]}</span>
+                  <span className="block truncate text-sm font-medium text-slate-800">{p.service?.name || KIND_LABEL[p.kind]}</span>
                   <span className="block text-[11px] text-slate-400">
                     {KIND_LABEL[p.kind]}
-                    {Object.values(replacedBy).includes(p.uid) && <span className="font-medium text-amber-700"> · edited transfer — replaces the saved one when you save</span>}
                   </span>
                 </span>
                 <button
                   type="button"
-                  aria-label={`Remove ${KIND_LABEL[p.kind]} ${formatIsoDate(p.date)}`}
+                  aria-label={`Remove ${KIND_LABEL[p.kind]} ${p.service?.name ?? ''}`}
                   onClick={() => removePending(p.uid)}
                   className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
@@ -1416,7 +1380,7 @@ export function AdditionalBookingModal({
       description={
         step === 'type'
           ? `${booking.bookingNumber} ${isBookingLocked(booking) ? 'is confirmed and locked' : 'is not confirmed yet'}. An additional booking adds new days to it and is saved as a new version.`
-          : 'Add as many as you need, each on its own date. You can press Next at any time. Nothing is saved yet.'
+          : 'Add as many as you need, each on its own date; they are saved when you press Save. Edit and Delete on a night or transfer that is already in the booking are saved right away.'
       }
     >
       {/* The window never grows past the screen: the steps scroll in the middle, while the error line and the
@@ -1458,7 +1422,7 @@ export function AdditionalBookingModal({
             <OptionCard
               icon={<Bus className="w-4 h-4" />}
               title="Transport"
-              description="Airport arrival or airport departure transport on a date you choose, added as its own day."
+              description="Airport arrival or airport departure transport, added as its own day."
               onClick={() => setStep('transport')}
             />
           </div>
@@ -1469,14 +1433,11 @@ export function AdditionalBookingModal({
             <SavedNightsEditor
               kind="pre_night"
               nights={existingNights}
-              removed={removedDays}
-              replaced={Object.keys(replacedBy).map(Number)}
               inventoryByVendor={inventoryByVendor}
               nprPerUsd={nprPerUsd}
               disabled={saving}
               loadingRooms={roomsLoading}
               onDelete={deleteSavedNight}
-              onRestore={restoreSavedNight}
               onApply={applySavedNightEdit}
             />
             {pendingList}
@@ -1498,14 +1459,11 @@ export function AdditionalBookingModal({
             <SavedNightsEditor
               kind="post_night"
               nights={existingNights}
-              removed={removedDays}
-              replaced={Object.keys(replacedBy).map(Number)}
               inventoryByVendor={inventoryByVendor}
               nprPerUsd={nprPerUsd}
               disabled={saving}
               loadingRooms={roomsLoading}
               onDelete={deleteSavedNight}
-              onRestore={restoreSavedNight}
               onApply={applySavedNightEdit}
             />
             {pendingList}
@@ -1527,7 +1485,7 @@ export function AdditionalBookingModal({
             <OptionCard
               icon={<PlaneLanding className="w-4 h-4" />}
               title="Airport arrival"
-              description="Choose the transport service and date. Adds a new day at the start of the itinerary."
+              description="Choose the transport service. Adds a new day at the start of the itinerary."
               onClick={() => {
                 setError(null);
                 setStep('airport_arrival');
@@ -1536,7 +1494,7 @@ export function AdditionalBookingModal({
             <OptionCard
               icon={<PlaneTakeoff className="w-4 h-4" />}
               title="Airport departure"
-              description="Choose the transport service and date. Adds a new day at the end of the itinerary."
+              description="Choose the transport service. Adds a new day at the end of the itinerary."
               onClick={() => {
                 setError(null);
                 setStep('airport_departure');
@@ -1552,15 +1510,12 @@ export function AdditionalBookingModal({
               kind={step}
               transfers={shownTransfers}
               pax={editedPax}
-              removed={removedDays}
-              replaced={Object.keys(replacedBy).map(Number)}
               disabled={saving}
               onDelete={deleteSavedTransfer}
-              onRestore={restoreSavedTransfer}
               onApply={applySavedTransfer}
             />
             {pendingList}
-            <AddTransfer key={step} kind={step} disabledReason={limitReason} onAdd={(d, s) => addAirport(step, d, s)} />
+            <AddTransfer key={step} kind={step} disabledReason={limitReason} onAdd={(s) => addAirport(step, s)} />
           </>
         )}
 
@@ -1754,62 +1709,6 @@ export function AdditionalBookingModal({
                 <AdditionDetails key={p.uid} item={p} hotels={hotelsFor(p)} pax={pax} disabled={saving} loadingRooms={roomsLoading} onChange={updatePending} />
               ),
             )}
-            {removedDays.length > 0 && (
-              <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/50 px-4 py-3">
-                <p className="text-xs font-semibold text-slate-800">Saved nights to be removed ({removedDays.length})</p>
-                <ul className="space-y-1">
-                  {existingNights
-                    .filter((n) => removedDays.includes(n.dayNumber))
-                    .map((n) => (
-                      <li key={n.dayNumber} className="flex items-center gap-2 text-xs text-slate-700">
-                        <span className="min-w-0 flex-1 truncate">
-                          <span className="font-medium">{KIND_LABEL[n.kind]}</span>
-                          <span className="text-slate-500"> · {n.date ? formatIsoDate(n.date) : 'Date not recorded'}</span>
-                          {n.hotels.length > 0 && <span className="text-slate-500"> · {n.hotels.map((h) => h.name).join(', ')}</span>}
-                          <span className="text-amber-700">{replacedBy[n.dayNumber] ? ' · replaced by its edited version' : ' · deleted'}</span>
-                        </span>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => restoreSavedNight(n.dayNumber)}
-                          className="shrink-0 text-[11px] font-medium text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline disabled:opacity-40"
-                        >
-                          {replacedBy[n.dayNumber] ? 'Undo edit' : 'Undo'}
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              </div>
-            )}
-            {existingTransfers.some((t) => removedDays.includes(t.dayNumber)) && (
-              <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/50 px-4 py-3">
-                <p className="text-xs font-semibold text-slate-800">
-                  Saved transfers to be removed ({existingTransfers.filter((t) => removedDays.includes(t.dayNumber)).length})
-                </p>
-                <ul className="space-y-1">
-                  {existingTransfers
-                    .filter((t) => removedDays.includes(t.dayNumber))
-                    .map((t) => (
-                      <li key={t.dayNumber} className="flex items-center gap-2 text-xs text-slate-700">
-                        <span className="min-w-0 flex-1 truncate">
-                          <span className="font-medium">{KIND_LABEL[t.kind]}</span>
-                          <span className="text-slate-500"> · {t.date ? formatIsoDate(t.date) : 'Date not recorded'}</span>
-                          <span className="text-slate-500"> · {t.service.name}</span>
-                          <span className="text-amber-700">{replacedBy[t.dayNumber] ? ' · replaced by its edited version' : ' · deleted'}</span>
-                        </span>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => restoreSavedTransfer(t.dayNumber)}
-                          className="shrink-0 text-[11px] font-medium text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline disabled:opacity-40"
-                        >
-                          {replacedBy[t.dayNumber] ? 'Undo edit' : 'Undo'}
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              </div>
-            )}
             <ExistingNightsList
               nights={liveNights.filter((n) => {
                 if (onlyKind) return n.kind === onlyKind || nightIsChanged(n, nightEdits);
@@ -1832,7 +1731,7 @@ export function AdditionalBookingModal({
             />
             {nothingToSave && (
               <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
-                Nothing has been added, changed or removed yet. Tick a pax on a night or a transfer in their card, use “Custom pre / post night” or “Custom transport”, or press Back and add, edit or delete a pre night, post night or transfer — there is nothing to save until you do.
+                Nothing has been added, changed or removed yet. Tick a pax on a night or a transfer in their card, use “Custom pre / post night” or “Custom transport”, or press Back and add a pre night, post night or transfer — there is nothing to save until you do. (Edit and Delete of saved ones are already saved when you use them.)
               </p>
             )}
           </section>
@@ -1862,7 +1761,7 @@ export function AdditionalBookingModal({
           <button
             type="button"
             disabled={nothingToSave || saving || roomsMissing || !!blockingText}
-            title={blockingText ?? (roomsMissing ? 'Choose at least one room type for every night' : (nothingToSave ? 'Add a pre night, post night or transfer, change who stays on a saved night, or delete a saved night, first' : undefined))}
+            title={blockingText ?? (roomsMissing ? 'Choose at least one room type for every night' : (nothingToSave ? 'Add a pre night, post night or transfer, or change who stays on a saved night, first' : undefined))}
             onClick={save}
             className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
           >
