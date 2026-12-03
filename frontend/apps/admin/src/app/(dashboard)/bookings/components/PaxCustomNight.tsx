@@ -6,7 +6,7 @@ import type { BookingPaxDetail } from '@/lib/api/bookingApi';
 import { toast } from '@/hooks/use-toast';
 import { MAX_EXTRA_NIGHTS, clampNights } from '@/lib/booking-nights';
 import { KIND_LABEL, addDaysIso, formatIsoDate, isIsoDate, type NightHotelChoice, type PaxSharing } from '@/lib/booking-additional';
-import { findMatchingNight, hotelsKey, paxPlacement, startingLine } from '@/lib/booking-night-pax';
+import { findMatchingNight, hotelGroups, hotelsKey, paxPlacement, startingLine } from '@/lib/booking-night-pax';
 import { HotelCard } from './AdditionalHotelPicker';
 import { PaxRoomInventory, hotelNameOf, linesOf, nightWhen, paxLabel, withLines, type NightAddition } from './PaxNightStays';
 
@@ -102,12 +102,17 @@ export function PaxCustomNight<T extends NightAddition>({
   const placeable = views.filter((v) => v.placeable);
   const stays = placeable.some((v) => paxPlacement(v.slots, v.line.sharing, pax.id));
   const hotelNames = Array.from(new Set(hotelLines.map(hotelNameOf))).join(', ');
+  // A night whose pax sleep in different room categories has one hotel line per category: this form only knows a single
+  // line per hotel, so such a night is joined from the night's own row in the pax card.
+  const splitNight = !!match && hotelGroups(hotelLines).some((g) => g.length > 1);
 
   const reason =
     hotels.length === 0
       ? 'There is no hotel on the trip to extend — choose one with Update'
       : !dateOk
         ? 'Choose a date first'
+        : splitNight
+          ? 'This night already has pax in different room categories — tick it in the list above and choose the room there'
         : !match && daysLeft < count
           ? `At most ${daysLeft} more day${daysLeft === 1 ? '' : 's'} can be added`
           : placeable.length === 0 && loadingRooms
@@ -223,7 +228,7 @@ export function PaxCustomNight<T extends NightAddition>({
         </p>
       )}
 
-      {hotels.length > 0 && dateOk && (
+      {hotels.length > 0 && dateOk && !splitNight && (
         <div className="space-y-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
           {placeable.length === 0 ? (
             <p className="text-[11px] text-slate-500">
