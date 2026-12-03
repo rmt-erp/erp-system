@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Building2, Check, Moon, Pencil, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
+import { Building2, Check, Moon, Pencil, Plus, RotateCcw, Trash2, Loader2, X } from 'lucide-react';
 import { selectClass } from './FlightFields';
 import { HotelCard } from './AdditionalHotelPicker';
 import { hotelNameOf, type ExistingNightView } from './PaxNightStays';
@@ -28,10 +28,9 @@ import {
 // The pre nights / post nights that are ALREADY in the booking, on the Pre night / Post night step.
 //
 //   Edit   → the hotel (Update to search another), the room inventory (category) and the room types / number of rooms.
-//            "Apply" does not touch the saved night: it puts a NEW version of the night on the "To be added" list and
-//            marks the saved one "to be removed". Both are saved together, in ONE version of the booking.
+//            "Save changes" replaces the saved night by its edited version in the booking AT ONCE (one version).
 //            Pax who slept in the night stay in it when the hotel is the same and their room type still exists.
-//   Delete → marks the night "to be removed". Undo brings it back. Nothing is saved until Save is pressed.
+//   Delete → asks "Delete?" and then removes the night from the booking AT ONCE (one version).
 //
 // The server refuses a removal when the night has a valid voucher or a price on the invoice (it says which).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -251,7 +250,7 @@ export function SavedNightEditPanel({
           : carried > 0
             ? `${carried} pax stay in their rooms (a pax whose room type is changed away stays with that room).`
             : 'Nobody is placed in this night yet; choose who stays in the pax cards.'}{' '}
-        Nothing is saved until you press Save — the saved night is replaced by this one.
+        “Save changes” replaces the saved night in the booking right away.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -270,7 +269,7 @@ export function SavedNightEditPanel({
           className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
         >
           <Check className="h-3.5 w-3.5" />
-          Apply changes
+          Save changes
         </button>
       </div>
     </div>
@@ -279,43 +278,31 @@ export function SavedNightEditPanel({
 
 /**
  * "Already in this booking" for the Pre night / Post night step: every saved night of that kind, each with Edit and
- * Delete. A night that was edited shows as replaced (its new version waits in "To be added"); a deleted one shows as
- * "to be removed". Both can be undone until Save.
+ * Delete. Both are saved at once (the modal sends them as soon as they are confirmed).
  */
 export function SavedNightsEditor({
   kind,
   nights,
-  removed,
-  replaced,
   inventoryByVendor,
   nprPerUsd,
   disabled,
   loadingRooms,
   onDelete,
-  onRestore,
   onApply,
 }: {
   kind: 'pre_night' | 'post_night';
   /** Every saved pre / post night of the booking (this component picks the ones of `kind`). */
   nights: ExistingNightView[];
-  /** Day numbers marked "to be removed" (deleted, or replaced by an edited version). */
-  removed: number[];
-  /** Day numbers whose edited version is on the "To be added" list. */
-  replaced: number[];
   inventoryByVendor: Map<string, any[]>;
   nprPerUsd?: number | null;
   disabled: boolean;
   loadingRooms: boolean;
   onDelete: (dayNumber: number) => void;
-  /** Undo a delete or an edit of this saved night. */
-  onRestore: (dayNumber: number) => void;
   onApply: (night: ExistingNightView, edit: SavedNightEdit) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
-  // A deleted (or replaced) night leaves the list at once — it is no longer shown crossed out. It is removed from the
-  // booking when Save is pressed; until then "Undo" is on the pax details window ("Saved nights to be removed").
-  const all = nights.filter((n) => n.kind === kind);
-  const list = all.filter((n) => !removed.includes(n.dayNumber));
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const list = nights.filter((n) => n.kind === kind);
   const label = KIND_LABEL[kind].toLowerCase();
 
   return (
@@ -323,42 +310,53 @@ export function SavedNightsEditor({
       <p className="text-xs font-semibold text-slate-700">Already in this booking ({list.length})</p>
       {list.length === 0 ? (
         <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
-          {all.length > 0 ? `Every saved ${label} was deleted. It is removed from the booking when you save.` : `No ${label} has been added to this booking yet.`}
+          {`No ${label} has been added to this booking yet.`}
         </p>
       ) : (
         <ul className="space-y-2">
           {list.map((n) => {
-            const isRemoved = removed.includes(n.dayNumber);
-            const isReplaced = replaced.includes(n.dayNumber);
             const dateKnown = isIsoDate(n.date);
             const title = dateKnown ? formatIsoDate(n.date) : 'Date not recorded';
             const stay = n.hotels
               .map((h) => [h.name, h.category, h.roomsText].filter(Boolean).join(' · '))
               .filter(Boolean)
               .join(' / ');
-            const open = editing === n.dayNumber && !isRemoved;
+            const open = editing === n.dayNumber;
+            const asking = confirming === n.dayNumber;
             return (
-              <li key={n.dayNumber} className={`rounded-xl border ${isRemoved ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white'}`}>
+              <li key={n.dayNumber} className="rounded-xl border border-slate-200 bg-white">
                 <div className="flex items-start gap-2.5 px-4 py-2.5">
                   <span className="mt-0.5 text-slate-400">
                     <Moon className="h-3.5 w-3.5" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block text-sm font-medium ${isRemoved ? 'text-slate-500 line-through' : 'text-slate-800'}`}>{title}</span>
-                    <span className={`block truncate text-xs ${isRemoved ? 'text-slate-400 line-through' : 'text-slate-600'}`}>{stay || n.baseline.kind}</span>
-                    {isReplaced && <span className="block text-[11px] font-medium text-amber-700">Edited — the new version is in “To be added”. This saved night is replaced when you save.</span>}
-                    {isRemoved && !isReplaced && <span className="block text-[11px] font-medium text-amber-700">Will be removed when you save.</span>}
+                    <span className="block text-sm font-medium text-slate-800">{title}</span>
+                    <span className="block truncate text-xs text-slate-600">{stay || n.baseline.kind}</span>
                   </span>
-                  {isRemoved ? (
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => onRestore(n.dayNumber)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      <Undo2 className="h-3 w-3" />
-                      {isReplaced ? 'Undo edit' : 'Undo'}
-                    </button>
+                  {asking ? (
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="text-xs font-medium text-red-700">Delete from the booking?</span>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setConfirming(null)}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Keep
+                      </button>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          setConfirming(null);
+                          onDelete(n.dayNumber);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {disabled && <Loader2 className="h-3 w-3 animate-spin" />}
+                        Yes, delete
+                      </button>
+                    </span>
                   ) : (
                     <span className="flex shrink-0 items-center gap-1.5">
                       <button
@@ -378,7 +376,7 @@ export function SavedNightsEditor({
                         aria-label={`Delete ${label} ${title}`}
                         onClick={() => {
                           setEditing(null);
-                          onDelete(n.dayNumber);
+                          setConfirming(n.dayNumber);
                         }}
                         className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                       >
