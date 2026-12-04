@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { AiSettingsService } from '../../ai-settings/ai-settings.service';
-import { BodyDetailLevel } from './itinerary-pdf.service';
+import type { BodyDetailLevel } from './itinerary-pdf.service';
 
 /**
  * Tone presets offered by the "Generate with AI" tone dropdown (Edit PDF
@@ -196,6 +196,74 @@ export class ItineraryAiService {
     }
 
     return segments.map((s) => s.html).join('\n');
+  }
+
+  // ── Trip Summary generation ───────────────────────────────────────────────
+
+  /**
+   * Writes the "Trip Summary" paragraphs for the itinerary PDF from the days
+   * on the plan page (day titles + their activity titles), via the office's
+   * own ChatGPT key. Returns plain text — paragraphs separated by a blank
+   * line, no HTML — or `null` when no key is configured or the call fails or
+   * times out, so the caller can fall back to its built-in wording instead
+   * of ever failing a PDF/regenerate over a summary.
+   */
+  async generateTripSummary(input: {
+    title: string;
+    durationLabel: string;
+    days: { dayNumber: number; title: string; activities: string[] }[];
+  }): Promise<string | null> {
+    if (!input.days.length) return null;
+    let credentials: { apiKey: string; model: string } | null = null;
+    try {
+      credentials = await this.aiSettings.getCredentials();
+    } catch {
+      return null;
+    }
+    if (!credentials) return null;
+
+    const dayLines = input.days
+      .map((d) => `Day ${d.dayNumber}: ${d.title || '(untitled)'}${d.activities.length ? ` — ${d.activities.join('; ')}` : ''}`)
+      .join('\n');
+
+    const systemPrompt = [
+      'You are a professional travel copywriter for a community-based tourism company in Nepal.',
+      'Write a "Trip Summary" for a client-facing trip document, as exactly two short paragraphs (about 90-130 words in total).',
+      'Summarise the journey day by day as a flowing story: where it starts, the places it moves through in order, and the experiences along the way.',
+      'Use ONLY the places and activities listed in the input. Never invent hotels, prices, dates, distances, or activities.',
+      'Warm, polished, professional tone. Plain text only — no HTML, no markdown, no bullet points, no headings.',
+      'Separate the two paragraphs with one blank line. Return only the paragraphs.',
+    ].join(' ');
+
+    const userPrompt = `Trip name: ${input.title}\nDuration: ${input.durationLabel}\n\nDays:\n${dayLines}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const response: any = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.apiKey}` },
+        body: JSON.stringify({
+          model: credentials.model || 'gpt-4o-mini',
+          temperature: 0.7,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (!response.ok) return null;
+      const data: any = await response.json();
+      const text = String(data?.choices?.[0]?.message?.content ?? '')
+        .replace(/```[a-z]*|```/g, '')
+        .trim();
+      return text || null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ── Weather graphic ───────────────────────────────────────────────────────

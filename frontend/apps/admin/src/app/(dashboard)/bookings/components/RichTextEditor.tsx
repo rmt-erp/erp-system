@@ -1102,6 +1102,13 @@ export function RichTextEditor({
                       classes: [
                         'gallery-photo-row',
                         /^gallery-photo-row--(left|center|right|lg|md|sm|xs)$/,
+                        // Page-aware extra-image layouts (left / bottom / top
+                        // / right + the bottom layout's `lift-N` steps) —
+                        // emitted by galleryPagePlanner.ts. Must be listed
+                        // here or CKEditor strips them on load/save and the
+                        // photo falls back to a plain unstyled image.
+                        /^gallery-photo-row--layout(-(left|right|top|bottom))?$/,
+                        /^gallery-photo-row--lift-([1-9]|1[0-2])$/,
                         /^pdf-bleed-(top|bottom|center)$/,
                       ],
                       attributes: { 'data-gallery-photo': true, contenteditable: 'false' },
@@ -1123,6 +1130,24 @@ export function RichTextEditor({
                       name: 'figcaption',
                       classes: ['pdf-photo-caption'],
                     },
+                    // "Namaste from Nepal" intro page (buildChnIntroHtml in
+                    // itinerary-pdf.service.ts) — two-column layout, drop
+                    // cap, group photo and trip sign-off. Same least-
+                    // privilege approach as the entries above: only the
+                    // exact class names that function emits, so GHS keeps
+                    // them across load/save instead of flattening the
+                    // layout to plain paragraphs.
+                    {
+                      name: 'div',
+                      classes: ['chn-namaste', 'chn-namaste-cols', 'chn-namaste-col', 'chn-namaste-present', 'chn-summary', 'chn-summary-top', 'chn-summary-text', 'chn-highlights', 'chn-highlights-photos', 'chn-highlights-grid', 'chn-highlight', 'chn-overview', 'chn-ov-head', 'chn-ov-row', 'chn-ov-day', 'chn-ov-date', 'chn-ov-act', 'chn-ov-acc', 'chn-why', 'chn-why-row', 'chn-why-text', 'chn-addinfo', 'chn-partners', 'chn-partners-grid', 'chn-partner'],
+                    },
+                    { name: 'h2', classes: ['chn-quotes-title', 'chn-namaste-title', 'chn-summary-title', 'chn-highlights-title', 'chn-ov-title', 'chn-why-title', 'chn-addinfo-title'] },
+                    { name: 'h3', classes: ['chn-highlight-title', 'chn-why-heading', 'chn-addinfo-heading'] },
+                    { name: 'p', classes: ['chn-present-title', 'chn-present-sub', 'chn-ov-range', 'chn-partner-name', 'chn-partner-text', 'chn-partner-site'] },
+                    { name: 'span', classes: ['chn-dropcap', 'chn-link'] },
+                    { name: 'table', classes: ['chn-table'] },
+                    { name: 'figure', classes: ['chn-namaste-photo', 'chn-summary-photo-tall', 'chn-summary-photo-wide', 'chn-highlights-photo', 'chn-highlights-photo-left', 'chn-highlights-photo-right', 'chn-why-photo', 'chn-partner-logo'] },
+                    { name: 'img', classes: ['chn-namaste-img', 'chn-summary-img', 'chn-highlights-img', 'chn-why-img', 'chn-partner-img'], attributes: { src: true, alt: true } },
                   ],
                 },
               }

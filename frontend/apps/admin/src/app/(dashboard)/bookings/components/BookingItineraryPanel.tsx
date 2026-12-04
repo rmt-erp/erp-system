@@ -26,7 +26,7 @@ import { parseItineraryScope, taskScopeOf } from '@/lib/task-sections';
  * what the office actually booked, even if a source itinerary is edited or
  * deleted later. See BookingItineraryTable for the table + status wiring.
  *
- * Also hosts the "Itinerary PDF" block (view / edit the Full and Short Detail
+ * Also hosts the "Itinerary PDF" block (view / edit the Descriptive and Client Itinerary
  * PDF — see BookingItineraryPdfSection). Once the booking is confirmed
  * (isBookingLocked) everything here is read-only: the table's status / PNR /
  * TTL / guide / vehicle controls and the PDF Edit actions are all locked.

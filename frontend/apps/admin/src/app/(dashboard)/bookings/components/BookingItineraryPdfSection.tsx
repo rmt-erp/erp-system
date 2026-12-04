@@ -14,8 +14,8 @@ import { isBookingLocked } from '@/lib/booking-lock';
 type DetailLevel = 'full' | 'short';
 
 const LEVELS: { level: DetailLevel; label: string; hint: string; icon: React.ReactNode }[] = [
-  { level: 'full', label: 'Full Detail', hint: 'Complete narrative document', icon: <FileText className="w-4 h-4" /> },
-  { level: 'short', label: 'Short Detail', hint: 'Bare-facts quotation format', icon: <FileStack className="w-4 h-4" /> },
+  { level: 'full', label: 'Descriptive Itinerary', hint: 'Complete narrative document', icon: <FileText className="w-4 h-4" /> },
+  { level: 'short', label: 'Client Itinerary', hint: 'Bare-facts quotation format', icon: <FileStack className="w-4 h-4" /> },
 ];
 
 /** One itinerary (costing package) this booking was made from. */
@@ -40,7 +40,7 @@ function sourcesFor(booking: Booking): PdfSource[] {
 
 /**
  * Renders the itinerary as a PDF at the chosen detail level WITHOUT saving
- * anything: builds a fresh Full / Short Detail body from the itinerary (the same
+ * anything: builds a fresh Descriptive / Client Itinerary body from the itinerary (the same
  * call "Regenerate from Itinerary" makes in the editor) and renders it through
  * the live-PDF endpoint, returning a temporary blob URL for an <iframe>.
  */
@@ -64,7 +64,7 @@ async function renderPdfPreviewUrl(itineraryId: string, level: DetailLevel | 'sa
  * "Itinerary PDF" block on the booking's Itinerary tab. Mirrors how you reach
  * the PDF from the itinerary plan page (Plan → PDF → /itinerary/plan/:id/edit-pdf),
  * with both versions one click away:
- *   • View  — preview the Full / Short Detail PDF (read-only, saves nothing)
+ *   • View  — preview the Descriptive / Client Itinerary PDF (read-only, saves nothing)
  *   • Edit  — open that itinerary's Edit PDF page with the version pre-built
  *             (unsaved until Save is clicked there); "Back" returns to this booking
  * Once the booking is confirmed (locked), View still works but every Edit action is locked.
@@ -72,7 +72,7 @@ async function renderPdfPreviewUrl(itineraryId: string, level: DetailLevel | 'sa
 export function BookingItineraryPdfSection({ booking, viewOnly = false }: { booking: Booking; viewOnly?: boolean }) {
   const { toast } = useToast();
   const frozen = isBookingLocked(booking);
-  // Building Full / Short versions and opening the editor both need itinerary.edit.
+  // Building Descriptive / Client versions and opening the editor both need itinerary.edit.
   // `viewOnly` (Sales) keeps View PDF but removes every way of building / editing the PDF.
   const canEditPdf = usePermission('itinerary.edit') && !viewOnly;
   const sources = sourcesFor(booking);

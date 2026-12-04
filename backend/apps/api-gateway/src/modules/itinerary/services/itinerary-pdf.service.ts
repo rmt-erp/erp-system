@@ -7,6 +7,7 @@ import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
 import { Activity, Agent } from '../../inventory/entities/inventory.entity';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
+import { ItineraryAiService } from './itinerary-ai.service';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
 import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
@@ -18,16 +19,38 @@ function assetDataUri(filename: string, mime: string): string {
   return pdfTemplateAssetDataUri(__dirname, filename, mime);
 }
 
-const HEADER_LOGO_LEFT = () => assetDataUri('header-logo-left.png', 'image/png');
-const HEADER_LOGO_RIGHT = () => assetDataUri('header-logo-right.png', 'image/png');
-const FOOTER_STRIP = () => assetDataUri('footer-strip.jpg', 'image/jpeg');
+// Logos used in BOTH the repeating page header and the cover page: Royal
+// Mountain Travel Nepal + Travelife Certified, centred side by side at the
+// same height. There is no page footer any more.
+const HEADER_LOGO_LEFT = () => assetDataUri('itinerary-header-left.png', 'image/png');
+const HEADER_LOGO_RIGHT = () => assetDataUri('itinerary-header-right.png', 'image/png');
+
+/** Custom header/cover logos uploaded in the Edit PDF "Logos" section (stored
+ *  as ItineraryPdfImage rows with dayNumber = -2; sortOrder 1 = left, 2 =
+ *  right). Either may be absent — the built-in logo is used for that side. */
+export interface HeaderLogoUrls {
+  left?: string | null;
+  right?: string | null;
+}
+export function headerLogosFromImages(images: Pick<ItineraryPdfImage, 'dayNumber' | 'imageUrl' | 'sortOrder'>[]): HeaderLogoUrls {
+  const find = (slot: number) => images.find((i) => i.dayNumber === -2 && i.sortOrder === slot)?.imageUrl ?? null;
+  return { left: find(1), right: find(2) };
+}
+/** Uploaded logo (inlined for Puppeteer, like every other image) or the built-in one. */
+const resolveHeaderLogo = (url: string | null | undefined, fallback: () => string): string =>
+  resolveImageSrcForRender(url) || fallback();
+
 const WEATHER_GRAPHIC = () => assetDataUri('weather.png', 'image/png');
+// Background photo shown on the cover when no cover image has been uploaded.
+const COVER_DEFAULT_BG = () => assetDataUri('cover-bg-default.jpg', 'image/jpeg');
+// Height of the cover photo band — must match PHOTO_H in ItineraryCoverPreview.tsx.
+const COVER_PHOTO_HEIGHT = 580;
 
 const HEADER_BAND_HEIGHT = 110;
-const FOOTER_BAND_HEIGHT = 130;
+// Bottom page margin only — the old footer strip is gone, this is just white space.
+const FOOTER_BAND_HEIGHT = 60;
 const SIDE_MARGIN = 60;
-const HEADER_LOGO_HEIGHT = 46;
-const FOOTER_STRIP_HEIGHT = 50;
+const HEADER_LOGO_HEIGHT = 52;
 
 /**
  * Fixed height, in CSS px, for every `pdf-bleed-top`/`pdf-bleed-bottom`/
@@ -208,6 +231,8 @@ function upgradeGalleryPhotoFigures(html: string): string {
   return html.replace(
     /<figure class="([^"]*\bgallery-photo-row\b[^"]*)"( data-gallery-photo="(\d+)")/gi,
     (match: string, classAttr: string, attrs: string, slotStr: string) => {
+      // Page-aware layout figures (galleryPagePlanner.ts on the frontend) must never get a bleed class.
+      if (/\bgallery-photo-row--layout\b/.test(classAttr)) return match;
       if (/\bpdf-bleed-(top|bottom|center)\b/.test(classAttr)) return match;
       const variant = galleryBleedVariantForSlot(Number(slotStr));
       return `<figure class="${classAttr} pdf-bleed-${variant}"${attrs}`;
@@ -430,47 +455,389 @@ function splitDestinationSegments(destinations: string[]): string[] {
   return out;
 }
 
+const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+function parseIsoDateUtc(d: string | null | undefined): Date | null {
+  if (!d) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d));
+  if (!m) return null;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+}
+
+/**
+ * Cover-page date line, e.g. "16 – 26 MAY 2027" (same month),
+ * "28 MAY – 06 JUN 2027" (different months) or
+ * "28 DEC 2026 – 06 JAN 2027" (different years). Uses the itinerary's own
+ * start/end dates; when only a start date is set the end is derived from the
+ * day count. Returns '' when there is no start date, so the cover simply omits
+ * the line instead of printing a placeholder.
+ */
+export function buildCoverDateLine(itinerary: Pick<Itinerary, 'startDate' | 'endDate'> & { days?: any[] | null }): string {
+  const start = parseIsoDateUtc(itinerary.startDate);
+  if (!start) return '';
+  let end = parseIsoDateUtc(itinerary.endDate);
+  if (!end) {
+    const dayCount = itinerary.days?.length ?? 0;
+    end = dayCount > 1 ? new Date(start.getTime() + (dayCount - 1) * 86_400_000) : start;
+  }
+  const dd = (d: Date) => String(d.getUTCDate()).padStart(2, '0');
+  const mon = (d: Date) => MONTHS_UPPER[d.getUTCMonth()];
+  const yr = (d: Date) => d.getUTCFullYear();
+  if (start.getTime() === end.getTime()) return `${dd(start)} ${mon(start)} ${yr(start)}`;
+  if (yr(start) !== yr(end)) return `${dd(start)} ${mon(start)} ${yr(start)} – ${dd(end)} ${mon(end)} ${yr(end)}`;
+  if (start.getUTCMonth() !== end.getUTCMonth()) return `${dd(start)} ${mon(start)} – ${dd(end)} ${mon(end)} ${yr(end)}`;
+  return `${dd(start)} – ${dd(end)} ${mon(end)} ${yr(end)}`;
+}
+
+/** Default cover subtitle: the trip's destinations joined with a middle dot,
+ *  e.g. "Kathmandu · Chitwan · Pokhara". Empty when the days have no titles. */
+export function buildDefaultCoverSubtitle(days: any[] | null | undefined): string {
+  return splitDestinationSegments(deriveDestinationList(days ?? [])).join(' · ');
+}
+
+/** Default cover title: the itinerary's own title. */
+export function buildDefaultCoverTitle(itinerary: Pick<Itinerary, 'title'>): string {
+  return (itinerary.title ?? '').trim();
+}
+
+const MONTHS_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Cover proposal dates, e.g. "03 Dec 2026". Accepts a plain YYYY-MM-DD string
+ * (the proposal-validity date column — no timezone shift) or a timestamp
+ * (createdAt — shown as the calendar day in Nepal, where the office works,
+ * so a late-evening itinerary doesn't land on the previous day). '' when empty
+ * or unparseable.
+ */
+export function buildProposalDateLabel(d: Date | string | null | undefined): string {
+  if (!d) return '';
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    const iso = parseIsoDateUtc(d);
+    return iso ? `${String(iso.getUTCDate()).padStart(2, '0')} ${MONTHS_TITLE[iso.getUTCMonth()]} ${iso.getUTCFullYear()}` : '';
+  }
+  const date = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kathmandu', day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(date);
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '';
+  const month = Number(get('month'));
+  return `${get('day')} ${MONTHS_TITLE[month - 1] ?? ''} ${get('year')}`.trim();
+}
+
 function isHomestay(accommodationName: string): boolean {
   return /homestay|\bch\b/i.test(accommodationName);
 }
 
-const RMT_INTRO_HTML = `
-  <p>Namaste from Nepal!</p>
-  <p>At Royal Mountain Travel (RMT), we believe in the power of change through tourism.</p>
-  <p>Established in 2005, Royal Mountain Travel is a Nepal‑based tour operator renowned for its steadfast commitment to sustainable tourism and community empowerment. Guided by internationally recognized accreditations including Travelife, Skal International, PATA, and IIPT, our team of travel experts designs transformative journeys across Nepal, Tibet, and Bhutan.</p>
-  <p>At the heart of our approach is a deep dedication to Community Empowerment, Environmental Stewardship and Giving Back. Through initiatives like our Community Homestay Network that has impacted over 2000 beneficiaries, featuring over 40 community homestays and 10 artisan experiences across several rural and urban communities led primarily by women, we continuously champion authentic cultural engagement and socioeconomic upliftment. From replacing single-use plastics on expeditions to piloting electric vehicles and supporting local conservation efforts, we weave sustainability into every facet of our operations.</p>
-  <p>Since our inception, we have curated journeys that celebrate Nepal's iconic natural beauty and cultural heritage, while creating meaningful opportunities for travelers to connect with local communities on a deeper level.</p>
+const MONTHS_SHORT_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Calendar date of a given plan day, e.g. "16 May 2027" — the itinerary's
+ *  start date plus (dayNumber - 1). '' when the itinerary has no start date. */
+function formatDayDate(startDate: string | null | undefined, dayNumber: number): string {
+  const start = parseIsoDateUtc(startDate);
+  if (!start || !Number.isFinite(dayNumber)) return '';
+  const d = new Date(start.getTime() + (dayNumber - 1) * 86_400_000);
+  return `${d.getUTCDate()} ${MONTHS_SHORT_TITLE[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/** Plain text -> one <p> per blank-line/line-break separated chunk (escaped). */
+function textToParagraphsHtml(text: string | null | undefined): string {
+  return String(text ?? '')
+    .split(/\r?\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => `<p>${escapeHtml(l)}</p>`)
+    .join('');
+}
+
+interface StayRow {
+  name: string;
+  vendorId: string | undefined;
+  destinations: string[];
+  nights: number;
+}
+
+/**
+ * Every distinct hotel/homestay on the plan page, in the order it first
+ * appears. Nights are counted with the same rules as deriveNightsTable()
+ * (last day is checkout so it adds no night; a day with no hotel carries the
+ * previous day's stay forward; first hotel of a day is the night's stay).
+ * Any further hotel picked on a day (second hotel, checkout-day hotel) is
+ * still listed — with 0 nights — so NO hotel on the plan page is dropped.
+ */
+function collectStays(days: any[]): StayRow[] {
+  const sorted = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
+  const idByName = hotelVendorIdByName(sorted);
+  const byName = new Map<string, StayRow>();
+  const touch = (name: string, destination: string): StayRow => {
+    let row = byName.get(name);
+    if (!row) {
+      row = { name, vendorId: idByName.get(name), destinations: [], nights: 0 };
+      byName.set(name, row);
+    }
+    if (destination && !row.destinations.includes(destination)) row.destinations.push(destination);
+    return row;
+  };
+
+  let last: string | null = null;
+  for (const day of sorted.slice(0, -1)) {
+    const name: string | null = day.hotelSelections?.[0]?.vendorName ?? last;
+    if (!name) continue;
+    last = name;
+    touch(name, (day.title ?? '').trim()).nights += 1;
+  }
+  for (const day of sorted) {
+    for (const h of day.hotelSelections ?? []) {
+      if (h?.vendorName) touch(h.vendorName, (day.title ?? '').trim());
+    }
+  }
+  return [...byName.values()];
+}
+
+// ── "Namaste from Nepal" intro page ─────────────────────────────────────────
+// Copied from the Beyond the Triangle sample dossier (page 2) and laid out
+// the same way: big title, two justified columns, an orange drop-cap, the
+// group photo at the bottom of the left column and the trip name + route as
+// a closing sign-off at the bottom of the right column. Layout lives in the
+// `.chn-namaste*` rules in bodyStyles() here AND in public/pdf-assets/
+// pdf-body-print.css (live preview); the class names are allow-listed in
+// RichTextEditor.tsx so the editor does not strip them.
+const NAMASTE_PHOTO_SRC = '/pdf-assets/namaste-photo.jpg';
+const NAMASTE_PHOTO = () => assetDataUri('namaste-photo.jpg', 'image/jpeg');
+const SUMMARY_PHOTO_TALL_SRC = '/pdf-assets/summary-photo-tall.jpg';
+const SUMMARY_PHOTO_WIDE_SRC = '/pdf-assets/summary-photo-wide.jpg';
+const SUMMARY_PHOTO_TALL = () => assetDataUri('summary-photo-tall.jpg', 'image/jpeg');
+const SUMMARY_PHOTO_WIDE = () => assetDataUri('summary-photo-wide.jpg', 'image/jpeg');
+const HIGHLIGHTS_PHOTO_LEFT_SRC = '/pdf-assets/highlights-photo-left.jpg';
+const HIGHLIGHTS_PHOTO_RIGHT_SRC = '/pdf-assets/highlights-photo-right.jpg';
+const HIGHLIGHTS_PHOTO_LEFT = () => assetDataUri('highlights-photo-left.jpg', 'image/jpeg');
+const HIGHLIGHTS_PHOTO_RIGHT = () => assetDataUri('highlights-photo-right.jpg', 'image/jpeg');
+
+const WHY_PHOTO_SRCS = ['/pdf-assets/why-photo-1.jpg', '/pdf-assets/why-photo-2.jpg', '/pdf-assets/why-photo-3.jpg'];
+const WHY_PHOTO_FILES = ['why-photo-1.jpg', 'why-photo-2.jpg', 'why-photo-3.jpg'];
+
+const ROMAN_NUMERALS = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi', 'xvii', 'xviii', 'xix', 'xx'];
+function toRoman(n: number): string {
+  return ROMAN_NUMERALS[n - 1] ?? String(n);
+}
+
+/** One sentence-bounded snippet (<= ~230 chars) from free text. */
+function shortSnippet(text: string | null | undefined, max = 230): string {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  if (end > max * 0.5) return cut.slice(0, end + 1);
+  return cut.replace(/\s+\S*$/, '') + '…';
+}
+
+/** Trip Highlights blocks — one per plan-page day, built from that day's
+ *  activity: heading = the activity's title, text = that activity's
+ *  description (shortened). The activity used is the day's first one that
+ *  has a description, else its first titled one (then the text is the day's
+ *  other activity titles joined into a sentence, if any). A day with no
+ *  activities falls back to the day title as the heading; a day with
+ *  neither is skipped. */
+function buildHighlightBlocksHtml(sortedDays: any[]): string {
+  let n = 0;
+  return sortedDays
+    .map((d) => {
+      const acts = ((d.activities as any[]) ?? []).filter((a) => String(a?.title ?? '').trim());
+      const chosen = acts.find((a) => String(a?.description ?? '').trim()) ?? acts[0];
+      const title = String(chosen?.title ?? d?.title ?? '').trim();
+      if (!title) return '';
+      const text = chosen && String(chosen.description ?? '').trim()
+        ? shortSnippet(chosen.description)
+        : acts.length > 1
+          ? acts.filter((a) => a !== chosen).map((a) => String(a.title).trim()).join(', ') + '.'
+          : '';
+      n += 1;
+      return `<div class="chn-highlight"><h3 class="chn-highlight-title">${toRoman(n)}. ${escapeHtml(title)}</h3>${text ? `<p>${escapeHtml(text)}</p>` : ''}</div>`;
+    })
+    .join('');
+}
+
+/** Swaps the frontend-relative paths of the built-in section photos (intro +
+ *  trip summary) for inline data URIs at render time, same idea as the
+ *  weather graphic — the stored body only ever holds the short path. */
+function resolveNamastePhotoForRender(html: string): string {
+  let out = html;
+  if (out.includes(NAMASTE_PHOTO_SRC)) out = out.split(NAMASTE_PHOTO_SRC).join(NAMASTE_PHOTO());
+  if (out.includes(SUMMARY_PHOTO_TALL_SRC)) out = out.split(SUMMARY_PHOTO_TALL_SRC).join(SUMMARY_PHOTO_TALL());
+  if (out.includes(SUMMARY_PHOTO_WIDE_SRC)) out = out.split(SUMMARY_PHOTO_WIDE_SRC).join(SUMMARY_PHOTO_WIDE());
+  if (out.includes(HIGHLIGHTS_PHOTO_LEFT_SRC)) out = out.split(HIGHLIGHTS_PHOTO_LEFT_SRC).join(HIGHLIGHTS_PHOTO_LEFT());
+  if (out.includes(HIGHLIGHTS_PHOTO_RIGHT_SRC)) out = out.split(HIGHLIGHTS_PHOTO_RIGHT_SRC).join(HIGHLIGHTS_PHOTO_RIGHT());
+  WHY_PHOTO_SRCS.forEach((src, i) => {
+    if (out.includes(src)) out = out.split(src).join(assetDataUri(WHY_PHOTO_FILES[i], 'image/jpeg'));
+  });
+  PARTNER_LOGO_FILES.forEach((file) => {
+    const src = PARTNER_LOGO_SRC(file);
+    if (out.includes(src)) out = out.split(src).join(assetDataUri(file, 'image/png'));
+  });
+  return out;
+}
+
+function buildChnIntroHtml(itinerary: Pick<Itinerary, 'title' | 'coverSubtitle'>, sortedDays: any[]): string {
+  const tripTitle = (itinerary.title ?? '').trim();
+  const [firstWord, ...restWords] = tripTitle.split(/\s+/).filter(Boolean);
+  const titleHtml = firstWord
+    ? `${escapeHtml(firstWord)}${restWords.length ? ` <em>${escapeHtml(restWords.join(' '))}</em>` : ''}`
+    : '';
+  const subtitle = (itinerary.coverSubtitle ?? buildDefaultCoverSubtitle(sortedDays)).trim();
+
+  return `
+  <div class="chn-namaste">
+    <h2 class="chn-namaste-title">Namaste from <em>Nepal</em></h2>
+    <div class="chn-namaste-cols">
+      <div class="chn-namaste-col">
+        <p><span class="chn-dropcap">N</span>Nepal is not just a destination; it is a living story of culture, wellness, and community. At <a href="https://communityhomestay.com">Community Homestay Network (CHN)</a>, we believe tourism can do more than showcase landscapes. By placing communities at the heart of travel, CHN empowers local hosts, artisans, and cultural custodians to shape experiences that honor their heritage, generate equitable benefits, and forge genuine connections between travelers and the people they meet.</p>
+        <p>Our network spans over <strong>51 community homestays</strong> and <strong>95 immersive cultural experiences</strong>, reaching over <strong>408 households</strong> and <strong>2,000 community members</strong>, the majority of whom are women. CHN's leadership in responsible, community tourism has been recognized globally with <span class="chn-link">Global Good Awards</span>,</p>
+        <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
+      </div>
+      <div class="chn-namaste-col">
+        <p><span class="chn-link">IWTFF Awards</span> and <a href="https://arival.travel">Arival Spotlight Award</a>, while our work has been featured in the <a href="https://www.bbc.com">BBC</a>, <a href="https://www.nationalgeographic.com">National Geographic</a>, <a href="https://time.com">TIME</a>, and <a href="https://www.theguardian.com">The Guardian</a>. Recently, <a href="https://www.outsideonline.com">Outside</a> recognized CHN as one of the Best Adventure Travel Companies.</p>
+        <p>This familiarization journey is part of Community Connect, CHN's flagship program for co-creating meaningful connections between Nepal's communities and the global travel industry. Since its launch in 2024, Community Connect has welcomed over 100 travel professionals, journalists, and content creators, offering them an opportunity to experience Nepal through the people, cultures, and women-led enterprises that make each destination unique.</p>
+        <p>The Travel Agents Special Edition brings together CHN's deep-rooted community network and entrepreneurial spirit with <a href="https://royalmt.com.np">Royal Mountain Travel</a>'s (RMT) two decades of expertise in crafting and delivering exceptional tours, treks, and community-centred journeys across Nepal, Tibet, and Bhutan. Together, CHN and RMT combine immersive, community-driven experiences with a commitment to create shared impact, sustainability, and service excellence, creating journeys that reward travelers and local hosts alike.</p>
+        <p>This itinerary is an opportunity to experience how a luxury journey can also be deeply meaningful through genuine community connection and wellness experiences. We are proud to present:</p>
+        ${titleHtml ? `<div class="chn-namaste-present"><p class="chn-present-title">${titleHtml}</p>${subtitle ? `<p class="chn-present-sub">${escapeHtml(subtitle)}</p>` : ''}</div>` : ''}
+      </div>
+    </div>
+  </div>
+`;
+}
+
+// "Why travel with us" — copied from the Beyond the Triangle sample dossier
+// (page 13). Static for now; shared by the Descriptive and Client Itinerary.
+const WHY_TRAVEL_WITH_US_HTML = `
+  <div class="chn-why">
+  <h2 class="chn-why-title">Why travel <em>with us</em></h2>
+  <div class="chn-why-row">
+    <div class="chn-why-text"><h3 class="chn-why-heading">i. Co-creation &amp; Market Readiness</h3><p>With our in-house product development team and a network of 51 communities across Nepal, we co-create distinctive, immersive tourism experiences that respond to diverse market interests and traveler preferences. Since developing a quality, market-ready experience takes over 6 months, we invest in sustained community engagement, capacity building and product refinement. This enables our travel partners to access experiences that are ready to be integrated into their itineraries and confidently marketed to their clients.</p></div>
+    <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[0]}" alt="Guest meeting a community host"></figure>
+  </div>
+  <div class="chn-why-row">
+    <div class="chn-why-text"><h3 class="chn-why-heading">ii. Advancing Women's Participation across Tourism Value Chains</h3><p>Our work has reached over 2,000 community members, the majority of whom are women. For us, women's participation goes beyond being hosts or entrepreneurs. We create pathways for women to lead homestays, local enterprises and become road captains (drivers), tour leaders and members of our team. By opening opportunities in roles traditionally dominated by men, we challenge established norms on women's representation and leadership in tourism.</p></div>
+    <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[1]}" alt="Community women in traditional dress"></figure>
+  </div>
+  <div class="chn-why-row">
+    <div class="chn-why-text"><h3 class="chn-why-heading">iii. Expertise across the Himalayas</h3><p>With over two decades of on-the-ground experience in Nepal, Bhutan and Tibet, our knowledge of the region runs deep. We curate community tourism experiences across all three destinations and handle every operational detail smoothly – permits, logistics and trusted local guides. If your clients want to extend beyond Nepal, our teams can seamlessly combine multiple countries into a single, well-paced itinerary.</p></div>
+    <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[2]}" alt="Community road captain with an electric vehicle"></figure>
+  </div>
+  </div>
+`;
+
+// "Additional Information" — copied from the Beyond the Triangle sample
+// dossier (pages 14-15), i. Meals through viii. Weather. Static for now;
+// used by the Client Itinerary only.
+const ADDITIONAL_INFORMATION_HTML = `
+  <div class="chn-addinfo">
+  <h2 class="chn-addinfo-title">Additional <em>Information</em></h2>
+
+  <h3 class="chn-addinfo-heading">i. Meals</h3>
+  <p>While staying at hotels in Nepal, guests can expect a wide variety of meals ranging from traditional Nepali dishes to popular international cuisines such as Indian, Chinese, and Continental. Most hotels offer buffet breakfasts and à la carte options for lunch and dinner, prepared by professional chefs with a focus on comfort and flavour. Depending upon the lunch place of the day, especially while you are on an excursion, your guide may suggest local delicacies.</p>
+  <p>At community homestays, meals are a warm and authentic part of the cultural experience. Guests are served freshly prepared home-cooked meals made with locally sourced ingredients. Typical dishes include dal bhat (lentils and rice), seasonal vegetables, pickles, and sometimes local specialities of the destination. Meals are often shared with the host family, offering a deeper connection to local customs and everyday life.</p>
+
+  <h3 class="chn-addinfo-heading">ii. Transportation</h3>
+  <p>In order to meet the safety standards, we have been working to make sure that the vehicles used during the tours are of high quality. We have a fleet of our own vehicles and we continuously make sure that the vehicles are in good condition. All safety requirements such as first aid box, fire extinguishers, and seat belts are available in every vehicle of ours. Our drivers receive annual first aid training from the Bhaktapur branch of the Nepal Red Cross Society.</p>
+
+  <h3 class="chn-addinfo-heading">iii. Guide &amp; Support Staff</h3>
+  <p>Our tour guides are all well-trained and well-educated. They all hold professional licences from the Government of Nepal. In addition to their professional license, we train them to provide magical, unique and unforgettable experiences to clients whether it is during their sightseeing tours in historical sites or hikes through the beautiful landscapes.</p>
+
+  <h3 class="chn-addinfo-heading">iv. Money Exchange</h3>
+  <p>As currency exchange rates in Asia fluctuate often, we ask that you refer to the following website for daily exchange rates: www.xe.com. There are many ATMs that accept both Visa and MasterCard but these are limited to major cities. Major credit cards are accepted in most shops but they may charge a 2-4% transaction fee.</p>
+
+  <h3 class="chn-addinfo-heading">v. Tipping</h3>
+  <p>It is customary in Asia to tip service providers such as waiters, at approximately 10%, depending on the service. Tipping is expected - though not compulsory - and shows an expression of satisfaction with the people who have assisted you on your tour. Although it may not be customary to you, it is of considerable significance to the people who will take care of you during your travels. There are several times during the trip where there is opportunity to tip the local guides or drivers we use. Recommendations for tipping drivers and local guides would range from $4-5 USD per person per day depending on the quality and length of the service, for porters during the trekking portion of your trip, the recommended amount is 300-500Rs ($2-4 USD) per person per day.</p>
+  <p>Also at the end of each trip if you felt your Tour leader/ Tour Guide/ Trekking Guide did an outstanding job, tipping is appreciated. The amount is entirely a personal preference, however as a guideline $8-10 USD per person, per day can be used.</p>
+
+  <h3 class="chn-addinfo-heading">vi. Health</h3>
+  <p>There are no specific health requirements for entry into Nepal. However, you should consult your doctor for up-to-date information regarding vaccinations and medications for any reasonably foreseeable illnesses whilst traveling in Nepal. Be aware that some drugs, including anti-malarial, have side effects at altitude. Please discuss this carefully with your doctor.</p>
+
+  <h3 class="chn-addinfo-heading">vii. Visas</h3>
+  <p>Please note it is your responsibility to arrange visas before you travel. Below are the visa requirements at the time of printing.</p>
+  <p>All foreign nationals (except Indians) require a visa to enter Nepal. Visas are obtainable from embassies abroad or on arrival at Kathmandu's Tribhuvan airport. If getting the visa at the airport be prepared for long queues.</p>
+  <p>You will also need to provide one passport photo and the following fees in US dollars' cash only:</p>
+  <ul>
+    <li>Multiple-entry visa valid for <strong>15 days</strong>: US $30</li>
+    <li>Multiple-entry visa valid for <strong>30 days</strong>: US $50</li>
+    <li>Multiple-entry visa valid for <strong>90 days</strong>: US $125</li>
+  </ul>
+
+  <h3 class="chn-addinfo-heading">viii. Weather</h3>
+  <p>Nepal has a generally temperate climate, but varying altitudes lead to distinct variations. The monsoon sweeps up from India each summer, making mid-June to mid-September humid and wet.</p>
+  <ul>
+    <li>Winter (December-February): Winter is cold and you will need to be prepared, but the air is very clear providing the best mountain views.</li>
+    <li>Spring (March-May): Days are increasingly warm; mist and clouds are not uncommon.</li>
+    <li>Summer (June-August): The monsoon season. It will rain every day, although not all day.</li>
+    <li>Autumn (September-November): The most pleasant season, in which days are warm but not hot and skies are clear.</li>
+  </ul>
+  </div>
+`;
+
+// "Our Partners" — logo + blurb + website grid, shown right before "Weather
+// Information" in the descriptive itinerary. Logos live in public/pdf-assets
+// (live preview) AND assets/pdf-template (PDF render); the short paths are
+// swapped for inline data URIs in resolveNamastePhotoForRender().
+const PARTNER_LOGO_FILES = [
+  'partner-royal-mountain.png',
+  'partner-chn.png',
+  'partner-inside-himalayas.png',
+  'partner-avata.png',
+  'partner-traditional-comfort.png',
+  'partner-traditional-stay.png',
+];
+const PARTNER_LOGO_SRC = (file: string) => `/pdf-assets/${file}`;
+const OUR_PARTNERS: { logo: string; name: string; text: string; site: string }[] = [
+  { logo: PARTNER_LOGO_FILES[0], name: 'Royal Mountain Travel', text: 'A Travelife certified, Nepal-based DMC designing journeys across Nepal, Bhutan and Tibet, with 25+ years of on-the-ground experience behind adventure, community, wellness and luxury travel.', site: 'royalmt.com.np' },
+  { logo: PARTNER_LOGO_FILES[1], name: 'Community Homestay Network', text: 'A social enterprise connecting travelers with women-led homestays and cultural experiences across Nepal, so that tourism benefits the communities who host it.', site: 'communityhomestay.com' },
+  { logo: PARTNER_LOGO_FILES[2], name: 'Inside Himalayas', text: "The group's storytelling platform: guides, stories and inspiration that bring the people and places of the Himalaya to travellers worldwide.", site: 'insidehimalayas.com' },
+  { logo: PARTNER_LOGO_FILES[3], name: 'Avata Wellness', text: 'Avata Wellness Center is a sanctuary for balance and renewal, offering yoga, meditation, sound healing, spa therapies, and nature walks in a serene Kathmandu setting.', site: 'avatawellness.com' },
+  { logo: PARTNER_LOGO_FILES[4], name: 'Hotel Traditional Comfort', text: "A boutique heritage hotel in Kathmandu, where Newari craft and architecture meet the comforts today's travellers expect.", site: 'traditionalcomfort.com' },
+  { logo: PARTNER_LOGO_FILES[5], name: 'Hotel Traditional Stay', text: "Characterful stays in traditional settings, giving guests a home in the valley's living heritage rather than a room beside it.", site: 'traditionalstay.com' },
+];
+const OUR_PARTNERS_HTML = `
+  <div class="chn-partners">
+  <h2>Our <em>Partners</em></h2>
+  <div class="chn-partners-grid">
+${OUR_PARTNERS.map((p) => `    <div class="chn-partner"><figure class="chn-partner-logo"><img class="chn-partner-img" src="${PARTNER_LOGO_SRC(p.logo)}" alt="${escapeHtml(p.name)}"></figure><p class="chn-partner-name">${escapeHtml(p.name)}</p><p class="chn-partner-text">${escapeHtml(p.text)}</p><p class="chn-partner-site">Website:<br><a href="https://${p.site}">${p.site}</a></p></div>`).join('\n')}
+  </div>
+  </div>
 `;
 
 const RMT_GENERAL_INFO_HTML = `
-  <h3>Wellness</h3>
+  <div class="chn-addinfo">
+  <h2 class="chn-addinfo-title">Additional <em>Information</em></h2>
+
+  <h3 class="chn-addinfo-heading">i. Wellness</h3>
   <p>Avata Wellness is a sanctuary for balance and renewal, offering yoga, meditation, sound healing, spa therapies, and nature walks in a serene setting. At its heart is Nourish by Avata, a vegan and vegetarian restaurant serving creative plant-based cuisine in a calm, inviting atmosphere. Together, these experiences make Avata a unique destination for holistic wellbeing in Nepal.</p>
 
-  <h3>Meals</h3>
+  <h3 class="chn-addinfo-heading">ii. Meals</h3>
   <p>While staying at hotels in Nepal, guests can expect a wide variety of meals ranging from traditional Nepali dishes to popular international cuisines such as Indian, Chinese, and Continental. Most hotels offer buffet breakfasts and à la carte options for lunch and dinner, prepared by professional chefs with a focus on comfort and flavour. Depending upon the lunch place of the day, especially while you are on an excursion, the guide may suggest you some delicacies. The quality of meals prepared may not be of the quality like you may find in big cities of Nepal but they will be delicious and hygienically prepared.</p>
   <p>At community homestays, meals are a warm and authentic part of the cultural experience. Guests are served freshly prepared home-cooked meals made with locally sourced ingredients. Typical dishes include dal bhat (lentils and rice), seasonal vegetables, pickles, and sometimes local specialities of the destination. Meals are often shared with the host family, offering a deeper connection to local customs and everyday life.</p>
 
-  <h3>Transportation</h3>
+  <h3 class="chn-addinfo-heading">iii. Transportation</h3>
   <p>In order to meet the safety standards, we have been working to make sure that the vehicles used during the tours are of high quality. We have a fleet of our own vehicles and we continuously make sure that the vehicles are in good condition. All safety requirements such as first aid box, fire extinguishers, and seat belts are available in every vehicle of ours. We annually give First Aid Training to our drivers too. First Aid Training is provided by Red Cross Society of Bhaktapur, which is a branch of Nepal Red Cross Society. Our drivers are well trained to make sure that your journey is safe and smooth.</p>
 
-  <h3>Guide and Support Staff</h3>
+  <h3 class="chn-addinfo-heading">iv. Guide and Support Staff</h3>
   <p>Our tour guides are all well trained and well-educated. They all have gained their professional license from the Government of Nepal to tour in Nepal. In addition to their professional license, we train them to provide magical, unique and unforgettable experiences to clients whether it is during their sightseeing tours in historical sites or hikes through the beautiful landscapes.</p>
 
-  <h3>Money Exchange</h3>
+  <h3 class="chn-addinfo-heading">v. Money Exchange</h3>
   <p>As currency exchange rates in Asia fluctuate often we ask that you refer to the following website for daily exchange rates: www.xe.com. There are many ATM machines that accept both Visa and MasterCard but these are limited to major cities. Major credit cards are accepted in most shops but they may charge a 2-4% transaction fee.</p>
 
-  <h3>Tipping</h3>
+  <h3 class="chn-addinfo-heading">vi. Tipping</h3>
   <p>It is customary in Asia to tip service providers such as waiters, at approximately 10%, depending on the service. Tipping is expected, though not compulsory, and shows an expression of satisfaction with the people who have assisted you on your tour. Although it may not be customary to you, it is of considerable significance to the people who will take care of you during your travels.</p>
   <p>Recommendations for tipping drivers and local guides would range from $4-$7 USD per person per day depending on the quality and length of the service. Also at the end of each trip if you felt your Community Homestay guide did an outstanding job, tipping is appreciated. The amount is entirely a personal preference; however, as a guideline $7-10 USD per day, can be used.</p>
 
-  <h3>Health</h3>
+  <h3 class="chn-addinfo-heading">vii. Health</h3>
   <p>There are no specific health requirements for entry into Nepal. However, you should consult your doctor for up-to-date information regarding vaccinations and medications for any reasonably foreseeable illnesses whilst traveling in Nepal.</p>
   <p>Be aware that some drugs, including anti-malarial, have side effects at altitude. Please discuss this carefully with your doctor.</p>
 
-  <h3>Visas</h3>
+  <h3 class="chn-addinfo-heading">viii. Visas</h3>
   <p>Please note it is your responsibility to arrange visas before you travel. Below are the visa requirements at the time of printing. NEPAL: All foreign nationals (except Indians) require a visa to enter Nepal. Visas are obtainable from embassies abroad or on arrival at Kathmandu's Tribhuvan airport. If getting the visa at the airport be prepared for long queues. You will also need to provide one passport photo and the following fees in US dollars' cash only: multiple entry visa valid for 15 days - US $30: multiple Entry Visa for 30 days - US $50 and multiple entry visa valid for 90 days - US $125.</p>
 
-  <h3>Weather Information</h3>
+  </div>
+
+  ${OUR_PARTNERS_HTML}
+
+  <h2>Weather <em>Information</em></h2>
   <p>Nepal has a generally temperate climate, but varying altitudes lead to distinct variations. The monsoon sweeps up from India each summer, making mid-June to mid-September humid and wet.</p>
   <p>Winter (December-February) winter is cold and you will need to be prepared, but the air is very clear providing the best mountain views.</p>
   <p>Spring (March-May) Days are increasingly warm; mist and clouds are not uncommon.</p>
@@ -497,6 +864,7 @@ export class ItineraryPdfService {
     private readonly fiscalYearRepo: Repository<FiscalYear>,
     @InjectRepository(ExchangeRate)
     private readonly exchangeRateRepo: Repository<ExchangeRate>,
+    private readonly aiService: ItineraryAiService,
   ) {}
 
   private async resolveAgentNames(itinerary: Itinerary): Promise<string[]> {
@@ -580,6 +948,213 @@ export class ItineraryPdfService {
     };
   }
 
+  /**
+   * The three opening sections shared by BOTH the Descriptive and the Client
+   * Itinerary body, in order:
+   *   1. Namaste from Nepal — two-column CHN intro page (buildChnIntroHtml)
+   *   2. Trip Summary       — AI-written from the plan page's days (day
+   *                           titles + activity titles); falls back to a
+   *                           built-in paragraph when no ChatGPT key is
+   *                           configured or the call fails
+   *   3. Trip Highlights    — six-style titled blocks, one per plan-page day title
+   */
+  private async buildOpeningSectionsHtml(itinerary: Itinerary, sortedDays: ItineraryDay[]): Promise<string> {
+    const duration = sortedDays.length
+      ? `${sortedDays.length} Days / ${Math.max(sortedDays.length - 1, 0)} Nights`
+      : '';
+    const destinations = splitDestinationSegments(deriveDestinationList(sortedDays));
+    const firstDestination = destinations[0] ?? itinerary.destination ?? 'Nepal';
+    const lastDestination = destinations[destinations.length - 1] ?? firstDestination;
+    const midDestinations = destinations.slice(1, -1);
+    const destinationTour = destinations.length > 1 ? destinations.join(', ') : (itinerary.destination ?? firstDestination);
+
+    // ── Trip Summary ────────────────────────────────────────────────────
+    const aiSummary = await this.aiService.generateTripSummary({
+      title: itinerary.title ?? '',
+      durationLabel: duration,
+      days: sortedDays.map((d) => ({
+        dayNumber: d.dayNumber,
+        title: (d.title ?? '').trim(),
+        activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
+      })),
+    });
+
+    let summaryBodyHtml: string;
+    if (aiSummary) {
+      summaryBodyHtml = aiSummary
+        .split(/\n\s*\n/)
+        .map((para) => para.trim())
+        .filter(Boolean)
+        .map((para) => `<p>${escapeHtml(para.replace(/\s*\n\s*/g, ' '))}</p>`)
+        .join('');
+    } else {
+      summaryBodyHtml =
+        `<p>We proudly present to you, "${linkedName(itinerary.title, itineraryLink(itinerary.id))}" — a ${escapeHtml(duration || `${sortedDays.length}-day`)} journey through ${escapeHtml(destinationTour)}, combining Nepal's mountains, culture, and communities into one immersive route.</p>` +
+        `<p>This journey begins in ${escapeHtml(firstDestination)}${midDestinations.length ? ` and travels through ${escapeHtml(midDestinations.join(', '))}` : ''}${lastDestination && lastDestination !== firstDestination ? `, concluding in ${escapeHtml(lastDestination)}` : ', before returning to conclude the trip'}. Along the way, you'll experience the landscapes, hospitality, and living heritage that make this route unforgettable.</p>`;
+    }
+
+    // ── Trip Highlights — plan-page day accordion titles, one per day ──
+    const highlightBlocks = buildHighlightBlocksHtml(sortedDays);
+
+    return `
+      ${buildChnIntroHtml(itinerary, sortedDays)}
+
+      <div class="chn-summary">
+        <div class="chn-summary-top">
+          <div class="chn-summary-text">
+            <h2 class="chn-summary-title">Trip <em>Summary</em></h2>
+            ${summaryBodyHtml}
+          </div>
+          <figure class="chn-summary-photo-tall"><img class="chn-summary-img" src="${SUMMARY_PHOTO_TALL_SRC}" alt="Prayer wheels"></figure>
+        </div>
+        <figure class="chn-summary-photo-wide"><img class="chn-summary-img" src="${SUMMARY_PHOTO_WIDE_SRC}" alt="Community hosts crafting"></figure>
+      </div>
+
+      <div class="chn-highlights">
+        <div class="chn-highlights-photos">
+          <figure class="chn-highlights-photo chn-highlights-photo-left"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_LEFT_SRC}" alt="Community kitchen"></figure>
+          <figure class="chn-highlights-photo chn-highlights-photo-right"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_RIGHT_SRC}" alt="Guest with women entrepreneur"></figure>
+        </div>
+        <h2 class="chn-highlights-title">Trip <em>Highlights</em></h2>
+        <div class="chn-highlights-grid">${highlightBlocks || `<div class="chn-highlight"><h3 class="chn-highlight-title">i. Discover ${escapeHtml(destinationTour)}</h3><p>Discover ${escapeHtml(destinationTour)} at your own pace.</p></div>`}</div>
+      </div>
+    `;
+  }
+
+  /**
+   * "Trip Overview" — one block per plan-page day:
+   *   • heading = the day accordion's title (DAY 01: KATHMANDU)
+   *   • 'client'      -> that day's activity titles as a bullet list
+   *   • 'descriptive' -> each activity's title (bold) + its description
+   *   • then the per-day "Meals Included" line carried over from the
+   *     original dossier, unchanged.
+   * The descriptive version also keeps the per-day photo (uploaded in Edit
+   * PDF) under/over the day, alternating exactly as before.
+   */
+  private buildTripOverviewHtml(
+    itinerary: Itinerary,
+    sortedDays: ItineraryDay[],
+    mode: 'client' | 'descriptive',
+    imagesByDay: Map<number, string> = new Map(),
+  ): string {
+    if (!sortedDays.length) return '';
+    const rangeLine = buildCoverDateLine({ startDate: itinerary.startDate, endDate: itinerary.endDate, days: sortedDays });
+    const titleHtml = `${rangeLine ? `<p class="chn-ov-range">${escapeHtml(rangeLine)}</p>` : ''}<h2 class="chn-ov-title">Trip <em>Overview</em></h2>`;
+
+    // ── DAY / DATE / ITINERARY·ACTIVITY / ACCOMMODATION table ──
+    // Shared by BOTH versions: the Trip Overview page is the same table in
+    // the Client and the Descriptive Itinerary (accommodation shows TBD
+    // when no hotel is picked for that day). The Descriptive version then
+    // continues with its per-day descriptions right after it (below).
+    const overviewTableHtml = (() => {
+      const rows = sortedDays
+        .map((day) => {
+          const date = formatDayDate(itinerary.startDate, day.dayNumber);
+          const titles = ((day.activities ?? []) as any[])
+            .map((a) => String(a?.title ?? '').trim())
+            .filter(Boolean);
+          const actHtml = titles.length
+            ? titles.map((t) => `<p>${escapeHtml(t)}</p>`).join('')
+            : `<p>${escapeHtml((day.title ?? '').trim())}</p>`;
+          const hotels = [
+            ...new Set(
+              ((day.hotelSelections ?? []) as any[]).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean),
+            ),
+          ];
+          const accHtml = hotels.length ? hotels.map((h) => `<p>${escapeHtml(h)}</p>`).join('') : '<p>TBD</p>';
+          return `<div class="chn-ov-row"><div class="chn-ov-day">${day.dayNumber}</div><div class="chn-ov-date"><p>${date ? escapeHtml(date) : '&nbsp;'}</p></div><div class="chn-ov-act">${actHtml}</div><div class="chn-ov-acc">${accHtml}</div></div>`;
+        })
+        .join('');
+      return `
+      <div class="chn-overview">
+        ${titleHtml}
+        <div class="chn-ov-head"><div class="chn-ov-day">DAY</div><div class="chn-ov-date">DATE</div><div class="chn-ov-act">ITINERARY/ACTIVITY</div><div class="chn-ov-acc">ACCOMMODATION</div></div>
+        ${rows}
+      </div>
+      `;
+    })();
+
+    if (mode === 'client') return overviewTableHtml;
+
+    // ── Descriptive Itinerary: "Day by Day Itinerary" ──
+    // Same table + styling as the Trip Overview above (it reuses the exact
+    // same chn-ov-* classes, so the editor's HTML allow-list and the print
+    // CSS need no new class names). Per day: DAY / DATE (editable text) /
+    // ITINERARY·ACTIVITY (each activity's title in bold + its description,
+    // then the Meals line) / ACCOMMODATION (hotel names, TBD when none).
+    // A day's uploaded photo, when there is one, follows its row exactly as
+    // before (same figure, same top/bottom alternation).
+    const dayRows = sortedDays
+      .map((day) => {
+        const date = formatDayDate(itinerary.startDate, day.dayNumber);
+        const activities = ((day.activities ?? []) as any[]).filter((a) => String(a?.title ?? '').trim());
+        const activitiesHtml = activities.length
+          ? activities
+              .map((a) => `<p><strong>${escapeHtml(String(a.title).trim())}</strong></p>${textToParagraphsHtml(a.description)}`)
+              .join('')
+          : `<p><strong>${escapeHtml((day.title ?? '').trim())}</strong></p>`;
+        const mealsHtml = `<p><strong>Meals Included: </strong>[Add meals]</p>`;
+        const hotels = [
+          ...new Set(
+            ((day.hotelSelections ?? []) as any[]).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean),
+          ),
+        ];
+        const accHtml = hotels.length ? hotels.map((h) => `<p>${escapeHtml(h)}</p>`).join('') : '<p>TBD</p>';
+        const rowHtml = `<div class="chn-ov-row"><div class="chn-ov-day">${day.dayNumber}</div><div class="chn-ov-date"><p>${date ? escapeHtml(date) : '&nbsp;'}</p></div><div class="chn-ov-act">${activitiesHtml}${mealsHtml}</div><div class="chn-ov-acc">${accHtml}</div></div>`;
+
+        const photoUrl = imagesByDay.get(day.dayNumber);
+        const photoHtml = photoUrl ? buildDayImageFigure(day.dayNumber, photoUrl, dayImagePosition(day.dayNumber)) : '';
+        return `${rowHtml}${photoHtml}`;
+      })
+      .join('');
+
+    return `
+      ${overviewTableHtml}
+      <div class="chn-overview">
+        <h2 class="chn-ov-title">Day by Day <em>Itinerary</em></h2>
+        <div class="chn-ov-head"><div class="chn-ov-day">DAY</div><div class="chn-ov-date">DATE</div><div class="chn-ov-act">ITINERARY/ACTIVITY</div><div class="chn-ov-acc">ACCOMMODATION</div></div>
+        ${dayRows}
+      </div>
+    `;
+  }
+
+  /**
+   * "Accommodation" — every hotel/homestay picked anywhere on the plan page
+   * (see collectStays). A table of destination / name / nights; when
+   * `resolved` is given (Descriptive Itinerary) each property's description
+   * from the vendor record is listed under the table too.
+   */
+  private buildAccommodationSectionHtml(sortedDays: ItineraryDay[], resolved: ResolvedDescriptions | null): string {
+    const stays = collectStays(sortedDays);
+    if (!stays.length) return '';
+
+    const rows = stays
+      .map(
+        (s) =>
+          `<tr><td>${escapeHtml(s.destinations.join(', '))}</td><td>${linkedName(s.name, vendorLink(s.vendorId))}</td><td>${s.nights > 0 ? s.nights : '–'}</td></tr>`,
+      )
+      .join('');
+    const table = `<table class="chn-table"><thead><tr><th>DESTINATION</th><th>ACCOMMODATION NAME</th><th>NO OF NIGHTS</th></tr></thead><tbody>${rows}</tbody></table>`;
+
+    let details = '';
+    if (resolved) {
+      details = stays
+        .map((s) => {
+          const vendor = s.vendorId ? resolved.vendorById.get(s.vendorId) : undefined;
+          return vendor?.description
+            ? `<p><strong>${linkedName(s.name, vendorLink(s.vendorId))}</strong> — <em>${escapeHtml(vendor.description)}</em></p>`
+            : '';
+        })
+        .join('');
+    }
+
+    return `
+      <h2>Accommodation</h2>
+      ${table}
+      ${details}
+    `;
+  }
+
   async buildDefaultBodyHtml(
     itinerary: Itinerary,
     days: ItineraryDay[],
@@ -592,323 +1167,37 @@ export class ItineraryPdfService {
     const imagesByDay = dayImageMap(images);
 
     if (detailLevel === 'short') {
-      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate, nprPerUsd);
+      const shortSorted = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
+      const openingHtml = await this.buildOpeningSectionsHtml(itinerary, shortSorted);
+      return `${openingHtml}${this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate, nprPerUsd)}`;
     }
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const resolved = await this.resolveDescriptions(sortedDays);
     const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
-      heading: 'QUOTES FOR LAND PACKAGE BASED ON:',
+      heading: 'Quotes for Land Package <em>Based on</em>',
       includeAdditionalCost: true,
     });
-    const duration = sortedDays.length
-      ? `${sortedDays.length} Days / ${Math.max(sortedDays.length - 1, 0)} Nights`
-      : '';
-    const route = deriveRoute(sortedDays);
-    const nightsTable = deriveNightsTable(sortedDays);
-
-    const destinations = splitDestinationSegments(deriveDestinationList(sortedDays));
-    const firstDestination = destinations[0] ?? itinerary.destination ?? 'Nepal';
-    const lastDestination = destinations[destinations.length - 1] ?? firstDestination;
-    const midDestinations = destinations.slice(1, -1);
-    const destinationTour = destinations.length > 1 ? destinations.join(', ') : (itinerary.destination ?? firstDestination);
-
-    const dayBlocks = sortedDays
-      .map((day) => {
-        const activities: any[] = day.activities ?? [];
-        const experiential = activities.filter((a) => a.type === 'activity');
-        const regular = activities.filter((a) => a.type !== 'activity');
-        const accommodation = day.hotelSelections?.[0]?.vendorName;
-        const accommodationVendorId = day.hotelSelections?.[0]?.vendorId;
-
-        const lines: string[] = [];
-        if (regular.length) lines.push(`<p><strong>Activities of the day: </strong>${regular.map((a: any) => escapeHtml(a.title)).join(', ')}</p>`);
-        if (experiential.length) lines.push(`<p><em><strong>Experiential Activities: </strong>${experiential.map((a: any) => escapeHtml(a.title)).join(', ')}</em></p>`);
-        if (day.notes) {
-          for (const l of String(day.notes).split('\n').map((x: string) => x.trim()).filter(Boolean)) {
-            lines.push(`<p>${escapeHtml(l)}</p>`);
-          }
-        }
-        if (accommodation) lines.push(`<p><strong>Accommodation: </strong>${linkedName(accommodation, vendorLink(accommodationVendorId))}</p>`);
-
-        // Per-item detail lines, ordered to match the order Sales actually
-        // built the day in (DayAccordion's drag-and-drop item list — see
-        // `day._itemOrder`, an array of item ids like "h-<instanceKey>",
-        // "t-<instanceKey>", "ac-<instanceKey>", ... written by
-        // DayAccordion.tsx every time an item is added or reordered there).
-        // This used to just concatenate one fixed block per selection TYPE
-        // (every hotel, then every transport, then every airline, ...)
-        // regardless of the order those items were actually added in the
-        // editor, so the PDF's per-day order never matched what Sales saw
-        // while building the itinerary — the hotel always came first, then
-        // transport, etc., no matter what. Building each selection into its
-        // own {id, html} block first and sorting the blocks by _itemOrder
-        // fixes that. Blocks with no matching id (itineraries saved before
-        // _itemOrder existed) keep this same type-grouped fallback order via
-        // a stable sort, so nothing regresses for older data.
-        type ItemBlock = { id: string; html: string };
-        const itemBlocks: ItemBlock[] = [];
-
-        for (const h of day.hotelSelections ?? []) {
-          const vendor = resolved.vendorById.get(h.vendorId);
-          // Only describe the room type(s) actually booked for this stay —
-          // `_assignedRoomTypes` / `_assignedRooms` (written by the Room
-          // Assignment editor in DayAccordion/DayItemRow) — NOT `h.rooms`,
-          // which is a flat row for EVERY room-type rate the vendor has on
-          // file, booked or not, so it used to print every room category's
-          // description instead of just the one the guest is staying in.
-          // Falls back to `h.rooms` only for legacy rows saved before
-          // assignment tracking existed (so nothing goes blank for old data).
-          const bookedRooms: Array<{ roomTypeName: string }> =
-            (h as any)._assignedRoomTypes ?? (h as any)._assignedRooms ?? h.rooms ?? [];
-          const roomLines = bookedRooms
-            .map((room) => {
-              const desc = roomTypeDescription(vendor, room.roomTypeName);
-              return desc
-                ? `<p><em><strong>${linkedName(h.vendorName, vendorLink(h.vendorId))} — ${escapeHtml(room.roomTypeName)}: </strong>${escapeHtml(desc)}</em></p>`
-                : '';
-            })
-            .join('');
-          itemBlocks.push({ id: `h-${(h as any)._instanceKey ?? h.vendorId}`, html: roomLines });
-        }
-        for (const t of day.transportSelections ?? []) {
-          const service = t.serviceId ? resolved.serviceById.get(t.serviceId) : undefined;
-          const desc = transportDescription(service, t.vehicleTypeId) ?? t.description ?? null;
-          const html =
-            `<p><strong>Transport: </strong>${linkedName(t.vendorName, vendorLink(t.vendorId))}${t.vehicleTypeName ? ` (${escapeHtml(t.vehicleTypeName)})` : ''}</p>` +
-            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
-          itemBlocks.push({ id: `t-${(t as any)._instanceKey ?? t.vendorId}`, html });
-        }
-        for (const air of day.airlineSelections ?? []) {
-          const vendor = resolved.vendorById.get(air.vendorId);
-          const service = air.serviceId ? resolved.serviceById.get(air.serviceId) : undefined;
-          const desc = airlineDescription(service, vendor);
-          const html =
-            `<p><strong>Airline: </strong>${linkedName(air.vendorName, vendorLink(air.vendorId))}${air.sectorName ? ` — ${escapeHtml(air.sectorName)}` : ''}${air.flightNumber ? ` (${escapeHtml(air.flightNumber)})` : ''}</p>` +
-            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
-          itemBlocks.push({ id: `a-${(air as any)._instanceKey ?? air.vendorId}`, html });
-        }
-        for (const p of day.permitSelections ?? []) {
-          const service = resolved.serviceById.get(p.serviceId);
-          const desc = permitDescription(service, p.permitName ?? p.serviceName) ?? p.shortDescription ?? null;
-          const html =
-            `<p><strong>Permit: </strong>${linkedName(p.permitName ?? p.serviceName, serviceLink(p.serviceId))}</p>` +
-            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
-          itemBlocks.push({ id: `p-${(p as any)._instanceKey ?? p.serviceId}`, html });
-        }
-        for (const g of day.guideSelections ?? []) {
-          const service = resolved.serviceById.get(g.serviceId);
-          const desc = guideDescription(service) ?? g.shortDescription ?? null;
-          const html =
-            `<p><strong>Guide: </strong>${linkedName(g.serviceName, serviceLink(g.serviceId))}${g.roleName ? ` — ${escapeHtml(g.roleName)}` : ''}</p>` +
-            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
-          itemBlocks.push({ id: `g-${(g as any)._instanceKey ?? g.serviceId}`, html });
-        }
-        for (const a of day.activitySelections ?? []) {
-          const activity = resolved.activityById.get(a.activityId);
-          const desc = activityDescription(activity) ?? a.description ?? null;
-          // Not linked: an activity selection only references the shared
-          // activity-type list (see linkedName's doc comment), which has no
-          // dedicated edit page of its own to link to.
-          const html =
-            `<p><strong>Activity: </strong>${escapeHtml(a.activityName)}</p>` +
-            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
-          itemBlocks.push({ id: `ac-${(a as any)._instanceKey ?? a.activityId}`, html });
-        }
-        for (const s of day.activitySupplierSelections ?? []) {
-          const vendor = resolved.vendorById.get(s.vendorId);
-          const desc = activitySupplierDescription(vendor, s.activityName);
-          const html =
-            `<p><strong>Activity Supplier: </strong>${linkedName(s.vendorName, vendorLink(s.vendorId))}${s.activityName ? ` — ${escapeHtml(s.activityName)}` : ''}</p>` +
-            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
-          // Mirrors DayAccordion.tsx's id resolution exactly: _instanceKey
-          // first, else vendorId+_rateKey (multi-activity picker rows from
-          // the same vendor), else plain vendorId for legacy rows.
-          const supKey = (s as any)._instanceKey;
-          const rateKey = (s as any)._rateKey;
-          const id = supKey ? `as-${supKey}` : rateKey != null ? `as-${s.vendorId}-${rateKey}` : `as-${s.vendorId}`;
-          itemBlocks.push({ id, html });
-        }
-
-        // Sort by the saved editor order. `Array.prototype.sort` is a
-        // stable sort, so any block with no entry in `_itemOrder` (same
-        // 9999 key for all of them) simply keeps its original
-        // hotel/transport/airline/permit/guide/activity/supplier position
-        // relative to other unmatched blocks — this is the fallback order
-        // for itineraries saved before `_itemOrder` was introduced.
-        const savedOrder: string[] | null | undefined = (day as any)._itemOrder;
-        let orderedBlocks = itemBlocks;
-        if (savedOrder && savedOrder.length > 0) {
-          const orderIndex = new Map(savedOrder.map((id, idx) => [id, idx]));
-          orderedBlocks = [...itemBlocks].sort((x, y) => {
-            const xi = orderIndex.has(x.id) ? orderIndex.get(x.id)! : 9999;
-            const yi = orderIndex.has(y.id) ? orderIndex.get(y.id)! : 9999;
-            return xi - yi;
-          });
-        }
-        for (const block of orderedBlocks) {
-          if (block.html) lines.push(block.html);
-        }
-
-        // Auto per-day photo — see the doc comment above buildDayImageFigure.
-        // Only rendered when a real photo has actually been uploaded for
-        // this day; no more falling back to a placeholder box. Full-width
-        // banner, alternating "top" (right under the heading, above the
-        // day's copy) and "bottom" (after the day's copy, as the last thing
-        // before the next day's heading) by day number — see
-        // dayImagePosition's doc comment — instead of always sitting in the
-        // exact same spot in every day's section.
-        const dayPhotoUrl = imagesByDay.get(day.dayNumber);
-        const dayImagePos = dayImagePosition(day.dayNumber);
-        const dayImageHtml = dayPhotoUrl ? buildDayImageFigure(day.dayNumber, dayPhotoUrl, dayImagePos) : '';
-        const heading = `<h3>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</h3>`;
-        const body = lines.join('');
-
-        return dayImagePos === 'bottom'
-          ? `${heading}${body}${dayImageHtml}`
-          : `${heading}${dayImageHtml}${body}`;
-      })
-      .join('');
-
-    const hotelVendorIdMap = hotelVendorIdByName(sortedDays);
-
-    const nightsTableHtml = nightsTable.length
-      ? `<table><thead><tr><th>NO OF NIGHT</th><th>DESTINATION</th><th>ACCOMMODATION</th></tr></thead><tbody>${nightsTable
-          .map((r) => `<tr><td>${r.nights}</td><td>${escapeHtml(r.destination)}</td><td>${linkedName(r.accommodation, vendorLink(hotelVendorIdMap.get(r.accommodation)))}</td></tr>`)
-          .join('')}</tbody></table>`
-      : '';
-
-    const tripSummaryHtml = `
-      <h3>Trip Summary</h3>
-      <p>We proudly present to you, "${linkedName(itinerary.title, itineraryLink(itinerary.id))}" — a ${escapeHtml(duration || `${sortedDays.length}-day`)} journey through ${escapeHtml(destinationTour)}, combining Nepal's mountains, culture, and communities into one immersive route.</p>
-      <p>This journey begins in ${escapeHtml(firstDestination)}${midDestinations.length ? ` and travels through ${escapeHtml(midDestinations.join(', '))}` : ''}${lastDestination && lastDestination !== firstDestination ? `, concluding in ${escapeHtml(lastDestination)}` : ', before returning to conclude the trip'}. Along the way, you'll experience the landscapes, hospitality, and living heritage that make this route unforgettable. <em>(Detailed itinerary below)</em></p>
-    `;
-
-    const circuitMatterTemplates = [
-      (d: string) => `Engage with the rich local heritage of ${escapeHtml(d)}, whose traditions have shaped the cultural fabric of the region for generations.`,
-      (d: string) => `Support community-led tourism in ${escapeHtml(d)}, where your visit directly benefits local households and encourages local leadership.`,
-      (d: string) => `Traverse the landscapes around ${escapeHtml(d)} on a route planned with respect for the terrain and the communities that call it home.`,
-      (d: string) => `Take part in cultural exchange in ${escapeHtml(d)}, learning age-old practices preserved through intergenerational wisdom.`,
-    ];
-    const circuitMatterBullets = destinations
-      .slice(0, 4)
-      .map((d, i) => `<li>${circuitMatterTemplates[i % circuitMatterTemplates.length](d)}</li>`)
-      .join('');
-    const whyCircuitMattersHtml = `
-      <h3>Why This Circuit Matters</h3>
-      <ul>${circuitMatterBullets || `<li>Engage with the rich local heritage of ${escapeHtml(destinationTour)}, whose traditions have shaped the region for generations.</li>`}</ul>
-    `;
-
-    const highlightBullets = sortedDays
-      .map((day) => {
-        const activities: any[] = day.activities ?? [];
-        const lead = activities.find((a) => a.type === 'activity') ?? activities[0];
-        const place = (day.title ?? '').trim();
-        if (!place) return null;
-        return lead
-          ? `<li>${escapeHtml(place)} — ${escapeHtml(lead.title)}.</li>`
-          : `<li>Discover ${escapeHtml(place)} and its surroundings.</li>`;
-      })
-      .filter(Boolean)
-      .join('');
-    const tripHighlightsHtml = `
-      <h3>Trip Highlights</h3>
-      <ul>${highlightBullets || `<li>Discover ${escapeHtml(destinationTour)} at your own pace.</li>`}</ul>
-    `;
-
-    const homestayDestinations = nightsTable.filter((r) => isHomestay(r.accommodation)).map((r) => r.destination);
-    const tripImpactBullets: string[] = [];
-    if (homestayDestinations.length) {
-      tripImpactBullets.push(
-        `This journey directly channels tourism income to rural communities through authentic homestay experiences in ${escapeHtml(homestayDestinations.join(', '))} — ensuring the economic benefits stay local and long-term.`,
-        `Every night spent in a community homestay strengthens local livelihoods and supports women-led hospitality in the local tourism economy.`,
-      );
-    }
-    tripImpactBullets.push(
-      `Your presence fosters dialogue, dignity, and exchange — empowering hosts to become storytellers, entrepreneurs, and educators in their own right.`,
-      `This route minimizes environmental impact by using overland logistics where possible and favouring locally run accommodations.`,
-    );
-    const tripImpactHtml = `
-      <h3>Trip Impact</h3>
-      <ul>${tripImpactBullets.map((b) => `<li>${b}</li>`).join('')}</ul>
-    `;
-
-    const uniqueStays = new Map<string, { accommodation: string; destination: string }>();
-    for (const r of nightsTable) {
-      if (!uniqueStays.has(r.accommodation)) uniqueStays.set(r.accommodation, r);
-    }
-    const hotelStays = [...uniqueStays.values()].filter((s) => !isHomestay(s.accommodation));
-    const homestayStays = [...uniqueStays.values()].filter((s) => isHomestay(s.accommodation));
-
-    const hotelInfoByName = new Map<string, { vendorId: string; roomTypeNames: Set<string> }>();
-    for (const day of sortedDays) {
-      for (const h of day.hotelSelections ?? []) {
-        if (!h.vendorName) continue;
-        const entry = hotelInfoByName.get(h.vendorName) ?? { vendorId: h.vendorId, roomTypeNames: new Set<string>() };
-        if (!entry.vendorId) entry.vendorId = h.vendorId;
-        for (const room of h.rooms ?? []) {
-          if (room.roomTypeName) entry.roomTypeNames.add(room.roomTypeName);
-        }
-        hotelInfoByName.set(h.vendorName, entry);
-      }
-    }
-
-    function stayDescriptionHtml(accommodationName: string): string {
-      const info = hotelInfoByName.get(accommodationName);
-      const vendor = info ? resolved.vendorById.get(info.vendorId) : undefined;
-      const parts: string[] = [];
-      if (vendor?.description) parts.push(escapeHtml(vendor.description));
-      if (info && vendor) {
-        for (const roomTypeName of info.roomTypeNames) {
-          const custom = vendor.customRoomTypes?.find((r) => r.roomName === roomTypeName);
-          if (custom?.description) parts.push(`<strong>${escapeHtml(roomTypeName)}:</strong> ${escapeHtml(custom.description)}`);
-        }
-      }
-      return parts.length ? parts.join('<br/>') : 'Add a short description of this property here.';
-    }
-
-    const accommodationHtml = `
-      <h2>Accommodation</h2>
-      ${hotelStays.length ? `
-        <h3>Hotel Accommodation</h3>
-        ${hotelStays.map((s) => `<p><strong>${linkedName(s.accommodation, vendorLink(hotelInfoByName.get(s.accommodation)?.vendorId))}</strong> (${escapeHtml(s.destination)}) — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
-      ` : ''}
-      ${homestayStays.length ? `
-        <h3>Homestay Accommodation</h3>
-        ${homestayStays.map((s) => `<p>In <strong>${escapeHtml(s.destination)}</strong>, you'll stay at <strong>${linkedName(s.accommodation, vendorLink(hotelInfoByName.get(s.accommodation)?.vendorId))}</strong> — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
-      ` : ''}
-    `;
+    const openingSectionsHtml = await this.buildOpeningSectionsHtml(itinerary, sortedDays);
+    const overviewHtml = this.buildTripOverviewHtml(itinerary, sortedDays, 'descriptive', imagesByDay);
+    const accommodationHtml = this.buildAccommodationSectionHtml(sortedDays, resolved);
 
     return withDefaultWeatherImage(`
-      ${RMT_INTRO_HTML}
+      ${openingSectionsHtml}
 
-      ${tripSummaryHtml}
+      ${overviewHtml}
 
-      ${whyCircuitMattersHtml}
+      ${accommodationHtml}
 
-      ${tripHighlightsHtml}
-
-      ${tripImpactHtml}
-
-      <p><mark><strong>TRIP NAME: ${linkedName(itinerary.title, itineraryLink(itinerary.id))}</strong></mark></p>
-      <p><strong>DURATION: </strong>${escapeHtml(duration)}</p>
-      ${route ? `<p><strong>ROUTE: </strong>${escapeHtml(route)}</p>` : ''}
-      <p><strong>GROUP SIZE: </strong>${itinerary.groupSize} pax</p>
-
-      ${nightsTableHtml}
-
-      <h2>ITINERARY</h2>
-      ${dayBlocks}
+      ${WHY_TRAVEL_WITH_US_HTML}
 
       ${landPackageHtml}
 
-      <h2>SERVICES INCLUDED IN THE PACKAGE</h2>
+      <h2>Services Included in the <em>Package</em></h2>
       <ul><li>List what's included…</li></ul>
 
-      <h2>SERVICES EXCLUDED IN THE PACKAGE</h2>
+      <h2>Services Excluded in the <em>Package</em></h2>
       <ul><li>List what's excluded…</li></ul>
-
-      ${accommodationHtml}
 
       ${RMT_GENERAL_INFO_HTML}
 
@@ -924,8 +1213,8 @@ export class ItineraryPdfService {
       margin: 0;
       padding: 0;
       color: #000;
-      font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif;
-      font-size: 11.5pt;
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
       line-height: 1.5;
     }
 
@@ -947,52 +1236,61 @@ export class ItineraryPdfService {
       padding: 0 ${SIDE_MARGIN}px;
       margin: 0;
       display: flex;
-      justify-content: space-between;
+      justify-content: center;
       align-items: center;
+      gap: 40px;
       -webkit-print-color-adjust: exact;
       z-index: 0;
+    }
+
+    /* Orange bar across the very top of every body page (the cover page is a
+       separate document and has none). Mirrors the @page background in
+       public/pdf-assets/pdf-body-print.css. */
+    .pdf-header-band::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 10px;
+      background: #f7941c;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
 
     .pdf-header-band img {
       height: ${HEADER_LOGO_HEIGHT}px;
+      width: auto;
       object-fit: contain;
     }
 
-    .pdf-footer-band {
-      position: fixed;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      height: ${FOOTER_BAND_HEIGHT}px;
-      box-sizing: border-box;
-      padding: 40px ${SIDE_MARGIN}px 0;
-      margin: 0;
-      display: flex;
-      align-items: flex-start;
-      justify-content: center;
-      -webkit-print-color-adjust: exact;
-      z-index: 0;
-    }
-
-    .pdf-footer-band img {
-      display: block;
-      width: 100%;
-      height: ${FOOTER_STRIP_HEIGHT}px;
-      object-fit: cover;
-      -webkit-print-color-adjust: exact;
-    }
-
     h2 {
-      font-size: 13pt;
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 34px;
       font-weight: 700;
-      text-decoration: underline;
-      margin: 22px 0 10px;
+      line-height: 1.1;
+      text-decoration: none;
+      color: #000;
+      margin: 0 0 26px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    h2 em {
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
     }
 
     h3 {
-      font-size: 12pt;
-      font-weight: 700;
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10.5pt;
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+      text-decoration: none;
       margin: 18px 0 6px;
+      break-after: avoid;
+      page-break-after: avoid;
     }
 
     h4 {
@@ -1001,7 +1299,12 @@ export class ItineraryPdfService {
       margin: 16px 0 6px;
     }
 
-    p { margin: 0 0 10px; }
+    p {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      margin: 0 0 10px;
+    }
 
     mark {
       background: #FFFF00;
@@ -1013,13 +1316,18 @@ export class ItineraryPdfService {
       padding-left: 20px;
     }
 
-    li { margin-bottom: 6px; }
+    li {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      margin-bottom: 6px;
+    }
 
     table {
       width: 100%;
       border-collapse: collapse;
       margin: 10px 0 20px;
-      font-size: 11pt;
+      font-size: 10pt;
       break-inside: avoid;
       page-break-inside: avoid;
     }
@@ -1032,6 +1340,45 @@ export class ItineraryPdfService {
     }
 
     table th { font-weight: 700; }
+
+    /* Tables in the generated body (Accommodation, Land Package quotes,
+       flights) — same look as the Trip Overview table: small spaced
+       capitals header, no borders, cream alternating rows. */
+    table.chn-table {
+      border-collapse: separate;
+      border-spacing: 0 6px;
+      margin: 10px 0 20px;
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+    }
+    table.chn-table th,
+    table.chn-table td {
+      border: 0;
+      text-align: left;
+      vertical-align: middle;
+    }
+    table.chn-table th {
+      font-size: 7pt;
+      letter-spacing: 2.5px;
+      font-weight: 700;
+      color: #000;
+      padding: 0 10px 10px;
+    }
+    table.chn-table td {
+      font-size: 10pt;
+      line-height: 1.35;
+      padding: 12px 10px;
+    }
+    table.chn-table th:last-child,
+    table.chn-table td:last-child { text-align: center; }
+    table.chn-table tbody tr:nth-child(odd) td { background: #fdf6e8; }
+    table.chn-table td p { margin: 0; }
+    /* Long tables may break across pages (row by row, header repeats) instead of
+       being pushed whole onto the next page — which is what used to strand the
+       heading above it at the bottom of one page with the table on the next. */
+    table.chn-table,
+    figure.table { break-inside: auto; page-break-inside: auto; }
+    table.chn-table thead { display: table-header-group; }
+    table.chn-table tr { break-inside: avoid; page-break-inside: avoid; }
 
     figure { margin: 10px 0; }
 
@@ -1212,6 +1559,625 @@ export class ItineraryPdfService {
     .gallery-photo-row--sm .gallery-photo-img {
       max-height: 200px;
     }
+
+    /* ── Extra-image page layouts (galleryPagePlanner.ts) ────────────────────────
+       The planner puts extra images ONLY on pages that have no image, one
+       image-less page apart, rotating left -> bottom -> top -> right, each laid
+       out like the built-in photos: left/right like the Namaste / Trip Summary
+       side photo, bottom like the Trip Summary wide photo, top like the Trip
+       Highlights photo. Sizes MUST stay identical to the constants at the top of
+       galleryPagePlanner.ts and to bodyStyles() in itinerary-pdf.service.ts.
+       Every layout figure OPENS its page (top/left/right: break-before) or ENDS it
+       (bottom: break-after), and the block right after the figure never forces a
+       second break (the '+ *' rule) — so a figure can't end up alone on a page. */
+    .gallery-photo-row.gallery-photo-row--layout {
+      width: 100%;
+      margin: 0;
+      clear: both;
+    }
+    .gallery-photo-row--layout .gallery-photo-img {
+      display: block;
+      object-fit: cover;
+      border-radius: 0;
+      max-width: none;
+    }
+    .gallery-photo-row--layout + * {
+      break-before: auto !important;
+      page-break-before: auto !important;
+    }
+    /* top — full content width, like the Trip Highlights photos */
+    .gallery-photo-row--layout-top {
+      height: 215px;
+      margin: 0 0 24px !important;
+      overflow: hidden;
+      break-before: page;
+      page-break-before: always;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .gallery-photo-row--layout-top .gallery-photo-img {
+      width: 100%;
+      height: 100%;
+    }
+    /* bottom — full content width, like the Trip Summary wide photo */
+    .gallery-photo-row--layout-bottom {
+      height: 240px;
+      margin: 26px 0 0 !important;
+      overflow: hidden;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      break-after: page;
+      page-break-after: always;
+    }
+    .gallery-photo-row--layout-bottom .gallery-photo-img {
+      width: 100%;
+      height: 100%;
+    }
+    /* bottom, pinned toward the foot of the page — the planner adds a lift class
+       (24px per step, same constants as LIFT_STEP_PX in galleryPagePlanner.ts) */
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-1 { margin-top: 50px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-2 { margin-top: 74px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-3 { margin-top: 98px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-4 { margin-top: 122px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-5 { margin-top: 146px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-6 { margin-top: 170px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-7 { margin-top: 194px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-8 { margin-top: 218px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-9 { margin-top: 242px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-10 { margin-top: 266px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-11 { margin-top: 290px !important; }
+    .gallery-photo-row--layout-bottom.gallery-photo-row--lift-12 { margin-top: 314px !important; }
+    /* left / right — the figure is a zero-height block that opens the page; the
+       photo inside it floats out so the following text wraps beside it. (The
+       page break sits on the block, never on the float: Paged.js ignores
+       floats when it decides where a page ends.) */
+    .gallery-photo-row--layout-left,
+    .gallery-photo-row--layout-right {
+      height: 0;
+      margin: 0 !important;
+      overflow: visible;
+      break-before: page;
+      page-break-before: always;
+    }
+    .gallery-photo-row--layout-left .gallery-photo-img,
+    .gallery-photo-row--layout-right .gallery-photo-img {
+      width: 300px;
+      height: 520px;
+    }
+    .gallery-photo-row--layout-left .gallery-photo-img {
+      float: left;
+      margin: 0 30px 20px 0;
+    }
+    .gallery-photo-row--layout-right .gallery-photo-img {
+      float: right;
+      margin: 0 0 20px 30px;
+    }
+
+    /* ── "Namaste from Nepal" intro page (see buildChnIntroHtml) ───────────── */
+    .chn-namaste {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      break-before: page;
+      break-after: page;
+      break-inside: avoid;
+      page-break-before: always;
+      page-break-after: always;
+      page-break-inside: avoid;
+    }
+    .chn-namaste h2.chn-namaste-title {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-decoration: none;
+      color: #000;
+      margin: 0 0 18px;
+    }
+    .chn-namaste h2.chn-namaste-title em,
+    .chn-namaste .chn-present-title em {
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+    }
+    .chn-namaste .chn-namaste-cols {
+      display: flex;
+      align-items: stretch;
+      gap: 30px;
+      min-height: 700px;
+    }
+    .chn-namaste .chn-namaste-col {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .chn-namaste .chn-namaste-col p {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.4;
+      text-align: justify;
+      margin: 0 0 12px;
+    }
+    .chn-namaste .chn-dropcap {
+      float: left;
+      font-size: 84px;
+      line-height: 0.8;
+      font-weight: 400;
+      color: #f7941c;
+      margin: 6px 10px 0 0;
+    }
+    .chn-namaste a,
+    .chn-namaste .chn-link {
+      color: #000;
+      text-decoration: underline;
+    }
+    .chn-namaste figure.chn-namaste-photo {
+      flex: 1 1 auto;
+      min-height: 260px;
+      margin: 16px 0 0;
+      overflow: hidden;
+    }
+    .chn-namaste img.chn-namaste-img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      object-fit: cover;
+      object-position: center top;
+    }
+    .chn-namaste .chn-namaste-present {
+      margin-top: auto;
+    }
+    .chn-namaste .chn-namaste-col p.chn-present-title {
+      font-size: 32px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-align: left;
+      margin: 0 0 6px;
+    }
+    .chn-namaste .chn-namaste-col p.chn-present-sub {
+      font-size: 15px;
+      font-style: italic;
+      color: #6f675f;
+      text-align: left;
+      margin: 0;
+    }
+
+    /* ── "Trip Summary" page (see buildOpeningSectionsHtml) ─────────────────── */
+    .chn-summary {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      break-before: page;
+      break-after: page;
+      break-inside: avoid;
+      page-break-before: always;
+      page-break-after: always;
+      page-break-inside: avoid;
+    }
+    .chn-summary .chn-summary-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 30px;
+    }
+    .chn-summary .chn-summary-text {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .chn-summary h2.chn-summary-title {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-decoration: none;
+      color: #000;
+      margin: 0 0 18px;
+    }
+    .chn-summary h2.chn-summary-title em {
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+    }
+    .chn-summary .chn-summary-text p {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      text-align: justify;
+      margin: 0 0 16px;
+    }
+    .chn-summary figure.chn-summary-photo-tall {
+      flex: 0 0 300px;
+      width: 300px;
+      height: 560px;
+      margin: 0;
+      overflow: hidden;
+    }
+    .chn-summary figure.chn-summary-photo-wide {
+      width: 100%;
+      height: 240px;
+      margin: 26px 0 0;
+      overflow: hidden;
+    }
+    .chn-summary img.chn-summary-img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      object-fit: cover;
+      object-position: center;
+    }
+
+    /* ── "Trip Highlights" page (see buildOpeningSectionsHtml) ───────────────── */
+    .chn-highlights {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      break-before: page;
+      break-after: page;
+      page-break-before: always;
+      page-break-after: always;
+    }
+    .chn-highlights .chn-highlights-photos {
+      display: flex;
+      gap: 10px;
+      height: 215px;
+    }
+    .chn-highlights figure.chn-highlights-photo {
+      margin: 0;
+      overflow: hidden;
+      height: 100%;
+    }
+    .chn-highlights figure.chn-highlights-photo-left { flex: 0 0 40%; }
+    .chn-highlights figure.chn-highlights-photo-right { flex: 1 1 0; }
+    .chn-highlights img.chn-highlights-img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      object-fit: cover;
+    }
+    .chn-highlights h2.chn-highlights-title {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-decoration: none;
+      color: #000;
+      margin: 34px 0 22px;
+    }
+    .chn-highlights h2.chn-highlights-title em {
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+    }
+    .chn-highlights .chn-highlights-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 34px;
+    }
+    .chn-highlights .chn-highlight {
+      break-inside: avoid;
+      page-break-inside: avoid;
+      margin: 0 0 18px;
+    }
+    .chn-highlights h3.chn-highlight-title {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10.5pt;
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+      text-decoration: none;
+      margin: 0 0 6px;
+    }
+    .chn-highlights .chn-highlight p {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      text-align: justify;
+      margin: 0;
+    }
+
+    /* ── "Trip Overview" page (see buildTripOverviewHtml) ────────────────────── */
+    .chn-overview {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      break-before: page;
+      page-break-before: always;
+    }
+    .chn-overview p.chn-ov-range {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 8pt;
+      font-style: normal;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: #f7941c;
+      margin: 0 0 4px;
+    }
+    .chn-overview h2.chn-ov-title {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-decoration: none;
+      color: #000;
+      margin: 0 0 26px;
+    }
+    .chn-overview h2.chn-ov-title em {
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+    }
+    .chn-overview .chn-ov-head,
+    .chn-overview .chn-ov-row {
+      display: grid;
+      grid-template-columns: 42px 100px 1fr 150px;
+      column-gap: 10px;
+      align-items: center;
+    }
+    .chn-overview .chn-ov-head {
+      font-size: 7pt;
+      letter-spacing: 2.5px;
+      font-weight: 700;
+      color: #000;
+      padding: 0 10px 10px;
+    }
+    .chn-overview .chn-ov-head .chn-ov-day,
+    .chn-overview .chn-ov-head .chn-ov-date,
+    .chn-overview .chn-ov-head .chn-ov-acc { text-align: center; }
+    .chn-overview .chn-ov-head .chn-ov-day,
+    .chn-overview .chn-ov-head .chn-ov-date {
+      font-size: 7pt;
+      font-style: normal;
+      font-weight: 700;
+      color: #000;
+    }
+    .chn-overview .chn-ov-row {
+      padding: 12px 10px;
+      margin: 0 0 6px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .chn-overview .chn-ov-row:nth-of-type(even) { background: #fdf6e8; }
+    .chn-overview .chn-ov-day {
+      text-align: center;
+      font-size: 10pt;
+      font-weight: 700;
+      color: #f7941c;
+    }
+    .chn-overview .chn-ov-date {
+      text-align: center;
+      font-size: 9pt;
+      font-style: italic;
+      color: #7a756f;
+    }
+    /* The date is plain editable text in the document editor; CKEditor keeps it
+       wrapped in a <p>, so neutralise that paragraph's default margin. */
+    .chn-overview .chn-ov-date p { margin: 0; }
+    .chn-overview .chn-ov-act p,
+    .chn-overview .chn-ov-acc p {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.35;
+      margin: 0;
+    }
+    .chn-overview .chn-ov-acc { text-align: center; }
+    .chn-overview .chn-ov-acc p {
+      font-size: 10pt;
+      color: #6f7380;
+    }
+    /* "Day by Day Itinerary" rows: a bold activity title followed by its
+       description paragraphs. Only matches cells that contain a bold title,
+       so the Trip Overview rows above are untouched. */
+    .chn-overview .chn-ov-act p:has(> strong) ~ p:not(:has(> strong)) {
+      font-size: 10pt;
+      line-height: 1.45;
+      color: #4a4640;
+      margin: 3px 0 0;
+    }
+    .chn-overview .chn-ov-act p:has(> strong) {
+      font-size: 10pt;
+      color: #000;
+      margin: 10px 0 0;
+    }
+    .chn-overview .chn-ov-act p:has(> strong):first-child { margin-top: 0; }
+
+    /* ── "Why travel with us" page (see WHY_TRAVEL_WITH_US_HTML) ─────────────── */
+    .chn-why {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      break-before: page;
+      break-after: page;
+      page-break-before: always;
+      page-break-after: always;
+    }
+    .chn-why h2.chn-why-title {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-decoration: none;
+      color: #000;
+      margin: 0 0 26px;
+    }
+    .chn-why h2.chn-why-title em {
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+    }
+    .chn-why .chn-why-row {
+      display: flex;
+      align-items: stretch;
+      gap: 24px;
+      margin: 0 0 20px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .chn-why .chn-why-text {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .chn-why h3.chn-why-heading {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10.5pt;
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+      text-decoration: none;
+      margin: 0 0 8px;
+    }
+    .chn-why .chn-why-text p {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      text-align: justify;
+      margin: 0;
+    }
+    .chn-why figure.chn-why-photo {
+      flex: 0 0 44%;
+      position: relative;
+      min-height: 150px;
+      margin: 0;
+      overflow: hidden;
+    }
+    .chn-why img.chn-why-img {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      object-fit: cover;
+    }
+
+    /* ── "Additional Information" pages (see ADDITIONAL_INFORMATION_HTML) ────── */
+    .chn-addinfo {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      break-before: page;
+      break-after: page;
+      page-break-before: always;
+      page-break-after: always;
+    }
+    .chn-addinfo h2.chn-addinfo-title {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-decoration: none;
+      color: #000;
+      margin: 0 0 34px;
+    }
+    .chn-addinfo h2.chn-addinfo-title em {
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+    }
+    .chn-addinfo h3.chn-addinfo-heading {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10.5pt;
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+      text-decoration: none;
+      margin: 30px 0 12px;
+      padding-left: 8px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    .chn-addinfo p,
+    .chn-addinfo li {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      text-align: justify;
+      margin: 0 0 14px;
+    }
+    .chn-addinfo ul {
+      margin: 0 0 14px;
+      padding-left: 22px;
+    }
+    .chn-addinfo li { margin: 0 0 4px; }
+
+    /* Section titles in the generated body: every <h2> (Accommodation, Wellness,
+       Meals, Weather Information, ...) uses the exact same title style as the
+       Namaste / Trip Summary titles above. Extra air above a title that follows
+       a paragraph/list so back-to-back sections don't collide. */
+    p + h2, ul + h2, ol + h2 { margin-top: 30px; }
+
+    /* "Quotes for Land Package": the title always starts its own page and the
+       price table follows straight after it. The generic h2 keep-with-next
+       (break-after: avoid) is switched off for this one title — with a tall
+       table (one row per person in the group) it is what left the title
+       alone on a page with the table pushed to the next one. The table itself
+       still splits row by row and repeats its header. */
+    h2.chn-quotes-title {
+      break-before: page;
+      page-break-before: always;
+      break-after: auto;
+      page-break-after: auto;
+    }
+    h2.chn-quotes-title + figure.table,
+    h2.chn-quotes-title + table.chn-table { break-before: auto; page-break-before: auto; }
+
+    /* ── "Our Partners" page (see OUR_PARTNERS_HTML) ─────────────────────── */
+    .chn-partners {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      break-before: page;
+      break-after: page;
+      page-break-before: always;
+      page-break-after: always;
+    }
+    .chn-partners .chn-partners-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      column-gap: 24px;
+      row-gap: 34px;
+      margin-top: 10px;
+    }
+    .chn-partners .chn-partner {
+      text-align: center;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .chn-partners figure.chn-partner-logo {
+      height: 110px;
+      margin: 0 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .chn-partners img.chn-partner-img {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+    }
+    .chn-partners p.chn-partner-name {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      font-size: 10.5pt;
+      font-style: italic;
+      font-weight: 400;
+      color: #f7941c;
+      margin: 0 0 8px;
+    }
+    .chn-partners p.chn-partner-text {
+      font-size: 10pt;
+      line-height: 1.5;
+      text-align: center;
+      margin: 0 0 12px;
+    }
+    .chn-partners p.chn-partner-site {
+      font-size: 10pt;
+      line-height: 1.5;
+      text-align: center;
+      margin: 0;
+    }
+    .chn-partners p.chn-partner-site a {
+      font-style: italic;
+      color: #f7941c;
+      text-decoration: underline;
+    }
   `;
 }
 
@@ -1225,8 +2191,13 @@ export class ItineraryPdfService {
   ): string {
     const quotes = buildLandPackageQuotes(itinerary, sortedDays as any[], agentNames, nprPerUsd, vatRate);
 
+    // Rendered as the same table style as the Trip Overview / Accommodation
+    // (table.chn-table — see bodyStyles()): GROUP SIZE | PRICE PER PERSON.
     const landRows = quotes.paxList
-      .map((n, i) => `<p><strong>${String(n).padStart(2, '0')} Paying Pax Group: </strong>${fmtMoneyRounded(quotes.landPerPax[i], 'USD')} per person</p>`)
+      .map(
+        (n, i) =>
+          `<tr><td>${String(n).padStart(2, '0')} Paying Pax Group</td><td>${fmtMoneyRounded(quotes.landPerPax[i], 'USD')} per person</td></tr>`,
+      )
       .join('');
 
     const singleSupplementLine = quotes.singleSupplementUsd > 0
@@ -1244,28 +2215,27 @@ export class ItineraryPdfService {
     const orderedFlightLines = [...quotes.flightLines].sort(
       (a, b) => flightRank(a) - flightRank(b),
     );
-    const flightLinesHtml = orderedFlightLines
+    const flightRowsHtml = orderedFlightLines
       .map((line) => {
         const prefix = line.isCharter
           ? 'Charter Flight Fare'
           : line.isInternational ? 'International Flight Fare' : 'Domestic Flight Fare';
         const amountUsd = line.perPax[line.perPax.length - 1];
-        return `<p><strong>${prefix}${line.label ? ` – ${escapeHtml(line.label)}` : ''}: </strong>${fmtMoneyRounded(amountUsd, 'USD')} per person</p>`;
+        return `<tr><td>${prefix}${line.label ? ` – ${escapeHtml(line.label)}` : ''}</td><td>${fmtMoneyRounded(amountUsd, 'USD')} per person</td></tr>`;
       })
       .join('');
 
     const additionalCostHtml = opts.includeAdditionalCost && orderedFlightLines.length > 0
       ? `
         <h3>Additional Cost:</h3>
-        ${flightLinesHtml}
+        <table class="chn-table"><thead><tr><th>FLIGHT</th><th>PRICE PER PERSON</th></tr></thead><tbody>${flightRowsHtml}</tbody></table>
         <p><em>** Note: Flight fare are subject to change without prior notice at the time of issuing flight ticket. We will notify the change in flight fare as we receive.</em></p>
       `
       : '';
 
     return `
-      <h3>${opts.heading}</h3>
-      ${landRows || '<p>N/A</p>'}
-      <p><strong>Single Room Supplement Surcharge: </strong>${singleSupplementLine} per single room occupied</p>
+      <h2 class="chn-quotes-title">${opts.heading}</h2>
+      <table class="chn-table"><thead><tr><th>GROUP SIZE</th><th>PRICE PER PERSON</th></tr></thead><tbody>${landRows || '<tr><td>N/A</td><td>&nbsp;</td></tr>'}<tr><td>Single Room Supplement Surcharge</td><td>${singleSupplementLine} per single room occupied</td></tr></tbody></table>
       ${additionalCostHtml}
     `;
   }
@@ -1278,114 +2248,112 @@ export class ItineraryPdfService {
     nprPerUsd: number,
   ): string {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
-    const nightsTable = deriveNightsTable(sortedDays);
 
-    const agencyName = agentNames.length
-      ? agentNames.join(', ')
-      : itinerary.agentOverride?.agentName || '[Add agency name]';
-    const validity = itinerary.startDate && itinerary.endDate
-      ? `${fmtValidityDate(itinerary.startDate)} - ${fmtValidityDate(itinerary.endDate)}`
-      : '[Add validity dates]';
-
-    const hotelVendorIdMap = hotelVendorIdByName(sortedDays);
-
-    const accommodationListHtml = nightsTable.length
-      ? `<table>
-          <thead><tr><th>DESTINATION</th><th>ACCOMMODATION NAME</th><th>NO OF NIGHTS</th></tr></thead>
-          <tbody>${nightsTable
-            .map((r) => `<tr><td>${escapeHtml(r.destination)}</td><td>${linkedName(r.accommodation, vendorLink(hotelVendorIdMap.get(r.accommodation)))}</td><td>${r.nights}</td></tr>`)
-            .join('')}</tbody>
-        </table>`
-      : '';
-
-    const dayBlocks = sortedDays
-      .map((day) => {
-        const activities: any[] = day.activities ?? [];
-        const activityLine = activities.length
-          ? activities.map((a: any) => escapeHtml(a.title)).join(', ')
-          : 'None';
-        const accommodation = day.hotelSelections?.[0]?.vendorName;
-        const accommodationVendorId = day.hotelSelections?.[0]?.vendorId;
-
-        return `
-          <p><strong>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</strong></p>
-          <p><strong>Activity of the day: </strong>${activityLine}</p>
-          <p><strong>Accommodation: </strong>${accommodation ? linkedName(accommodation, vendorLink(accommodationVendorId)) : 'None'}</p>
-          <p><strong>Meals Included: </strong>[Add meals]</p>
-        `;
-      })
-      .join('');
-
-    const maxPax = Math.max(itinerary.groupSize || 1, 1);
-    // includeAdditionalCost: true — domestic flight fares are charged in
-    // USD on top of the land package and are never folded into its
-    // costing (see buildLandPackageQuotes/flightLines), so both the Short
-    // Version and the Detail/Full Version of the trip dossier must show
-    // them as their own "Additional Cost: Domestic Flight Fare" line
-    // rather than silently dropping them. The Detail/Full Version
-    // (buildDefaultBodyHtml below) already sets this to true — this was
-    // the one place it was still being suppressed.
+    // Domestic flight fares are charged in USD on top of the land package
+    // (see buildLandPackageQuotes/flightLines), so they stay as their own
+    // "Additional Cost" line in both itinerary types.
     const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
-      heading: 'LAND PACKAGE QUOTES BASED ON:',
+      heading: 'Land Package Quotes <em>Based on</em>',
       includeAdditionalCost: true,
     });
 
+    // Client Itinerary body after the shared opening sections:
+    // Trip Overview (day title + activity titles + meals line) ->
+    // Accommodation (every plan-page hotel) -> Why travel with us -> Additional Information -> pricing / inclusions.
     return `
-      <p><strong>AGENCY: </strong>${escapeHtml(agencyName)}</p>
-      <p><strong>GROUP NAME: </strong>${linkedName(itinerary.title, itineraryLink(itinerary.id))}</p>
-      <p><strong>MAXIMUM PAX: </strong>${maxPax}</p>
-      <p><strong>VALIDITY: </strong>${escapeHtml(validity)}</p>
+      ${this.buildTripOverviewHtml(itinerary, sortedDays, 'client')}
 
-      <h3>ACCOMMODATION LIST:</h3>
-      ${accommodationListHtml}
+      ${this.buildAccommodationSectionHtml(sortedDays, null)}
 
-      <h2>ITINERARY:</h2>
-      ${dayBlocks}
+      ${WHY_TRAVEL_WITH_US_HTML}
+
+      ${ADDITIONAL_INFORMATION_HTML}
 
       ${landPackageHtml}
 
-      <h3>EXTRA SERVICES QUOTES:</h3>
+      <h2>Extra Services <em>Quotes</em></h2>
       <ul><li>[Add extra services here — e.g. pre/post-night accommodation, airport transfers…]</li></ul>
 
-      <h2>SERVICES INCLUDED IN THE PACKAGE</h2>
+      <h2>Services Included in the <em>Package</em></h2>
       <ul><li>List what's included…</li></ul>
 
-      <h2>SERVICES EXCLUDED IN THE PACKAGE</h2>
+      <h2>Services Excluded in the <em>Package</em></h2>
       <ul><li>List what's excluded…</li></ul>
     `;
   }
 
-  buildCoverHtml(itinerary: Itinerary, coverImageUrl?: string | null): string {
-    const title = escapeHtml(itinerary.coverTitle || 'STORIES FROM OUR HIMALAYAS');
-    const subtitle = escapeHtml(itinerary.coverSubtitle || 'Stories from our');
-    const resolvedCoverImageUrl = resolveImageSrcForRender(coverImageUrl);
+  /**
+   * Page 1 of the document — a clean white cover: Community Homestay Network
+   * + Community Connect logos centred at the top, the trip title in brand
+   * orange, the route as an italic subtitle, the travel dates, and the
+   * uploaded cover image filling the lower ~two thirds of the page.
+   * Geometry mirrors ItineraryCoverPreview.tsx (793 x 1122 CSS px = A4 @96dpi)
+   * so the live preview and the downloaded PDF match.
+   */
+  buildCoverHtml(itinerary: Itinerary, coverImageUrl?: string | null, headerLogos?: HeaderLogoUrls): string {
+    const title = escapeHtml(itinerary.coverTitle || buildDefaultCoverTitle(itinerary) || 'Untitled itinerary');
+    const subtitle = escapeHtml(itinerary.coverSubtitle ?? buildDefaultCoverSubtitle(itinerary.days));
+    const dateLine = escapeHtml(buildCoverDateLine(itinerary));
+    const uploadedCoverUrl = resolveImageSrcForRender(coverImageUrl);
+    const resolvedCoverImageUrl = uploadedCoverUrl || COVER_DEFAULT_BG();
+
+    // Proposal block: two editable fields (proposalFor, proposalValidity) and
+    // three read-only ones pulled from the itinerary. Empty fields are left out
+    // rather than printed as blanks.
+    const proposalCell = (label: string, value: string) =>
+      value ? `<div class="proposal-cell"><p class="proposal-label">${label}</p><p class="proposal-value">${escapeHtml(value)}</p></div>` : '';
+    const proposalRow1 = [
+      proposalCell('Proposal for', (itinerary.proposalFor ?? '').trim()),
+    ].join('');
+    const proposalRow2 = [
+      proposalCell('Proposal date', buildProposalDateLabel(itinerary.createdAt)),
+      proposalCell('Proposal validity', buildProposalDateLabel(itinerary.proposalValidity)),
+      proposalCell('Group size', itinerary.groupSize ? `${itinerary.groupSize} Pax` : ''),
+    ].join('');
+    const proposalHtml =
+      proposalRow1 || proposalRow2
+        ? `<div class="proposal">${proposalRow1 ? `<div class="proposal-row">${proposalRow1}</div>` : ''}${proposalRow2 ? `<div class="proposal-row">${proposalRow2}</div>` : ''}</div>`
+        : '';
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
 <style>
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 0; }
-  .cover { position: relative; width: 100%; height: 100vh; overflow: hidden; background: #0c1420; }
-  .cover img.bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .cover-logos { position: absolute; top: 36px; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 48px; z-index: 2; }
-  .cover-logos img { height: 46px; object-fit: contain; }
-  .cover-text { position: absolute; left: 48px; right: 48px; bottom: 100px; z-index: 2; color: #fff; }
-  .cover-text .kicker { font-family: Georgia, 'Times New Roman', serif; font-style: italic; font-size: 26pt; color: #6c7dfb; text-shadow: 2px 2px 0 #fff; margin: 0 0 4px; }
-  .cover-text .title { font-family: Arial Black, Arial, sans-serif; font-weight: 900; font-size: 58pt; line-height: 0.95; color: #f2894e; text-shadow: 3px 3px 0 #fff; margin: 0; text-transform: uppercase; word-break: break-word; }
+  html, body { margin: 0; padding: 0; }
+  .cover { position: relative; width: 793px; height: 1122px; overflow: hidden; background: #ffffff; }
+  .cover-logos { position: absolute; top: 78px; left: 0; right: 0; height: 84px; display: flex; justify-content: center; align-items: center; gap: 40px; }
+  .cover-logos img { height: 76px; width: auto; object-fit: contain; }
+  .cover-text { position: absolute; top: 196px; left: 48px; right: 48px; text-align: center; }
+  .cover-text .title { font-family: 'Arial Black', Arial, sans-serif; font-weight: 900; font-size: 46px; line-height: 1.05; color: #f7941c; margin: 0; text-transform: uppercase; word-break: break-word; }
+  .cover-text .subtitle { font-family: Georgia, 'Times New Roman', serif; font-style: italic; font-size: 30px; color: #6f675f; margin: 20px 0 0; }
+  .cover-text .dates { font-family: Georgia, 'Times New Roman', serif; font-weight: 700; font-size: 20px; letter-spacing: 0.32em; color: #c9690a; margin: 26px 0 0; text-transform: uppercase; }
+  .proposal { width: 620px; margin: 30px auto 0; padding: 14px 0; border-top: 1px solid #f0cfa3; border-bottom: 1px solid #f0cfa3; }
+  .proposal-row { display: flex; justify-content: center; }
+  .proposal-row + .proposal-row { margin-top: 12px; }
+  .proposal-cell { flex: 1 1 0; min-width: 0; padding: 0 12px; text-align: center; }
+  .proposal-cell + .proposal-cell { border-left: 1px solid #f3dfc2; }
+  .proposal-label { font-family: Arial, sans-serif; font-weight: 700; font-size: 9.5px; letter-spacing: 0.2em; color: #c9690a; margin: 0 0 4px; text-transform: uppercase; }
+  .proposal-value { font-family: Georgia, 'Times New Roman', serif; font-size: 16px; line-height: 1.25; color: #3b352f; margin: 0; max-height: 40px; overflow: hidden; word-break: break-word; }
+  .cover-photo { position: absolute; left: 0; right: 0; bottom: 0; height: ${COVER_PHOTO_HEIGHT}px; }
+  /* The default background has a white sky — fade its top edge so the cropped pagoda dissolves into the page. */
+  .cover-photo.is-default img { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 90px); mask-image: linear-gradient(to bottom, transparent 0, #000 90px); }
+  .cover-photo img { width: 100%; height: 100%; object-fit: cover; object-position: center bottom; display: block; }
 </style>
 </head>
 <body>
   <div class="cover">
-    ${resolvedCoverImageUrl ? `<img class="bg" src="${resolvedCoverImageUrl}" />` : ''}
     <div class="cover-logos">
-      <img src="${HEADER_LOGO_LEFT()}" />
-      <img src="${HEADER_LOGO_RIGHT()}" />
+      <img src="${resolveHeaderLogo(headerLogos?.left, HEADER_LOGO_LEFT)}" />
+      <img src="${resolveHeaderLogo(headerLogos?.right, HEADER_LOGO_RIGHT)}" />
     </div>
     <div class="cover-text">
-      <p class="kicker">${subtitle}</p>
       <p class="title">${title}</p>
+      ${subtitle ? `<p class="subtitle">${subtitle}</p>` : ''}
+      ${dateLine ? `<p class="dates">${dateLine}</p>` : ''}
+      ${proposalHtml}
     </div>
+    ${resolvedCoverImageUrl ? `<div class="cover-photo${uploadedCoverUrl ? '' : ' is-default'}"><img src="${resolvedCoverImageUrl}" /></div>` : ''}
   </div>
 </body></html>`;
   }
@@ -1400,9 +2368,9 @@ export class ItineraryPdfService {
    *  function's own doc comment for what it fixes. */
   private resolveBodyHtmlForRender(bodyHtml: string): string {
     return rewriteHtmlImgSrcsForRender(
-      resolveWeatherImageForRender(
+      resolveNamastePhotoForRender(resolveWeatherImageForRender(
         upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(bodyHtml || ''))),
-      ),
+      )),
     );
   }
 
@@ -1428,14 +2396,11 @@ export class ItineraryPdfService {
    * `.doc`'s padding (see bodyStyles()) reserves exactly this band's
    * height so ordinary content never renders underneath it.
    */
-  private headerFooterBandsHtml(): string {
+  private headerFooterBandsHtml(headerLogos?: HeaderLogoUrls): string {
     return `
   <div class="pdf-header-band">
-    <img src="${HEADER_LOGO_LEFT()}" />
-    <img src="${HEADER_LOGO_RIGHT()}" />
-  </div>
-  <div class="pdf-footer-band">
-    <img src="${FOOTER_STRIP()}" />
+    <img src="${resolveHeaderLogo(headerLogos?.left, HEADER_LOGO_LEFT)}" />
+    <img src="${resolveHeaderLogo(headerLogos?.right, HEADER_LOGO_RIGHT)}" />
   </div>`;
   }
 
@@ -1445,16 +2410,19 @@ export class ItineraryPdfService {
    *  for buildBodyDocumentHtml() and for the whole body in
    *  renderWysiwygPdfBuffer() — always ONE page.pdf() call for the entire
    *  body now, no matter how many bleed photos it contains. */
-  private wrapResolvedBodyHtml(resolvedBodyHtml: string): string {
+  private wrapResolvedBodyHtml(resolvedBodyHtml: string, headerLogos?: HeaderLogoUrls): string {
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
 <style>
   @page { size: A4; margin: 0; }
   ${this.bodyStyles()}
 </style>
 </head>
-<body>${this.headerFooterBandsHtml()}
+<body>${this.headerFooterBandsHtml(headerLogos)}
   <div class="doc">${resolvedBodyHtml}</div>
 </body></html>`;
   }
@@ -1481,7 +2449,7 @@ export class ItineraryPdfService {
    * HTML doesn't have that limitation, and it's also simpler: one
    * Puppeteer page for the whole body, same as the cover.
    */
-  async renderWysiwygPdfBuffer(itinerary: Itinerary, coverImageUrl?: string | null): Promise<Buffer> {
+  async renderWysiwygPdfBuffer(itinerary: Itinerary, coverImageUrl?: string | null, headerLogos?: HeaderLogoUrls): Promise<Buffer> {
     let puppeteer: any;
     let PDFLib: any;
     try {
@@ -1495,7 +2463,7 @@ export class ItineraryPdfService {
       throw new Error("PDF rendering requires the 'pdf-lib' package. Run `npm i pdf-lib` in the backend.");
     }
 
-    const coverHtml = this.buildCoverHtml(itinerary, coverImageUrl);
+    const coverHtml = this.buildCoverHtml(itinerary, coverImageUrl, headerLogos);
     const resolvedBodyHtml = this.resolveBodyHtmlForRender(itinerary.pdfBodyHtml || '');
     const zeroMargin = { top: '0px', bottom: '0px', left: '0px', right: '0px' };
 
@@ -1514,7 +2482,7 @@ export class ItineraryPdfService {
       await coverPage.close();
 
       const bodyPage = await browser.newPage();
-      await setPdfPageContent(bodyPage, this.wrapResolvedBodyHtml(resolvedBodyHtml));
+      await setPdfPageContent(bodyPage, this.wrapResolvedBodyHtml(resolvedBodyHtml, headerLogos));
       await waitForImagesToLoad(bodyPage);
       pdfBuffers.push(await bodyPage.pdf({ format: 'A4', printBackground: true, margin: zeroMargin }));
       await bodyPage.close();
