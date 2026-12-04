@@ -1,16 +1,27 @@
-import { IsOptional, IsString } from 'class-validator';
+import { IsOptional, IsString, Matches } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateItineraryPdfDto {
-  @ApiPropertyOptional({ description: 'Headline shown over the cover photo, e.g. "STORIES FROM OUR HIMALAYAS"' })
+  @ApiPropertyOptional({ description: 'Cover headline, e.g. "BEYOND THE TRIANGLE"' })
   @IsString()
   @IsOptional()
   coverTitle?: string;
 
-  @ApiPropertyOptional({ description: 'Small kicker line above the cover title, e.g. "Stories from our"' })
+  @ApiPropertyOptional({ description: 'Italic line under the cover title, e.g. "Kathmandu · Chitwan · Pokhara"' })
   @IsString()
   @IsOptional()
   coverSubtitle?: string;
+
+  @ApiPropertyOptional({ description: 'Cover "Proposal for" line — who the proposal is addressed to. Empty hides it.' })
+  @IsString()
+  @IsOptional()
+  proposalFor?: string;
+
+  @ApiPropertyOptional({ description: 'Cover "Proposal validity" date as YYYY-MM-DD. Empty string clears it.' })
+  @IsString()
+  @IsOptional()
+  @Matches(/^(\d{4}-\d{2}-\d{2})?$/, { message: 'proposalValidity must be a YYYY-MM-DD date' })
+  proposalValidity?: string;
 
   @ApiPropertyOptional({
     description:

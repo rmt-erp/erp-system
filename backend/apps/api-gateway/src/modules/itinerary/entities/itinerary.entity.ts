@@ -502,13 +502,21 @@ export class Itinerary {
   // fields are not copied automatically, keeping the two documents distinct
   // once a booking exists.
 
-  /** Big headline shown over the cover photo, e.g. "STORIES FROM OUR HIMALAYAS". */
+  /** Cover headline (rendered uppercase), e.g. "BEYOND THE TRIANGLE". Null → falls back to the itinerary title. */
   @Column({ name: 'cover_title', type: 'varchar', nullable: true })
   coverTitle: string | null;
 
-  /** Small kicker line above the cover title, e.g. "Stories from our". */
+  /** Italic line under the cover title, e.g. "Kathmandu · Chitwan · Pokhara". Null → derived from the day titles; "" → hidden. */
   @Column({ name: 'cover_subtitle', type: 'varchar', nullable: true })
   coverSubtitle: string | null;
+
+  /** Cover "Proposal for" line — free text typed by the office (client / group name). Null → hidden on the cover. */
+  @Column({ name: 'proposal_for', type: 'varchar', nullable: true })
+  proposalFor: string | null;
+
+  /** Cover "Proposal validity" — the date (YYYY-MM-DD) the proposal is valid until, picked by the office. Null → hidden on the cover. */
+  @Column({ name: 'proposal_validity', type: 'date', nullable: true })
+  proposalValidity: string | null;
 
   /**
    * Full rich-text HTML body of the itinerary document, authored in the

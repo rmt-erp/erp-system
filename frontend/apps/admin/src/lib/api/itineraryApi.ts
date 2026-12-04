@@ -395,6 +395,9 @@ export interface Itinerary {
   // ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────
   coverTitle?: string | null;
   coverSubtitle?: string | null;
+  proposalFor?: string | null;
+  /** YYYY-MM-DD */
+  proposalValidity?: string | null;
   pdfBodyHtml?: string | null;
   pdfGeneratedAt?: string | null;
   // ── Lock / Unlock (final version protection) ─────────────────────────────
@@ -428,6 +431,9 @@ export interface ItineraryPdfImage {
 export interface UpdateItineraryPdfPayload {
   coverTitle?: string;
   coverSubtitle?: string;
+  proposalFor?: string;
+  /** YYYY-MM-DD, or '' to clear */
+  proposalValidity?: string;
   pdfBodyHtml?: string;
 }
 
@@ -437,6 +443,16 @@ export interface WysiwygItineraryPdfDocument {
   bodyHtml: string;
   coverTitle: string;
   coverSubtitle: string;
+  /** Read-only, derived server-side from the itinerary's start/end dates, e.g. "16 – 26 MAY 2027". '' when no start date. */
+  coverDateLine: string;
+  /** Editable: who the proposal is for. '' when not set. */
+  proposalFor: string;
+  /** Editable: proposal valid-until date, YYYY-MM-DD. '' when not set. */
+  proposalValidity: string;
+  /** Read-only: the itinerary's creation date, already formatted, e.g. "03 Dec 2026". */
+  proposalDate: string;
+  /** Read-only: the itinerary's group size. */
+  groupSize: number | null;
 }
 
 export interface CreateItineraryPayload {
@@ -780,7 +796,7 @@ export const itineraryApi = {
    */
   downloadPdf: async (
     id: string,
-    liveContent: { coverTitle: string; coverSubtitle: string; pdfBodyHtml: string },
+    liveContent: { coverTitle: string; coverSubtitle: string; proposalFor?: string; proposalValidity?: string; pdfBodyHtml: string },
     filename?: string,
   ): Promise<void> => {
     const response = await apiClient.post(`/itineraries/${id}/pdf/live`, liveContent, {
@@ -812,7 +828,7 @@ export const itineraryApi = {
   /**
    * "Send Email" button on the Plan page — sends whatever the office
    * finalized in the SendEmailModal (To/CC/Reply-To/Subject/Body). Attaches
-   * the itinerary PDF at `payload.pdfDetailLevel` (Short Detail if
+   * the itinerary PDF at `payload.pdfDetailLevel` (Client Itinerary if
    * omitted), rendered fresh from the live itinerary server-side. Uses the
    * same generous timeout as the PDF endpoints since this renders a PDF
    * (via Puppeteer) before sending.

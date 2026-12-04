@@ -19,7 +19,7 @@ export default function ItineraryEditPdfPage() {
   const { id } = useParams<{ id: string }>();
 
   // Optional deep-link params (used by the booking's Itinerary tab):
-  //   ?detail=full|short  → open with a fresh Full / Short Detail body
+  //   ?detail=full|short  → open with a fresh Descriptive / Client Itinerary body
   //   ?returnTo=/bookings/<id> → "Back" goes there instead of the plan page
   // returnTo is only honoured for in-app /bookings/ paths (no open redirect).
   const searchParams = useSearchParams();

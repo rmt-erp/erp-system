@@ -371,13 +371,76 @@ function useFitWidthScale(
   return { scale, naturalHeight };
 }
 
+// ── Custom header logos (itinerary editor only) ─────────────────────────────
+// pdf-body-print.css paints the page header from ONE combined image
+// (itinerary-header-logos.png): the Royal Mountain Travel Nepal logo and the
+// Travelife Certified logo side by side, both 52px tall with a 40px gap,
+// bottom-anchored in a 74px-tall margin box. When the office uploads their
+// own left and/or right logo, buildHeaderLogosCss() below produces an extra
+// stylesheet that redraws that same box from two separate images using the
+// exact same geometry (52px tall, 40px gap, centered as a pair, bottom-
+// anchored) — an upload therefore lands exactly where the built-in logo
+// was, and the real PDF (itinerary-pdf.service.ts: .pdf-header-band) uses
+// the same 52px / 40px numbers. With no custom logo this returns null and
+// the stylesheet is never added, so nothing changes at all.
+export interface PreviewHeaderLogos {
+  left?: string | null;
+  right?: string | null;
+}
+const HEADER_LOGO_DEFAULT_LEFT = '/pdf-assets/itinerary-header-left.png';
+const HEADER_LOGO_DEFAULT_RIGHT = '/pdf-assets/itinerary-header-right.png';
+const HEADER_LOGO_HEIGHT_PX = 52;
+const HEADER_LOGO_GAP_PX = 40;
+const HEADER_BOX_HEIGHT_PX = 74;
+const HEADER_MAX_WIDTH_PX = 674; // A4 (794px) minus the 60px side margins
+
+function measureImage(src: string): Promise<{ w: number; h: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth && img.naturalHeight ? { w: img.naturalWidth, h: img.naturalHeight } : null);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function cssUrl(src: string): string {
+  return `url("${src.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`;
+}
+
+async function buildHeaderLogosCss(logos: PreviewHeaderLogos | undefined): Promise<string | null> {
+  if (!logos || (!logos.left && !logos.right)) return null;
+  const leftSrc = logos.left || HEADER_LOGO_DEFAULT_LEFT;
+  const rightSrc = logos.right || HEADER_LOGO_DEFAULT_RIGHT;
+  const [l, r] = await Promise.all([measureImage(leftSrc), measureImage(rightSrc)]);
+  if (!l || !r) return null; // can't measure — keep the built-in header rather than risk a broken one
+  const widthL = (l.w / l.h) * HEADER_LOGO_HEIGHT_PX;
+  const widthR = (r.w / r.h) * HEADER_LOGO_HEIGHT_PX;
+  const total = widthL + HEADER_LOGO_GAP_PX + widthR;
+  // Very wide uploads shrink the pair proportionally so it never overflows the page.
+  const k = total > HEADER_MAX_WIDTH_PX ? HEADER_MAX_WIDTH_PX / total : 1;
+  const logoH = HEADER_LOGO_HEIGHT_PX * k;
+  return `@page {
+  @top-center {
+    content: "";
+    background: ${cssUrl(leftSrc)} no-repeat left bottom, ${cssUrl(rightSrc)} no-repeat right bottom;
+    background-size: auto ${logoH}px, auto ${logoH}px;
+    width: ${total * k}px;
+    height: ${HEADER_BOX_HEIGHT_PX}px;
+  }
+}`;
+}
+
 export function PagedPdfPreview({
   html,
   coverPage,
   onRepaginatingChange,
+  headerLogos,
 }: {
   html: string;
   coverPage?: React.ReactNode;
+  /** Optional custom left/right header logos (itinerary editor). Omit — as
+   *  every other caller does — to keep the built-in combined header image. */
+  headerLogos?: PreviewHeaderLogos;
   /** Fires true right before the debounced rebuild below starts touching
    * the DOM, and false once it's fully settled again. A consuming page that
    * syncs this panel's scroll with another (see ItineraryPdfEditor) should
@@ -567,11 +630,17 @@ export function PagedPdfPreview({
           document.body.appendChild(staging);
 
           const previewer = new Previewer();
+          // Extra header-logo stylesheet, only when custom logos were
+          // uploaded — see buildHeaderLogosCss above. A pseudo-URL keyed
+          // object is how Paged.js accepts inline CSS text.
+          const headerLogosCss = await buildHeaderLogosCss(headerLogos);
           const flow = await previewer.preview(
             passHtml && passHtml.trim()
               ? passHtml
               : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
-            ['/pdf-assets/pdf-body-print.css'],
+            headerLogosCss
+              ? ['/pdf-assets/pdf-body-print.css', { '/pdf-assets/header-logos-override.css': headerLogosCss }]
+              : ['/pdf-assets/pdf-body-print.css'],
             staging,
           );
 
@@ -664,7 +733,7 @@ export function PagedPdfPreview({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html]);
+  }, [html, headerLogos?.left ?? '', headerLogos?.right ?? '']);
 
   return (
     <div ref={wrapperRef} className={`relative ${isFullscreen ? 'bg-slate-100 overflow-auto h-full w-full' : ''}`}>

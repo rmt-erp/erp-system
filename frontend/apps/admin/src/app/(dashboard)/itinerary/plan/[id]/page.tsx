@@ -229,7 +229,7 @@ function LockControlBtn({
 function SendEmailButton({ sending, onOpen, compact }: {
   sending: boolean; onOpen: () => void; compact?: boolean;
 }) {
-  const title = "Compose and send the Short Detail PDF by email";
+  const title = "Compose and send the Client Itinerary PDF by email";
 
   if (compact) {
     return (
