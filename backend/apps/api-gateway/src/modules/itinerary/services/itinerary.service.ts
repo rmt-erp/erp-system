@@ -9,7 +9,15 @@ import { Agent, SalesPerson } from '../../inventory/entities/inventory.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
-import { ItineraryPdfService, BodyDetailLevel } from './itinerary-pdf.service';
+import {
+  ItineraryPdfService,
+  headerLogosFromImages,
+  BodyDetailLevel,
+  buildCoverDateLine,
+  buildDefaultCoverSubtitle,
+  buildDefaultCoverTitle,
+  buildProposalDateLabel,
+} from './itinerary-pdf.service';
 import { ItineraryAiService, AiTone, AiRephraseMode, DEFAULT_AI_TONE } from './itinerary-ai.service';
 import { MailService } from '../../mail/services/mail.service';
 import { EmailTemplateService } from '../../mail/services/email-template.service';
@@ -1638,8 +1646,18 @@ export class ItineraryService {
       itinerary,
       images,
       bodyHtml,
-      coverTitle: itinerary.coverTitle ?? 'STORIES FROM OUR HIMALAYAS',
-      coverSubtitle: itinerary.coverSubtitle ?? 'Stories from our',
+      // Defaults come from the itinerary itself (title / route / dates) so a
+      // brand-new cover already reads like the trip — see buildCoverHtml().
+      coverTitle: itinerary.coverTitle ?? buildDefaultCoverTitle(itinerary),
+      coverSubtitle: itinerary.coverSubtitle ?? buildDefaultCoverSubtitle(itinerary.days),
+      // Read-only, always derived from the itinerary's start/end dates.
+      coverDateLine: buildCoverDateLine(itinerary),
+      // Cover proposal block. proposalFor / proposalValidity are the two
+      // editable fields; the rest are read-only, pulled from the itinerary.
+      proposalFor: itinerary.proposalFor ?? '',
+      proposalValidity: itinerary.proposalValidity ?? '',
+      proposalDate: buildProposalDateLabel(itinerary.createdAt),
+      groupSize: itinerary.groupSize ?? null,
     };
   }
 
@@ -1649,6 +1667,8 @@ export class ItineraryService {
 
     if (dto.coverTitle !== undefined) itinerary.coverTitle = dto.coverTitle;
     if (dto.coverSubtitle !== undefined) itinerary.coverSubtitle = dto.coverSubtitle;
+    if (dto.proposalFor !== undefined) itinerary.proposalFor = dto.proposalFor.trim() || null;
+    if (dto.proposalValidity !== undefined) itinerary.proposalValidity = dto.proposalValidity.trim() || null;
     if (dto.pdfBodyHtml !== undefined) itinerary.pdfBodyHtml = dto.pdfBodyHtml;
     itinerary.pdfGeneratedAt = new Date();
 
@@ -1777,13 +1797,25 @@ export class ItineraryService {
     // photo above, scoped to `dayNumber = 0 AND sortOrder = slotIndex`
     // instead of just `dayNumber`, since dayNumber alone no longer
     // identifies a single row once there can be several gallery images.
-    if (dayNumber === 0 && slotIndex != null) {
-      const previous = await this.pdfImageRepo.find({ where: { itineraryId, dayNumber: 0, sortOrder: slotIndex } });
+    //
+    // `dayNumber = -1` is the same slot mechanism for the five built-in
+    // section photos (Namaste from Nepal / Trip Summary / Trip Highlights —
+    // see SECTION_PHOTO_SLOTS in ItineraryPdfEditor.tsx): `sortOrder` is the
+    // 1-based section slot number, one row per slot, replaced on re-upload.
+    // Kept in its own bucket so it can never collide with the cover (null),
+    // the gallery (0) or a real day (> 0).
+    //
+    // `dayNumber = -2` is the same again for the two header/cover logos:
+    // `sortOrder` 1 = left logo, 2 = right logo (see LOGO_BUCKET in
+    // ItineraryPdfEditor.tsx and headerLogosFromImages in
+    // itinerary-pdf.service.ts).
+    if ((dayNumber === 0 || dayNumber === -1 || dayNumber === -2) && slotIndex != null) {
+      const previous = await this.pdfImageRepo.find({ where: { itineraryId, dayNumber, sortOrder: slotIndex } });
       if (previous.length) await this.pdfImageRepo.remove(previous);
       const image = await this.pdfImageRepo.save(
         this.pdfImageRepo.create({
           itineraryId,
-          dayNumber: 0,
+          dayNumber,
           imageUrl,
           caption: caption ?? null,
           sortOrder: slotIndex,
@@ -1831,15 +1863,18 @@ export class ItineraryService {
    */
   async getPdfBuffer(
     itineraryId: string,
-    overrides?: { coverTitle?: string; coverSubtitle?: string; pdfBodyHtml?: string },
+    overrides?: { coverTitle?: string; coverSubtitle?: string; proposalFor?: string; proposalValidity?: string; pdfBodyHtml?: string },
     currentUser?: RequestUser,
   ): Promise<Buffer> {
     const itinerary = await this.findOne(itineraryId, currentUser);
     const images = await this.getImages(itineraryId);
     const coverImage = images.find((i) => i.dayNumber === null);
+    const headerLogos = headerLogosFromImages(images);
 
     if (overrides?.coverTitle !== undefined) itinerary.coverTitle = overrides.coverTitle;
     if (overrides?.coverSubtitle !== undefined) itinerary.coverSubtitle = overrides.coverSubtitle;
+    if (overrides?.proposalFor !== undefined) itinerary.proposalFor = overrides.proposalFor.trim() || null;
+    if (overrides?.proposalValidity !== undefined) itinerary.proposalValidity = overrides.proposalValidity.trim() || null;
 
     // Body resolution, in priority order:
     //   1. `overrides.pdfBodyHtml` — the live editor's current content, if
@@ -1855,7 +1890,7 @@ export class ItineraryService {
       itinerary.pdfBodyHtml ??
       (await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? [], 'full', images));
 
-    return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
+    return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null, headerLogos);
   }
 
   /**
@@ -1887,7 +1922,7 @@ export class ItineraryService {
       images,
     );
 
-    return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
+    return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null, headerLogosFromImages(images));
   }
 
   /**

@@ -346,10 +346,10 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
 
   // Which detail level of the itinerary PDF gets attached — the office can
   // switch this in the "Attachment" section below (see the toggle next to
-  // the file chip). Short Detail is selected by default (the bare-facts
+  // the file chip). Client Itinerary is selected by default (the bare-facts
   // quotation format this modal always sent before this control existed);
-  // Full Detail renders the same narrative document as "Regenerate from
-  // Itinerary → Full Detail" on the Edit PDF page. Whichever is selected at
+  // Descriptive Itinerary renders the same narrative document as "Regenerate from
+  // Itinerary → Descriptive Itinerary" on the Edit PDF page. Whichever is selected at
   // send time is rendered fresh from the live itinerary server-side — see
   // ItineraryService#sendPlanEmail.
   const [pdfDetailLevel, setPdfDetailLevel] = useState<"full" | "short">("short");
@@ -818,7 +818,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
             </div>
 
             {/* Attachment — the office picks which detail level of the
-               itinerary PDF goes out; Short Detail is selected by default.
+               itinerary PDF goes out; Client Itinerary is selected by default.
                Whichever is active is rendered fresh from the live itinerary
                at send time (see ItineraryService#sendPlanEmail), same as
                the "Regenerate from Itinerary" dropdown on the Edit PDF
@@ -861,7 +861,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
                           transition: "background 0.15s, color 0.15s",
                         }}
                       >
-                        {level === "short" ? "Short Detail" : "Full Detail"}
+                        {level === "short" ? "Client Itinerary" : "Descriptive Itinerary"}
                       </button>
                     );
                   })}

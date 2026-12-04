@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent as ReactChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { itineraryApi, AI_TONE_OPTIONS, DEFAULT_AI_TONE, type AiTone } from '@/lib/api/itineraryApi';
@@ -413,6 +413,168 @@ function regenerateGalleryFigures(html: string, allImages: ItineraryPdfImage[], 
   return applyGalleryImagesToHtml(stripped, gallery, count);
 }
 
+// ── Built-in section photos ("Namaste from Nepal", "Trip Summary", "Trip
+// Highlights") ────────────────────────────────────────────────────────────
+// The generated body ships with fixed photos in those three opening
+// sections (see buildChnIntroHtml / buildOpeningSectionsHtml in
+// itinerary-pdf.service.ts) plus the three in "Why travel with us". They sit in fixed-size frames (object-fit:
+// cover — see the `.chn-*` rules in pdf-body-print.css), so swapping the
+// `src` never moves or resizes anything. Each one is a numbered "image
+// slot": each has its own tile in the "Images" panel below, in
+// this order. An uploaded image replaces the built-in photo in place; with
+// no upload (or after removing it) the built-in `defaultSrc` is put back, so
+// the document looks exactly as it always did.
+//
+// Stored on ItineraryPdfImage with `dayNumber = SECTION_PHOTO_BUCKET` (-1)
+// and `sortOrder` = the section slot number (1-based) — a bucket distinct
+// from the cover (null), the gallery (0) and real days (> 0), so nothing
+// else that reads those rows can ever mistake one for the other.
+const SECTION_PHOTO_BUCKET = -1;
+
+interface SectionPhotoSlot {
+  /** 1-based slot number — also the image number shown in the panel. */
+  slot: number;
+  /** Section the photo lives in. */
+  section: string;
+  /** Which photo within that section. */
+  position: string;
+  /** CSS selector of the `<img>` inside the generated body. */
+  selector: string;
+  /** Which match of `selector` (0-based) — for sections with several identical frames. Default 0. */
+  index?: number;
+  /** Built-in photo shown when nothing has been uploaded. */
+  defaultSrc: string;
+}
+
+const SECTION_PHOTO_SLOTS: SectionPhotoSlot[] = [
+  { slot: 1, section: 'Namaste from Nepal', position: 'Group photo', selector: 'figure.chn-namaste-photo img', defaultSrc: '/pdf-assets/namaste-photo.jpg' },
+  { slot: 2, section: 'Trip Summary', position: 'Tall photo', selector: 'figure.chn-summary-photo-tall img', defaultSrc: '/pdf-assets/summary-photo-tall.jpg' },
+  { slot: 3, section: 'Trip Summary', position: 'Wide photo', selector: 'figure.chn-summary-photo-wide img', defaultSrc: '/pdf-assets/summary-photo-wide.jpg' },
+  { slot: 4, section: 'Trip Highlights', position: 'Left photo', selector: 'figure.chn-highlights-photo-left img', defaultSrc: '/pdf-assets/highlights-photo-left.jpg' },
+  { slot: 5, section: 'Trip Highlights', position: 'Right photo', selector: 'figure.chn-highlights-photo-right img', defaultSrc: '/pdf-assets/highlights-photo-right.jpg' },
+  { slot: 6, section: 'Why travel with us', position: 'Co-creation', selector: 'figure.chn-why-photo img', index: 0, defaultSrc: '/pdf-assets/why-photo-1.jpg' },
+  { slot: 7, section: 'Why travel with us', position: 'Women\'s participation', selector: 'figure.chn-why-photo img', index: 1, defaultSrc: '/pdf-assets/why-photo-2.jpg' },
+  { slot: 8, section: 'Why travel with us', position: 'Himalayan expertise', selector: 'figure.chn-why-photo img', index: 2, defaultSrc: '/pdf-assets/why-photo-3.jpg' },
+];
+const SECTION_PHOTO_COUNT = SECTION_PHOTO_SLOTS.length;
+
+// ── Header / cover logos ─────────────────────────────────────────────────
+// The two logos printed in the page header and on the cover (Royal Mountain
+// Travel Nepal on the left, Travelife Certified on the right). Stored on
+// ItineraryPdfImage with `dayNumber = LOGO_BUCKET` (-2) and `sortOrder` 1 =
+// left, 2 = right — a bucket of its own, so it can never be mistaken for the
+// cover (null), gallery (0), section photos (-1) or a real day (> 0). With
+// nothing uploaded the built-in logo files are used, so the document looks
+// exactly as it always has.
+const LOGO_BUCKET = -2;
+const LOGO_SLOTS = [
+  { slot: 1, label: 'Left logo', hint: 'Header & cover', defaultSrc: '/pdf-assets/itinerary-header-left.png' },
+  { slot: 2, label: 'Right logo', hint: 'Header & cover', defaultSrc: '/pdf-assets/itinerary-header-right.png' },
+] as const;
+
+/**
+ * Points each built-in section photo in `html` at its uploaded image (for
+ * slots <= `sectionCount` that have one) or back at its built-in default.
+ * Only touches the `src` of those `<img>`s; returns `html` unchanged
+ * (same string) when nothing needs to change or none of them exist (e.g. a
+ * hand-edited body that no longer has those sections). Parsed with
+ * DOMParser — an inert document — so no image requests fire while doing it.
+ * Idempotent, so it is safe to call after every load / regenerate / upload.
+ */
+function applySectionPhotosToHtml(html: string, images: ItineraryPdfImage[], sectionCount: number): string {
+  if (!html || typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  let changed = false;
+  for (const def of SECTION_PHOTO_SLOTS) {
+    const imgEl = doc.body.querySelectorAll(def.selector)[def.index ?? 0];
+    if (!imgEl) continue;
+    const uploaded =
+      def.slot <= sectionCount
+        ? images.find((img) => img.dayNumber === SECTION_PHOTO_BUCKET && img.sortOrder === def.slot)
+        : undefined;
+    const currentSrc = imgEl.getAttribute('src') ?? '';
+    if (uploaded) {
+      if (currentSrc !== uploaded.imageUrl) {
+        imgEl.setAttribute('src', uploaded.imageUrl);
+        changed = true;
+      }
+    } else if (currentSrc !== def.defaultSrc && currentSrc.includes('/static/itinerary-pdf-images/')) {
+      // Only ever put the built-in photo back over one of OUR uploads — a
+      // src the office set some other way is left exactly as it is.
+      imgEl.setAttribute('src', def.defaultSrc);
+      changed = true;
+    }
+  }
+  return changed ? doc.body.innerHTML : html;
+}
+
+// ── Click-an-image-to-change ─────────────────────────────────────────────
+// Clicking a replaceable photo in the editor panel or the live preview opens
+// a small "Change image / Keep same" dialog. These helpers work out WHICH
+// photo was clicked (a built-in section photo, an extra gallery banner or a
+// per-day photo) and swap a day photo's `src` in the body HTML. Nothing else
+// in the body is touched.
+type ClickedPhotoTarget =
+  | { kind: 'section'; slot: number; label: string }
+  | { kind: 'gallery'; slot: number; label: string }
+  | { kind: 'day'; day: number; label: string };
+
+/** Path-only form of an image URL so `/pdf-assets/x.jpg` equals `http://host/pdf-assets/x.jpg`. */
+function normalizeImgSrc(src: string | null | undefined): string {
+  const raw = (src ?? '').trim();
+  if (!raw || raw.startsWith('data:') || raw.startsWith('blob:')) return raw;
+  try {
+    return new URL(raw, 'http://local.invalid').pathname;
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Which replaceable photo (if any) is `img`? `zone` is the panel the click
+ * happened in. Returns null for anything else (cover photo, weather graphic,
+ * logos, hand-added images) so those clicks do nothing.
+ */
+function identifyClickedPhoto(img: HTMLImageElement, zone: HTMLElement, images: ItineraryPdfImage[]): ClickedPhotoTarget | null {
+  const galleryFig = img.closest('figure[data-gallery-photo]');
+  if (galleryFig) {
+    const slot = Number(galleryFig.getAttribute('data-gallery-photo'));
+    if (Number.isFinite(slot) && slot > 0) return { kind: 'gallery', slot, label: `Extra image ${slot}` };
+  }
+  const dayFig = img.closest('figure[data-day-photo]');
+  if (dayFig) {
+    const day = Number(dayFig.getAttribute('data-day-photo'));
+    if (Number.isFinite(day) && day > 0) return { kind: 'day', day, label: `Day ${day} photo` };
+  }
+  // Built-in section photos: by position in the document first…
+  for (const def of SECTION_PHOTO_SLOTS) {
+    if (zone.querySelectorAll(def.selector)[def.index ?? 0] === img) {
+      return { kind: 'section', slot: def.slot, label: `${def.section} · ${def.position}` };
+    }
+  }
+  // …then by the photo's current src (built-in default or this slot's upload).
+  const src = normalizeImgSrc(img.getAttribute('src'));
+  if (src) {
+    for (const def of SECTION_PHOTO_SLOTS) {
+      const uploaded = images.find((i) => i.dayNumber === SECTION_PHOTO_BUCKET && i.sortOrder === def.slot);
+      if (src === normalizeImgSrc(def.defaultSrc) || (uploaded && src === normalizeImgSrc(uploaded.imageUrl))) {
+        return { kind: 'section', slot: def.slot, label: `${def.section} · ${def.position}` };
+      }
+    }
+  }
+  return null;
+}
+
+/** Points one day's photo `<img>` at `url`. Returns `html` unchanged if that day has no photo figure. */
+function applyDayPhotoToHtml(html: string, dayNumber: number, url: string): string {
+  if (!html || typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const imgEl = doc.body.querySelector(`figure[data-day-photo="${dayNumber}"] img`);
+  if (!imgEl) return html;
+  imgEl.setAttribute('src', url);
+  return doc.body.innerHTML;
+}
+
 // ── Content-anchored scroll sync between the CKEditor panel and the live
 // preview panel (used by the effect + repagination handler inside
 // ItineraryPdfEditor below). Kept as free functions, not closures, so both
@@ -548,9 +710,9 @@ export function ItineraryPdfEditor({
 }: {
   itineraryId: string;
   /**
-   * When set (e.g. by the booking's Itinerary tab → "Edit Short Detail"), the
-   * editor opens with a fresh Full / Short Detail body already built from the
-   * itinerary — exactly what Regenerate from Itinerary → Full/Short Detail
+   * When set (e.g. by the booking's Itinerary tab → "Edit Client Itinerary"), the
+   * editor opens with a fresh Descriptive / Client Itinerary body already built from the
+   * itinerary — exactly what Regenerate from Itinerary → Descriptive/Client Itinerary
    * does — instead of the last saved body. Nothing is saved until the user
    * clicks Save. Omit to open the saved document as-is.
    */
@@ -566,6 +728,8 @@ export function ItineraryPdfEditor({
 
   const [coverTitle, setCoverTitle] = useState('');
   const [coverSubtitle, setCoverSubtitle] = useState('');
+  const [proposalFor, setProposalFor] = useState('');
+  const [proposalValidity, setProposalValidity] = useState('');
   const [bodyHtml, setBodyHtml] = useState('');
   const [dirty, setDirty] = useState(false);
   const [coverTransform, setCoverTransform] = useState<CoverImageTransform>(DEFAULT_COVER_TRANSFORM);
@@ -575,13 +739,17 @@ export function ItineraryPdfEditor({
   // re-opening the editor shows the same slots the office set up last time
   // instead of resetting to zero. There's no separate persisted "count"
   // field for this — see the effect below.
+  // The "Number of images" dropdown only controls these EXTRA gallery
+  // banners. The built-in section photos (SECTION_PHOTO_SLOTS) are always
+  // listed in the panel, so their slot count is a constant.
   const [galleryCount, setGalleryCount] = useState(0);
+  const sectionCount = SECTION_PHOTO_COUNT;
   // Tone applied by "Generate with AI" — the office picks this from the
-  // dropdown before firing Full Detail / Short Detail; sent through on
+  // dropdown before firing Descriptive Itinerary / Client Itinerary; sent through on
   // every aiRephraseBody call so the model replies using that tone only.
   const [aiTone, setAiTone] = useState<AiTone>(DEFAULT_AI_TONE);
   // Which body variant "Regenerate from Itinerary" assembles is chosen per
-  // click from that button's dropdown (Full Detail / Short Detail — see the
+  // click from that button's dropdown (Descriptive Itinerary / Client Itinerary — see the
   // action bar below) rather than a separate persistent selector, since
   // there's nothing to persist: once generated, the result is just
   // ordinary editable body HTML like any other edit.
@@ -589,22 +757,30 @@ export function ItineraryPdfEditor({
   // Seed local editor state once, when the document first loads. Whether
   // the weather graphic is present depends on detail level and is decided
   // at generation time (see the regenerate/AI-rephrase mutations below), so
-  // it's never forced on here — that would re-add it to a Short Detail
+  // it's never forced on here — that would re-add it to a Client Itinerary
   // document that intentionally has none.
   useEffect(() => {
     if (!data) return;
     setCoverTitle(data.coverTitle);
     setCoverSubtitle(data.coverSubtitle);
-    setBodyHtml(upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(data.bodyHtml))));
+    setProposalFor(data.proposalFor ?? '');
+    setProposalValidity(data.proposalValidity ?? '');
 
-    // Seed the gallery slot count from whatever's already on the itinerary
-    // (highest gallery slot number actually uploaded) rather than always
-    // starting at 0 — see galleryCount's doc comment above.
+    // Seed the extra-banner count from whatever's already on the itinerary
+    // (highest gallery slot actually uploaded) rather than always starting
+    // at 0 — see galleryCount's doc comment above.
     const highestGallerySlot = data.images.reduce(
       (max, img) => (img.dayNumber === 0 && img.sortOrder > max ? img.sortOrder : max),
       0,
     );
     setGalleryCount(Math.min(highestGallerySlot, GALLERY_MAX_COUNT));
+    setBodyHtml(
+      applySectionPhotosToHtml(
+        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(data.bodyHtml))),
+        data.images,
+        SECTION_PHOTO_COUNT,
+      ),
+    );
   }, [data?.itinerary.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const coverImage = data?.images.find((i) => i.dayNumber === null) ?? null;
@@ -613,6 +789,14 @@ export function ItineraryPdfEditor({
   // cleanup mutations resolve) — sorted by slot number for display.
   const galleryImages = (data?.images ?? [])
     .filter((i) => i.dayNumber === 0)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  // Custom header/cover logos (slot 1 = left, 2 = right) — undefined = built-in.
+  const logoImages = (data?.images ?? []).filter((i) => i.dayNumber === LOGO_BUCKET);
+  const leftLogo = logoImages.find((i) => i.sortOrder === 1) ?? null;
+  const rightLogo = logoImages.find((i) => i.sortOrder === 2) ?? null;
+  // Uploaded photos for the built-in section slots (slots 1..8).
+  const sectionImages = (data?.images ?? [])
+    .filter((i) => i.dayNumber === SECTION_PHOTO_BUCKET)
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
   // Cover photo zoom/pan framing is a client-side preview aid (the real
@@ -689,6 +873,84 @@ export function ItineraryPdfEditor({
     onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
   });
 
+  // Header/cover logos. Unlike the body images above these never touch
+  // bodyHtml (the logos are drawn by the preview's page header and the cover,
+  // and by the PDF renderer, straight from the saved image rows), so there's
+  // nothing to mark unsaved — the upload/remove is applied immediately, same
+  // as the cover photo.
+  const logoMutation = useMutation({
+    mutationFn: ({ file, slot }: { file: File; slot: number }) =>
+      itineraryApi.uploadImage(itineraryId, file, LOGO_BUCKET, undefined, slot),
+    onSuccess: invalidate,
+    onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
+  });
+  const removeLogoMutation = useMutation({
+    mutationFn: (imageId: string) => itineraryApi.removeImage(itineraryId, imageId),
+    onSuccess: invalidate,
+    onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
+  });
+
+  // Section photo upload (slots 1..8) — swaps the `src` of that one built-in
+  // photo in place; nothing else in the body is touched or moved.
+  const sectionImageMutation = useMutation({
+    mutationFn: ({ file, slot }: { file: File; slot: number }) =>
+      itineraryApi.uploadImage(itineraryId, file, SECTION_PHOTO_BUCKET, undefined, slot),
+    onSuccess: ({ images }) => {
+      invalidate();
+      setBodyHtml((prev) => applySectionPhotosToHtml(prev, images, sectionCount));
+      setDirty(true);
+      toast({ title: 'Section image updated' });
+    },
+    onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
+  });
+
+  // Per-day photo (dayNumber > 0) — replaced from the click-to-change dialog.
+  const dayImageMutation = useMutation({
+    mutationFn: ({ file, day }: { file: File; day: number }) => itineraryApi.uploadImage(itineraryId, file, day),
+    onSuccess: ({ image }, { day }) => {
+      invalidate();
+      setBodyHtml((prev) => applyDayPhotoToHtml(prev, day, image.imageUrl));
+      setDirty(true);
+      toast({ title: `Day ${day} photo updated` });
+    },
+    onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
+  });
+
+  // Click-an-image-to-change: the photo that was clicked (dialog open when
+  // set), the zone it was clicked in, and a hidden file input the dialog's
+  // "Change image" button opens.
+  const [clickedPhoto, setClickedPhoto] = useState<{ target: ClickedPhotoTarget; src: string } | null>(null);
+  const changeInputRef = useRef<HTMLInputElement>(null);
+  const changeTargetRef = useRef<ClickedPhotoTarget | null>(null);
+
+  const handleImageZoneClick = (e: ReactMouseEvent<HTMLElement>) => {
+    const el = e.target as HTMLElement | null;
+    if (!el || el.tagName !== 'IMG') return;
+    const img = el as HTMLImageElement;
+    const target = identifyClickedPhoto(img, e.currentTarget, data?.images ?? []);
+    if (!target) return;
+    setClickedPhoto({ target, src: img.currentSrc || img.src });
+  };
+
+  const handleChangePhotoFile = (e: ReactChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const target = changeTargetRef.current;
+    e.target.value = '';
+    changeTargetRef.current = null;
+    if (!file || !target) return;
+    if (target.kind === 'section') sectionImageMutation.mutate({ file, slot: target.slot });
+    else if (target.kind === 'gallery') galleryImageMutation.mutate({ file, slotIndex: target.slot });
+    else dayImageMutation.mutate({ file, day: target.day });
+  };
+
+  /** Per-slot "remove" on a filled section tile — puts the built-in photo back. */
+  const handleRemoveSectionSlot = (image: ItineraryPdfImage) => {
+    const remaining = sectionImages.filter((img) => img.id !== image.id);
+    setBodyHtml((prev) => applySectionPhotosToHtml(prev, remaining, sectionCount));
+    setDirty(true);
+    deleteGalleryImageMutation.mutate(image.id);
+  };
+
   /** Per-slot "remove" button on a filled GallerySlotTile. */
   const handleRemoveGallerySlot = (image: ItineraryPdfImage) => {
     const remaining = galleryImages.filter((img) => img.id !== image.id);
@@ -717,7 +979,7 @@ export function ItineraryPdfEditor({
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      itineraryApi.updatePdfContent(itineraryId, { coverTitle, coverSubtitle, pdfBodyHtml: bodyHtml }),
+      itineraryApi.updatePdfContent(itineraryId, { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: bodyHtml }),
     onSuccess: () => {
       setDirty(false);
       toast({ title: 'PDF saved' });
@@ -729,9 +991,9 @@ export function ItineraryPdfEditor({
   const regenerateMutation = useMutation({
     mutationFn: (level: 'full' | 'short') => itineraryApi.regenerateDefaultBody(itineraryId, level),
     onSuccess: (html, level) => {
-      setBodyHtml(level === 'full' ? withDefaultWeatherImage(html) : html);
+      setBodyHtml(applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount));
       setDirty(true);
-      toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Short Detail' : 'Full Detail'})` });
+      toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Client Itinerary' : 'Descriptive Itinerary'})` });
     },
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
   });
@@ -739,7 +1001,7 @@ export function ItineraryPdfEditor({
   // "Generate with AI" — rephrases everything in the current body EXCEPT
   // the ITINERARY and ACCOMMODATION sections via the office's own ChatGPT
   // key (Settings → AI Integration). Triggered straight from the dropdown
-  // below — clicking "Full Detail" or "Short Detail" fires this immediately
+  // below — clicking "Descriptive Itinerary" or "Client Itinerary" fires this immediately
   // with that level, no separate selector + button click. Operates on
   // whatever's currently in the editor (bodyHtml), same as a manual edit —
   // nothing is auto-saved, the office still clicks "Save" to persist it.
@@ -774,11 +1036,11 @@ export function ItineraryPdfEditor({
       });
     },
     onSuccess: (html, level) => {
-      setBodyHtml(level === 'full' ? withDefaultWeatherImage(html) : html);
+      setBodyHtml(applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount));
       setDirty(true);
       setAiStreamText('');
       const toneLabel = AI_TONE_OPTIONS.find((t) => t.value === aiTone)?.label ?? aiTone;
-      toast({ title: `Content rewritten with AI (${level === 'short' ? 'Short Detail' : 'Full Detail'} · ${toneLabel})` });
+      toast({ title: `Content rewritten with AI (${level === 'short' ? 'Client Itinerary' : 'Descriptive Itinerary'} · ${toneLabel})` });
     },
     onError: (err) => {
       setAiStreamText('');
@@ -798,7 +1060,7 @@ export function ItineraryPdfEditor({
     mutationFn: () =>
       itineraryApi.downloadPdf(
         itineraryId,
-        { coverTitle, coverSubtitle, pdfBodyHtml: bodyHtml },
+        { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: bodyHtml },
         `${data?.itinerary.title ?? itineraryId}-itinerary.pdf`,
       ),
     onError: () => toast({ title: 'Download failed', variant: 'destructive' }),
@@ -807,7 +1069,7 @@ export function ItineraryPdfEditor({
   // Safety net: if the document comes back with no body content at all (e.g.
   // the editor has never been opened for this itinerary), pull it from the
   // live itinerary automatically instead of leaving the editor blank.
-  // Defaults to Full Detail — same as the old persistent selector's default.
+  // Defaults to Descriptive Itinerary — same as the old persistent selector's default.
   useEffect(() => {
     if (data && !data.bodyHtml && !regenerateMutation.isPending) {
       regenerateMutation.mutate(initialDetailLevel ?? 'full');
@@ -960,7 +1222,7 @@ export function ItineraryPdfEditor({
               >
                 <FileText className="w-3.5 h-3.5 text-slate-500" />
                 <div className="flex flex-col">
-                  <span className="text-xs font-medium">Full Detail</span>
+                  <span className="text-xs font-medium">Descriptive Itinerary</span>
                   <span className="text-[11px] text-slate-400">Rebuild the full narrative document</span>
                 </div>
               </DropdownMenuItem>
@@ -971,7 +1233,7 @@ export function ItineraryPdfEditor({
               >
                 <FileStack className="w-3.5 h-3.5 text-slate-500" />
                 <div className="flex flex-col">
-                  <span className="text-xs font-medium">Short Detail</span>
+                  <span className="text-xs font-medium">Client Itinerary</span>
                   <span className="text-[11px] text-slate-400">Rebuild the bare-facts quotation format</span>
                 </div>
               </DropdownMenuItem>
@@ -1019,7 +1281,7 @@ export function ItineraryPdfEditor({
               >
                 <FileText className="w-3.5 h-3.5 text-violet-500" />
                 <div className="flex flex-col">
-                  <span className="text-xs font-medium">Full Detail</span>
+                  <span className="text-xs font-medium">Descriptive Itinerary</span>
                   <span className="text-[11px] text-slate-400">Rephrase, keep the same length</span>
                 </div>
               </DropdownMenuItem>
@@ -1030,7 +1292,7 @@ export function ItineraryPdfEditor({
               >
                 <FileStack className="w-3.5 h-3.5 text-violet-500" />
                 <div className="flex flex-col">
-                  <span className="text-xs font-medium">Short Detail</span>
+                  <span className="text-xs font-medium">Client Itinerary</span>
                   <span className="text-[11px] text-slate-400">Rephrase and condense</span>
                 </div>
               </DropdownMenuItem>
@@ -1088,7 +1350,90 @@ export function ItineraryPdfEditor({
         onUploadGallerySlot={(slotIndex, file) => galleryImageMutation.mutate({ file, slotIndex })}
         onRemoveGallerySlot={handleRemoveGallerySlot}
         pendingSlotIndex={galleryImageMutation.isPending ? galleryImageMutation.variables?.slotIndex ?? null : null}
+        sectionImages={sectionImages}
+        onUploadSectionSlot={(slot, file) => sectionImageMutation.mutate({ file, slot })}
+        onRemoveSectionSlot={handleRemoveSectionSlot}
+        pendingSectionSlot={sectionImageMutation.isPending ? sectionImageMutation.variables?.slot ?? null : null}
+        logoImages={logoImages}
+        onUploadLogo={(slot, file) => logoMutation.mutate({ file, slot })}
+        onRemoveLogo={(image) => removeLogoMutation.mutate(image.id)}
+        pendingLogoSlot={logoMutation.isPending ? logoMutation.variables?.slot ?? null : null}
       />
+
+      {/* Click-an-image-to-change: pointer cursor on the replaceable photos,
+         a hidden file input, and the "Change image / Keep same" dialog. */}
+      <style>{`
+        [data-img-zone] figure.chn-namaste-photo img,
+        [data-img-zone] figure.chn-summary-photo-tall img,
+        [data-img-zone] figure.chn-summary-photo-wide img,
+        [data-img-zone] figure.chn-highlights-photo img,
+        [data-img-zone] figure.chn-why-photo img,
+        [data-img-zone] figure[data-gallery-photo] img,
+        [data-img-zone] figure[data-day-photo] img { cursor: pointer; }
+        [data-img-zone] figure.chn-namaste-photo img:hover,
+        [data-img-zone] figure.chn-summary-photo-tall img:hover,
+        [data-img-zone] figure.chn-summary-photo-wide img:hover,
+        [data-img-zone] figure.chn-highlights-photo img:hover,
+        [data-img-zone] figure.chn-why-photo img:hover,
+        [data-img-zone] figure[data-gallery-photo] img:hover,
+        [data-img-zone] figure[data-day-photo] img:hover { outline: 2px solid #f7941c; outline-offset: -2px; }
+      `}</style>
+      <input ref={changeInputRef} type="file" accept="image/*" className="hidden" onChange={handleChangePhotoFile} />
+      {clickedPhoto && (() => {
+        const { target, src } = clickedPhoto;
+        const uploadedSectionImage =
+          target.kind === 'section'
+            ? sectionImages.find((i) => i.sortOrder === target.slot) ?? null
+            : null;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            onClick={() => setClickedPhoto(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Change image"
+          >
+            <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl p-5" onClick={(e) => e.stopPropagation()}>
+              <p className="text-sm font-semibold text-slate-800">{target.label}</p>
+              <p className="text-xs text-slate-500 mt-0.5">Change this image, or keep it the same?</p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt={target.label} className="mt-3 w-full h-40 object-cover rounded-lg border border-slate-200" />
+              <div className="mt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    changeTargetRef.current = target;
+                    setClickedPhoto(null);
+                    changeInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#f7941c] px-3 py-2 text-sm font-medium text-white hover:opacity-90"
+                >
+                  <ImagePlus className="w-4 h-4" /> Change image
+                </button>
+                {uploadedSectionImage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClickedPhoto(null);
+                      handleRemoveSectionSlot(uploadedSectionImage);
+                    }}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  >
+                    <RotateCcw className="w-4 h-4" /> Restore original
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setClickedPhoto(null)}
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                >
+                  Keep same
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Body — editor and preview as two equal-height, scroll-synced columns.
          NOTE: each panel gets an explicit height directly (h-[70vh] on
@@ -1104,7 +1449,7 @@ export function ItineraryPdfEditor({
           <div className="px-4 py-3 border-b border-slate-100 shrink-0">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Document Content</span>
           </div>
-          <div ref={editorScrollRef} className="flex-1 min-h-0 overflow-auto">
+          <div ref={editorScrollRef} data-img-zone onClickCapture={handleImageZoneClick} className="flex-1 min-h-0 overflow-auto">
             <RichTextEditor
               value={bodyHtml}
               onChange={(html) => { setBodyHtml(html); setDirty(true); }}
@@ -1118,20 +1463,31 @@ export function ItineraryPdfEditor({
           <div className="px-4 py-3 border-b border-slate-200 bg-white shrink-0">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Live Page Preview</span>
           </div>
-          <div ref={previewScrollRef} className="flex-1 min-h-0 overflow-auto">
+          <div ref={previewScrollRef} data-img-zone onClickCapture={handleImageZoneClick} className="flex-1 min-h-0 overflow-auto">
             <PagedPdfPreview
               html={bodyHtml}
               onRepaginatingChange={handlePreviewRepaginatingChange}
+              headerLogos={{ left: leftLogo?.imageUrl ?? null, right: rightLogo?.imageUrl ?? null }}
               coverPage={
                 <ItineraryCoverPreview
                   imageUrl={coverImage?.imageUrl}
                   title={coverTitle}
                   subtitle={coverSubtitle}
+                  dateLine={data.coverDateLine}
+                  proposalFor={proposalFor}
+                  onChangeProposalFor={(v) => { setProposalFor(v); setDirty(true); }}
+                  proposalFileName={data.itinerary.title}
+                  proposalDate={data.proposalDate}
+                  proposalValidity={proposalValidity}
+                  onChangeProposalValidity={(v) => { setProposalValidity(v); setDirty(true); }}
+                  groupSize={data.groupSize}
                   onChangeTitle={(v) => { setCoverTitle(v); setDirty(true); }}
                   onChangeSubtitle={(v) => { setCoverSubtitle(v); setDirty(true); }}
                   onUploadImage={(file) => uploadCoverMutation.mutate(file)}
                   onRemoveImage={() => coverImage && removeCoverMutation.mutate(coverImage.id)}
                   isUploading={uploadCoverMutation.isPending}
+                  leftLogoUrl={leftLogo?.imageUrl ?? null}
+                  rightLogoUrl={rightLogo?.imageUrl ?? null}
                   transform={coverTransform}
                   onChangeTransform={handleChangeCoverTransform}
                 />
@@ -1152,14 +1508,21 @@ function EditorSkeleton() {
   );
 }
 
-const GALLERY_COUNT_OPTIONS = Array.from({ length: GALLERY_MAX_COUNT + 1 }, (_, i) => i); // 0..GALLERY_MAX_COUNT
+// 0..GALLERY_MAX_COUNT extra banners
+const GALLERY_COUNT_OPTIONS = Array.from({ length: GALLERY_MAX_COUNT + 1 }, (_, i) => i);
 
 /**
- * "Images" panel — the Cover Image slot plus the office's chosen number of
- * gallery slots. Picking a count from the dropdown immediately shows that
- * many upload tiles; each tile uploads/replaces exactly one slot. See
- * handleGalleryCountChange / regenerateGalleryFigures in the parent for how
- * a slot actually lands in the document once uploaded.
+ * "Images" panel, switchable between two tabs:
+ *  - Images: the Cover Image, EVERY built-in section photo (Namaste from
+ *    Nepal, Trip Summary, Trip Highlights, Why travel with us — see
+ *    SECTION_PHOTO_SLOTS; each tile shows the photo currently in the
+ *    document until one is uploaded, and an upload replaces it in place,
+ *    same position and size), plus the extra banner images chosen with the
+ *    "Number of images" dropdown, scattered through the document.
+ *  - Logos: the left/right logos printed in the page header and on the cover.
+ * Each tile uploads/replaces exactly one slot. See handleGalleryCountChange /
+ * applySectionPhotosToHtml / regenerateGalleryFigures in the parent for how a
+ * slot lands in the document.
  */
 function GalleryImagesPanel({
   coverImage,
@@ -1172,6 +1535,14 @@ function GalleryImagesPanel({
   onUploadGallerySlot,
   onRemoveGallerySlot,
   pendingSlotIndex,
+  sectionImages,
+  onUploadSectionSlot,
+  onRemoveSectionSlot,
+  pendingSectionSlot,
+  logoImages,
+  onUploadLogo,
+  onRemoveLogo,
+  pendingLogoSlot,
 }: {
   coverImage: ItineraryPdfImage | null;
   onUploadCover: (file: File) => void;
@@ -1183,57 +1554,116 @@ function GalleryImagesPanel({
   onUploadGallerySlot: (slotIndex: number, file: File) => void;
   onRemoveGallerySlot: (image: ItineraryPdfImage) => void;
   pendingSlotIndex: number | null;
+  sectionImages: ItineraryPdfImage[];
+  onUploadSectionSlot: (slot: number, file: File) => void;
+  onRemoveSectionSlot: (image: ItineraryPdfImage) => void;
+  pendingSectionSlot: number | null;
+  logoImages: ItineraryPdfImage[];
+  onUploadLogo: (slot: number, file: File) => void;
+  onRemoveLogo: (image: ItineraryPdfImage) => void;
+  pendingLogoSlot: number | null;
 }) {
+  const [tab, setTab] = useState<'images' | 'logos'>('images');
   const imageBySlot = new Map(galleryImages.map((img) => [img.sortOrder, img]));
-  const slots = Array.from({ length: galleryCount }, (_, i) => i + 1); // 1-based slot numbers
+  const logoBySlot = new Map(logoImages.map((img) => [img.sortOrder, img]));
+  const sectionImageBySlot = new Map(sectionImages.map((img) => [img.sortOrder, img]));
+  const gallerySlots = Array.from({ length: galleryCount }, (_, i) => i + 1); // 1-based gallery slot numbers
+
+  const tabClass = (active: boolean) =>
+    `px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+      active ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'
+    }`;
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-3">
-      <div className="flex items-center justify-between px-1">
-        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Images</span>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-slate-400">Number of images</span>
-          <Select value={String(galleryCount)} onValueChange={(v) => onChangeGalleryCount(Number(v))}>
-            <SelectTrigger size="sm" className="h-7 w-16 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              {GALLERY_COUNT_OPTIONS.map((n) => (
-                <SelectItem key={n} value={String(n)} className="cursor-pointer text-xs">
-                  {n}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      <div className="flex items-center justify-between gap-3 px-1">
+        <div className="flex items-center gap-1" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'images'} onClick={() => setTab('images')} className={tabClass(tab === 'images')}>
+            Images
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'logos'} onClick={() => setTab('logos')} className={tabClass(tab === 'logos')}>
+            Logos
+          </button>
         </div>
-      </div>
-
-      <div className="flex gap-3 overflow-x-auto pb-1">
-        {/* Cover Image — always shown first, regardless of the gallery count. */}
-        <CoverImageSlotTile
-          image={coverImage}
-          isPending={isCoverPending}
-          onUpload={onUploadCover}
-          onRemove={onRemoveCover}
-        />
-
-        {slots.map((slotIndex) => (
-          <GallerySlotTile
-            key={slotIndex}
-            slotIndex={slotIndex}
-            image={imageBySlot.get(slotIndex) ?? null}
-            isPending={pendingSlotIndex === slotIndex}
-            onUpload={(file) => onUploadGallerySlot(slotIndex, file)}
-            onRemove={(image) => onRemoveGallerySlot(image)}
-          />
-        ))}
-
-        {galleryCount === 0 && (
-          <div className="flex items-center text-[11px] text-slate-400 px-2">
-            Pick a number of images above to add extra photos scattered through the document.
+        {tab === 'images' && (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-400">Number of images</span>
+            <Select value={String(galleryCount)} onValueChange={(v) => onChangeGalleryCount(Number(v))}>
+              <SelectTrigger size="sm" className="h-7 w-16 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {GALLERY_COUNT_OPTIONS.map((n) => (
+                  <SelectItem key={n} value={String(n)} className="cursor-pointer text-xs">
+                    {n}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         )}
       </div>
+
+      {tab === 'images' ? (
+        <div className="flex gap-3 overflow-x-auto pb-1">
+          {/* Cover Image — always shown first. */}
+          <CoverImageSlotTile
+            image={coverImage}
+            isPending={isCoverPending}
+            onUpload={onUploadCover}
+            onRemove={onRemoveCover}
+          />
+
+          {/* Every built-in section photo, always listed. */}
+          {SECTION_PHOTO_SLOTS.map((def) => (
+            <GallerySlotTile
+              key={`section-${def.slot}`}
+              slotIndex={def.slot}
+              label={def.section}
+              sublabel={def.position}
+              placeholderSrc={def.defaultSrc}
+              image={sectionImageBySlot.get(def.slot) ?? null}
+              isPending={pendingSectionSlot === def.slot}
+              onUpload={(file) => onUploadSectionSlot(def.slot, file)}
+              onRemove={(image) => onRemoveSectionSlot(image)}
+            />
+          ))}
+
+          {/* Extra banners — as many as the "Number of images" dropdown says. */}
+          {gallerySlots.map((slot) => (
+            <GallerySlotTile
+              key={`gallery-${slot}`}
+              slotIndex={slot}
+              label={`Extra image ${slot}`}
+              sublabel="Banner in the document"
+              image={imageBySlot.get(slot) ?? null}
+              isPending={pendingSlotIndex === slot}
+              onUpload={(file) => onUploadGallerySlot(slot, file)}
+              onRemove={(image) => onRemoveGallerySlot(image)}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="flex gap-3 overflow-x-auto pb-1">
+          {/* Logos — printed in the page header and on the cover. Same
+             position and size as the built-in ones; the default shows until
+             one is uploaded. */}
+          {LOGO_SLOTS.map((def) => (
+            <GallerySlotTile
+              key={`logo-${def.slot}`}
+              slotIndex={def.slot}
+              label={def.label}
+              sublabel={def.hint}
+              placeholderSrc={def.defaultSrc}
+              fit="contain"
+              image={logoBySlot.get(def.slot) ?? null}
+              isPending={pendingLogoSlot === def.slot}
+              onUpload={(file) => onUploadLogo(def.slot, file)}
+              onRemove={(image) => onRemoveLogo(image)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1264,9 +1694,11 @@ function CoverImageSlotTile({
           // eslint-disable-next-line @next/next/no-img-element -- thumbnail of an office-uploaded file, not a Next-optimizable static asset
           <img src={image.imageUrl} alt="Cover image" className="w-full h-full object-cover" />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-slate-300">
-            <ImagePlus className="w-5 h-5" />
-          </div>
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element -- built-in public asset used only as a dimmed "current photo" preview */}
+            <img src="/pdf-assets/cover-bg-default.jpg" alt="" className="w-full h-full object-cover opacity-50" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+            <span className="absolute left-1 bottom-1 rounded bg-white/90 px-1 text-[9px] font-medium text-slate-500">Default</span>
+          </>
         )}
         <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/40 transition-colors flex items-center justify-center">
           {isPending ? (
@@ -1307,12 +1739,24 @@ function CoverImageSlotTile({
 
 function GallerySlotTile({
   slotIndex,
+  label,
+  sublabel,
+  placeholderSrc,
+  fit = 'cover',
   image,
   isPending,
   onUpload,
   onRemove,
 }: {
   slotIndex: number;
+  /** Heading under the thumbnail — defaults to "Image {slotIndex}". */
+  label?: string;
+  /** Second line under the heading, e.g. which section the image goes in. */
+  sublabel?: string;
+  /** Photo shown (dimmed) while nothing is uploaded — the one currently in the document. */
+  placeholderSrc?: string;
+  /** How the thumbnail fills its box — 'contain' for logos so they're never cropped. */
+  fit?: 'cover' | 'contain';
   image: ItineraryPdfImage | null;
   isPending: boolean;
   onUpload: (file: File) => void;
@@ -1327,11 +1771,17 @@ function GallerySlotTile({
         onClick={() => inputRef.current?.click()}
         disabled={isPending}
         className="relative block w-full h-20 group disabled:opacity-60"
-        title={`Upload or change gallery image ${slotIndex}`}
+        title={`Upload or change ${label ?? `gallery image ${slotIndex}`}${sublabel ? ` (${sublabel})` : ''}`}
       >
         {image ? (
           // eslint-disable-next-line @next/next/no-img-element -- thumbnail of an office-uploaded file, not a Next-optimizable static asset
-          <img src={image.imageUrl} alt={`Gallery image ${slotIndex}`} className="w-full h-full object-cover" />
+          <img src={image.imageUrl} alt={label ?? `Gallery image ${slotIndex}`} className={`w-full h-full ${fit === 'contain' ? 'object-contain p-1 bg-white' : 'object-cover'}`} />
+        ) : placeholderSrc ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element -- built-in public asset used only as a dimmed "current photo" preview */}
+            <img src={placeholderSrc} alt="" className={`w-full h-full opacity-50 ${fit === 'contain' ? 'object-contain p-1 bg-white' : 'object-cover'}`} />
+            <span className="absolute left-1 bottom-1 rounded bg-white/90 px-1 text-[9px] font-medium text-slate-500">Default</span>
+          </>
         ) : (
           <div className="w-full h-full flex items-center justify-center text-slate-300">
             <ImagePlus className="w-5 h-5" />
@@ -1353,7 +1803,7 @@ function GallerySlotTile({
           onClick={() => onRemove(image)}
           disabled={isPending}
           className="absolute top-1 right-1 z-10 w-4 h-4 rounded-full bg-white/90 text-slate-500 hover:text-red-600 flex items-center justify-center shadow-sm disabled:opacity-60"
-          title={`Remove gallery image ${slotIndex}`}
+          title={placeholderSrc ? `Remove ${label ?? 'image'} (restores the default photo)` : `Remove ${label ?? `gallery image ${slotIndex}`}`}
         >
           <X className="w-3 h-3" />
         </button>
@@ -1369,7 +1819,10 @@ function GallerySlotTile({
           e.target.value = '';
         }}
       />
-      <div className="px-2 py-1.5 text-[10px] font-medium text-slate-600 truncate">Image {slotIndex}</div>
+      <div className="px-2 py-1.5">
+        <div className="text-[10px] font-medium text-slate-600 truncate">{label ?? `Image ${slotIndex}`}</div>
+        {sublabel && <div className="text-[9px] text-slate-400 truncate" title={sublabel}>{sublabel}</div>}
+      </div>
     </div>
   );
 }
