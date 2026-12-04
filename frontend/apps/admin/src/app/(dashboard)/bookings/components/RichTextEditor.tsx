@@ -1102,6 +1102,13 @@ export function RichTextEditor({
                       classes: [
                         'gallery-photo-row',
                         /^gallery-photo-row--(left|center|right|lg|md|sm|xs)$/,
+                        // Page-aware extra-image layouts (left / bottom / top
+                        // / right + the bottom layout's `lift-N` steps) —
+                        // emitted by galleryPagePlanner.ts. Must be listed
+                        // here or CKEditor strips them on load/save and the
+                        // photo falls back to a plain unstyled image.
+                        /^gallery-photo-row--layout(-(left|right|top|bottom))?$/,
+                        /^gallery-photo-row--lift-([1-9]|1[0-2])$/,
                         /^pdf-bleed-(top|bottom|center)$/,
                       ],
                       attributes: { 'data-gallery-photo': true, contenteditable: 'false' },

@@ -14,6 +14,7 @@ import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfP
 import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ImagePlus, X } from 'lucide-react';
 import type { AxiosError } from 'axios';
 import type { ItineraryPdfImage } from '@/lib/api/itineraryApi';
+import { hasLegacyGalleryFigures, planGalleryPlacement, stripGalleryFigures } from '@/lib/galleryPagePlanner';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,28 +52,15 @@ function withDefaultWeatherImage(html: string): string {
   return `${html}<figure class="image"><img src="${WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
 }
 
-/** Minimal attribute-value escaping — mirrors the backend's escapeHtml(),
- *  used only for the `src` we splice into the figure below (our own
- *  upload API's URLs never contain these characters in practice, but this
- *  keeps the string surgery honest instead of assuming that). */
-function escapeAttr(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
 // ── Gallery images ("Images" panel) ──────────────────────────────────────
-// The office picks HOW MANY extra images to add (0-10, see
-// GALLERY_MAX_COUNT) via a dropdown in GalleryImagesPanel below, gets
-// exactly that many upload slots, and each slot is auto-scattered to a
-// different point in the document — some near the top, some mid-document,
-// some near the end — instead of all piling up in one place. Each one
-// renders as a full-width section-break banner (matching the sample-PDF
-// itinerary's own pattern of a full-bleed photo sitting at the top of a
-// page under a heading, or as the last thing before the next section) —
-// never a small thumbnail floated next to running text. Which slot lands
-// where, and how tall it renders, is a pure function of the slot number and
-// the total count, NOT randomized per render — so "image 2 of 6" always
-// looks the same on every itinerary, and re-opening the editor never
-// reshuffles anything that's already placed.
+// The office picks HOW MANY extra images to add (0-10, see GALLERY_MAX_COUNT)
+// via a dropdown in GalleryImagesPanel below and gets exactly that many upload
+// slots. The extra images are placed ONLY on body pages that have no image of
+// their own, with one image-less page left untouched between two of them, and
+// rotate through four layouts by slot number: 1 left, 2 bottom, 3 top,
+// 4 right, 5 left again, and so on. Which page that is can only be known by
+// paginating the body, so it is done by planGalleryPlacement() in
+// '@/lib/galleryPagePlanner' (see replanGallery() in the component below).
 //
 // These reuse the `dayNumber = 0` bucket on ItineraryPdfImage (see that
 // entity's doc comment) with `sortOrder` repurposed as the 1-based slot
@@ -80,94 +68,20 @@ function escapeAttr(s: string): string {
 // open-ended, ever-growing gallery.
 const GALLERY_MAX_COUNT = 10;
 
-// NOTE: every gallery figure now always carries a pdf-bleed-top/-bottom/
-// -center modifier (see galleryBleedVariantForSlot below), and the bleed
-// CSS gives all three variants the same fixed ~20-30%-of-page height (see
-// BANNER_HEIGHT_PX in pdf-body-print.css) regardless of this tier — so in
-// practice this size class only ever matters as a fallback for a legacy
-// figure that somehow has no pdf-bleed-* class at all. Kept for that
-// backward-compat case: the more images the office selects, the shorter
-// each untagged legacy figure renders (never narrower).
-type GallerySize = 'lg' | 'md' | 'sm';
-function galleryImageSizeForCount(totalCount: number): GallerySize {
-  if (totalCount <= 3) return 'lg';
-  if (totalCount <= 6) return 'md';
-  return 'sm';
-}
+// Extra images are no longer scattered next to headings. Where each one goes
+// (left / bottom / top / right, only on image-less pages, one page gap between
+// them) is decided by planGalleryPlacement() in '@/lib/galleryPagePlanner',
+// which paginates the body exactly like the live preview does. The editor only
+// calls replanGallery() below whenever an extra image is uploaded, removed or
+// the "Number of images" count changes.
 
-// Which edge (if any) each gallery photo bleeds off of. Rotated by slot
-// number in a 3-step cycle — 1st photo bleeds off the TOP of a page
-// (forced to start a fresh page, then pulled up over that page's
-// header-logo band — this is what lands slot 1 at the top of the second
-// page of the PDF, right after the cover), 2nd bleeds off the BOTTOM
-// (forced to end its page, pulled down over the footer strip — this is
-// what lands slot 2 at the end of the following page), 3rd is a
-// full-width CENTER banner sitting in the middle of the page (touching
-// both left/right content edges but never covering the header/footer
-// logos, with ordinary content above and below it) — then it repeats
-// (4th back to top, exactly like the 1st; 5th back to bottom, exactly
-// like the 2nd; 6th center again; ...). None of the three variants take
-// a whole page to themselves any more (see BANNER_HEIGHT_PX in
-// pdf-body-print.css) — each one shares its page with ordinary content,
-// it just claims a fixed-height band at the top, bottom, or middle of it.
-// This is what keeps consecutive photos from ever landing in the same
-// spot or with the same treatment, matching the sample PDF's mix of
-// top-bleed photos, bottom-bleed photos, and mid-page banners scattered
-// through the day-to-day itinerary. Purely a function of slot number,
-// same as galleryImageSizeForCount — deterministic, never re-shuffled on
-// re-render.
+// Legacy only: the old placement rotated slots through these bleed variants.
+// Kept solely so upgradeGalleryPhotoFigures() can still patch figures saved
+// before the planner existed (they are re-planned on open anyway).
 type GalleryBleedVariant = 'top' | 'bottom' | 'center';
 const GALLERY_BLEED_SEQUENCE: GalleryBleedVariant[] = ['top', 'bottom', 'center'];
 function galleryBleedVariantForSlot(slotIndex: number): GalleryBleedVariant {
   return GALLERY_BLEED_SEQUENCE[(slotIndex - 1) % GALLERY_BLEED_SEQUENCE.length];
-}
-
-/**
- * Builds one gallery image's `<figure>` — deliberately NOT `class="image"`
- * so CKEditor's Image plugin never claims it as a widget; GeneralHtmlSupport passes it through
- * as inert HTML instead, `contenteditable="false"` and all — the office can
- * never drag/resize/reposition it from inside the editor, only replace or
- * remove it from the "Images" panel. `data-gallery-photo` carries the slot
- * number so a saved document's gallery section can be identified and fully
- * rebuilt by regenerateGalleryFigures below. The `gallery-photo-row--bleed-*`
- * class (see galleryBleedVariantForSlot above) is what actually pushes the
- * image edge-to-edge / over the header-footer bands — sizing alone
- * (gallery-photo-row--lg/md/sm) only ever controlled height, never how far
- * off the page's own content margins the image sits.
- */
-function buildGalleryImageFigureHtml(slotIndex: number, totalCount: number, imageUrl: string, caption?: string | null): string {
-  const size = galleryImageSizeForCount(totalCount);
-  const variant = galleryBleedVariantForSlot(slotIndex);
-  const escapedCaption = caption ? escapeAttr(caption) : '';
-  const alt = escapedCaption || `Gallery photo ${slotIndex}`;
-  // `pdf-bleed-${variant}` is the shared modifier class (see
-  // pdf-body-print.css) also used by the per-day photo figure below — kept
-  // as one shared name, not a gallery-specific one, so both photo types
-  // get identical edge-to-edge/header-footer-bleed behavior from a single
-  // set of CSS rules instead of two near-duplicate rule sets that could
-  // drift apart.
-  //
-  // `top`/`bottom` are a fixed-height band (20-30% of the page, see
-  // BANNER_HEIGHT_PX in pdf-body-print.css) pinned to the top/bottom edge
-  // of whichever page they land on — not a full dedicated page, so
-  // ordinary content still shares that page above/below the photo — a
-  // caption renders as a title-card overlay on that band when one was
-  // provided; `center` never gets one since it's a modest in-flow banner
-  // with no room reserved for overlay text.
-  const captionHtml =
-    escapedCaption && variant !== 'center' ? `<figcaption class="pdf-photo-caption">${escapedCaption}</figcaption>` : '';
-  return `<figure class="gallery-photo-row gallery-photo-row--${size} pdf-bleed-${variant}" data-gallery-photo="${slotIndex}" contenteditable="false"><img class="gallery-photo-img" src="${escapeAttr(imageUrl)}" alt="${alt}">${captionHtml}</figure>`;
-}
-
-/** Removes every existing gallery figure. regenerateGalleryFigures always
- *  rebuilds the whole gallery section from scratch since adding/removing a
- *  slot changes the total count, which changes every remaining slot's size AND
- *  can shift where each one lands in the document — a partial patch can't
- *  account for that, only a full strip + re-scatter can. Safe / a no-op
- *  when there's nothing to strip. */
-function stripGalleryPhotoFigures(html: string): string {
-  if (!html || !html.includes('data-gallery-photo')) return html;
-  return html.replace(/<figure[^>]*\bdata-gallery-photo=["']\d+["'][^>]*>[\s\S]*?<\/figure>/gi, '');
 }
 
 // ── Legacy per-day placeholder cleanup ──────────────────────────────────
@@ -231,7 +145,7 @@ function upgradeDayPhotoFigures(html: string): string {
 /**
  * Upgrades an already-persisted gallery photo figure that's missing its
  * `pdf-bleed-*` modifier — which, until now, was EVERY gallery figure ever
- * saved, not just old ones. buildGalleryImageFigureHtml() has always
+ * saved, not just old ones. the old buildGalleryImageFigureHtml() always
  * included the class when generating the figure, but CKEditor's
  * GeneralHtmlSupport allow-list (see RichTextEditor.tsx's `htmlSupport.allow`)
  * never included `pdf-bleed-*` in its pattern for `figure.gallery-photo-row`
@@ -244,7 +158,7 @@ function upgradeDayPhotoFigures(html: string): string {
  * class the bleed CSS keys off of just wasn't there. Now that the allow-list
  * includes it, freshly generated figures keep their class; this patches up
  * every figure saved before that fix, computing the same slot -> variant
- * mapping buildGalleryImageFigureHtml() itself used
+ * mapping that old builder itself used
  * (galleryBleedVariantForSlot) from the slot number already stored in
  * `data-gallery-photo`, so this is a pure function of what's already saved —
  * no guessing, no reshuffling. Matches `pdf-bleed-` in the figure's own class
@@ -257,160 +171,13 @@ function upgradeGalleryPhotoFigures(html: string): string {
   return html.replace(
     /<figure class="([^"]*\bgallery-photo-row\b[^"]*)"( data-gallery-photo="(\d+)")/gi,
     (match: string, classAttr: string, attrs: string, slotStr: string) => {
+      // New page-aware layout figures (galleryPagePlanner.ts) must never get a bleed class.
+      if (/\bgallery-photo-row--layout\b/.test(classAttr)) return match;
       if (/\bpdf-bleed-(top|bottom|center)\b/.test(classAttr)) return match;
       const variant = galleryBleedVariantForSlot(Number(slotStr));
       return `<figure class="${classAttr} pdf-bleed-${variant}"${attrs}`;
     },
   );
-}
-
-/**
- * Every top-level `<h2>`/`<h3>` section heading in `container`, in document
- * order — Trip Summary, Why This Circuit Matters, Trip Highlights, Trip
- * Impact, ITINERARY, each individual `DAY NN`, Services Included/Excluded,
- * Accommodation (+ its Hotel/Homestay sub-headings), General Info, and so
- * on. These are the anchor points gallery photos actually get scattered
- * against.
- *
- * Previously this only matched `<h3>DAY NN: ...</h3>` headings, which
- * meant every gallery photo — no matter how many the office added, or how
- * the "spread across the document" math below worked out — could only ever
- * land somewhere inside the itinerary's day-by-day section, since that was
- * the only kind of anchor that existed. Every other page of the document
- * (Trip Summary, Accommodation, General Info, ...) was structurally
- * unreachable, so with only a day or two in the itinerary every photo
- * visibly piled up right under the "ITINERARY" heading — exactly the "why
- * do all my images land in the itinerary section" bug. Widening the anchor
- * set to every section heading, not just day headings, is what actually
- * lets slot 1 land near the top of the document, the last slot land near
- * the end, and everything else spread proportionally across ALL of the
- * document's pages/sections in between — matching what the doc comment
- * above GALLERY_MAX_COUNT always claimed happens ("some near the top, some
- * mid-document, some near the end") but the day-heading-only anchor set
- * could never actually deliver.
- */
-function getSectionAnchorBlocks(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>('h2, h3'));
-}
-
-/**
- * Scatters `images` (already filtered to slots within the current count,
- * sorted by slot number ascending) across `html`'s day sections — some near
- * the top of the itinerary, some in the middle, some near the end — using
- * real DOM operations on a detached, off-screen `<div>` rather than regex,
- * since this needs to walk and split across the day headings. Anchors on
- * getSectionAnchorBlocks() (every `<h2>`/`<h3>` section heading across the
- * WHOLE document, not just the itinerary's day headings) rather than every
- * generic content block, so a gallery photo always lands as a full-bleed
- * banner sitting right before a section starts — matching the sample PDF's
- * own pattern of a full-width photo at the top of a page under/before a
- * heading — and never mid-paragraph or wedged inside unrelated running
- * text the way a plain paragraph/list-item anchor could.
- *
- * Each image's target heading is simply `headings[slotIndex - 1]` (its own
- * 1-based slot number, 0-indexed and clamped to the last heading) — NOT a
- * fraction of the currently-selected total count. That distinction matters:
- * slot 1 must always land at the very first section heading — the earliest
- * point in the body, right after the cover — regardless of whether the
- * office picked 1 image or 10. A `fraction = slot / (totalSelected + 1)`
- * scheme (the previous approach) would instead slide slot 1 toward the
- * MIDDLE of the document whenever a small total count was picked (e.g.
- * with only 1 image selected, fraction = 1/2 lands it on a mid-document
- * heading, not the first one) — exactly the "first image doesn't start at
- * the top of the second page" bug. Keying purely off the slot's own number
- * makes every slot's target heading fixed and independent of how many
- * other slots are currently selected: slot 1 -> heading[0] (top of the
- * first body page, i.e. the PDF's 2nd page after the cover), slot 2 ->
- * heading[1] (bottom of the next page), slot 3 -> heading[2] (a centered
- * banner further in), slot 4 -> heading[3] (top again, like slot 1), and
- * so on — combined with galleryBleedVariantForSlot's top/bottom/center
- * rotation, this reproduces the sample PDF's "top photo, bottom photo,
- * mid-page banner, top photo, ..." pattern deterministically. Multiple
- * images that resolve to the same heading (more slots than headings) are
- * inserted one after another in slot order (tracked via `cursors`),
- * stacked together right before that heading, instead of piling up in
- * reverse order.
- */
-function applyGalleryImagesToHtml(html: string, images: ItineraryPdfImage[], totalCount: number): string {
-  if (!images.length || typeof document === 'undefined') return html;
-
-  const container = document.createElement('div');
-  container.innerHTML = html;
-  const sectionHeadings = getSectionAnchorBlocks(container);
-
-  if (!sectionHeadings.length) {
-    // No section headings to anchor on at all (e.g. a stripped-down body
-    // with no h2/h3 in it) — fall back to the generic content blocks so
-    // images still land somewhere sensible instead of not appearing.
-    const blocks = getEditorSyncBlocks(container);
-    if (!blocks.length) {
-      for (const img of images) {
-        container.insertAdjacentHTML(
-          'beforeend',
-          buildGalleryImageFigureHtml(img.sortOrder, totalCount, img.imageUrl, img.caption),
-        );
-      }
-      return container.innerHTML;
-    }
-    const fallbackCursors = new Map<number, Element>();
-    images.forEach((img) => {
-      const blockIndex = Math.min(blocks.length - 1, Math.max(0, img.sortOrder - 1));
-      const anchor = fallbackCursors.get(blockIndex) ?? blocks[blockIndex];
-      const figureHtml = buildGalleryImageFigureHtml(img.sortOrder, totalCount, img.imageUrl, img.caption);
-      anchor.insertAdjacentHTML('afterend', figureHtml);
-      const inserted = anchor.nextElementSibling;
-      if (inserted) fallbackCursors.set(blockIndex, inserted);
-    });
-    return container.innerHTML;
-  }
-
-  // Anchor each image just before a section heading — banner sits at the
-  // top of that section, spread across the WHOLE document (not just the
-  // itinerary's day headings) so images land on different pages throughout
-  // — Trip Summary, individual days, Accommodation, General Info, etc.
-  const cursors = new Map<number, Element>();
-  images.forEach((img) => {
-    const headingIndex = Math.min(sectionHeadings.length - 1, Math.max(0, img.sortOrder - 1));
-    const heading = sectionHeadings[headingIndex];
-    const figureHtml = buildGalleryImageFigureHtml(img.sortOrder, totalCount, img.imageUrl, img.caption);
-    const previouslyInserted = cursors.get(headingIndex);
-    if (previouslyInserted) {
-      // Another gallery image already landed on this same heading — stack
-      // this one right after it (still before the heading), keeping
-      // multiple images at one boundary in slot order.
-      previouslyInserted.insertAdjacentHTML('afterend', figureHtml);
-      const inserted = previouslyInserted.nextElementSibling;
-      if (inserted) cursors.set(headingIndex, inserted);
-    } else {
-      heading.insertAdjacentHTML('beforebegin', figureHtml);
-      const inserted = heading.previousElementSibling;
-      if (inserted) cursors.set(headingIndex, inserted);
-    }
-  });
-
-  return container.innerHTML;
-}
-
-/**
- * Rebuilds the ENTIRE gallery section of `html` from `allImages` (the
- * full, freshly-fetched image list off the itinerary) and `count` (the
- * office's current "Number of images" selection) — strips whatever gallery
- * figures are already there and re-scatters from scratch. See
- * stripGalleryPhotoFigures's doc comment for why this can't be a partial
- * patch. Images whose slot number exceeds
- * `count` (left over from a higher count the office has since dialled back
- * down) are excluded, not just left in place — GalleryImagesPanel is
- * responsible for actually deleting those rows server-side too (see
- * handleGalleryCountChange below) so they don't silently reappear if the
- * count is raised again later.
- */
-function regenerateGalleryFigures(html: string, allImages: ItineraryPdfImage[], count: number): string {
-  const stripped = stripGalleryPhotoFigures(html);
-  const gallery = allImages
-    .filter((img) => img.dayNumber === 0 && img.sortOrder >= 1 && img.sortOrder <= count)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-  if (!gallery.length) return stripped;
-  return applyGalleryImagesToHtml(stripped, gallery, count);
 }
 
 // ── Built-in section photos ("Namaste from Nepal", "Trip Summary", "Trip
@@ -744,6 +511,69 @@ export function ItineraryPdfEditor({
   // listed in the panel, so their slot count is a constant.
   const [galleryCount, setGalleryCount] = useState(0);
   const sectionCount = SECTION_PHOTO_COUNT;
+
+  // ── Extra-image placement (galleryPagePlanner) ───────────────────────────
+  // Placement needs a real pagination pass, so it is async. `bodyHtmlRef`
+  // always holds the latest body; if the office types while the planner is
+  // running, the plan is re-run on the newer text instead of overwriting it.
+  const bodyHtmlRef = useRef('');
+  bodyHtmlRef.current = bodyHtml;
+  const placeRunRef = useRef(0);
+  const [placingGallery, setPlacingGallery] = useState(false);
+
+  const replanGallery = async (images: ItineraryPdfImage[], count: number, baseOverride?: string) => {
+    const run = ++placeRunRef.current;
+    const gallery = images
+      .filter((img) => img.dayNumber === 0 && img.sortOrder >= 1 && img.sortOrder <= count)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+
+    // Nothing to place: just clear any extra-image figures.
+    if (!gallery.length) {
+      setBodyHtml((prev) => stripGalleryFigures(prev));
+      setDirty(true);
+      setPlacingGallery(false);
+      return;
+    }
+
+    setPlacingGallery(true);
+    try {
+      let base = baseOverride ?? bodyHtmlRef.current;
+      let result = await planGalleryPlacement(
+        base,
+        gallery.map((img) => ({ sortOrder: img.sortOrder, imageUrl: img.imageUrl, caption: img.caption })),
+      );
+      // Text changed while planning? Plan again on the new text (max 3 tries)
+      // so nothing typed in the meantime is lost.
+      for (let tries = 0; tries < 3 && run === placeRunRef.current && bodyHtmlRef.current !== base; tries++) {
+        base = bodyHtmlRef.current;
+        result = await planGalleryPlacement(
+          base,
+          gallery.map((img) => ({ sortOrder: img.sortOrder, imageUrl: img.imageUrl, caption: img.caption })),
+        );
+      }
+      if (run !== placeRunRef.current) return; // a newer request took over
+      if (bodyHtmlRef.current !== base) {
+        toast({ title: 'Extra images not placed', description: 'The text changed while placing — change the image count again.', variant: 'destructive' });
+        return;
+      }
+      setBodyHtml(result.html);
+      bodyHtmlRef.current = result.html;
+      setDirty(true);
+      if (result.unplaced.length) {
+        toast({
+          title: 'Some extra images could not be placed',
+          description: `Not enough suitable image-less pages for image ${result.unplaced.join(', ')}.`,
+          variant: 'destructive',
+        });
+      }
+    } catch {
+      if (run === placeRunRef.current) {
+        toast({ title: 'Could not place extra images', variant: 'destructive' });
+      }
+    } finally {
+      if (run === placeRunRef.current) setPlacingGallery(false);
+    }
+  };
   // Tone applied by "Generate with AI" — the office picks this from the
   // dropdown before firing Descriptive Itinerary / Client Itinerary; sent through on
   // every aiRephraseBody call so the model replies using that tone only.
@@ -774,13 +604,18 @@ export function ItineraryPdfEditor({
       0,
     );
     setGalleryCount(Math.min(highestGallerySlot, GALLERY_MAX_COUNT));
-    setBodyHtml(
-      applySectionPhotosToHtml(
-        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(data.bodyHtml))),
-        data.images,
-        SECTION_PHOTO_COUNT,
-      ),
+    const initialHtml = applySectionPhotosToHtml(
+      upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(data.bodyHtml))),
+      data.images,
+      SECTION_PHOTO_COUNT,
     );
+    setBodyHtml(initialHtml);
+    bodyHtmlRef.current = initialHtml;
+    // Documents saved with the OLD heading-based placement are re-arranged
+    // with the page-aware layout once on open (marks the document unsaved).
+    if (hasLegacyGalleryFigures(initialHtml)) {
+      void replanGallery(data.images, Math.min(highestGallerySlot, GALLERY_MAX_COUNT), initialHtml);
+    }
   }, [data?.itinerary.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const coverImage = data?.images.find((i) => i.dayNumber === null) ?? null;
@@ -844,7 +679,7 @@ export function ItineraryPdfEditor({
 
   // ── Gallery images ──────────────────────────────────────────────────────
   // Uploading into a slot always rebuilds the WHOLE gallery section (see
-  // regenerateGalleryFigures's doc comment) rather than swapping just that
+  // replanGallery()'s doc comment) rather than swapping just that
   // one figure's src in place — a newly-filled slot can shift where every
   // other slot's figure lands once there's one more image to spread across
   // the document.
@@ -853,8 +688,7 @@ export function ItineraryPdfEditor({
       itineraryApi.uploadImage(itineraryId, file, 0, undefined, slotIndex),
     onSuccess: ({ images }) => {
       invalidate();
-      setBodyHtml((prev) => regenerateGalleryFigures(prev, images, galleryCount));
-      setDirty(true);
+      void replanGallery(images, galleryCount);
       toast({ title: 'Gallery image updated' });
     },
     onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
@@ -954,26 +788,24 @@ export function ItineraryPdfEditor({
   /** Per-slot "remove" button on a filled GallerySlotTile. */
   const handleRemoveGallerySlot = (image: ItineraryPdfImage) => {
     const remaining = galleryImages.filter((img) => img.id !== image.id);
-    setBodyHtml((prev) => regenerateGalleryFigures(prev, remaining, galleryCount));
-    setDirty(true);
+    void replanGallery(remaining, galleryCount);
     deleteGalleryImageMutation.mutate(image.id);
   };
 
   /**
    * "Number of images" dropdown in GalleryImagesPanel. Raising the count
    * just reveals more empty slots — nothing to upload yet, nothing to
-   * regenerate. Lowering it also deletes the now-out-of-range slot images
+   * re-plan. Lowering it also deletes the now-out-of-range slot images
    * server-side (not just visually), so they don't quietly reappear if the
-   * count is raised again later, and re-scatters the remaining slots'
-   * figures since their size/position depends on the new (smaller) total
-   * count.
+   * count is raised again later, and re-plans the remaining images.
    */
   const handleGalleryCountChange = (nextCount: number) => {
     const toRemove = galleryImages.filter((img) => img.sortOrder > nextCount);
     const toKeep = galleryImages.filter((img) => img.sortOrder <= nextCount);
     setGalleryCount(nextCount);
-    setBodyHtml((prev) => regenerateGalleryFigures(prev, toKeep, nextCount));
-    setDirty(true);
+    // Raising the count only reveals empty slots (a slot's layout depends on
+    // its own number, not on the total), so only re-plan when slots are dropped.
+    if (toRemove.length) void replanGallery(toKeep, nextCount);
     toRemove.forEach((img) => deleteGalleryImageMutation.mutate(img.id));
   };
 
@@ -1337,8 +1169,13 @@ export function ItineraryPdfEditor({
       )}
 
       {/* Images — cover photo + the office-picked count of extra gallery
-         images, auto-scattered through the document (see the "Gallery
-         images" doc comment above for the placement rules). */}
+         images, placed on image-less pages (see the "Gallery images"
+         doc comment above for the placement rules). */}
+      {placingGallery && (
+        <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Placing extra images…
+        </div>
+      )}
       <GalleryImagesPanel
         coverImage={coverImage}
         onUploadCover={(file) => uploadCoverMutation.mutate(file)}
@@ -1521,7 +1358,7 @@ const GALLERY_COUNT_OPTIONS = Array.from({ length: GALLERY_MAX_COUNT + 1 }, (_, 
  *    "Number of images" dropdown, scattered through the document.
  *  - Logos: the left/right logos printed in the page header and on the cover.
  * Each tile uploads/replaces exactly one slot. See handleGalleryCountChange /
- * applySectionPhotosToHtml / regenerateGalleryFigures in the parent for how a
+ * applySectionPhotosToHtml / replanGallery in the parent for how a
  * slot lands in the document.
  */
 function GalleryImagesPanel({

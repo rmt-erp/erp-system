@@ -420,6 +420,99 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
 .gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }
 
+/* ── Extra-image page layouts (galleryPagePlanner.ts) ────────────────────────
+   The planner puts extra images ONLY on pages that have no image, one
+   image-less page apart, rotating left -> bottom -> top -> right, each laid
+   out like the built-in photos: left/right like the Namaste / Trip Summary
+   side photo, bottom like the Trip Summary wide photo, top like the Trip
+   Highlights photo. Sizes MUST stay identical to the constants at the top of
+   galleryPagePlanner.ts and to bodyStyles() in itinerary-pdf.service.ts.
+   Every layout figure OPENS its page (top/left/right: break-before) or ENDS it
+   (bottom: break-after), and the block right after the figure never forces a
+   second break (the `+ *` rule) — so a figure can't end up alone on a page. */
+.gallery-photo-row.gallery-photo-row--layout {
+  width: 100%;
+  margin: 0;
+  clear: both;
+}
+.gallery-photo-row--layout .gallery-photo-img {
+  display: block;
+  object-fit: cover;
+  border-radius: 0;
+  max-width: none;
+}
+.gallery-photo-row--layout + * {
+  break-before: auto !important;
+  page-break-before: auto !important;
+}
+/* top — full content width, like the Trip Highlights photos */
+.gallery-photo-row--layout-top {
+  height: 215px;
+  margin: 0 0 24px !important;
+  overflow: hidden;
+  break-before: page;
+  page-break-before: always;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.gallery-photo-row--layout-top .gallery-photo-img {
+  width: 100%;
+  height: 100%;
+}
+/* bottom — full content width, like the Trip Summary wide photo */
+.gallery-photo-row--layout-bottom {
+  height: 240px;
+  margin: 26px 0 0 !important;
+  overflow: hidden;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  break-after: page;
+  page-break-after: always;
+}
+.gallery-photo-row--layout-bottom .gallery-photo-img {
+  width: 100%;
+  height: 100%;
+}
+/* bottom, pinned toward the foot of the page — the planner adds a lift class
+   (24px per step, same constants as LIFT_STEP_PX in galleryPagePlanner.ts) */
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-1 { margin-top: 50px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-2 { margin-top: 74px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-3 { margin-top: 98px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-4 { margin-top: 122px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-5 { margin-top: 146px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-6 { margin-top: 170px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-7 { margin-top: 194px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-8 { margin-top: 218px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-9 { margin-top: 242px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-10 { margin-top: 266px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-11 { margin-top: 290px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-12 { margin-top: 314px !important; }
+/* left / right — the figure is a zero-height block that opens the page; the
+   photo inside it floats out so the following text wraps beside it. (The
+   page break sits on the block, never on the float: Paged.js ignores
+   floats when it decides where a page ends.) */
+.gallery-photo-row--layout-left,
+.gallery-photo-row--layout-right {
+  height: 0;
+  margin: 0 !important;
+  overflow: visible;
+  break-before: page;
+  page-break-before: always;
+}
+.gallery-photo-row--layout-left .gallery-photo-img,
+.gallery-photo-row--layout-right .gallery-photo-img {
+  width: 300px;
+  height: 520px;
+}
+.gallery-photo-row--layout-left .gallery-photo-img {
+  float: left;
+  margin: 0 30px 20px 0;
+}
+.gallery-photo-row--layout-right .gallery-photo-img {
+  float: right;
+  margin: 0 0 20px 30px;
+}
+
 a { color: inherit; }
 
 /* ── "Namaste from Nepal" intro page (see buildChnIntroHtml) ───────────── */
