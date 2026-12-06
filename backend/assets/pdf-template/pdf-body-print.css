@@ -4,49 +4,31 @@
 
 @page {
   size: A4;
-  /* Bottom margin MUST stay 130px, matching FOOTER_BAND_HEIGHT in
+  /* Bottom margin MUST stay 60px, matching FOOTER_BAND_HEIGHT in
      backend/itinerary/services/itinerary-pdf.service.ts (used for the real
-     Puppeteer page.pdf() margin on the download) and header/footerTemplate()
-     there. This used to say 90px here only — a leftover from before the
-     footer band grew to 130px on the backend side, never carried over to
-     this file — so the live preview was paginating every page 40px
-     "shorter" at the bottom than the actual downloaded PDF. That divergence
-     is also exactly what let .pdf-bleed-bottom's cancelling margin below
-     drift out of sync with its own @page box (see that rule's comment). */
-  margin: 110px 60px 130px 60px;
+     PDF's bottom padding). There is no footer any more — it is just white
+     space. Top margin 130px = HEADER_BAND_HEIGHT there (10px orange bar +
+     ~34px clear space above and below the 52px logos). */
+  margin: 130px 60px 60px 60px;
 }
 
 @page {
-  @top-left {
+  /* Orange bar across the very top of every body page (the cover page is
+     rendered separately and has none). Mirrors .pdf-header-band::before in
+     itinerary-pdf.service.ts. */
+  background: linear-gradient(#f7941c, #f7941c) top left / 100% 10px no-repeat;
+}
+
+@page {
+  /* Header on every page: Royal Mountain Travel Nepal + Travelife Certified,
+     centred side by side at the same height (one combined image,
+     bottom-anchored in the top margin). */
+  @top-center {
     content: "";
-    /* height grew from 40px to 74px, logo anchored to the BOTTOM of that
-       taller box (not top, not an offset). The previous version tried a
-       `background-position` offset inside a still-40px-tall box — that
-       only shifts the image, it doesn't add room, so most of the logo
-       ended up below the box's own bottom edge and got clipped off
-       (visible as "only half the logo showing"). Growing the box's actual
-       height and bottom-anchoring the logo leaves genuine, unclipped
-       whitespace above it — width stays the limiting dimension for
-       background-size: contain, so the logo itself renders at the same
-       size as before, just with a real 34px gap on top of it now. */
-    background: url("/pdf-assets/header-logo-left.png") no-repeat left bottom;
+    background: url("/pdf-assets/itinerary-header-logos.png") no-repeat center center;
     background-size: contain;
-    width: 160px;
-    height: 74px;
-  }
-  @top-right {
-    content: "";
-    background: url("/pdf-assets/header-logo-right.png") no-repeat right bottom;
-    background-size: contain;
-    width: 130px;
-    height: 74px;
-  }
-  @bottom-center {
-    content: "";
-    background: url("/pdf-assets/footer-strip.jpg") no-repeat center;
-    background-size: cover;
-    width: 100%;
-    height: 50px;
+    width: 360px;
+    height: 120px; /* 130px margin minus the 10px orange bar → logos centred in the rest */
   }
 }
 
@@ -54,22 +36,38 @@ html, body {
   margin: 0;
   padding: 0;
   color: #000;
-  font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif;
-  font-size: 11.5pt;
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
   line-height: 1.5;
 }
 
 h2 {
-  font-size: 13pt;
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 34px;
   font-weight: 700;
-  text-decoration: underline;
-  margin: 22px 0 10px;
+  line-height: 1.1;
+  text-decoration: none;
+  color: #000;
+  margin: 0 0 26px;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+h2 em {
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
 }
 
 h3 {
-  font-size: 12pt;
-  font-weight: 700;
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10.5pt;
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+  text-decoration: none;
   margin: 18px 0 6px;
+  break-after: avoid;
+  page-break-after: avoid;
 }
 
 h4 {
@@ -78,18 +76,28 @@ h4 {
   margin: 16px 0 6px;
 }
 
-p { margin: 0 0 10px; }
+p {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  margin: 0 0 10px;
+}
 
 mark { background: #FFFF00; padding: 0 2px; }
 
 ul, ol { margin: 0 0 14px; padding-left: 20px; }
-li { margin-bottom: 6px; }
+li {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
 
 table {
   width: 100%;
   border-collapse: collapse;
   margin: 10px 0 20px;
-  font-size: 11pt;
+  font-size: 10pt;
 }
 table th, table td {
   border: 1px solid #000;
@@ -97,6 +105,43 @@ table th, table td {
   text-align: left;
 }
 table th { font-weight: 700; }
+
+/* Tables in the generated body (Accommodation, Land Package quotes, flights)
+   — same look as the Trip Overview table. Mirrors bodyStyles() in
+   itinerary-pdf.service.ts. */
+table.chn-table {
+  border-collapse: separate;
+  border-spacing: 0 6px;
+  margin: 10px 0 20px;
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+}
+table.chn-table th, table.chn-table td {
+  border: 0;
+  text-align: left;
+  vertical-align: middle;
+}
+table.chn-table th {
+  font-size: 7pt;
+  letter-spacing: 2.5px;
+  font-weight: 700;
+  color: #000;
+  padding: 0 10px 10px;
+}
+table.chn-table td {
+  font-size: 10pt;
+  line-height: 1.35;
+  padding: 12px 10px;
+}
+table.chn-table th:last-child, table.chn-table td:last-child { text-align: center; }
+table.chn-table tbody tr:nth-child(odd) td { background: #fdf6e8; }
+table.chn-table td p { margin: 0; }
+/* Long tables may break across pages (row by row, header repeats) instead of
+   being pushed whole onto the next page — which is what used to strand the
+   heading above it at the bottom of one page with the table on the next. */
+table.chn-table,
+figure.table { break-inside: auto; page-break-inside: auto; }
+table.chn-table thead { display: table-header-group; }
+table.chn-table tr { break-inside: avoid; page-break-inside: avoid; }
 
 figure { margin: 10px 0; }
 figure img, img { max-width: 100%; height: auto; }
@@ -252,7 +297,7 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
    itinerary-pdf.service.ts) — one modifier class, applied to whichever
    full-width photo row it's paired with, instead of two near-identical
    rule sets that could silently drift apart. The @page rule above sets
-   margin: 110px 60px 130px 60px (top/right/bottom/left).
+   margin: 130px 60px 60px 60px (top/right/bottom/left).
 
    BANNER_HEIGHT_PX is a fixed 300px — roughly 27% of the ~1120px A4 page
    height, inside the requested 20-30% band. "top" and "bottom" each cancel
@@ -276,7 +321,7 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .day-photo-row.pdf-bleed-top {
   width: calc(100% + 120px);
   height: 300px;
-  margin: -110px -60px 20px -60px;
+  margin: -130px -60px 20px -60px;
   overflow: hidden;
   break-before: page;
   break-inside: avoid;
@@ -289,7 +334,7 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .day-photo-row.pdf-bleed-bottom {
   width: calc(100% + 120px);
   height: 300px;
-  margin: 20px -60px -130px -60px;
+  margin: 20px -60px -60px -60px;
   overflow: hidden;
   break-after: page;
   break-inside: avoid;
@@ -376,4 +421,623 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
 .gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }
 
+/* ── Extra-image page layouts (galleryPagePlanner.ts) ────────────────────────
+   The planner puts extra images ONLY on pages that have no image, one
+   image-less page apart, rotating left -> bottom -> top -> right, each laid
+   out like the built-in photos: left/right like the Namaste / Trip Summary
+   side photo, bottom like the Trip Summary wide photo, top like the Trip
+   Highlights photo. Sizes MUST stay identical to the constants at the top of
+   galleryPagePlanner.ts and to bodyStyles() in itinerary-pdf.service.ts.
+   Every layout figure OPENS its page (top/left/right: break-before) or ENDS it
+   (bottom: break-after), and the block right after the figure never forces a
+   second break (the `+ *` rule) — so a figure can't end up alone on a page. */
+.gallery-photo-row.gallery-photo-row--layout {
+  width: 100%;
+  margin: 0;
+  clear: both;
+}
+.gallery-photo-row--layout .gallery-photo-img {
+  display: block;
+  object-fit: cover;
+  border-radius: 0;
+  max-width: none;
+}
+.gallery-photo-row--layout + * {
+  break-before: auto !important;
+  page-break-before: auto !important;
+}
+/* top — full content width, like the Trip Highlights photos */
+.gallery-photo-row--layout-top {
+  height: 215px;
+  margin: 0 0 24px !important;
+  overflow: hidden;
+  break-before: page;
+  page-break-before: always;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.gallery-photo-row--layout-top .gallery-photo-img {
+  width: 100%;
+  height: 100%;
+}
+/* bottom — full content width, like the Trip Summary wide photo */
+.gallery-photo-row--layout-bottom {
+  height: 240px;
+  margin: 26px 0 0 !important;
+  overflow: hidden;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  break-after: page;
+  page-break-after: always;
+}
+.gallery-photo-row--layout-bottom .gallery-photo-img {
+  width: 100%;
+  height: 100%;
+}
+/* bottom, pinned toward the foot of the page — the planner adds a lift class
+   (24px per step, same constants as LIFT_STEP_PX in galleryPagePlanner.ts) */
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-1 { margin-top: 50px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-2 { margin-top: 74px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-3 { margin-top: 98px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-4 { margin-top: 122px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-5 { margin-top: 146px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-6 { margin-top: 170px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-7 { margin-top: 194px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-8 { margin-top: 218px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-9 { margin-top: 242px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-10 { margin-top: 266px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-11 { margin-top: 290px !important; }
+.gallery-photo-row--layout-bottom.gallery-photo-row--lift-12 { margin-top: 314px !important; }
+/* left / right — the figure is a zero-height block that opens the page; the
+   photo inside it floats out so the following text wraps beside it. (The
+   page break sits on the block, never on the float: Paged.js ignores
+   floats when it decides where a page ends.) */
+.gallery-photo-row--layout-left,
+.gallery-photo-row--layout-right {
+  height: 0;
+  margin: 0 !important;
+  overflow: visible;
+  break-before: page;
+  page-break-before: always;
+}
+.gallery-photo-row--layout-left .gallery-photo-img,
+.gallery-photo-row--layout-right .gallery-photo-img {
+  width: 300px;
+  height: 520px;
+}
+.gallery-photo-row--layout-left .gallery-photo-img {
+  float: left;
+  margin: 0 30px 20px 0;
+}
+.gallery-photo-row--layout-right .gallery-photo-img {
+  float: right;
+  margin: 0 0 20px 30px;
+}
+
 a { color: inherit; }
+
+/* ── "Namaste from Nepal" intro page (see buildChnIntroHtml) ───────────── */
+.chn-namaste {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  break-before: page;
+  break-after: page;
+  break-inside: avoid;
+  page-break-before: always;
+  page-break-after: always;
+  page-break-inside: avoid;
+}
+.chn-namaste h2.chn-namaste-title {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+  color: #000;
+  margin: 0 0 18px;
+}
+.chn-namaste h2.chn-namaste-title em,
+.chn-namaste .chn-present-title em {
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+}
+.chn-namaste .chn-namaste-cols {
+  display: flex;
+  align-items: stretch;
+  gap: 30px;
+  min-height: 700px;
+}
+.chn-namaste .chn-namaste-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chn-namaste .chn-namaste-col p {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.4;
+  text-align: justify;
+  margin: 0 0 12px;
+}
+.chn-namaste .chn-dropcap {
+  float: left;
+  font-size: 84px;
+  line-height: 0.8;
+  font-weight: 400;
+  color: #f7941c;
+  margin: 6px 10px 0 0;
+}
+.chn-namaste a,
+.chn-namaste .chn-link {
+  color: #000;
+  text-decoration: underline;
+}
+.chn-namaste figure.chn-namaste-photo {
+  flex: 1 1 auto;
+  min-height: 260px;
+  margin: 16px 0 0;
+  overflow: hidden;
+}
+.chn-namaste img.chn-namaste-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: center top;
+}
+.chn-namaste .chn-namaste-present {
+  margin-top: auto;
+}
+.chn-namaste .chn-namaste-col p.chn-present-title {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: left;
+  margin: 0 0 6px;
+}
+.chn-namaste .chn-namaste-col p.chn-present-sub {
+  font-size: 15px;
+  font-style: italic;
+  color: #6f675f;
+  text-align: left;
+  margin: 0;
+}
+
+/* ── "Trip Summary" page (see buildOpeningSectionsHtml) ─────────────────── */
+.chn-summary {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  break-before: page;
+  break-after: page;
+  break-inside: avoid;
+  page-break-before: always;
+  page-break-after: always;
+  page-break-inside: avoid;
+}
+.chn-summary .chn-summary-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 30px;
+}
+.chn-summary .chn-summary-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.chn-summary h2.chn-summary-title {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+  color: #000;
+  margin: 0 0 18px;
+}
+.chn-summary h2.chn-summary-title em {
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+}
+.chn-summary .chn-summary-text p {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  text-align: justify;
+  margin: 0 0 16px;
+}
+.chn-summary figure.chn-summary-photo-tall {
+  flex: 0 0 300px;
+  width: 300px;
+  height: 560px;
+  margin: 0;
+  overflow: hidden;
+}
+.chn-summary figure.chn-summary-photo-wide {
+  width: 100%;
+  height: 240px;
+  margin: 26px 0 0;
+  overflow: hidden;
+}
+.chn-summary img.chn-summary-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: center;
+}
+
+/* ── "Trip Highlights" page (see buildOpeningSectionsHtml) ───────────────── */
+.chn-highlights {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  break-before: page;
+  break-after: page;
+  page-break-before: always;
+  page-break-after: always;
+}
+.chn-highlights .chn-highlights-photos {
+  display: flex;
+  gap: 10px;
+  height: 215px;
+}
+.chn-highlights figure.chn-highlights-photo {
+  margin: 0;
+  overflow: hidden;
+  height: 100%;
+}
+.chn-highlights figure.chn-highlights-photo-left { flex: 0 0 40%; }
+.chn-highlights figure.chn-highlights-photo-right { flex: 1 1 0; }
+.chn-highlights img.chn-highlights-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+.chn-highlights h2.chn-highlights-title {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+  color: #000;
+  margin: 34px 0 22px;
+}
+.chn-highlights h2.chn-highlights-title em {
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+}
+.chn-highlights .chn-highlights-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 34px;
+}
+.chn-highlights .chn-highlight {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  margin: 0 0 18px;
+}
+.chn-highlights h3.chn-highlight-title {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10.5pt;
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+  text-decoration: none;
+  margin: 0 0 6px;
+}
+.chn-highlights .chn-highlight p {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  text-align: justify;
+  margin: 0;
+}
+
+/* ── "Trip Overview" page (see buildTripOverviewHtml) ────────────────────── */
+.chn-overview {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  break-before: page;
+  page-break-before: always;
+}
+.chn-overview p.chn-ov-range {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 8pt;
+  font-style: normal;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: #f7941c;
+  margin: 0 0 4px;
+}
+.chn-overview h2.chn-ov-title {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+  color: #000;
+  margin: 0 0 26px;
+}
+.chn-overview h2.chn-ov-title em {
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+}
+.chn-overview .chn-ov-head,
+.chn-overview .chn-ov-row {
+  display: grid;
+  grid-template-columns: 42px 100px 1fr 150px;
+  column-gap: 10px;
+  align-items: center;
+}
+.chn-overview .chn-ov-head {
+  font-size: 7pt;
+  letter-spacing: 2.5px;
+  font-weight: 700;
+  color: #000;
+  padding: 0 10px 10px;
+}
+.chn-overview .chn-ov-head .chn-ov-day,
+.chn-overview .chn-ov-head .chn-ov-date,
+.chn-overview .chn-ov-head .chn-ov-acc { text-align: center; }
+.chn-overview .chn-ov-head .chn-ov-day,
+.chn-overview .chn-ov-head .chn-ov-date {
+  font-size: 7pt;
+  font-style: normal;
+  font-weight: 700;
+  color: #000;
+}
+.chn-overview .chn-ov-row {
+  padding: 12px 10px;
+  margin: 0 0 6px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.chn-overview .chn-ov-row:nth-of-type(even) { background: #fdf6e8; }
+.chn-overview .chn-ov-day {
+  text-align: center;
+  font-size: 10pt;
+  font-weight: 700;
+  color: #f7941c;
+}
+.chn-overview .chn-ov-date {
+  text-align: center;
+  font-size: 9pt;
+  font-style: italic;
+  color: #7a756f;
+}
+/* The date is plain editable text in the document editor; CKEditor keeps it
+   wrapped in a <p>, so neutralise that paragraph's default margin. */
+.chn-overview .chn-ov-date p { margin: 0; }
+.chn-overview .chn-ov-act p,
+.chn-overview .chn-ov-acc p {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.35;
+  margin: 0;
+}
+.chn-overview .chn-ov-acc { text-align: center; }
+.chn-overview .chn-ov-acc p {
+  font-size: 10pt;
+  color: #6f7380;
+}
+/* "Day by Day Itinerary" rows: a bold activity title followed by its
+   description paragraphs. Only matches cells that contain a bold title,
+   so the Trip Overview rows above are untouched. */
+.chn-overview .chn-ov-act p:has(> strong) ~ p:not(:has(> strong)) {
+  font-size: 10pt;
+  line-height: 1.45;
+  color: #4a4640;
+  margin: 3px 0 0;
+}
+.chn-overview .chn-ov-act p:has(> strong) {
+  font-size: 10pt;
+  color: #000;
+  margin: 10px 0 0;
+}
+.chn-overview .chn-ov-act p:has(> strong):first-child { margin-top: 0; }
+
+/* ── "Why travel with us" page (see WHY_TRAVEL_WITH_US_HTML) ─────────────── */
+.chn-why {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  break-before: page;
+  break-after: page;
+  page-break-before: always;
+  page-break-after: always;
+}
+.chn-why h2.chn-why-title {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+  color: #000;
+  margin: 0 0 26px;
+}
+.chn-why h2.chn-why-title em {
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+}
+.chn-why .chn-why-row {
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  margin: 0 0 20px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.chn-why .chn-why-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.chn-why h3.chn-why-heading {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10.5pt;
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+  text-decoration: none;
+  margin: 0 0 8px;
+}
+.chn-why .chn-why-text p {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  text-align: justify;
+  margin: 0;
+}
+.chn-why figure.chn-why-photo {
+  flex: 0 0 44%;
+  position: relative;
+  min-height: 150px;
+  margin: 0;
+  overflow: hidden;
+}
+.chn-why img.chn-why-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+
+/* ── "Additional Information" pages (see ADDITIONAL_INFORMATION_HTML) ────── */
+.chn-addinfo {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  break-before: page;
+  break-after: page;
+  page-break-before: always;
+  page-break-after: always;
+}
+.chn-addinfo h2.chn-addinfo-title {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+  color: #000;
+  margin: 0 0 34px;
+}
+.chn-addinfo h2.chn-addinfo-title em {
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+}
+.chn-addinfo h3.chn-addinfo-heading {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10.5pt;
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+  text-decoration: none;
+  margin: 30px 0 12px;
+  padding-left: 8px;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+.chn-addinfo p,
+.chn-addinfo li {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  text-align: justify;
+  margin: 0 0 14px;
+}
+.chn-addinfo ul {
+  margin: 0 0 14px;
+  padding-left: 22px;
+}
+.chn-addinfo li { margin: 0 0 4px; }
+
+/* Section titles in the generated body: every <h2> (Accommodation, Wellness,
+   Meals, Weather Information, ...) uses the exact same title style as the
+   Namaste / Trip Summary titles above. Extra air above a title that follows
+   a paragraph/list so back-to-back sections don't collide. */
+p + h2, ul + h2, ol + h2 { margin-top: 30px; }
+
+/* "Quotes for Land Package": the title always starts its own page and the
+   price table follows straight after it. The generic h2 keep-with-next
+   (break-after: avoid) is switched off for this one title — with a tall table
+   (one row per person in the group) it is what left the title alone on a page
+   with the table pushed to the next one. The table itself still splits row
+   by row and repeats its header. */
+h2.chn-quotes-title {
+  break-before: page;
+  page-break-before: always;
+  break-after: auto;
+  page-break-after: auto;
+}
+h2.chn-quotes-title + figure.table,
+h2.chn-quotes-title + table.chn-table { break-before: auto; page-break-before: auto; }
+
+/* ── "Our Partners" page (see OUR_PARTNERS_HTML) ─────────────────────── */
+.chn-partners {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  break-before: page;
+  break-after: page;
+  page-break-before: always;
+  page-break-after: always;
+}
+.chn-partners .chn-partners-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  column-gap: 24px;
+  row-gap: 34px;
+  margin-top: 10px;
+}
+.chn-partners .chn-partner {
+  text-align: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.chn-partners figure.chn-partner-logo {
+  height: 110px;
+  margin: 0 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.chn-partners img.chn-partner-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.chn-partners p.chn-partner-name {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  font-size: 10.5pt;
+  font-style: italic;
+  font-weight: 400;
+  color: #f7941c;
+  margin: 0 0 8px;
+}
+.chn-partners p.chn-partner-text {
+  font-size: 10pt;
+  line-height: 1.5;
+  text-align: center;
+  margin: 0 0 12px;
+}
+.chn-partners p.chn-partner-site {
+  font-size: 10pt;
+  line-height: 1.5;
+  text-align: center;
+  margin: 0;
+}
+.chn-partners p.chn-partner-site a {
+  font-style: italic;
+  color: #f7941c;
+  text-decoration: underline;
+}
