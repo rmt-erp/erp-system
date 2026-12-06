@@ -7,8 +7,9 @@
   /* Bottom margin MUST stay 60px, matching FOOTER_BAND_HEIGHT in
      backend/itinerary/services/itinerary-pdf.service.ts (used for the real
      PDF's bottom padding). There is no footer any more — it is just white
-     space. Top margin 110px = HEADER_BAND_HEIGHT there. */
-  margin: 110px 60px 60px 60px;
+     space. Top margin 130px = HEADER_BAND_HEIGHT there (10px orange bar +
+     ~34px clear space above and below the 52px logos). */
+  margin: 130px 60px 60px 60px;
 }
 
 @page {
@@ -24,10 +25,10 @@
      bottom-anchored in the top margin). */
   @top-center {
     content: "";
-    background: url("/pdf-assets/itinerary-header-logos.png") no-repeat center bottom;
+    background: url("/pdf-assets/itinerary-header-logos.png") no-repeat center center;
     background-size: contain;
     width: 360px;
-    height: 74px;
+    height: 120px; /* 130px margin minus the 10px orange bar → logos centred in the rest */
   }
 }
 
@@ -296,7 +297,7 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
    itinerary-pdf.service.ts) — one modifier class, applied to whichever
    full-width photo row it's paired with, instead of two near-identical
    rule sets that could silently drift apart. The @page rule above sets
-   margin: 110px 60px 60px 60px (top/right/bottom/left).
+   margin: 130px 60px 60px 60px (top/right/bottom/left).
 
    BANNER_HEIGHT_PX is a fixed 300px — roughly 27% of the ~1120px A4 page
    height, inside the requested 20-30% band. "top" and "bottom" each cancel
@@ -320,7 +321,7 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .day-photo-row.pdf-bleed-top {
   width: calc(100% + 120px);
   height: 300px;
-  margin: -110px -60px 20px -60px;
+  margin: -130px -60px 20px -60px;
   overflow: hidden;
   break-before: page;
   break-inside: avoid;
