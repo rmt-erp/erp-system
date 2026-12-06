@@ -9,6 +9,8 @@ import { Activity, Agent } from '../../inventory/entities/inventory.entity';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
 import { ItineraryAiService } from './itinerary-ai.service';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
+import { computeTourLeaderHotelCosting, computeTourLeaderItemsCosting } from '../utils/resolve-pricing.util';
+import { isPartnerInboundSelection } from '../utils/partner-inbound.util';
 import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
 /** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
@@ -46,7 +48,11 @@ const COVER_DEFAULT_BG = () => assetDataUri('cover-bg-default.jpg', 'image/jpeg'
 // Height of the cover photo band — must match PHOTO_H in ItineraryCoverPreview.tsx.
 const COVER_PHOTO_HEIGHT = 580;
 
-const HEADER_BAND_HEIGHT = 110;
+// Top page margin reserved for the repeating header (orange bar + logos). Logos
+// are 52px tall, so with the 10px orange bar this leaves ~34px of clear space
+// above AND below them. MUST match the @page top margin in
+// public/pdf-assets/pdf-body-print.css (live preview).
+const HEADER_BAND_HEIGHT = 130;
 // Bottom page margin only — the old footer strip is gone, this is just white space.
 const FOOTER_BAND_HEIGHT = 60;
 const SIDE_MARGIN = 60;
@@ -1194,7 +1200,7 @@ export class ItineraryPdfService {
       ${landPackageHtml}
 
       <h2>Services Included in the <em>Package</em></h2>
-      <ul><li>List what's included…</li></ul>
+      ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
 
       <h2>Services Excluded in the <em>Package</em></h2>
       <ul><li>List what's excluded…</li></ul>
@@ -1218,13 +1224,36 @@ export class ItineraryPdfService {
       line-height: 1.5;
     }
 
-    /* .doc padding replaces the Puppeteer page.pdf() margin option */
+    /* Header/footer space on EVERY page.
+       Padding on .doc only applies once, to the FIRST page, so content on
+       every later page used to start at the very top and run underneath the
+       repeating header logos. Instead the body is wrapped in a table whose
+       <thead>/<tfoot> are empty spacer rows: Chromium repeats those on every
+       printed page, which reserves HEADER_BAND_HEIGHT at the top and
+       FOOTER_BAND_HEIGHT at the bottom of each page. The visible header
+       (.pdf-header-band, position: fixed) is painted inside the top spacer. */
+
+    table.doc-table {
+      width: 100%;
+      border-collapse: collapse;
+      border-spacing: 0;
+      table-layout: fixed;
+    }
+    table.doc-table > thead > tr > td,
+    table.doc-table > tfoot > tr > td,
+    table.doc-table > tbody > tr > td {
+      padding: 0;
+      border: 0;
+      vertical-align: top;
+    }
+    .doc-head-space { height: ${HEADER_BAND_HEIGHT}px; }
+    .doc-foot-space { height: ${FOOTER_BAND_HEIGHT}px; }
 
     .doc {
-      padding: ${HEADER_BAND_HEIGHT}px ${SIDE_MARGIN}px ${FOOTER_BAND_HEIGHT}px ${SIDE_MARGIN}px;
+      padding: 0 ${SIDE_MARGIN}px !important;
     }
 
-    /* position: fixed repeats across printed pages */
+    /* position: fixed repeats on every printed page */
 
     .pdf-header-band {
       position: fixed;
@@ -1233,7 +1262,7 @@ export class ItineraryPdfService {
       right: 0;
       height: ${HEADER_BAND_HEIGHT}px;
       box-sizing: border-box;
-      padding: 0 ${SIDE_MARGIN}px;
+      padding: 10px ${SIDE_MARGIN}px 0 ${SIDE_MARGIN}px; /* 10px = orange bar; logos centre in the rest */
       margin: 0;
       display: flex;
       justify-content: center;
@@ -2181,6 +2210,146 @@ export class ItineraryPdfService {
   `;
 }
 
+  /**
+   * "Services Included in the Package" — one table row per row of the
+   * costing (Pricing) sheet, WITHOUT any prices: the sheet's own row labels
+   * (hotel / room type / meals & packages, transport, guides, permits,
+   * activities, activity suppliers, partner inbound, tour leader lines), in
+   * the sheet's section order, merged the same way the sheet merges them
+   * ("× N" for the same item repeated, "× N (N Days)" for the same guide on
+   * several days). Rendered with the shared `table.chn-table` style.
+   *
+   * Flights are deliberately left out by default: they're quoted separately
+   * under "Additional Cost" on this PDF, not as part of the package price.
+   * Flip INCLUDE_FLIGHTS to list the (domestic) flight rows here as well.
+   *
+   * Falls back to the old editable placeholder list when the plan has no
+   * costed items yet, so the section never renders as an empty table.
+   */
+  private buildServicesIncludedHtml(
+    itinerary: Itinerary,
+    sortedDays: ItineraryDay[],
+    agentNames: string[],
+    nprPerUsd: number,
+  ): string {
+    const INCLUDE_FLIGHTS = false;
+    type Row = { category: string; label: string; guideStyle?: boolean };
+    const rows: Row[] = [];
+    const clean = (v: unknown) => String(v ?? '').trim();
+    const push = (category: string, label: string, guideStyle = false) => {
+      const l = clean(label);
+      if (l) rows.push({ category, label: l, guideStyle });
+    };
+
+    for (const day of (sortedDays ?? []) as any[]) {
+      // Hotels — same split as the costing sheet: room row, package rows, meal/extra rows.
+      for (const h of (day.hotelSelections ?? []) as any[]) {
+        if (!h.vendorId) continue;
+        const name = clean(h.vendorName);
+        const explicit: Array<{ roomTypeName?: string }> | null | undefined = h._assignedRoomTypes ?? h._assignedRooms;
+        const roomNames = Array.isArray(explicit)
+          ? Array.from(new Set(explicit.map((r) => clean(r?.roomTypeName)).filter(Boolean)))
+          : [];
+        const packages = ((h._assignedPackages ?? []) as any[]).filter(
+          (pkg) => pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0,
+        );
+        const selectedIds: string[] = h._selectedMealExtraIds ?? [];
+        const meals = ((h._vendorMealExtras ?? []) as any[]).filter((m) => selectedIds.includes(m.id ?? m.name));
+
+        const roomsDeselected = Array.isArray(explicit) && explicit.length === 0;
+        const showRoom = roomNames.length > 0 || (!roomsDeselected && packages.length === 0) || (packages.length === 0 && meals.length === 0);
+        if (showRoom) push('Accommodation', `${name}${roomNames.length ? ` – ${roomNames.join(', ')}` : ''}`);
+        for (const pkg of packages) push('Accommodation', `${name} – Package: ${clean(pkg.packageName) || 'Package'}`);
+        for (const m of meals) push('Accommodation', `${name} – ${clean(m.name) || 'Meal / Extra'} (Meal/Extra)`);
+      }
+
+      for (const t of (day.transportSelections ?? []) as any[]) {
+        if (!t.vendorId) continue;
+        push('Transportation', t.vendorName);
+      }
+
+      if (INCLUDE_FLIGHTS) {
+        for (const a of (day.airlineSelections ?? []) as any[]) {
+          if (!a.vendorId || !a._pricing || a._pricing.airlineType === 'foreigner') continue;
+          push('Flight', `${clean(a.vendorName)}${a.sectorName ? ` – ${clean(a.sectorName)}` : ''}`);
+        }
+      }
+
+      for (const g of (day.guideSelections ?? []) as any[]) {
+        if (!g.serviceId || !(g.guideStaffRates || g._pricing)) continue;
+        push('Guide / Staff', `${clean(g.serviceName)}${g.roleName ? ` – ${clean(g.roleName)}` : ''}`, true);
+      }
+
+      for (const p of (day.permitSelections ?? []) as any[]) {
+        if (!p.serviceId || !(p.permitRates || p._pricing)) continue;
+        push('Permit', p.permitName ? `${clean(p.serviceName)} – ${clean(p.permitName)}` : p.serviceName);
+      }
+
+      for (const ac of (day.activitySelections ?? []) as any[]) {
+        if (!ac.activityId || !ac._pricing) continue;
+        push('Activity', ac.activityName);
+      }
+
+      for (const sup of (day.activitySupplierSelections ?? []) as any[]) {
+        if (!sup.vendorId || !sup._pricing) continue;
+        const pkgs = ((sup._assignedPackages ?? []) as any[]).filter(
+          (pkg) => Array.isArray(pkg?.pricingRows) && Array.isArray(pkg?.selectedPricingRowIds)
+            && pkg.pricingRows.some((r: any) => pkg.selectedPricingRowIds.includes(r.id)),
+        );
+        if (pkgs.length) {
+          for (const pkg of pkgs) push('Activity', `${clean(sup.vendorName)} – Package: ${clean(pkg.packageName) || 'Package'}`);
+        } else if (isPartnerInboundSelection(sup)) {
+          push('Activity', `${clean(sup.vendorName)} – Partner Inbound`);
+        } else {
+          push('Activity', sup.activityName ? `${clean(sup.vendorName)} – ${clean(sup.activityName)}` : sup.vendorName);
+        }
+      }
+    }
+
+    // Tour leader rows (hotel + permit/activity-supplier items), same source as the Pricing sheet.
+    try {
+      const it: any = itinerary;
+      const days = (sortedDays ?? []) as any[];
+      const paxList = [Math.max(it.groupSize || 1, 1)];
+      const gitFit = paxList[0] > 6 ? 'git' : 'fit';
+      if (it.hasTourLeader && (it.tourLeaderRooms?.length ?? 0) > 0) {
+        for (const l of computeTourLeaderHotelCosting(days, it.tourLeaderRooms ?? [], nprPerUsd, gitFit as any, agentNames, paxList)) {
+          push('Tour Leader', `Tour Leader — ${l.vendorName}`);
+        }
+      }
+      if (it.hasTourLeader && (it.tourLeaderCount ?? 0) > 0) {
+        for (const l of computeTourLeaderItemsCosting(days, it.tourLeaderCount ?? 0, agentNames, paxList)) {
+          push('Tour Leader', `Tour Leader — ${l.label}`);
+        }
+      }
+    } catch {
+      /* tour leader rows are optional — never let them break the PDF */
+    }
+
+    if (!rows.length) return `<ul><li>List what's included…</li></ul>`;
+
+    // Merge identical rows exactly like the costing sheet (× N / × N (N Days) for guides),
+    // keeping first-seen order within each category and the sheet's category order.
+    const categoryOrder = ['Accommodation', 'Transportation', 'Flight', 'Guide / Staff', 'Permit', 'Activity', 'Tour Leader'];
+    const merged = new Map<string, { category: string; label: string; count: number; guideStyle: boolean }>();
+    for (const r of rows) {
+      const key = `${r.category}::${r.label}`;
+      const e = merged.get(key);
+      if (e) e.count += 1;
+      else merged.set(key, { category: r.category, label: r.label, count: 1, guideStyle: !!r.guideStyle });
+    }
+    const ordered = [...merged.values()].sort(
+      (a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category),
+    );
+    const body = ordered
+      .map((r) => {
+        const suffix = r.count > 1 ? (r.guideStyle ? ` × ${r.count} (${r.count} Days)` : ` × ${r.count}`) : '';
+        return `<tr><td>${escapeHtml(r.label + suffix)}</td><td>${escapeHtml(r.category)}</td></tr>`;
+      })
+      .join('');
+    return `<table class="chn-table"><thead><tr><th>SERVICE</th><th>CATEGORY</th></tr></thead><tbody>${body}</tbody></table>`;
+  }
+
   private buildLandPackageSectionHtml(
     itinerary: Itinerary,
     sortedDays: ItineraryDay[],
@@ -2275,7 +2444,7 @@ export class ItineraryPdfService {
       <ul><li>[Add extra services here — e.g. pre/post-night accommodation, airport transfers…]</li></ul>
 
       <h2>Services Included in the <em>Package</em></h2>
-      <ul><li>List what's included…</li></ul>
+      ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
 
       <h2>Services Excluded in the <em>Package</em></h2>
       <ul><li>List what's excluded…</li></ul>
@@ -2423,7 +2592,11 @@ export class ItineraryPdfService {
 </style>
 </head>
 <body>${this.headerFooterBandsHtml(headerLogos)}
-  <div class="doc">${resolvedBodyHtml}</div>
+  <table class="doc-table">
+    <thead><tr><td class="doc-head-space"></td></tr></thead>
+    <tfoot><tr><td class="doc-foot-space"></td></tr></tfoot>
+    <tbody><tr><td class="doc">${resolvedBodyHtml}</td></tr></tbody>
+  </table>
 </body></html>`;
   }
 

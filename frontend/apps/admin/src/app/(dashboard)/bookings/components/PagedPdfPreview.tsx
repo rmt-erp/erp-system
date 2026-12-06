@@ -391,7 +391,7 @@ const HEADER_LOGO_DEFAULT_LEFT = '/pdf-assets/itinerary-header-left.png';
 const HEADER_LOGO_DEFAULT_RIGHT = '/pdf-assets/itinerary-header-right.png';
 const HEADER_LOGO_HEIGHT_PX = 52;
 const HEADER_LOGO_GAP_PX = 40;
-const HEADER_BOX_HEIGHT_PX = 74;
+const HEADER_BOX_HEIGHT_PX = 120; // 130px top margin minus the 10px orange bar
 const HEADER_MAX_WIDTH_PX = 674; // A4 (794px) minus the 60px side margins
 
 function measureImage(src: string): Promise<{ w: number; h: number } | null> {
@@ -422,7 +422,7 @@ async function buildHeaderLogosCss(logos: PreviewHeaderLogos | undefined): Promi
   return `@page {
   @top-center {
     content: "";
-    background: ${cssUrl(leftSrc)} no-repeat left bottom, ${cssUrl(rightSrc)} no-repeat right bottom;
+    background: ${cssUrl(leftSrc)} no-repeat left center, ${cssUrl(rightSrc)} no-repeat right center;
     background-size: auto ${logoH}px, auto ${logoH}px;
     width: ${total * k}px;
     height: ${HEADER_BOX_HEIGHT_PX}px;
