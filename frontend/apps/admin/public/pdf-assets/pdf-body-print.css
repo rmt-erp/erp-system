@@ -550,8 +550,7 @@ a { color: inherit; }
   color: #000;
   margin: 0 0 18px;
 }
-.chn-namaste h2.chn-namaste-title em,
-.chn-namaste .chn-present-title em {
+.chn-namaste h2.chn-namaste-title em {
   font-style: italic;
   font-weight: 400;
   color: #f7941c;
@@ -601,23 +600,6 @@ a { color: inherit; }
   max-width: none;
   object-fit: cover;
   object-position: center top;
-}
-.chn-namaste .chn-namaste-present {
-  margin-top: auto;
-}
-.chn-namaste .chn-namaste-col p.chn-present-title {
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1.1;
-  text-align: left;
-  margin: 0 0 6px;
-}
-.chn-namaste .chn-namaste-col p.chn-present-sub {
-  font-size: 15px;
-  font-style: italic;
-  color: #6f675f;
-  text-align: left;
-  margin: 0;
 }
 
 /* ── "Trip Summary" page (see buildOpeningSectionsHtml) ─────────────────── */
@@ -726,14 +708,24 @@ a { color: inherit; }
   color: #f7941c;
 }
 .chn-highlights .chn-highlights-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 34px;
+  display: block;
 }
 .chn-highlights .chn-highlight {
+  position: relative;
+  padding-left: 20px;
   break-inside: avoid;
   page-break-inside: avoid;
-  margin: 0 0 18px;
+  margin: 0 0 14px;
+}
+.chn-highlights .chn-highlight::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f7941c;
 }
 .chn-highlights h3.chn-highlight-title {
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
@@ -751,6 +743,17 @@ a { color: inherit; }
   text-align: justify;
   margin: 0;
 }
+
+/* ── Client Itinerary "Itinerary:" list (see buildTripOverviewHtml) ───────── */
+.chn-itin { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.35; color: #000; text-align: left; }
+.chn-itin .chn-itin-title { font-weight: 700; margin: 0 0 8px; }
+.chn-itin .chn-itin-day { display: grid; grid-template-columns: 62px 1fr; column-gap: 8px; margin: 0 0 14px; break-inside: avoid; page-break-inside: avoid; }
+.chn-itin .chn-itin-daylabel { font-weight: 700; }
+.chn-itin .chn-itin-head { font-weight: 700; margin: 0 0 2px; }
+.chn-itin .chn-itin-row { display: grid; grid-template-columns: 118px 1fr; column-gap: 8px; }
+.chn-itin .chn-itin-lbl { text-align: right; }
+.chn-itin .chn-itin-val p { margin: 0; text-align: left; font-size: 9pt; line-height: 1.35; }
+.chn-itin .chn-itin-val a { color: #0563c1; text-decoration: underline; }
 
 /* ── "Trip Overview" page (see buildTripOverviewHtml) ────────────────────── */
 .chn-overview {
@@ -927,6 +930,41 @@ a { color: inherit; }
   height: 100%;
   max-width: none;
   object-fit: cover;
+}
+
+/* ── Section photos: hidden until uploaded, text reflows into the freed space ──────────────
+   The generated body ships every section photo frame with class chn-photo-off (no built-in
+   photo). Uploading a picture for the slot in Edit PDF removes the class; "Hide image" adds it
+   back (plus chn-photo-hidden). The rules below hide the frame and let the text use its space. */
+figure.chn-photo-off { display: none !important; }
+
+/* Namaste from Nepal: no photo -> the two text columns become one balanced two-column flow. */
+.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) {
+  display: block;
+  column-count: 2;
+  column-gap: 30px;
+  min-height: 0;
+}
+.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col {
+  display: contents;
+}
+
+/* Trip Summary: tall photo off -> the text runs the full width; wide photo off -> its frame is gone. */
+.chn-summary .chn-summary-top:has(figure.chn-summary-photo-tall.chn-photo-off) .chn-summary-text {
+  flex: 1 1 100%;
+}
+
+/* Trip Highlights: both photos off -> no photo band; one off -> the other takes the full width. */
+.chn-highlights .chn-highlights-photos:not(:has(figure.chn-highlights-photo:not(.chn-photo-off))) {
+  display: none;
+}
+.chn-highlights .chn-highlights-photos:has(figure.chn-highlights-photo.chn-photo-off) figure.chn-highlights-photo:not(.chn-photo-off) {
+  flex: 1 1 100%;
+}
+
+/* Why travel with us: photo off -> that row's text spans the full width (the flex text box already grows). */
+.chn-why .chn-why-row:has(figure.chn-why-photo.chn-photo-off) .chn-why-text {
+  flex: 1 1 100%;
 }
 
 /* ── "Additional Information" pages (see ADDITIONAL_INFORMATION_HTML) ────── */
