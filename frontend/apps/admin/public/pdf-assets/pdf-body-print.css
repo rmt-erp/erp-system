@@ -4,12 +4,13 @@
 
 @page {
   size: A4;
-  /* Bottom margin MUST stay 60px, matching FOOTER_BAND_HEIGHT in
+  /* Bottom margin MUST stay 118px, matching FOOTER_BAND_HEIGHT in
      backend/itinerary/services/itinerary-pdf.service.ts (used for the real
-     PDF's bottom padding). There is no footer any more — it is just white
-     space. Top margin 130px = HEADER_BAND_HEIGHT there (10px orange bar +
-     ~34px clear space above and below the 52px logos). */
-  margin: 130px 60px 60px 60px;
+     PDF's bottom padding): 20px white space + the 74px footer strip + 24px
+     white space (see @bottom-center below). Top margin 130px =
+     HEADER_BAND_HEIGHT there (10px orange bar + ~34px clear space above and
+     below the 52px logos). */
+  margin: 130px 60px 118px 60px;
 }
 
 @page {
@@ -29,6 +30,19 @@
     background-size: contain;
     width: 360px;
     height: 120px; /* 130px margin minus the 10px orange bar → logos centred in the rest */
+  }
+}
+
+@page {
+  /* Footer on every page: footer-strip.jpg at the 674px content width (74px
+     tall), 20px below the content and 24px above the page edge. Mirrors
+     .pdf-footer-band in itinerary-pdf.service.ts. */
+  @bottom-center {
+    content: "";
+    background: url("/pdf-assets/footer-strip.jpg") no-repeat center 20px;
+    background-size: 674px 74px;
+    width: 674px;
+    height: 118px;
   }
 }
 
@@ -297,7 +311,7 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
    itinerary-pdf.service.ts) — one modifier class, applied to whichever
    full-width photo row it's paired with, instead of two near-identical
    rule sets that could silently drift apart. The @page rule above sets
-   margin: 130px 60px 60px 60px (top/right/bottom/left).
+   margin: 130px 60px 118px 60px (top/right/bottom/left).
 
    BANNER_HEIGHT_PX is a fixed 300px — roughly 27% of the ~1120px A4 page
    height, inside the requested 20-30% band. "top" and "bottom" each cancel
@@ -334,7 +348,7 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .day-photo-row.pdf-bleed-bottom {
   width: calc(100% + 120px);
   height: 300px;
-  margin: 20px -60px -60px -60px;
+  margin: 20px -60px -118px -60px;
   overflow: hidden;
   break-after: page;
   break-inside: avoid;
@@ -774,6 +788,11 @@ a { color: inherit; }
   grid-template-columns: 42px 100px 1fr 150px;
   column-gap: 10px;
   align-items: center;
+}
+/* Client Itinerary: rows/header without an accommodation cell use 3 columns. */
+.chn-overview .chn-ov-head:not(:has(.chn-ov-acc)),
+.chn-overview .chn-ov-row:not(:has(.chn-ov-acc)) {
+  grid-template-columns: 42px 100px 1fr;
 }
 .chn-overview .chn-ov-head {
   font-size: 7pt;

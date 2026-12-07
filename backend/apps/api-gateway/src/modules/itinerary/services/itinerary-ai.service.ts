@@ -3,6 +3,10 @@ import * as cheerio from 'cheerio';
 import { AiSettingsService } from '../../ai-settings/ai-settings.service';
 import type { BodyDetailLevel } from './itinerary-pdf.service';
 
+function pickRandom<T>(items: readonly T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
 /**
  * Tone presets offered by the "Generate with AI" tone dropdown (Edit PDF
  * page). Each entry's `instruction`/`example` is handed to ChatGPT verbatim
@@ -228,11 +232,13 @@ export class ItineraryAiService {
 
     const systemPrompt = [
       'You are a professional travel copywriter for a community-based tourism company in Nepal.',
-      'Write a "Trip Summary" for a client-facing trip document, as exactly two short paragraphs (about 90-130 words in total).',
+      'Write a "Trip Summary" for a client-facing trip document, as exactly two paragraphs (about 140-180 words in total).',
       'Summarise the journey day by day as a flowing story: where it starts, the places it moves through in order, and the experiences along the way.',
       'Use ONLY the places and activities listed in the input. Never invent hotels, prices, dates, distances, or activities.',
       'Warm, polished, professional tone. Plain text only — no HTML, no markdown, no bullet points, no headings.',
       'Separate the two paragraphs with one blank line. Return only the paragraphs.',
+      // Fresh wording on every generation: a random style angle is added each call.
+      `Style for this version: ${pickRandom(ItineraryAiService.SUMMARY_STYLE_ANGLES)}. Do not reuse stock opening phrases such as "Embark on" or "Join us".`,
     ].join(' ');
 
     const userPrompt = `Trip name: ${input.title}\nDuration: ${input.durationLabel}\n\nDays:\n${dayLines}`;
@@ -246,7 +252,7 @@ export class ItineraryAiService {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.apiKey}` },
         body: JSON.stringify({
           model: credentials.model || 'gpt-4o-mini',
-          temperature: 0.7,
+          temperature: 0.9,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
@@ -264,6 +270,131 @@ export class ItineraryAiService {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Random style angles for the Trip Summary — one is picked per generation so the text differs each time. */
+  private static readonly SUMMARY_STYLE_ANGLES = [
+    'open with the arrival and let the journey unfold in order, with a calm and inviting voice',
+    'open with the landscapes and scenery, then move through the places with a vivid, descriptive voice',
+    'open with the people and communities travellers will meet, then follow the route with a warm, personal voice',
+    'open with the cultural and spiritual character of the trip, then follow the route with a reflective, elegant voice',
+    'open with the sense of adventure and discovery, then follow the route with an energetic yet polished voice',
+    'open with the rhythm of the journey from start to finish, with a smooth, storytelling voice',
+  ];
+
+  // ── "Namaste from Nepal" intro generation ─────────────────────────────────
+
+  /** Random angles for the intro — one is picked per generation so the wording differs each time. */
+  private static readonly NAMASTE_STYLE_ANGLES = [
+    'a warm, welcoming voice that speaks directly to the travel professional reading it',
+    'an elegant, story-led voice that opens with the idea of Nepal as a living story',
+    'a confident, professional voice that leads with community impact and credibility',
+    'a reflective, gentle voice that leads with connection between travellers and hosts',
+    'an inspiring voice that leads with the people and places behind the journey',
+  ];
+
+  /**
+   * Fixed facts the "Namaste from Nepal" page must always carry. Every phrase
+   * must appear verbatim in the AI output (checked below) — otherwise the
+   * caller falls back to the built-in static text rather than shipping an
+   * intro with a missing figure, award or partner name.
+   */
+  private static readonly NAMASTE_REQUIRED_PHRASES = [
+    'Community Homestay Network (CHN)',
+    '51 community homestays',
+    '95 immersive cultural experiences',
+    '408 households',
+    '2,000 community members',
+    'Global Good Awards',
+    'IWTFF Awards',
+    'Arival Spotlight Award',
+    'BBC',
+    'National Geographic',
+    'TIME',
+    'The Guardian',
+    'Outside',
+    'Community Connect',
+    'Royal Mountain Travel',
+    'We are proud to present:',
+  ];
+
+  /**
+   * Writes the "Namaste from Nepal" intro page text via the office's ChatGPT
+   * key, with a fixed instruction prefix (the facts and structure below) plus
+   * a random style angle so every generation reads differently. Returns six
+   * plain-text paragraphs (a–f, in page order: a+b left column, c–f right
+   * column) or `null` when no key is configured, the call fails/times out, or
+   * the output drops a required fact — so a PDF/regenerate never fails over it.
+   */
+  async generateNamasteIntro(): Promise<Record<'a' | 'b' | 'c' | 'd' | 'e' | 'f', string> | null> {
+    let credentials: { apiKey: string; model: string } | null = null;
+    try {
+      credentials = await this.aiSettings.getCredentials();
+    } catch {
+      return null;
+    }
+    if (!credentials) return null;
+
+    const systemPrompt = [
+      'You are a professional travel copywriter for Community Homestay Network (CHN) and Royal Mountain Travel (RMT) in Nepal.',
+      'Write the "Namaste from Nepal" welcome page of a client-facing trip document for travel agents.',
+      'Return a JSON object with exactly six string fields "a","b","c","d","e","f" — six plain-text paragraphs, no HTML, no markdown.',
+      'Rewrite the FACTS below in fresh wording; keep every fact and slightly expand the prose, so the page is a little LONGER than the facts as written (about 10-15% more words overall), never shorter.',
+      'Do not invent any figure, award, publication, partner, date or claim that is not in the FACTS.',
+      'Paragraph plan — a: why Nepal and CHN\'s community-first belief (80-95 words). b: the size and reach of the network, ending on a full stop (50-60 words). c: the awards and media recognition, as one complete sentence-group (50-65 words). d: the Community Connect programme (60-75 words). e: the CHN + RMT partnership, the Travel Agents Special Edition (85-100 words). f: a short closing about this itinerary combining luxury, meaning, community connection and wellness, whose last words are exactly "We are proud to present:" (30-40 words).',
+      'These phrases must appear VERBATIM (same spelling and capitalisation) somewhere in your text: ' +
+        ItineraryAiService.NAMASTE_REQUIRED_PHRASES.map((x) => `"${x}"`).join(', ') + '.',
+      `Style for this version: ${pickRandom(ItineraryAiService.NAMASTE_STYLE_ANGLES)}. Warm, polished and professional.`,
+    ].join(' ');
+
+    const userPrompt = [
+      'FACTS:',
+      '- Nepal is a living story of culture, wellness and community. CHN believes tourism can do more than showcase landscapes: by placing communities at the heart of travel, CHN empowers local hosts, artisans and cultural custodians to shape experiences that honour their heritage, generate equitable benefits and forge genuine connections between travellers and the people they meet.',
+      '- The network spans over 51 community homestays and 95 immersive cultural experiences, reaching over 408 households and 2,000 community members, the majority of whom are women.',
+      '- CHN\'s leadership in responsible community tourism has been recognised globally with the Global Good Awards, IWTFF Awards and the Arival Spotlight Award; its work has been featured in the BBC, National Geographic, TIME and The Guardian. Recently, Outside recognised CHN as one of the Best Adventure Travel Companies.',
+      '- This familiarisation journey is part of Community Connect, CHN\'s flagship programme for co-creating meaningful connections between Nepal\'s communities and the global travel industry. Since its launch in 2024 it has welcomed over 100 travel professionals, journalists and content creators, offering them the chance to experience Nepal through the people, cultures and women-led enterprises that make each destination unique.',
+      '- The Travel Agents Special Edition brings together CHN\'s deep-rooted community network and entrepreneurial spirit with Royal Mountain Travel (RMT)\'s two decades of expertise in crafting and delivering exceptional tours, treks and community-centred journeys across Nepal, Tibet and Bhutan. Together they combine immersive, community-driven experiences with a commitment to shared impact, sustainability and service excellence, creating journeys that reward travellers and local hosts alike.',
+      '- This itinerary is an opportunity to experience how a luxury journey can also be deeply meaningful through genuine community connection and wellness experiences. We are proud to present:',
+    ].join('\n');
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const response: any = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.apiKey}` },
+          body: JSON.stringify({
+            model: credentials.model || 'gpt-4o-mini',
+            temperature: 0.9,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        if (!response.ok) continue;
+        const data: any = await response.json();
+        const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content ?? '{}'));
+        const out = {} as Record<'a' | 'b' | 'c' | 'd' | 'e' | 'f', string>;
+        for (const k of ['a', 'b', 'c', 'd', 'e', 'f'] as const) {
+          const v = String(parsed?.[k] ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+          if (!v) throw new Error('missing paragraph');
+          out[k] = v;
+        }
+        const all = Object.values(out).join(' ');
+        if (!ItineraryAiService.NAMASTE_REQUIRED_PHRASES.every((ph) => all.includes(ph))) continue;
+        if (!out.f.trim().endsWith('We are proud to present:')) continue;
+        return out;
+      } catch {
+        /* retry once, then fall back to the static text */
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return null;
   }
 
   // ── Weather graphic ───────────────────────────────────────────────────────

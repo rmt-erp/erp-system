@@ -11,9 +11,9 @@ import {
   type CoverImageTransform,
 } from './ItineraryCoverPreview';
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
-import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ImagePlus, X } from 'lucide-react';
+import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X } from 'lucide-react';
 import type { AxiosError } from 'axios';
-import type { ItineraryPdfImage } from '@/lib/api/itineraryApi';
+import type { ItineraryPdfImage, UpdateItineraryPdfPayload, WysiwygItineraryPdfDocument } from '@/lib/api/itineraryApi';
 import { hasLegacyGalleryFigures, planGalleryPlacement, stripGalleryFigures } from '@/lib/galleryPagePlanner';
 import {
   DropdownMenu,
@@ -461,6 +461,65 @@ function syncScrollByContent(
 }
 
 /**
+ * What the editor needs from the backend. The editor is used by two pages — the itinerary's "Edit PDF" page and
+ * the booking's "PDF" page — which differ only in WHICH endpoints they call, so those calls are injected here.
+ * `itineraryPdfEditorApi` (the default) is exactly what the editor called before this existed, so the itinerary
+ * page behaves identically. The booking page passes bookingPdfEditorApi (bookings/components/bookingPdfEditorApi.ts).
+ */
+export type PdfEditorDocument = Omit<WysiwygItineraryPdfDocument, 'itinerary'> & {
+  /** Only `id` and `title` are used: `title` names the downloaded file and the cover's proposal file name. */
+  itinerary: { id: string; title: string };
+};
+
+export interface PdfEditorApi {
+  /** React Query key of the loaded document (invalidated after every image change). */
+  documentQueryKey: (id: string) => readonly unknown[];
+  /** React Query key of the owning record (itinerary / booking) — invalidated after Save. */
+  savedQueryKey: (id: string) => readonly unknown[];
+  getDocument: (id: string) => Promise<PdfEditorDocument>;
+  uploadImage: (
+    id: string,
+    file: File,
+    dayNumber?: number | null,
+    caption?: string,
+    slotIndex?: number,
+  ) => Promise<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }>;
+  removeImage: (id: string, imageId: string) => Promise<unknown>;
+  updatePdfContent: (id: string, payload: UpdateItineraryPdfPayload) => Promise<unknown>;
+  /** `office` is only ever requested when `supportsOfficeItinerary` is set (the booking PDF page). */
+  regenerateDefaultBody: (id: string, level: 'full' | 'short' | 'office') => Promise<string>;
+  /** Shows the "Office Itinerary" option in Regenerate from Itinerary. Booking PDF page only. */
+  supportsOfficeItinerary?: boolean;
+  aiRephraseBodyStream: (
+    id: string,
+    bodyHtml: string,
+    level: 'full' | 'short',
+    tone: AiTone,
+    onChunk?: (delta: string) => void,
+  ) => Promise<string>;
+  downloadPdf: (
+    id: string,
+    live: { coverTitle: string; coverSubtitle: string; proposalFor?: string; proposalValidity?: string; pdfBodyHtml: string },
+    filename: string,
+  ) => Promise<void>;
+}
+
+/** The itinerary's endpoints — the editor's default. */
+export const itineraryPdfEditorApi: PdfEditorApi = {
+  documentQueryKey: (id) => ['itinerary-pdf-document', id],
+  savedQueryKey: (id) => ['itinerary', id],
+  getDocument: (id) => itineraryApi.getWysiwygDocument(id),
+  uploadImage: (id, file, dayNumber, caption, slotIndex) => itineraryApi.uploadImage(id, file, dayNumber, caption, slotIndex),
+  removeImage: (id, imageId) => itineraryApi.removeImage(id, imageId),
+  updatePdfContent: (id, payload) => itineraryApi.updatePdfContent(id, payload),
+  regenerateDefaultBody: (id, level) => itineraryApi.regenerateDefaultBody(id, level === 'office' ? 'full' : level),
+  aiRephraseBodyStream: (id, bodyHtml, level, tone, onChunk) => itineraryApi.aiRephraseBodyStream(id, bodyHtml, level, tone, onChunk),
+  downloadPdf: (id, live, filename) => itineraryApi.downloadPdf(id, live, filename),
+};
+
+const NOOP = () => {};
+
+/**
  * Same authoring experience as the booking "Edit PDF" page (cover editor +
  * rich-text body + live paginated preview), but wired to the itinerary
  * directly so the office can build out the document before a booking exists.
@@ -474,8 +533,18 @@ function syncScrollByContent(
 export function ItineraryPdfEditor({
   itineraryId,
   initialDetailLevel,
+  api = itineraryPdfEditorApi,
+  readOnly = false,
 }: {
+  /** The record's id — an itinerary id by default, a booking id when `api` is the booking adapter. */
   itineraryId: string;
+  /** Which endpoints to use. Omit for the itinerary's (the original behaviour). */
+  api?: PdfEditorApi;
+  /**
+   * View / download only (e.g. a confirmed, locked booking): the editing controls are hidden and edits are
+   * ignored; the live preview and Download PDF still work.
+   */
+  readOnly?: boolean;
   /**
    * When set (e.g. by the booking's Itinerary tab → "Edit Client Itinerary"), the
    * editor opens with a fresh Descriptive / Client Itinerary body already built from the
@@ -489,8 +558,8 @@ export function ItineraryPdfEditor({
   const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
-    queryKey: ['itinerary-pdf-document', itineraryId],
-    queryFn: () => itineraryApi.getWysiwygDocument(itineraryId),
+    queryKey: api.documentQueryKey(itineraryId),
+    queryFn: () => api.getDocument(itineraryId),
   });
 
   const [coverTitle, setCoverTitle] = useState('');
@@ -663,16 +732,16 @@ export function ItineraryPdfEditor({
     }
   };
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['itinerary-pdf-document', itineraryId] });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: api.documentQueryKey(itineraryId) });
 
   const uploadCoverMutation = useMutation({
-    mutationFn: (file: File) => itineraryApi.uploadImage(itineraryId, file, null),
+    mutationFn: (file: File) => api.uploadImage(itineraryId, file, null),
     onSuccess: invalidate,
     onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
   });
 
   const removeCoverMutation = useMutation({
-    mutationFn: (imageId: string) => itineraryApi.removeImage(itineraryId, imageId),
+    mutationFn: (imageId: string) => api.removeImage(itineraryId, imageId),
     onSuccess: invalidate,
     onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
   });
@@ -685,7 +754,7 @@ export function ItineraryPdfEditor({
   // the document.
   const galleryImageMutation = useMutation({
     mutationFn: ({ file, slotIndex }: { file: File; slotIndex: number }) =>
-      itineraryApi.uploadImage(itineraryId, file, 0, undefined, slotIndex),
+      api.uploadImage(itineraryId, file, 0, undefined, slotIndex),
     onSuccess: ({ images }) => {
       invalidate();
       void replanGallery(images, galleryCount);
@@ -702,7 +771,7 @@ export function ItineraryPdfEditor({
   // delete was fired; the caller updates bodyHtml synchronously, up front,
   // from state it already has in hand instead of waiting on this.
   const deleteGalleryImageMutation = useMutation({
-    mutationFn: (imageId: string) => itineraryApi.removeImage(itineraryId, imageId),
+    mutationFn: (imageId: string) => api.removeImage(itineraryId, imageId),
     onSuccess: () => invalidate(),
     onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
   });
@@ -714,12 +783,12 @@ export function ItineraryPdfEditor({
   // as the cover photo.
   const logoMutation = useMutation({
     mutationFn: ({ file, slot }: { file: File; slot: number }) =>
-      itineraryApi.uploadImage(itineraryId, file, LOGO_BUCKET, undefined, slot),
+      api.uploadImage(itineraryId, file, LOGO_BUCKET, undefined, slot),
     onSuccess: invalidate,
     onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
   });
   const removeLogoMutation = useMutation({
-    mutationFn: (imageId: string) => itineraryApi.removeImage(itineraryId, imageId),
+    mutationFn: (imageId: string) => api.removeImage(itineraryId, imageId),
     onSuccess: invalidate,
     onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
   });
@@ -728,7 +797,7 @@ export function ItineraryPdfEditor({
   // photo in place; nothing else in the body is touched or moved.
   const sectionImageMutation = useMutation({
     mutationFn: ({ file, slot }: { file: File; slot: number }) =>
-      itineraryApi.uploadImage(itineraryId, file, SECTION_PHOTO_BUCKET, undefined, slot),
+      api.uploadImage(itineraryId, file, SECTION_PHOTO_BUCKET, undefined, slot),
     onSuccess: ({ images }) => {
       invalidate();
       setBodyHtml((prev) => applySectionPhotosToHtml(prev, images, sectionCount));
@@ -740,7 +809,7 @@ export function ItineraryPdfEditor({
 
   // Per-day photo (dayNumber > 0) — replaced from the click-to-change dialog.
   const dayImageMutation = useMutation({
-    mutationFn: ({ file, day }: { file: File; day: number }) => itineraryApi.uploadImage(itineraryId, file, day),
+    mutationFn: ({ file, day }: { file: File; day: number }) => api.uploadImage(itineraryId, file, day),
     onSuccess: ({ image }, { day }) => {
       invalidate();
       setBodyHtml((prev) => applyDayPhotoToHtml(prev, day, image.imageUrl));
@@ -758,6 +827,7 @@ export function ItineraryPdfEditor({
   const changeTargetRef = useRef<ClickedPhotoTarget | null>(null);
 
   const handleImageZoneClick = (e: ReactMouseEvent<HTMLElement>) => {
+    if (readOnly) return;
     const el = e.target as HTMLElement | null;
     if (!el || el.tagName !== 'IMG') return;
     const img = el as HTMLImageElement;
@@ -811,21 +881,21 @@ export function ItineraryPdfEditor({
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      itineraryApi.updatePdfContent(itineraryId, { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: bodyHtml }),
+      api.updatePdfContent(itineraryId, { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: bodyHtml }),
     onSuccess: () => {
       setDirty(false);
       toast({ title: 'PDF saved' });
-      queryClient.invalidateQueries({ queryKey: ['itinerary', itineraryId] });
+      queryClient.invalidateQueries({ queryKey: api.savedQueryKey(itineraryId) });
     },
     onError: () => toast({ title: 'Save failed', variant: 'destructive' }),
   });
 
   const regenerateMutation = useMutation({
-    mutationFn: (level: 'full' | 'short') => itineraryApi.regenerateDefaultBody(itineraryId, level),
+    mutationFn: (level: 'full' | 'short' | 'office') => api.regenerateDefaultBody(itineraryId, level),
     onSuccess: (html, level) => {
       setBodyHtml(applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount));
       setDirty(true);
-      toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Client Itinerary' : 'Descriptive Itinerary'})` });
+      toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Client Itinerary' : level === 'office' ? 'Office Itinerary' : 'Descriptive Itinerary'})` });
     },
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
   });
@@ -863,7 +933,7 @@ export function ItineraryPdfEditor({
   const aiRephraseMutation = useMutation({
     mutationFn: (level: 'full' | 'short') => {
       setAiStreamText('');
-      return itineraryApi.aiRephraseBodyStream(itineraryId, bodyHtml, level, aiTone, (delta) => {
+      return api.aiRephraseBodyStream(itineraryId, bodyHtml, level, aiTone, (delta) => {
         setAiStreamText((prev) => prev + delta);
       });
     },
@@ -890,7 +960,7 @@ export function ItineraryPdfEditor({
     // to the right, save or no save. See itineraryApi.downloadPdf's doc
     // comment for why this used to drift.
     mutationFn: () =>
-      itineraryApi.downloadPdf(
+      api.downloadPdf(
         itineraryId,
         { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: bodyHtml },
         `${data?.itinerary.title ?? itineraryId}-itinerary.pdf`,
@@ -1034,6 +1104,7 @@ export function ItineraryPdfEditor({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap justify-end">
+          {!readOnly && (<>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1069,6 +1140,19 @@ export function ItineraryPdfEditor({
                   <span className="text-[11px] text-slate-400">Rebuild the bare-facts quotation format</span>
                 </div>
               </DropdownMenuItem>
+              {api.supportsOfficeItinerary && (
+                <DropdownMenuItem
+                  onClick={() => regenerateMutation.mutate('office')}
+                  disabled={regenerateMutation.isPending}
+                  className="cursor-pointer gap-2"
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-slate-500" />
+                  <div className="flex flex-col">
+                    <span className="text-xs font-medium">Office Itinerary</span>
+                    <span className="text-[11px] text-slate-400">Internal: dates, room sharing &amp; pax flights</span>
+                  </div>
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <div className="h-4 w-px bg-slate-200 shrink-0" />
@@ -1130,6 +1214,7 @@ export function ItineraryPdfEditor({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          </>)}
           <button
             type="button"
             onClick={() => downloadMutation.mutate()}
@@ -1141,6 +1226,7 @@ export function ItineraryPdfEditor({
               : <Download className="w-3.5 h-3.5" />}
             Download PDF
           </button>
+          {!readOnly && (
           <button
             onClick={() => saveMutation.mutate()}
             disabled={saveMutation.isPending}
@@ -1149,6 +1235,7 @@ export function ItineraryPdfEditor({
             {saveMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
             Save
           </button>
+          )}
         </div>
       </div>
 
@@ -1171,6 +1258,7 @@ export function ItineraryPdfEditor({
       {/* Images — cover photo + the office-picked count of extra gallery
          images, placed on image-less pages (see the "Gallery images"
          doc comment above for the placement rules). */}
+      {!readOnly && (<>
       {placingGallery && (
         <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Placing extra images…
@@ -1196,6 +1284,7 @@ export function ItineraryPdfEditor({
         onRemoveLogo={(image) => removeLogoMutation.mutate(image.id)}
         pendingLogoSlot={logoMutation.isPending ? logoMutation.variables?.slot ?? null : null}
       />
+      </>)}
 
       {/* Click-an-image-to-change: pointer cursor on the replaceable photos,
          a hidden file input, and the "Change image / Keep same" dialog. */}
@@ -1280,8 +1369,9 @@ export function ItineraryPdfEditor({
          panels could collapse to ~0px tall, which is why nothing in the
          editor was clickable. Giving each column its own height sidesteps
          that entirely. */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* CKEditor — the source you actually edit */}
+      <div className={`grid grid-cols-1 ${readOnly ? '' : 'lg:grid-cols-2'} gap-6`}>
+        {/* CKEditor — the source you actually edit (hidden when read-only) */}
+        {!readOnly && (
         <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col h-[70vh] lg:h-[calc(100vh-220px)]">
           <div className="px-4 py-3 border-b border-slate-100 shrink-0">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Document Content</span>
@@ -1294,6 +1384,7 @@ export function ItineraryPdfEditor({
             />
           </div>
         </div>
+        )}
 
         {/* Live paginated preview — page 1 (cover, editable in place) + body */}
         <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-100 flex flex-col h-[70vh] lg:h-[calc(100vh-220px)]">
@@ -1312,16 +1403,16 @@ export function ItineraryPdfEditor({
                   subtitle={coverSubtitle}
                   dateLine={data.coverDateLine}
                   proposalFor={proposalFor}
-                  onChangeProposalFor={(v) => { setProposalFor(v); setDirty(true); }}
+                  onChangeProposalFor={readOnly ? NOOP : (v) => { setProposalFor(v); setDirty(true); }}
                   proposalFileName={data.itinerary.title}
                   proposalDate={data.proposalDate}
                   proposalValidity={proposalValidity}
-                  onChangeProposalValidity={(v) => { setProposalValidity(v); setDirty(true); }}
+                  onChangeProposalValidity={readOnly ? NOOP : (v) => { setProposalValidity(v); setDirty(true); }}
                   groupSize={data.groupSize}
-                  onChangeTitle={(v) => { setCoverTitle(v); setDirty(true); }}
-                  onChangeSubtitle={(v) => { setCoverSubtitle(v); setDirty(true); }}
-                  onUploadImage={(file) => uploadCoverMutation.mutate(file)}
-                  onRemoveImage={() => coverImage && removeCoverMutation.mutate(coverImage.id)}
+                  onChangeTitle={readOnly ? NOOP : (v) => { setCoverTitle(v); setDirty(true); }}
+                  onChangeSubtitle={readOnly ? NOOP : (v) => { setCoverSubtitle(v); setDirty(true); }}
+                  onUploadImage={readOnly ? NOOP : (file) => uploadCoverMutation.mutate(file)}
+                  onRemoveImage={readOnly ? NOOP : () => coverImage && removeCoverMutation.mutate(coverImage.id)}
                   isUploading={uploadCoverMutation.isPending}
                   leftLogoUrl={leftLogo?.imageUrl ?? null}
                   rightLogoUrl={rightLogo?.imageUrl ?? null}

@@ -32,6 +32,7 @@ import { UpdateBookingCountsDto } from '../dto/update-booking-counts.dto';
 import { UpdateBookingNumberDto } from '../dto/update-booking-number.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
+import { AiRephraseDto } from '../../itinerary/dto/ai-rephrase.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { RequirePermission } from '@app/auth';
 import { CurrentUser } from '@app/auth';
@@ -271,10 +272,77 @@ export class BookingsController {
   }
 
   @Post(':id/pdf-document/regenerate')
-  @ApiOperation({ summary: 'Regenerate the default body HTML from the live itinerary (discards manual edits)' })
+  @ApiOperation({ summary: 'Regenerate the default body HTML from the booking itinerary at the chosen detail level (discards manual edits; nothing is saved)' })
   @RequirePermission('bookings.edit')
-  regenerateDefaultBody(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
-    return this.bookingsService.regenerateDefaultBody(id, user ?? undefined);
+  regenerateDefaultBody(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('detailLevel') detailLevel: 'full' | 'short' | 'office' | undefined,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const level = detailLevel === 'short' || detailLevel === 'office' ? detailLevel : 'full';
+    return this.bookingsService.regenerateDefaultBody(id, level, user ?? undefined);
+  }
+
+  /** "Generate with AI" — rephrases the posted body HTML. Returns it; nothing is persisted. */
+  @Post(':id/pdf-document/ai-rephrase')
+  @ApiOperation({ summary: 'Rephrase the editor body HTML with AI (returns the HTML, does not save)' })
+  @RequirePermission('bookings.edit')
+  aiRephrase(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AiRephraseDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.bookingsService.aiRephraseBody(
+      id,
+      dto.bodyHtml,
+      dto.detailLevel ?? 'full',
+      dto.tone,
+      dto.mode,
+      user ?? undefined,
+    );
+  }
+
+  /**
+   * Streaming twin of the endpoint above over Server-Sent Events — identical event contract to the itinerary
+   * PDF page (`chunk` { delta }, `done` { bodyHtml }, `error` { message }).
+   */
+  @Post(':id/pdf-document/ai-rephrase/stream')
+  @ApiOperation({ summary: 'Rephrase the editor body HTML with AI, streamed over SSE' })
+  @RequirePermission('bookings.edit')
+  async aiRephraseStream(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AiRephraseDto,
+    @Res() res: Response,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    res.set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    (res as any).flushHeaders?.();
+
+    const send = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const { bodyHtml } = await this.bookingsService.aiRephraseBodyStream(
+        id,
+        dto.bodyHtml,
+        dto.detailLevel ?? 'full',
+        dto.tone,
+        (delta) => send('chunk', { delta }),
+        dto.mode,
+        user ?? undefined,
+      );
+      send('done', { bodyHtml });
+    } catch (err: any) {
+      send('error', { message: err?.message || 'AI generation failed' });
+    } finally {
+      res.end();
+    }
   }
 
   @Get(':id/pdf')
@@ -287,6 +355,35 @@ export class BookingsController {
   ) {
     const booking = await this.bookingsService.findOne(id, user ?? undefined);
     const buffer = await this.bookingsService.getPdfBuffer(id, user ?? undefined);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${booking.bookingNumber}-itinerary.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  /**
+   * Renders the PDF from the PDF page's live (possibly unsaved) editor state instead of what was last saved,
+   * so "Download PDF" always matches the preview. Writes nothing; Save is still a separate click.
+   */
+  @Post(':id/pdf/live')
+  @ApiOperation({ summary: 'Render the PDF from live editor content (cover + body) without saving' })
+  @RequirePermission('bookings.view')
+  async downloadLivePdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateBookingPdfDto,
+    @Res() res: Response,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(id, user ?? undefined);
+    const buffer = await this.bookingsService.getPdfBuffer(id, user ?? undefined, {
+      coverTitle: dto.coverTitle,
+      coverSubtitle: dto.coverSubtitle,
+      proposalFor: dto.proposalFor,
+      proposalValidity: dto.proposalValidity,
+      pdfBodyHtml: dto.pdfBodyHtml,
+    });
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `inline; filename="${booking.bookingNumber}-itinerary.pdf"`,
@@ -316,6 +413,7 @@ export class BookingsController {
         file: { type: 'string', format: 'binary' },
         dayNumber: { type: 'number', nullable: true },
         caption: { type: 'string', nullable: true },
+        slotIndex: { type: 'number', nullable: true },
       },
     },
   })
@@ -324,6 +422,8 @@ export class BookingsController {
     @UploadedFile() file: Express.Multer.File,
     @Body('dayNumber') dayNumber: string | undefined,
     @Body('caption') caption: string | undefined,
+    // 1-based slot number — only meaningful for dayNumber 0 (gallery), -1 (section photos), -2 (logos).
+    @Body('slotIndex') slotIndex: string | undefined,
     @Req() req: ExpressRequest,
     @CurrentUser() user: RequestUser | null,
   ) {
@@ -335,6 +435,7 @@ export class BookingsController {
       dayNumber !== undefined && dayNumber !== '' ? Number(dayNumber) : null,
       caption,
       user ?? undefined,
+      slotIndex !== undefined && slotIndex !== '' ? Number(slotIndex) : undefined,
     );
   }
 

@@ -414,6 +414,14 @@ export class Booking {
     @Column({ name: 'cover_subtitle', type: 'varchar', nullable: true })
     coverSubtitle: string | null;
 
+    /** Cover "Proposal for" line — free text typed by the office (client / group name). Null → hidden on the cover. */
+    @Column({ name: 'proposal_for', type: 'varchar', nullable: true })
+    proposalFor: string | null;
+
+    /** Cover "Proposal validity" — the date (YYYY-MM-DD) the proposal is valid until. Null → hidden on the cover. */
+    @Column({ name: 'proposal_validity', type: 'date', nullable: true })
+    proposalValidity: string | null;
+
     /**
      * Full rich-text HTML body of the itinerary document, authored in the
      * CKEditor-based "Edit PDF" page. When present, this replaces the

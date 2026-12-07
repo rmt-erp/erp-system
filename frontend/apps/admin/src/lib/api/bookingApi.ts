@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { ItineraryDay } from './itineraryApi';
+import type { ItineraryDay, AiTone } from './itineraryApi';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -259,6 +259,10 @@ export interface Booking {
   coverTitle: string | null;
   coverSubtitle: string | null;
   pdfBodyHtml: string | null;
+  /** Cover "Proposal for" line. Null → hidden on the cover. */
+  proposalFor?: string | null;
+  /** Cover "Proposal validity" date, YYYY-MM-DD. Null → hidden on the cover. */
+  proposalValidity?: string | null;
   pdfHtml: string | null;
   pdfGeneratedAt: string | null;
   pdfSentAt: string | null;
@@ -389,15 +393,40 @@ export interface UpdateBookingPdfPayload {
   showCostingInPdf?: boolean;
   coverTitle?: string;
   coverSubtitle?: string;
+  proposalFor?: string;
+  /** YYYY-MM-DD, or '' to clear */
+  proposalValidity?: string;
   pdfBodyHtml?: string;
 }
 
+/** Same shape as the itinerary PDF page's document (WysiwygItineraryPdfDocument), plus `booking`. */
 export interface WysiwygPdfDocument {
   booking: Booking;
+  /** Handle for the editor: `id` is the booking id, `title` is the booking number (used to name the downloaded file). */
+  itinerary: { id: string; title: string };
   images: BookingPdfImage[];
   bodyHtml: string;
   coverTitle: string;
   coverSubtitle: string;
+  /** Read-only, derived server-side from the departure / return date, e.g. "16 – 26 MAY 2027". '' when no start date. */
+  coverDateLine: string;
+  /** Editable: who the proposal is for. '' when not set. */
+  proposalFor: string;
+  /** Editable: proposal valid-until date, YYYY-MM-DD. '' when not set. */
+  proposalValidity: string;
+  /** Read-only: the booking's creation date, already formatted, e.g. "03 Dec 2026". */
+  proposalDate: string;
+  /** Read-only: the booking's group size (paxSize). */
+  groupSize: number | null;
+}
+
+/** What the PDF page posts to POST /bookings/:id/pdf/live — the editor's current, possibly unsaved, content. */
+export interface LiveBookingPdfContent {
+  coverTitle: string;
+  coverSubtitle: string;
+  proposalFor?: string;
+  proposalValidity?: string;
+  pdfBodyHtml: string;
 }
 
 export interface SendBookingEmailPayload {
@@ -959,8 +988,102 @@ export const bookingApi = {
   getWysiwygDocument: (id: string) =>
     apiClient.get<WysiwygPdfDocument>(`/bookings/${id}/pdf-document`).then((r) => r.data),
 
-  regenerateDefaultBody: (id: string) =>
-    apiClient.post<{ bodyHtml: string }>(`/bookings/${id}/pdf-document/regenerate`).then((r) => r.data.bodyHtml),
+  /** "Regenerate" — a fresh body from the booking's current itinerary at the chosen detail level. Nothing is saved. */
+  regenerateDefaultBody: (id: string, detailLevel: 'full' | 'short' | 'office' = 'full') =>
+    apiClient
+      .post<{ bodyHtml: string }>(`/bookings/${id}/pdf-document/regenerate`, undefined, { params: { detailLevel } })
+      .then((r) => r.data.bodyHtml),
+
+  /**
+   * Longer timeouts than the apiClient default (30s): a ChatGPT round-trip, and a PDF render through Puppeteer,
+   * routinely take longer. Same values as itineraryApi. Scoped to just these requests.
+   */
+  AI_REPHRASE_TIMEOUT_MS: 90_000,
+  PDF_RENDER_TIMEOUT_MS: 120_000,
+
+  /** "Generate with AI" — rephrases the editor's current body HTML. Returns it; nothing is saved. */
+  aiRephraseBody: (
+    id: string,
+    bodyHtml: string,
+    detailLevel: 'full' | 'short' = 'full',
+    tone: AiTone = 'professional',
+    mode: 'rephrase' | 'compose' = 'rephrase',
+  ) =>
+    apiClient
+      .post<{ bodyHtml: string }>(
+        `/bookings/${id}/pdf-document/ai-rephrase`,
+        { bodyHtml, detailLevel, tone, mode },
+        { timeout: bookingApi.AI_REPHRASE_TIMEOUT_MS },
+      )
+      .then((r) => r.data.bodyHtml),
+
+  /**
+   * Streaming twin of aiRephraseBody over Server-Sent Events, for live "AI is writing…" progress. Raw `fetch`
+   * rather than axios (axios buffers the whole response in the browser). Resolves with the final `bodyHtml`;
+   * the per-chunk `onChunk` text is raw, possibly mid-tag model output and must never be written into the editor.
+   */
+  aiRephraseBodyStream: async (
+    id: string,
+    bodyHtml: string,
+    detailLevel: 'full' | 'short' = 'full',
+    tone: AiTone = 'professional',
+    onChunk?: (delta: string) => void,
+  ): Promise<string> => {
+    const token = typeof document !== 'undefined'
+      ? document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1]
+      : undefined;
+
+    const response = await fetch(`${apiClient.defaults.baseURL}/bookings/${id}/pdf-document/ai-rephrase/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${decodeURIComponent(token)}` } : {}),
+      },
+      body: JSON.stringify({ bodyHtml, detailLevel, tone }),
+    });
+
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => '');
+      throw new Error(text || `AI generation failed (${response.status})`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      // SSE frames are separated by a blank line ("\n\n").
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? ''; // last (possibly incomplete) frame carried over
+
+      for (const frame of frames) {
+        const eventLine = frame.split('\n').find((l) => l.startsWith('event:'));
+        const dataLine = frame.split('\n').find((l) => l.startsWith('data:'));
+        if (!eventLine || !dataLine) continue;
+        const event = eventLine.slice('event:'.length).trim();
+        let payload: any;
+        try {
+          payload = JSON.parse(dataLine.slice('data:'.length).trim());
+        } catch {
+          continue;
+        }
+
+        if (event === 'chunk') {
+          onChunk?.(payload.delta ?? '');
+        } else if (event === 'done') {
+          return payload.bodyHtml ?? '';
+        } else if (event === 'error') {
+          throw new Error(payload.message || 'AI generation failed');
+        }
+      }
+    }
+
+    throw new Error('AI generation stream ended unexpectedly');
+  },
 
   pdfDownloadUrl: (id: string) =>
     `${apiClient.defaults.baseURL}/bookings/${id}/pdf`,
@@ -973,7 +1096,10 @@ export const bookingApi = {
    * must revoke the returned URL (window.URL.revokeObjectURL) once done.
    */
   getPdfBlobUrl: async (id: string): Promise<string> => {
-    const response = await apiClient.get(`/bookings/${id}/pdf`, { responseType: 'blob' });
+    const response = await apiClient.get(`/bookings/${id}/pdf`, {
+      responseType: 'blob',
+      timeout: bookingApi.PDF_RENDER_TIMEOUT_MS,
+    });
     const blob = new Blob([response.data], { type: 'application/pdf' });
     return window.URL.createObjectURL(blob);
   },
@@ -995,7 +1121,32 @@ export const bookingApi = {
    * and click a throwaway link to trigger the browser's native save.
    */
   downloadPdf: async (id: string, filename?: string): Promise<void> => {
-    const response = await apiClient.get(`/bookings/${id}/pdf`, { responseType: 'blob' });
+    const response = await apiClient.get(`/bookings/${id}/pdf`, {
+      responseType: 'blob',
+      timeout: bookingApi.PDF_RENDER_TIMEOUT_MS,
+    });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename || `${id}-itinerary.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  },
+
+  /**
+   * Downloads the PDF rendered from the PDF page's *current* in-memory content (POST /pdf/live) instead of
+   * whatever was last saved, so the file always matches the live preview. Same reasoning as
+   * itineraryApi.downloadPdf; the saved-content download above (GET /pdf) is unchanged and still used by the
+   * bookings list.
+   */
+  downloadLivePdf: async (id: string, liveContent: LiveBookingPdfContent, filename?: string): Promise<void> => {
+    const response = await apiClient.post(`/bookings/${id}/pdf/live`, liveContent, {
+      responseType: 'blob',
+      timeout: bookingApi.PDF_RENDER_TIMEOUT_MS,
+    });
     const blob = new Blob([response.data], { type: 'application/pdf' });
     const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -1010,18 +1161,30 @@ export const bookingApi = {
   listImages: (id: string) =>
     apiClient.get<BookingPdfImage[]>(`/bookings/${id}/images`).then((r) => r.data),
 
-  uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string) => {
+  /**
+   * Returns `{ image, images }` — `image` is the row that was just created, `images` the full re-sorted list.
+   * Don't infer "the image just uploaded" from `images` by position (it is sorted by day, not upload time).
+   *
+   * @param slotIndex 1-based slot number — only meaningful for `dayNumber` 0 (gallery), -1 (section photos) and
+   * -2 (header logos). Uploading into the same slot again REPLACES it. Omit for the cover (dayNumber null) and
+   * for per-day photos (dayNumber > 0). Same rules as itineraryApi.uploadImage.
+   */
+  uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string, slotIndex?: number) => {
     const form = new FormData();
     form.append('file', file);
     if (dayNumber !== undefined && dayNumber !== null) form.append('dayNumber', String(dayNumber));
     if (caption) form.append('caption', caption);
+    if (slotIndex !== undefined) form.append('slotIndex', String(slotIndex));
     return apiClient
-      .post<BookingPdfImage>(`/bookings/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .post<{ image: BookingPdfImage; images: BookingPdfImage[] }>(`/bookings/${id}/images`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
       .then((r) => r.data);
   },
 
+  /** Returns the booking's remaining images. */
   removeImage: (id: string, imageId: string) =>
-    apiClient.delete(`/bookings/${id}/images/${imageId}`).then((r) => r.data),
+    apiClient.delete<BookingPdfImage[]>(`/bookings/${id}/images/${imageId}`).then((r) => r.data),
 
   sendEmail: (id: string, payload: SendBookingEmailPayload) =>
     apiClient.post<Booking>(`/bookings/${id}/send-email`, payload).then((r) => r.data),
