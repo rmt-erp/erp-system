@@ -826,6 +826,8 @@ export function buildPricing(
       });
 
       const roomTypeLabel = hotelRoomTypeLabel(h, hotelPricing);
+      // Selected inventory slot (e.g. "Sun 1") the room type belongs to.
+      const inventoryLabel: string | null = h.selectedInventoryName ?? h.hotelInventory?.[0]?.name ?? null;
       let firstPricedPart = true;
       visibleParts.forEach(part => {
         let label: string;
@@ -834,7 +836,7 @@ export function buildPricing(
         } else if (part.kind === "meal") {
           label = `${h.vendorName} – ${part.label} (Meal/Extra) · ${basisSuffix}`;
         } else {
-          label = `${h.vendorName}${roomTypeLabel ? ` – ${roomTypeLabel}` : ""} · ${basisSuffix}`;
+          label = `${h.vendorName}${roomTypeLabel ? ` – ${inventoryLabel ? `${inventoryLabel} / ` : ""}${roomTypeLabel}` : ""} · ${basisSuffix}`;
         }
         const usedCosts = paxList.map((_, paxIdx) => partCostAt(paxIdx, part.key));
 

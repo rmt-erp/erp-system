@@ -223,7 +223,7 @@ interface Snapshot {
 }
 
 const GRID_LIKE_SELECTOR =
-  'table, [class*="chn-ov"], .chn-partners-grid, .chn-highlights-grid, .chn-namaste-cols, .chn-summary-top, .chn-why-row';
+  'table, [class*="chn-ov"], .chn-dayplan, .chn-partners-grid, .chn-highlights-grid, .chn-namaste-cols, .chn-summary-top, .chn-why-row';
 
 async function paginate(html: string): Promise<Snapshot> {
   const { Previewer } = await loadPaged();

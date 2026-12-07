@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ChangeEvent as ReactChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent as ReactChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { itineraryApi, AI_TONE_OPTIONS, DEFAULT_AI_TONE, type AiTone } from '@/lib/api/itineraryApi';
@@ -11,7 +11,7 @@ import {
   type CoverImageTransform,
 } from './ItineraryCoverPreview';
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
-import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X } from 'lucide-react';
+import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X, Eye, EyeOff } from 'lucide-react';
 import type { AxiosError } from 'axios';
 import type { ItineraryPdfImage, UpdateItineraryPdfPayload, WysiwygItineraryPdfDocument } from '@/lib/api/itineraryApi';
 import { hasLegacyGalleryFigures, planGalleryPlacement, stripGalleryFigures } from '@/lib/galleryPagePlanner';
@@ -239,22 +239,38 @@ const LOGO_SLOTS = [
   { slot: 2, label: 'Right logo', hint: 'Header & cover', defaultSrc: '/pdf-assets/itinerary-header-right.png' },
 ] as const;
 
+/** Same transparent 1x1 GIF the generated body uses for hidden photo frames (PHOTO_OFF_SRC in itinerary-pdf.service.ts). */
+const PHOTO_OFF_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+/** Frame hidden (no picture): the PDF shows nothing there and the section's text reflows into the space. */
+const PHOTO_OFF_CLASS = 'chn-photo-off';
+/** Frame hidden ON PURPOSE by the office ("Hide image") while its upload is kept — stays hidden until shown again or re-uploaded. */
+const PHOTO_HIDDEN_CLASS = 'chn-photo-hidden';
+
 /**
- * Points each built-in section photo in `html` at its uploaded image (for
- * slots <= `sectionCount` that have one) or back at its built-in default.
- * Only touches the `src` of those `<img>`s; returns `html` unchanged
- * (same string) when nothing needs to change or none of them exist (e.g. a
- * hand-edited body that no longer has those sections). Parsed with
- * DOMParser — an inert document — so no image requests fire while doing it.
- * Idempotent, so it is safe to call after every load / regenerate / upload.
+ * Applies the uploaded section photos to `html`:
+ *  - slot has an upload      -> the frame shows it, in the exact place the built-in photo used to be
+ *                               (unless the office hid it on purpose — chn-photo-hidden — which is kept);
+ *  - slot has no upload      -> the frame is hidden (chn-photo-off) so nothing is shown and the section's
+ *                               text takes the space. No built-in photo is ever put back.
+ * `opts.showSlot` un-hides that slot (used right after a new upload).
+ * Only touches `src` / the two classes of those frames; a src the office set some other way is left exactly
+ * as it is. Returns `html` unchanged (same string) when nothing needs to change or none of the frames exist.
+ * Parsed with DOMParser — an inert document — so no image requests fire while doing it. Idempotent, so it is
+ * safe to call after every load / regenerate / upload.
  */
-function applySectionPhotosToHtml(html: string, images: ItineraryPdfImage[], sectionCount: number): string {
+function applySectionPhotosToHtml(
+  html: string,
+  images: ItineraryPdfImage[],
+  sectionCount: number,
+  opts: { showSlot?: number } = {},
+): string {
   if (!html || typeof DOMParser === 'undefined') return html;
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
   let changed = false;
   for (const def of SECTION_PHOTO_SLOTS) {
     const imgEl = doc.body.querySelectorAll(def.selector)[def.index ?? 0];
     if (!imgEl) continue;
+    const fig = imgEl.closest('figure');
     const uploaded =
       def.slot <= sectionCount
         ? images.find((img) => img.dayNumber === SECTION_PHOTO_BUCKET && img.sortOrder === def.slot)
@@ -265,14 +281,65 @@ function applySectionPhotosToHtml(html: string, images: ItineraryPdfImage[], sec
         imgEl.setAttribute('src', uploaded.imageUrl);
         changed = true;
       }
-    } else if (currentSrc !== def.defaultSrc && currentSrc.includes('/static/itinerary-pdf-images/')) {
-      // Only ever put the built-in photo back over one of OUR uploads — a
-      // src the office set some other way is left exactly as it is.
-      imgEl.setAttribute('src', def.defaultSrc);
-      changed = true;
+      if (fig) {
+        if (opts.showSlot === def.slot && fig.classList.contains(PHOTO_HIDDEN_CLASS)) {
+          fig.classList.remove(PHOTO_HIDDEN_CLASS);
+          changed = true;
+        }
+        const shouldBeOff = fig.classList.contains(PHOTO_HIDDEN_CLASS);
+        if (shouldBeOff !== fig.classList.contains(PHOTO_OFF_CLASS)) {
+          fig.classList.toggle(PHOTO_OFF_CLASS, shouldBeOff);
+          changed = true;
+        }
+      }
+    } else {
+      // Nothing uploaded: only ever clear OUR placeholder, our upload or the old built-in photo — a src the
+      // office set some other way is left exactly as it is (and stays visible).
+      const norm = normalizeImgSrc(currentSrc);
+      const isOurs =
+        !currentSrc ||
+        currentSrc === PHOTO_OFF_SRC ||
+        norm === normalizeImgSrc(def.defaultSrc) ||
+        currentSrc.includes('/static/itinerary-pdf-images/');
+      if (isOurs) {
+        if (currentSrc !== PHOTO_OFF_SRC) {
+          imgEl.setAttribute('src', PHOTO_OFF_SRC);
+          changed = true;
+        }
+        if (fig && (!fig.classList.contains(PHOTO_OFF_CLASS) || fig.classList.contains(PHOTO_HIDDEN_CLASS))) {
+          fig.classList.add(PHOTO_OFF_CLASS);
+          fig.classList.remove(PHOTO_HIDDEN_CLASS);
+          changed = true;
+        }
+      }
     }
   }
   return changed ? doc.body.innerHTML : html;
+}
+
+/** Hides (hide = true) or shows (hide = false) one section photo's frame without touching its upload. */
+function setSectionPhotoHiddenInHtml(html: string, slot: number, hide: boolean): string {
+  if (!html || typeof DOMParser === 'undefined') return html;
+  const def = SECTION_PHOTO_SLOTS.find((d) => d.slot === slot);
+  if (!def) return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const fig = doc.body.querySelectorAll(def.selector)[def.index ?? 0]?.closest('figure');
+  if (!fig) return html;
+  fig.classList.toggle(PHOTO_HIDDEN_CLASS, hide);
+  fig.classList.toggle(PHOTO_OFF_CLASS, hide);
+  return doc.body.innerHTML;
+}
+
+/** Slots whose frame is currently hidden on purpose (chn-photo-hidden) — for the Images panel's Hide / Show toggle. */
+function hiddenSectionSlotsOf(html: string): Set<number> {
+  const out = new Set<number>();
+  if (!html || typeof DOMParser === 'undefined') return out;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  for (const def of SECTION_PHOTO_SLOTS) {
+    const fig = doc.body.querySelectorAll(def.selector)[def.index ?? 0]?.closest('figure');
+    if (fig?.classList.contains(PHOTO_HIDDEN_CLASS)) out.add(def.slot);
+  }
+  return out;
 }
 
 // ── Click-an-image-to-change ─────────────────────────────────────────────
@@ -702,6 +769,8 @@ export function ItineraryPdfEditor({
   const sectionImages = (data?.images ?? [])
     .filter((i) => i.dayNumber === SECTION_PHOTO_BUCKET)
     .sort((a, b) => a.sortOrder - b.sortOrder);
+  // Section photos the office hid on purpose (upload kept) — drives the Hide / Show toggle in the Images panel.
+  const hiddenSectionSlots = useMemo(() => hiddenSectionSlotsOf(bodyHtml), [bodyHtml]);
 
   // Cover photo zoom/pan framing is a client-side preview aid (the real
   // cover is rendered server-side separately — see ItineraryCoverPreview's
@@ -793,14 +862,14 @@ export function ItineraryPdfEditor({
     onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
   });
 
-  // Section photo upload (slots 1..8) — swaps the `src` of that one built-in
-  // photo in place; nothing else in the body is touched or moved.
+  // Section photo upload (slots 1..8) — fills that one photo frame in place (and un-hides it);
+  // nothing else in the body is touched or moved.
   const sectionImageMutation = useMutation({
     mutationFn: ({ file, slot }: { file: File; slot: number }) =>
       api.uploadImage(itineraryId, file, SECTION_PHOTO_BUCKET, undefined, slot),
-    onSuccess: ({ images }) => {
+    onSuccess: ({ images }, { slot }) => {
       invalidate();
-      setBodyHtml((prev) => applySectionPhotosToHtml(prev, images, sectionCount));
+      setBodyHtml((prev) => applySectionPhotosToHtml(prev, images, sectionCount, { showSlot: slot }));
       setDirty(true);
       toast({ title: 'Section image updated' });
     },
@@ -847,7 +916,13 @@ export function ItineraryPdfEditor({
     else dayImageMutation.mutate({ file, day: target.day });
   };
 
-  /** Per-slot "remove" on a filled section tile — puts the built-in photo back. */
+  /** Hide / show one section photo (the upload is kept) — hidden = the PDF shows nothing there and the text reflows. */
+  const handleSetSectionHidden = (slot: number, hide: boolean) => {
+    setBodyHtml((prev) => setSectionPhotoHiddenInHtml(prev, slot, hide));
+    setDirty(true);
+  };
+
+  /** Per-slot "remove" on a filled section tile — deletes the upload; the frame is hidden and the text reflows. */
   const handleRemoveSectionSlot = (image: ItineraryPdfImage) => {
     const remaining = sectionImages.filter((img) => img.id !== image.id);
     setBodyHtml((prev) => applySectionPhotosToHtml(prev, remaining, sectionCount));
@@ -1278,6 +1353,8 @@ export function ItineraryPdfEditor({
         sectionImages={sectionImages}
         onUploadSectionSlot={(slot, file) => sectionImageMutation.mutate({ file, slot })}
         onRemoveSectionSlot={handleRemoveSectionSlot}
+        hiddenSectionSlots={hiddenSectionSlots}
+        onSetSectionHidden={handleSetSectionHidden}
         pendingSectionSlot={sectionImageMutation.isPending ? sectionImageMutation.variables?.slot ?? null : null}
         logoImages={logoImages}
         onUploadLogo={(slot, file) => logoMutation.mutate({ file, slot })}
@@ -1321,7 +1398,9 @@ export function ItineraryPdfEditor({
           >
             <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl p-5" onClick={(e) => e.stopPropagation()}>
               <p className="text-sm font-semibold text-slate-800">{target.label}</p>
-              <p className="text-xs text-slate-500 mt-0.5">Change this image, or keep it the same?</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {target.kind === 'section' ? 'Change this image, hide it, or keep it the same?' : 'Change this image, or keep it the same?'}
+              </p>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={src} alt={target.label} className="mt-3 w-full h-40 object-cover rounded-lg border border-slate-200" />
               <div className="mt-4 flex flex-col gap-2">
@@ -1336,6 +1415,18 @@ export function ItineraryPdfEditor({
                 >
                   <ImagePlus className="w-4 h-4" /> Change image
                 </button>
+                {target.kind === 'section' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClickedPhoto(null);
+                      handleSetSectionHidden(target.slot, true);
+                    }}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  >
+                    <EyeOff className="w-4 h-4" /> Hide image
+                  </button>
+                )}
                 {uploadedSectionImage && (
                   <button
                     type="button"
@@ -1345,7 +1436,7 @@ export function ItineraryPdfEditor({
                     }}
                     className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                   >
-                    <RotateCcw className="w-4 h-4" /> Restore original
+                    <RotateCcw className="w-4 h-4" /> Remove image
                   </button>
                 )}
                 <button
@@ -1466,6 +1557,8 @@ function GalleryImagesPanel({
   sectionImages,
   onUploadSectionSlot,
   onRemoveSectionSlot,
+  hiddenSectionSlots,
+  onSetSectionHidden,
   pendingSectionSlot,
   logoImages,
   onUploadLogo,
@@ -1485,6 +1578,8 @@ function GalleryImagesPanel({
   sectionImages: ItineraryPdfImage[];
   onUploadSectionSlot: (slot: number, file: File) => void;
   onRemoveSectionSlot: (image: ItineraryPdfImage) => void;
+  hiddenSectionSlots: Set<number>;
+  onSetSectionHidden: (slot: number, hide: boolean) => void;
   pendingSectionSlot: number | null;
   logoImages: ItineraryPdfImage[];
   onUploadLogo: (slot: number, file: File) => void;
@@ -1549,11 +1644,12 @@ function GalleryImagesPanel({
               slotIndex={def.slot}
               label={def.section}
               sublabel={def.position}
-              placeholderSrc={def.defaultSrc}
               image={sectionImageBySlot.get(def.slot) ?? null}
               isPending={pendingSectionSlot === def.slot}
               onUpload={(file) => onUploadSectionSlot(def.slot, file)}
               onRemove={(image) => onRemoveSectionSlot(image)}
+              hidden={hiddenSectionSlots.has(def.slot)}
+              onToggleHidden={() => onSetSectionHidden(def.slot, !hiddenSectionSlots.has(def.slot))}
             />
           ))}
 
@@ -1675,6 +1771,8 @@ function GallerySlotTile({
   isPending,
   onUpload,
   onRemove,
+  hidden = false,
+  onToggleHidden,
 }: {
   slotIndex: number;
   /** Heading under the thumbnail — defaults to "Image {slotIndex}". */
@@ -1689,6 +1787,10 @@ function GallerySlotTile({
   isPending: boolean;
   onUpload: (file: File) => void;
   onRemove: (image: ItineraryPdfImage) => void;
+  /** Section photos only: the picture is uploaded but hidden in the document. */
+  hidden?: boolean;
+  /** Section photos only: shows the Hide / Show toggle for an uploaded picture. */
+  onToggleHidden?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -1698,7 +1800,7 @@ function GallerySlotTile({
         type="button"
         onClick={() => inputRef.current?.click()}
         disabled={isPending}
-        className="relative block w-full h-20 group disabled:opacity-60"
+        className={`relative block w-full h-20 group disabled:opacity-60 ${hidden ? 'opacity-50' : ''}`}
         title={`Upload or change ${label ?? `gallery image ${slotIndex}`}${sublabel ? ` (${sublabel})` : ''}`}
       >
         {image ? (
@@ -1725,6 +1827,18 @@ function GallerySlotTile({
           )}
         </div>
       </button>
+      {image && onToggleHidden && (
+        <button
+          type="button"
+          onClick={onToggleHidden}
+          disabled={isPending}
+          className="absolute bottom-[38px] right-1 z-10 h-4 px-1 rounded bg-white/90 text-slate-600 hover:text-slate-900 flex items-center gap-0.5 text-[9px] font-medium shadow-sm disabled:opacity-60"
+          title={hidden ? 'Show this image in the document' : 'Hide this image (keeps the upload)'}
+        >
+          {hidden ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+          {hidden ? 'Show' : 'Hide'}
+        </button>
+      )}
       {image && (
         <button
           type="button"

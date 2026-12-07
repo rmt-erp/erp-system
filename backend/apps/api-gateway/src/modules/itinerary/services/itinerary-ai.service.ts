@@ -315,7 +315,7 @@ export class ItineraryAiService {
     'Outside',
     'Community Connect',
     'Royal Mountain Travel',
-    'We are proud to present:',
+    'We are proud to present this journey.',
   ];
 
   /**
@@ -354,7 +354,7 @@ export class ItineraryAiService {
       '- CHN\'s leadership in responsible community tourism has been recognised globally with the Global Good Awards, IWTFF Awards and the Arival Spotlight Award; its work has been featured in the BBC, National Geographic, TIME and The Guardian. Recently, Outside recognised CHN as one of the Best Adventure Travel Companies.',
       '- This familiarisation journey is part of Community Connect, CHN\'s flagship programme for co-creating meaningful connections between Nepal\'s communities and the global travel industry. Since its launch in 2024 it has welcomed over 100 travel professionals, journalists and content creators, offering them the chance to experience Nepal through the people, cultures and women-led enterprises that make each destination unique.',
       '- The Travel Agents Special Edition brings together CHN\'s deep-rooted community network and entrepreneurial spirit with Royal Mountain Travel (RMT)\'s two decades of expertise in crafting and delivering exceptional tours, treks and community-centred journeys across Nepal, Tibet and Bhutan. Together they combine immersive, community-driven experiences with a commitment to shared impact, sustainability and service excellence, creating journeys that reward travellers and local hosts alike.',
-      '- This itinerary is an opportunity to experience how a luxury journey can also be deeply meaningful through genuine community connection and wellness experiences. We are proud to present:',
+      '- This itinerary is an opportunity to experience how a luxury journey can also be deeply meaningful through genuine community connection and wellness experiences. We are proud to present this journey.',
     ].join('\n');
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -386,7 +386,7 @@ export class ItineraryAiService {
         }
         const all = Object.values(out).join(' ');
         if (!ItineraryAiService.NAMASTE_REQUIRED_PHRASES.every((ph) => all.includes(ph))) continue;
-        if (!out.f.trim().endsWith('We are proud to present:')) continue;
+        if (!out.f.trim().endsWith('We are proud to present this journey.')) continue;
         return out;
       } catch {
         /* retry once, then fall back to the static text */

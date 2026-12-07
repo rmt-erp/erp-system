@@ -91,6 +91,14 @@ type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof AMENDMENT_LOGS_T
 // A Block booking (a room block held for an agent) has no traveller details, costing, invoices or ledger
 // while it is only a block, so none of these tabs exist for it.
 const BLOCK_HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
+/** Heading of a booking: "Sharma Family (QT-1234)" — file name first, the QT / booking number in brackets. Falls back to whichever one exists. */
+function bookingDisplayTitle(b: { bookingNumber?: string | null; bookingFileName?: string | null }): string {
+  const file = (b.bookingFileName ?? '').trim();
+  const number = (b.bookingNumber ?? '').trim();
+  if (file && number) return `${file} (${number})`;
+  return file || number || 'Block booking';
+}
+
 // Once QT Generate has run (ref number + pax details + room types saved) the Pax Detail tab comes back, like on
 // a normal booking. A block booking still has no costing, so the costing / invoice / ledger tabs stay hidden.
 const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>(['Cost Breakdown', VENDOR_INVOICES_TAB, FINANCE_TAB]);
@@ -301,7 +309,7 @@ export default function BookingDetailPage() {
               </button>
             </Link>
             <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-            <span className="text-sm font-bold text-slate-800 truncate">{booking.bookingNumber || booking.bookingFileName || 'Block booking'}</span>
+            <span className="text-sm font-bold text-slate-800 truncate">{bookingDisplayTitle(booking)}</span>
             <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ml-1 ${sc.className}`}>
               {sc.icon}{sc.label}
             </span>
@@ -389,7 +397,7 @@ export default function BookingDetailPage() {
                 <span>{booking.itineraryTitle}{booking.destination ? ` · ${booking.destination}` : ''}</span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <h1 className="text-2xl font-bold text-slate-900">{booking.bookingNumber || booking.bookingFileName || 'Block booking'}</h1>
+                <h1 className="text-2xl font-bold text-slate-900">{bookingDisplayTitle(booking)}</h1>
                 {/* Super Admin only — renders nothing for anyone else (or while the booking has no number yet). */}
                 <EditBookingNumberDialog bookingId={booking.id} bookingNumber={booking.bookingNumber} />
                 <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
