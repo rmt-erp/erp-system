@@ -38,6 +38,30 @@ const RichTextEditor = dynamic(
 const WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
 
 /**
+ * The "Weather Information" text section (heading + its paragraphs) is no longer part of any itinerary —
+ * only the weather graphic stays. Older saved documents still carry it, so it is removed when one is opened.
+ * Returns `html` unchanged (same string) when there is no such section.
+ */
+function stripWeatherInformationSection(html: string): string {
+  if (!html || typeof DOMParser === 'undefined' || !/weather/i.test(html)) return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  let changed = false;
+  doc.body.querySelectorAll('h2').forEach((h) => {
+    if (!/^weather\s+information$/i.test((h.textContent ?? '').replace(/\s+/g, ' ').trim())) return;
+    // Its text is the plain paragraphs right after the heading; the weather graphic (a figure) is kept.
+    let next = h.nextElementSibling;
+    while (next && next.tagName === 'P') {
+      const after = next.nextElementSibling;
+      next.remove();
+      next = after;
+    }
+    h.remove();
+    changed = true;
+  });
+  return changed ? doc.body.innerHTML : html;
+}
+
+/**
  * By default, every itinerary PDF body should end with the weather graphic.
  * Appends it (wrapped the way CKEditor's own Image feature would, so it's
  * fully editable/resizable/removable like any other image once it's in the
@@ -250,8 +274,8 @@ const PHOTO_HIDDEN_CLASS = 'chn-photo-hidden';
  * Applies the uploaded section photos to `html`:
  *  - slot has an upload      -> the frame shows it, in the exact place the built-in photo used to be
  *                               (unless the office hid it on purpose — chn-photo-hidden — which is kept);
- *  - slot has no upload      -> the frame is hidden (chn-photo-off) so nothing is shown and the section's
- *                               text takes the space. No built-in photo is ever put back.
+ *  - slot has no upload      -> the built-in default photo (def.defaultSrc) is shown, frame visible — also
+ *                               repairing older bodies whose frames were generated hidden (chn-photo-off + blank gif).
  * `opts.showSlot` un-hides that slot (used right after a new upload).
  * Only touches `src` / the two classes of those frames; a src the office set some other way is left exactly
  * as it is. Returns `html` unchanged (same string) when nothing needs to change or none of the frames exist.
@@ -302,12 +326,12 @@ function applySectionPhotosToHtml(
         norm === normalizeImgSrc(def.defaultSrc) ||
         currentSrc.includes('/static/itinerary-pdf-images/');
       if (isOurs) {
-        if (currentSrc !== PHOTO_OFF_SRC) {
-          imgEl.setAttribute('src', PHOTO_OFF_SRC);
+        if (norm !== normalizeImgSrc(def.defaultSrc)) {
+          imgEl.setAttribute('src', def.defaultSrc);
           changed = true;
         }
-        if (fig && (!fig.classList.contains(PHOTO_OFF_CLASS) || fig.classList.contains(PHOTO_HIDDEN_CLASS))) {
-          fig.classList.add(PHOTO_OFF_CLASS);
+        if (fig && (fig.classList.contains(PHOTO_OFF_CLASS) || fig.classList.contains(PHOTO_HIDDEN_CLASS))) {
+          fig.classList.remove(PHOTO_OFF_CLASS);
           fig.classList.remove(PHOTO_HIDDEN_CLASS);
           changed = true;
         }
@@ -741,7 +765,7 @@ export function ItineraryPdfEditor({
     );
     setGalleryCount(Math.min(highestGallerySlot, GALLERY_MAX_COUNT));
     const initialHtml = applySectionPhotosToHtml(
-      upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(data.bodyHtml))),
+      upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(stripWeatherInformationSection(data.bodyHtml)))),
       data.images,
       SECTION_PHOTO_COUNT,
     );
@@ -1644,6 +1668,7 @@ function GalleryImagesPanel({
               slotIndex={def.slot}
               label={def.section}
               sublabel={def.position}
+              placeholderSrc={def.defaultSrc}
               image={sectionImageBySlot.get(def.slot) ?? null}
               isPending={pendingSectionSlot === def.slot}
               onUpload={(file) => onUploadSectionSlot(def.slot, file)}
@@ -1692,6 +1717,16 @@ function GalleryImagesPanel({
   );
 }
 
+/** Empty-slot thumbnail: a dashed "Upload image" prompt so a slot with no picture never looks blank. */
+function UploadImagePrompt() {
+  return (
+    <div className="w-full h-full flex flex-col items-center justify-center gap-1 border border-dashed border-slate-300 bg-slate-100/70 text-slate-400 group-hover:text-slate-600 group-hover:border-slate-400 transition-colors">
+      <ImagePlus className="w-5 h-5" />
+      <span className="text-[10px] font-medium">Upload image</span>
+    </div>
+  );
+}
+
 function CoverImageSlotTile({
   image,
   isPending,
@@ -1704,6 +1739,9 @@ function CoverImageSlotTile({
   onRemove: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // The built-in default cover may be missing/unloadable — show an "Upload image" prompt instead of an empty box.
+  const [defaultFailed, setDefaultFailed] = useState(false);
+  const showPrompt = !image && defaultFailed;
 
   return (
     <div className="relative shrink-0 w-32 rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
@@ -1717,22 +1755,26 @@ function CoverImageSlotTile({
         {image ? (
           // eslint-disable-next-line @next/next/no-img-element -- thumbnail of an office-uploaded file, not a Next-optimizable static asset
           <img src={image.imageUrl} alt="Cover image" className="w-full h-full object-cover" />
+        ) : defaultFailed ? (
+          <UploadImagePrompt />
         ) : (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element -- built-in public asset used only as a dimmed "current photo" preview */}
-            <img src="/pdf-assets/cover-bg-default.jpg" alt="" className="w-full h-full object-cover opacity-50" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+            <img src="/pdf-assets/cover-bg-default.jpg" alt="" className="w-full h-full object-cover opacity-50" onError={() => setDefaultFailed(true)} />
             <span className="absolute left-1 bottom-1 rounded bg-white/90 px-1 text-[9px] font-medium text-slate-500">Default</span>
           </>
         )}
-        <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/40 transition-colors flex items-center justify-center">
-          {isPending ? (
-            <Loader2 className="w-4 h-4 text-white animate-spin" />
-          ) : (
-            <span className="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-white transition-opacity">
-              {image ? 'Change' : 'Upload'}
-            </span>
-          )}
-        </div>
+        {(isPending || !showPrompt) && (
+          <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/40 transition-colors flex items-center justify-center">
+            {isPending ? (
+              <Loader2 className={`w-4 h-4 animate-spin ${showPrompt ? 'text-slate-500' : 'text-white'}`} />
+            ) : (
+              <span className="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-white transition-opacity">
+                {image ? 'Change' : 'Upload'}
+              </span>
+            )}
+          </div>
+        )}
       </button>
       {image && (
         <button
@@ -1793,6 +1835,9 @@ function GallerySlotTile({
   onToggleHidden?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // If the built-in default photo can't be loaded, fall back to the "Upload image" prompt instead of an empty box.
+  const [placeholderFailed, setPlaceholderFailed] = useState(false);
+  const showPrompt = !image && (!placeholderSrc || placeholderFailed);
 
   return (
     <div className="relative shrink-0 w-32 rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
@@ -1806,26 +1851,26 @@ function GallerySlotTile({
         {image ? (
           // eslint-disable-next-line @next/next/no-img-element -- thumbnail of an office-uploaded file, not a Next-optimizable static asset
           <img src={image.imageUrl} alt={label ?? `Gallery image ${slotIndex}`} className={`w-full h-full ${fit === 'contain' ? 'object-contain p-1 bg-white' : 'object-cover'}`} />
-        ) : placeholderSrc ? (
+        ) : placeholderSrc && !placeholderFailed ? (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element -- built-in public asset used only as a dimmed "current photo" preview */}
-            <img src={placeholderSrc} alt="" className={`w-full h-full opacity-50 ${fit === 'contain' ? 'object-contain p-1 bg-white' : 'object-cover'}`} />
+            <img src={placeholderSrc} alt="" onError={() => setPlaceholderFailed(true)} className={`w-full h-full opacity-50 ${fit === 'contain' ? 'object-contain p-1 bg-white' : 'object-cover'}`} />
             <span className="absolute left-1 bottom-1 rounded bg-white/90 px-1 text-[9px] font-medium text-slate-500">Default</span>
           </>
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-slate-300">
-            <ImagePlus className="w-5 h-5" />
+          <UploadImagePrompt />
+        )}
+        {(isPending || !showPrompt) && (
+          <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/40 transition-colors flex items-center justify-center">
+            {isPending ? (
+              <Loader2 className={`w-4 h-4 animate-spin ${showPrompt ? 'text-slate-500' : 'text-white'}`} />
+            ) : (
+              <span className="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-white transition-opacity">
+                {image ? 'Change' : 'Upload'}
+              </span>
+            )}
           </div>
         )}
-        <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/40 transition-colors flex items-center justify-center">
-          {isPending ? (
-            <Loader2 className="w-4 h-4 text-white animate-spin" />
-          ) : (
-            <span className="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-white transition-opacity">
-              {image ? 'Change' : 'Upload'}
-            </span>
-          )}
-        </div>
       </button>
       {image && onToggleHidden && (
         <button

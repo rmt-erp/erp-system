@@ -138,7 +138,10 @@ export function ItineraryCoverPreview({
   const dragState = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   // The uploaded cover if there is one, otherwise the bundled default background.
-  const photoUrl = imageUrl || DEFAULT_COVER_BG;
+  // If the bundled default can't be loaded, drop it so the "Click to upload cover image" prompt shows
+  // instead of an empty photo area.
+  const [defaultBgFailed, setDefaultBgFailed] = useState(false);
+  const photoUrl = imageUrl || (defaultBgFailed ? null : DEFAULT_COVER_BG);
   const validityInputRef = useRef<HTMLInputElement>(null);
 
   const setZoom = (zoom: number) => onChangeTransform(clampTransform({ ...transform, zoom }));
@@ -306,6 +309,7 @@ export function ItineraryCoverPreview({
                 src={photoUrl}
                 alt="Cover"
                 draggable={false}
+                onError={() => { if (!imageUrl) setDefaultBgFailed(true); }}
                 className="absolute top-1/2 left-1/2 w-full h-full object-cover select-none"
                 style={{
                   objectPosition: 'center bottom',
