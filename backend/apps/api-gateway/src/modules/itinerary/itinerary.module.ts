@@ -34,6 +34,8 @@ import { NotificationsModule } from '@app/notification';
   ],
   controllers: [ItineraryController, ItineraryCommentController, ItineraryMarginRequestController, ItineraryMarginRequestInboxController],
   providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService, ItineraryCommentService, ItineraryMarginRequestService],
-  exports:     [ItineraryService, ItineraryCommentService],
+  // ItineraryPdfService + ItineraryAiService are exported so the Bookings module can reuse the
+  // exact same PDF engine (render, AI generation, slot images) for the booking PDF page.
+  exports:     [ItineraryService, ItineraryCommentService, ItineraryPdfService, ItineraryAiService],
 })
 export class ItineraryModule {}

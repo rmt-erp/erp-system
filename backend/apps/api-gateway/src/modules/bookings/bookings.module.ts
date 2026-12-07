@@ -20,6 +20,7 @@ import { BookingLegacyNightsController } from './controllers/booking-legacy-nigh
 import { BookingsService } from './services/bookings.service';
 import { PaymentsService } from './services/payments.service';
 import { BookingPdfService } from './services/booking-pdf.service';
+import { BookingItineraryPdfService } from './services/booking-itinerary-pdf.service';
 import { BookingSupplierStatusService } from './services/booking-supplier-status.service';
 import { BookingVoucherService } from './services/booking-voucher.service';
 import { BookingAmendmentService } from './services/booking-amendment.service';
@@ -139,6 +140,8 @@ import { NotificationsModule } from '@app/notification';
         BookingsService,
         PaymentsService,
         BookingPdfService,
+        // The booking PDF page's engine: turns a booking into the shape ItineraryPdfService renders (see its header).
+        BookingItineraryPdfService,
         BookingSupplierStatusService,
         BookingVoucherService,
         BookingAmendmentService,
