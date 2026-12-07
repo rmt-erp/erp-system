@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { hasAdminTierRole, hasBookingEditorRole, hasSuperAdminRole, normalizeRoleName, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
+import { EntityManager, In, IsNull, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingPaxDetail, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { BookingSupplierStatus, SupplierBookingStatusValue } from '../entities/booking-supplier-status.entity';
@@ -19,6 +19,9 @@ import { canonicalizeLegacyNights } from '../utils/booking-legacy-nights.util';
 import { remapPackageOffsets } from '../utils/booking-additional.util';
 import { paxNameFields } from '../utils/pax-name.util';
 import { BookingPdfService } from './booking-pdf.service';
+import { BookingItineraryPdfService, BookingPdfOverrides, BookingBodyDetailLevel } from './booking-itinerary-pdf.service';
+import type { BodyDetailLevel } from '../../itinerary/services/itinerary-pdf.service';
+import type { AiRephraseMode, AiTone } from '../../itinerary/services/itinerary-ai.service';
 import { BookingOperationAccessService } from './booking-operation-access.service';
 import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
 import { MailService } from '../../mail/services/mail.service';
@@ -65,6 +68,8 @@ export class BookingsService {
     private readonly autoPosting: AutoPostingService,
     private readonly operationAccess: BookingOperationAccessService,
     private readonly agentTeamAccess: BookingAgentTeamAccessService,
+    // The booking PDF page's engine — renders through the same ItineraryPdfService as the itinerary PDF page.
+    private readonly itineraryPdf: BookingItineraryPdfService,
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
@@ -1648,91 +1653,129 @@ export class BookingsService {
     }
     if (dto.coverTitle !== undefined) booking.coverTitle = dto.coverTitle;
     if (dto.coverSubtitle !== undefined) booking.coverSubtitle = dto.coverSubtitle;
+    if (dto.proposalFor !== undefined) booking.proposalFor = dto.proposalFor.trim() || null;
+    if (dto.proposalValidity !== undefined) booking.proposalValidity = dto.proposalValidity.trim() || null;
     if (dto.pdfBodyHtml !== undefined) booking.pdfBodyHtml = dto.pdfBodyHtml;
 
-    await this.bookingRepository.save(booking);
-    return this.regeneratePdfHtml(id, currentUser);
+    const saved = await this.bookingRepository.save(booking);
+    return this.refreshLegacyPdfHtml(id, currentUser, saved);
   }
 
   // ── WYSIWYG "Edit PDF" page (CKEditor) ──────────────────────────────────────
 
-  /** Days used to seed/back the editor: booking snapshot first, live itinerary as fallback. */
-  private async getDaysForPdf(booking: Booking, currentUser?: RequestUser): Promise<any[]> {
-    if (booking.itinerarySnapshot?.length) return booking.itinerarySnapshot;
-    // Service-only bookings (sourceType: 'service') have no itineraryId to
-    // fall back to at all — their days only ever live in itinerarySnapshot,
-    // which is always populated at create time (see
-    // BookingsService#createFromServiceItems), so this is effectively
-    // unreachable for them; guarded anyway rather than passing null through
-    // to itineraryService.findOne.
-    if (!booking.itineraryId) return [];
-    const itinerary = await this.itineraryService.findOne(booking.itineraryId, currentUser);
-    return (itinerary as any)?.days ?? [];
-  }
-
   /**
-   * Everything the "Edit PDF" page needs in one call: the booking, its images,
-   * and — if the office hasn't authored a body yet — a freshly generated
-   * default body assembled from the live itinerary so the editor never opens
-   * empty.
+   * Everything the PDF page needs in one call: the booking, its images, the body (the saved one, or — if the
+   * office has not authored a body yet — one generated from the booking's current plan so the editor never
+   * opens empty), and the cover fields. Same shape as the itinerary PDF page's document.
    */
   async getWysiwygDocument(bookingId: string, currentUser?: RequestUser) {
     const booking = await this.findOne(bookingId, currentUser);
     const images = await this.getImages(bookingId);
-
-    let bodyHtml = booking.pdfBodyHtml;
-    if (!bodyHtml) {
-      const days = await this.getDaysForPdf(booking, currentUser);
-      bodyHtml = this.pdfService.buildDefaultBodyHtml(booking, days);
-    }
-
-    return {
-      booking,
-      images,
-      bodyHtml,
-      coverTitle: booking.coverTitle ?? 'STORIES FROM OUR HIMALAYAS',
-      coverSubtitle: booking.coverSubtitle ?? 'Stories from our',
-    };
+    return this.itineraryPdf.buildDocument(booking, images);
   }
 
-  /** Regenerates the body content from the live itinerary, discarding manual edits. */
-  async regenerateDefaultBody(bookingId: string, currentUser?: RequestUser): Promise<{ bodyHtml: string }> {
+  /** Regenerates the body from the booking's current plan at the chosen detail level. Nothing is saved. */
+  async regenerateDefaultBody(
+    bookingId: string,
+    detailLevel: BookingBodyDetailLevel = 'full',
+    currentUser?: RequestUser,
+  ): Promise<{ bodyHtml: string }> {
     const booking = await this.findOne(bookingId, currentUser);
-    const days = await this.getDaysForPdf(booking, currentUser);
-    return { bodyHtml: this.pdfService.buildDefaultBodyHtml(booking, days) };
+    const images = await this.getImages(bookingId);
+    return this.itineraryPdf.buildBody(booking, images, detailLevel);
   }
 
+  /**
+   * "Generate with AI" — rephrases the editor's current body HTML. A pure transform of the posted HTML:
+   * nothing is written to the booking, the office still has to Save.
+   */
+  async aiRephraseBody(
+    bookingId: string,
+    bodyHtml: string,
+    detailLevel: BodyDetailLevel = 'full',
+    tone?: AiTone,
+    mode?: AiRephraseMode,
+    currentUser?: RequestUser,
+  ): Promise<{ bodyHtml: string }> {
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing
+    await this.assertOperationScope(booking, currentUser);
+    return { bodyHtml: await this.itineraryPdf.aiRephrase(bodyHtml, detailLevel, tone, mode) };
+  }
+
+  /** Streaming twin of aiRephraseBody. */
+  async aiRephraseBodyStream(
+    bookingId: string,
+    bodyHtml: string,
+    detailLevel: BodyDetailLevel = 'full',
+    tone?: AiTone,
+    onChunk?: (delta: string) => void,
+    mode?: AiRephraseMode,
+    currentUser?: RequestUser,
+  ): Promise<{ bodyHtml: string }> {
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing
+    await this.assertOperationScope(booking, currentUser);
+    return { bodyHtml: await this.itineraryPdf.aiRephraseStream(bodyHtml, detailLevel, tone, onChunk, mode) };
+  }
+
+  /**
+   * Stores an image for the PDF. Same slot rules as the itinerary PDF page (ItineraryService#addImage):
+   *   dayNumber null  → the cover photo (one; a new upload replaces it)
+   *   dayNumber > 0   → that day's photo (one per day; a new upload replaces it)
+   *   dayNumber 0     → gallery photo, `slotIndex` = its 1-based slot (replaced on re-upload)
+   *   dayNumber -1    → built-in section photo, `slotIndex` = its slot
+   *   dayNumber -2    → header logo, `slotIndex` 1 = left, 2 = right
+   * Returns the created row explicitly (`image`) as well as the full list, so callers never have to guess
+   * which row was just uploaded from the list's sort order.
+   */
   async addImage(
     bookingId: string,
     imageUrl: string,
     dayNumber: number | null,
     caption?: string,
     currentUser?: RequestUser,
-  ): Promise<Booking> {
+    slotIndex?: number,
+  ): Promise<{ image: BookingPdfImage; images: BookingPdfImage[] }> {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
     await this.assertOperationScope(booking, currentUser);
     this.assertNotLocked(booking);
-    const count = await this.imageRepository.count({ where: { bookingId } });
-    await this.imageRepository.save(
-      this.imageRepository.create({
-        bookingId,
-        dayNumber,
-        imageUrl,
-        caption: caption ?? null,
-        sortOrder: count,
-      }),
-    );
-    return this.regeneratePdfHtml(bookingId, currentUser);
+
+    if (dayNumber === null) {
+      const previous = await this.imageRepository.find({ where: { bookingId, dayNumber: IsNull() } });
+      if (previous.length) await this.imageRepository.remove(previous);
+    }
+
+    if (dayNumber != null && dayNumber > 0) {
+      const previous = await this.imageRepository.find({ where: { bookingId, dayNumber } });
+      if (previous.length) await this.imageRepository.remove(previous);
+    }
+
+    let image: BookingPdfImage;
+    if ((dayNumber === 0 || dayNumber === -1 || dayNumber === -2) && slotIndex != null) {
+      const previous = await this.imageRepository.find({ where: { bookingId, dayNumber, sortOrder: slotIndex } });
+      if (previous.length) await this.imageRepository.remove(previous);
+      image = await this.imageRepository.save(
+        this.imageRepository.create({ bookingId, dayNumber, imageUrl, caption: caption ?? null, sortOrder: slotIndex }),
+      );
+    } else {
+      const count = await this.imageRepository.count({ where: { bookingId } });
+      image = await this.imageRepository.save(
+        this.imageRepository.create({ bookingId, dayNumber, imageUrl, caption: caption ?? null, sortOrder: count }),
+      );
+    }
+
+    await this.refreshLegacyPdfHtml(bookingId, currentUser);
+    return { image, images: await this.getImages(bookingId) };
   }
 
-  async removeImage(bookingId: string, imageId: string, currentUser?: RequestUser): Promise<Booking> {
+  async removeImage(bookingId: string, imageId: string, currentUser?: RequestUser): Promise<BookingPdfImage[]> {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
     await this.assertOperationScope(booking, currentUser);
     this.assertNotLocked(booking);
     const image = await this.imageRepository.findOne({ where: { id: imageId, bookingId } });
     if (!image) throw new NotFoundException('Image not found on this booking');
     await this.imageRepository.remove(image);
-    return this.regeneratePdfHtml(bookingId, currentUser);
+    await this.refreshLegacyPdfHtml(bookingId, currentUser);
+    return this.getImages(bookingId);
   }
 
   async listImages(bookingId: string, currentUser?: RequestUser) {
@@ -1750,6 +1793,20 @@ export class BookingsService {
     return this.bookingRepository.save(booking);
   }
 
+  /**
+   * Refreshes the old cached HTML (booking.pdfHtml) after a save / upload. That cache only feeds the legacy
+   * renderer, which the new PDF page no longer depends on — so a failure here must never fail the Save or
+   * the upload that triggered it. Returns the refreshed booking, or `fallback` when the refresh failed.
+   */
+  private async refreshLegacyPdfHtml(bookingId: string, currentUser?: RequestUser, fallback?: Booking): Promise<Booking> {
+    try {
+      return await this.regeneratePdfHtml(bookingId, currentUser);
+    } catch (err) {
+      this.logger.warn(`Legacy PDF html refresh failed for booking ${bookingId}: ${(err as Error)?.message ?? err}`);
+      return fallback ?? (await this.findOne(bookingId, currentUser));
+    }
+  }
+
   async getPdfPreviewHtml(bookingId: string, currentUser?: RequestUser): Promise<string> {
     const booking = await this.findOne(bookingId, currentUser);
     if (!booking.pdfHtml) {
@@ -1759,16 +1816,21 @@ export class BookingsService {
     return booking.pdfHtml;
   }
 
-  async getPdfBuffer(bookingId: string, currentUser?: RequestUser): Promise<Buffer> {
+  /**
+   * @param overrides Live (possibly unsaved) editor content from the PDF page's POST :id/pdf/live. Used for this
+   * render only — never written back. Omitted by every other caller (GET :id/pdf, the bookings list, the agent
+   * email), which keeps their "render what is saved" behaviour.
+   *
+   * A booking with a saved body (or live content) goes through the new engine — the same one as the itinerary
+   * PDF page — so a body authored on the PDF page looks identical in every download and e-mail. A booking that
+   * never had a body saved keeps the legacy renderer exactly as before.
+   */
+  async getPdfBuffer(bookingId: string, currentUser?: RequestUser, overrides?: BookingPdfOverrides): Promise<Buffer> {
     const booking = await this.findOne(bookingId, currentUser);
 
-    // Bookings authored in the new "Edit PDF" WYSIWYG page carry pdfBodyHtml —
-    // render those through the cover+repeating-header/footer pipeline so the
-    // downloaded PDF matches the editor's paginated preview exactly.
-    if (booking.pdfBodyHtml) {
+    if (booking.pdfBodyHtml || overrides?.pdfBodyHtml !== undefined) {
       const images = await this.getImages(bookingId);
-      const coverImage = images.find((i) => i.dayNumber === null);
-      return this.pdfService.renderWysiwygPdfBuffer(booking, coverImage?.imageUrl ?? null);
+      return this.itineraryPdf.renderPdf(booking, images, overrides);
     }
 
     const html = await this.getPdfPreviewHtml(bookingId, currentUser);

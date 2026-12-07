@@ -16,6 +16,47 @@ import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToL
 /** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
 export type BodyDetailLevel = 'full' | 'short';
 
+/** One room of a hotel stay, with the names of the pax sleeping in it (Office Itinerary only). */
+export interface OfficeStayRoom {
+  roomNo: number;
+  roomTypeName: string;
+  paxNames: string[];
+}
+
+/** One hotel of a day, with its room sharing (Office Itinerary only). */
+export interface OfficeDayStay {
+  hotelName: string;
+  /** Room by room, who sleeps where. Empty when the stay has no room list (package stay, no rooms picked…). */
+  rooms: OfficeStayRoom[];
+  /** Room types as text ("2 × Twin") — only used when `rooms` is empty. */
+  roomLines: string[];
+  /** Pax who are not in any room of this stay. Only filled when `rooms` is not empty. */
+  notInRoom: string[];
+  /** True for a pre / post night with its own room list (pax in no room are "not staying" rather than "not in a room yet"). */
+  isNight: boolean;
+}
+
+/** One pax flight landing on a day's date (Office Itinerary only). */
+export interface OfficeDayFlight {
+  kind: 'arrival' | 'departure';
+  paxName: string;
+  paxLabel: string;
+  flightNumber: string;
+  time: string;
+}
+
+/** One day of the Office Itinerary's Trip Overview table — built from the booking by buildOfficeOverviewRows(). */
+export interface OfficeDayRow {
+  dayNumber: number;
+  /** yyyy-MM-dd of the day, resolved like the booking's Itinerary tab does. Null when the booking has no dates. */
+  dateIso: string | null;
+  /** Fallback text when the day has no activities. */
+  title: string;
+  activities: string[];
+  stays: OfficeDayStay[];
+  flights: OfficeDayFlight[];
+}
+
 // ── Brand assets for the repeating header/footer bands ──────────────────────
 function assetDataUri(filename: string, mime: string): string {
   return pdfTemplateAssetDataUri(__dirname, filename, mime);
@@ -23,7 +64,7 @@ function assetDataUri(filename: string, mime: string): string {
 
 // Logos used in BOTH the repeating page header and the cover page: Royal
 // Mountain Travel Nepal + Travelife Certified, centred side by side at the
-// same height. There is no page footer any more.
+// same height. The repeating page footer is the static footer-strip.jpg band.
 const HEADER_LOGO_LEFT = () => assetDataUri('itinerary-header-left.png', 'image/png');
 const HEADER_LOGO_RIGHT = () => assetDataUri('itinerary-header-right.png', 'image/png');
 
@@ -42,6 +83,9 @@ export function headerLogosFromImages(images: Pick<ItineraryPdfImage, 'dayNumber
 const resolveHeaderLogo = (url: string | null | undefined, fallback: () => string): string =>
   resolveImageSrcForRender(url) || fallback();
 
+// Static footer strip painted at the foot of every body page (the cover has none).
+const FOOTER_STRIP = () => assetDataUri('footer-strip.jpg', 'image/jpeg');
+
 const WEATHER_GRAPHIC = () => assetDataUri('weather.png', 'image/png');
 // Background photo shown on the cover when no cover image has been uploaded.
 const COVER_DEFAULT_BG = () => assetDataUri('cover-bg-default.jpg', 'image/jpeg');
@@ -53,8 +97,14 @@ const COVER_PHOTO_HEIGHT = 580;
 // above AND below them. MUST match the @page top margin in
 // public/pdf-assets/pdf-body-print.css (live preview).
 const HEADER_BAND_HEIGHT = 130;
-// Bottom page margin only — the old footer strip is gone, this is just white space.
-const FOOTER_BAND_HEIGHT = 60;
+// Bottom page band reserved for the repeating footer strip: white space above
+// it, the strip itself (footer-strip.jpg is 1830x200, shown at the 673px
+// content width = ~74px tall), then white space below it. MUST match the @page
+// bottom margin in public/pdf-assets/pdf-body-print.css (live preview).
+const FOOTER_GAP_ABOVE = 20;
+const FOOTER_IMAGE_HEIGHT = 74;
+const FOOTER_GAP_BELOW = 24;
+const FOOTER_BAND_HEIGHT = FOOTER_GAP_ABOVE + FOOTER_IMAGE_HEIGHT + FOOTER_GAP_BELOW; // 118
 const SIDE_MARGIN = 60;
 const HEADER_LOGO_HEIGHT = 52;
 
@@ -681,13 +731,66 @@ function resolveNamastePhotoForRender(html: string): string {
   return out;
 }
 
-function buildChnIntroHtml(itinerary: Pick<Itinerary, 'title' | 'coverSubtitle'>, sortedDays: any[]): string {
+/** Turns AI-written plain text into the intro's HTML: escapes it, then restores the page's links, bold figures and underlined awards (first occurrence of each). */
+function decorateNamasteText(text: string): string {
+  let h = escapeHtml(text);
+  const once = (phrase: string, wrap: (m: string) => string) => {
+    const e = escapeHtml(phrase);
+    if (h.includes(e)) h = h.replace(e, () => wrap(e));
+  };
+  once('Community Homestay Network (CHN)', (m) => `<a href="https://communityhomestay.com">${m}</a>`);
+  once('51 community homestays', (m) => `<strong>${m}</strong>`);
+  once('95 immersive cultural experiences', (m) => `<strong>${m}</strong>`);
+  once('408 households', (m) => `<strong>${m}</strong>`);
+  once('2,000 community members', (m) => `<strong>${m}</strong>`);
+  once('Global Good Awards', (m) => `<span class="chn-link">${m}</span>`);
+  once('IWTFF Awards', (m) => `<span class="chn-link">${m}</span>`);
+  once('Arival Spotlight Award', (m) => `<a href="https://arival.travel">${m}</a>`);
+  once('BBC', (m) => `<a href="https://www.bbc.com">${m}</a>`);
+  once('National Geographic', (m) => `<a href="https://www.nationalgeographic.com">${m}</a>`);
+  once('The Guardian', (m) => `<a href="https://www.theguardian.com">${m}</a>`);
+  h = h.replace(/\bTIME\b/, '<a href="https://time.com">TIME</a>');
+  h = h.replace(/\bOutside\b/, '<a href="https://www.outsideonline.com">Outside</a>');
+  once('Royal Mountain Travel', (m) => `<a href="https://royalmt.com.np">${m}</a>`);
+  return h;
+}
+
+function buildChnIntroHtml(
+  itinerary: Pick<Itinerary, 'title' | 'coverSubtitle'>,
+  sortedDays: any[],
+  ai: Record<'a' | 'b' | 'c' | 'd' | 'e' | 'f', string> | null = null,
+): string {
   const tripTitle = (itinerary.title ?? '').trim();
   const [firstWord, ...restWords] = tripTitle.split(/\s+/).filter(Boolean);
   const titleHtml = firstWord
     ? `${escapeHtml(firstWord)}${restWords.length ? ` <em>${escapeHtml(restWords.join(' '))}</em>` : ''}`
     : '';
   const subtitle = (itinerary.coverSubtitle ?? buildDefaultCoverSubtitle(sortedDays)).trim();
+
+  // AI-written intro (different wording every generation); the static text below is the fallback.
+  if (ai) {
+    const first = ai.a.trim();
+    const aHtml = `<p><span class="chn-dropcap">${escapeHtml(first.charAt(0))}</span>${decorateNamasteText(first.slice(1))}</p>`;
+    return `
+  <div class="chn-namaste">
+    <h2 class="chn-namaste-title">Namaste from <em>Nepal</em></h2>
+    <div class="chn-namaste-cols">
+      <div class="chn-namaste-col">
+        ${aHtml}
+        <p>${decorateNamasteText(ai.b)}</p>
+        <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
+      </div>
+      <div class="chn-namaste-col">
+        <p>${decorateNamasteText(ai.c)}</p>
+        <p>${decorateNamasteText(ai.d)}</p>
+        <p>${decorateNamasteText(ai.e)}</p>
+        <p>${decorateNamasteText(ai.f)}</p>
+        ${titleHtml ? `<div class="chn-namaste-present"><p class="chn-present-title">${titleHtml}</p>${subtitle ? `<p class="chn-present-sub">${escapeHtml(subtitle)}</p>` : ''}</div>` : ''}
+      </div>
+    </div>
+  </div>
+`;
+  }
 
   return `
   <div class="chn-namaste">
@@ -851,6 +954,17 @@ const RMT_GENERAL_INFO_HTML = `
   <p>Autumn (September - November) the most pleasant season, in which days are warm but not hot and skies are clear.</p>
 `;
 
+/** "Services Excluded" list — one source of truth for BOTH the Descriptive and the Client Itinerary. */
+const SERVICES_EXCLUDED_LIST_HTML = `<ul>
+        <li>Meals other than those mentioned in the itinerary</li>
+        <li>Entrance Fee to the monuments not mentioned as included in the inclusion section</li>
+        <li>Expenses of personal nature</li>
+        <li>Tipping &amp; Gratitude</li>
+        <li>Hot Water Shower, expenses to charge personal electronic device, mineral water, internet facility while on trekking regions</li>
+        <li>Travel &amp; Medical insurance, Emergency Evacuation</li>
+        <li>Additional Expenses which may arise due to circumstances beyond the control of Royal Mountain Travel such as strikes, landslides, flight cancellations, etc.</li>
+      </ul>`;
+
 @Injectable()
 export class ItineraryPdfService {
   constructor(
@@ -955,6 +1069,41 @@ export class ItineraryPdfService {
   }
 
   /**
+   * Client Itinerary only — the first block after the cover page:
+   *   Proposal File Name | Pax Size | Arrival Date | Departure Date
+   * Pulled from the itinerary object the engine is given. For a booking PDF that object is built by
+   * BookingItineraryPdfService.prepare(): proposalFileName = the booking's file name (booking number),
+   * groupSize = booking.paxSize, startDate / endDate = booking.departureDate / returnDate.
+   * Rows with no value are left out. Only existing classes (table.chn-table) are used, so the editor's
+   * HTML allow-list and the print CSS need nothing new.
+   */
+  private buildClientTripDetailsHtml(itinerary: Itinerary, sortedDays: ItineraryDay[]): string {
+    const fileName = String((itinerary as any).proposalFileName ?? itinerary.title ?? '').trim();
+    const groupSize = Number((itinerary as any).groupSize);
+    const paxLabel = Number.isFinite(groupSize) && groupSize > 0 ? `${groupSize} Pax` : '';
+
+    const arrival = parseIsoDateUtc(itinerary.startDate);
+    let departure = parseIsoDateUtc(itinerary.endDate);
+    if (arrival && !departure && sortedDays.length > 1) {
+      departure = new Date(arrival.getTime() + (sortedDays.length - 1) * 86_400_000);
+    }
+    const fmt = (d: Date | null) =>
+      d ? `${d.getUTCDate()} ${MONTHS_SHORT_TITLE[d.getUTCMonth()]} ${d.getUTCFullYear()}` : '';
+
+    const rows = [
+      ['Proposal File Name', fileName],
+      ['Pax Size', paxLabel],
+      ['Arrival Date', fmt(arrival)],
+      ['Departure Date', fmt(departure)],
+    ]
+      .filter(([, value]) => value)
+      .map(([label, value]) => `<tr><td><strong>${label}</strong></td><td>${escapeHtml(value)}</td></tr>`)
+      .join('');
+    if (!rows) return '';
+    return `<table class="chn-table"><tbody>${rows}</tbody></table>`;
+  }
+
+  /**
    * The three opening sections shared by BOTH the Descriptive and the Client
    * Itinerary body, in order:
    *   1. Namaste from Nepal — two-column CHN intro page (buildChnIntroHtml)
@@ -964,7 +1113,11 @@ export class ItineraryPdfService {
    *                           configured or the call fails
    *   3. Trip Highlights    — six-style titled blocks, one per plan-page day title
    */
-  private async buildOpeningSectionsHtml(itinerary: Itinerary, sortedDays: ItineraryDay[]): Promise<string> {
+  private async buildOpeningSectionsHtml(
+    itinerary: Itinerary,
+    sortedDays: ItineraryDay[],
+    opts: { highlightsOnly?: boolean } = {},
+  ): Promise<string> {
     const duration = sortedDays.length
       ? `${sortedDays.length} Days / ${Math.max(sortedDays.length - 1, 0)} Nights`
       : '';
@@ -974,16 +1127,41 @@ export class ItineraryPdfService {
     const midDestinations = destinations.slice(1, -1);
     const destinationTour = destinations.length > 1 ? destinations.join(', ') : (itinerary.destination ?? firstDestination);
 
-    // ── Trip Summary ────────────────────────────────────────────────────
-    const aiSummary = await this.aiService.generateTripSummary({
-      title: itinerary.title ?? '',
-      durationLabel: duration,
-      days: sortedDays.map((d) => ({
-        dayNumber: d.dayNumber,
-        title: (d.title ?? '').trim(),
-        activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
-      })),
-    });
+    // ── Trip Highlights — plan-page day accordion titles, one per day ──
+    // Client Itinerary (highlightsOnly): the page opens with the trip-details block (proposal file
+    // name, pax size, arrival / departure date) and has NO photos. Descriptive Itinerary: unchanged
+    // — the two photos on top, no details block.
+    const highlightBlocks = buildHighlightBlocksHtml(sortedDays);
+    const highlightsTopHtml = opts.highlightsOnly
+      ? this.buildClientTripDetailsHtml(itinerary, sortedDays)
+      : `<div class="chn-highlights-photos">
+          <figure class="chn-highlights-photo chn-highlights-photo-left"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_LEFT_SRC}" alt="Community kitchen"></figure>
+          <figure class="chn-highlights-photo chn-highlights-photo-right"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_RIGHT_SRC}" alt="Guest with women entrepreneur"></figure>
+        </div>`;
+    const highlightsHtml = `
+      <div class="chn-highlights">
+        ${highlightsTopHtml}
+        <h2 class="chn-highlights-title">Trip <em>Highlights</em></h2>
+        <div class="chn-highlights-grid">${highlightBlocks || `<div class="chn-highlight"><h3 class="chn-highlight-title">i. Discover ${escapeHtml(destinationTour)}</h3><p>Discover ${escapeHtml(destinationTour)} at your own pace.</p></div>`}</div>
+      </div>
+    `;
+
+    // Client Itinerary: only the Trip Highlights page (trip details on top, no photos; no Namaste intro, no Trip Summary).
+    if (opts.highlightsOnly) return highlightsHtml;
+
+    // ── Trip Summary + Namaste intro (both AI-written, generated together) ──
+    const [aiSummary, aiNamaste] = await Promise.all([
+      this.aiService.generateTripSummary({
+        title: itinerary.title ?? '',
+        durationLabel: duration,
+        days: sortedDays.map((d) => ({
+          dayNumber: d.dayNumber,
+          title: (d.title ?? '').trim(),
+          activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
+        })),
+      }),
+      this.aiService.generateNamasteIntro(),
+    ]);
 
     let summaryBodyHtml: string;
     if (aiSummary) {
@@ -999,11 +1177,8 @@ export class ItineraryPdfService {
         `<p>This journey begins in ${escapeHtml(firstDestination)}${midDestinations.length ? ` and travels through ${escapeHtml(midDestinations.join(', '))}` : ''}${lastDestination && lastDestination !== firstDestination ? `, concluding in ${escapeHtml(lastDestination)}` : ', before returning to conclude the trip'}. Along the way, you'll experience the landscapes, hospitality, and living heritage that make this route unforgettable.</p>`;
     }
 
-    // ── Trip Highlights — plan-page day accordion titles, one per day ──
-    const highlightBlocks = buildHighlightBlocksHtml(sortedDays);
-
     return `
-      ${buildChnIntroHtml(itinerary, sortedDays)}
+      ${buildChnIntroHtml(itinerary, sortedDays, aiNamaste)}
 
       <div class="chn-summary">
         <div class="chn-summary-top">
@@ -1016,14 +1191,7 @@ export class ItineraryPdfService {
         <figure class="chn-summary-photo-wide"><img class="chn-summary-img" src="${SUMMARY_PHOTO_WIDE_SRC}" alt="Community hosts crafting"></figure>
       </div>
 
-      <div class="chn-highlights">
-        <div class="chn-highlights-photos">
-          <figure class="chn-highlights-photo chn-highlights-photo-left"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_LEFT_SRC}" alt="Community kitchen"></figure>
-          <figure class="chn-highlights-photo chn-highlights-photo-right"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_RIGHT_SRC}" alt="Guest with women entrepreneur"></figure>
-        </div>
-        <h2 class="chn-highlights-title">Trip <em>Highlights</em></h2>
-        <div class="chn-highlights-grid">${highlightBlocks || `<div class="chn-highlight"><h3 class="chn-highlight-title">i. Discover ${escapeHtml(destinationTour)}</h3><p>Discover ${escapeHtml(destinationTour)} at your own pace.</p></div>`}</div>
-      </div>
+      ${highlightsHtml}
     `;
   }
 
@@ -1045,7 +1213,7 @@ export class ItineraryPdfService {
   ): string {
     if (!sortedDays.length) return '';
     const rangeLine = buildCoverDateLine({ startDate: itinerary.startDate, endDate: itinerary.endDate, days: sortedDays });
-    const titleHtml = `${rangeLine ? `<p class="chn-ov-range">${escapeHtml(rangeLine)}</p>` : ''}<h2 class="chn-ov-title">Trip <em>Overview</em></h2>`;
+    const titleHtml = `${rangeLine ? `<p class="chn-ov-range">${escapeHtml(rangeLine)}</p>` : ''}<h2 class="chn-ov-title">${mode === 'client' ? 'Day to Day <em>Itinerary</em>' : 'Trip <em>Overview</em>'}</h2>`;
 
     // ── DAY / DATE / ITINERARY·ACTIVITY / ACCOMMODATION table ──
     // Shared by BOTH versions: the Trip Overview page is the same table in
@@ -1068,13 +1236,16 @@ export class ItineraryPdfService {
             ),
           ];
           const accHtml = hotels.length ? hotels.map((h) => `<p>${escapeHtml(h)}</p>`).join('') : '<p>TBD</p>';
-          return `<div class="chn-ov-row"><div class="chn-ov-day">${day.dayNumber}</div><div class="chn-ov-date"><p>${date ? escapeHtml(date) : '&nbsp;'}</p></div><div class="chn-ov-act">${actHtml}</div><div class="chn-ov-acc">${accHtml}</div></div>`;
+          // Client Itinerary: 3 columns only — the accommodation column is left out entirely.
+          const accCellHtml = mode === 'client' ? '' : `<div class="chn-ov-acc">${accHtml}</div>`;
+          return `<div class="chn-ov-row"><div class="chn-ov-day">${day.dayNumber}</div><div class="chn-ov-date"><p>${date ? escapeHtml(date) : '&nbsp;'}</p></div><div class="chn-ov-act">${actHtml}</div>${accCellHtml}</div>`;
         })
         .join('');
+      const accHeadHtml = mode === 'client' ? '' : '<div class="chn-ov-acc">ACCOMMODATION</div>';
       return `
       <div class="chn-overview">
         ${titleHtml}
-        <div class="chn-ov-head"><div class="chn-ov-day">DAY</div><div class="chn-ov-date">DATE</div><div class="chn-ov-act">ITINERARY/ACTIVITY</div><div class="chn-ov-acc">ACCOMMODATION</div></div>
+        <div class="chn-ov-head"><div class="chn-ov-day">DAY</div><div class="chn-ov-date">DATE</div><div class="chn-ov-act">ITINERARY/ACTIVITY</div>${accHeadHtml}</div>
         ${rows}
       </div>
       `;
@@ -1161,6 +1332,88 @@ export class ItineraryPdfService {
     `;
   }
 
+  /**
+   * Office Itinerary (booking PDF page only) — the internal operations version of the body:
+   *   1. Trip Overview — DAY / DATE / ITINERARY·ACTIVITY / STAY & PAX / FLIGHTS, one row per day. Dates,
+   *      room sharing and pax flights come from the booking (see buildOfficeOverviewRows).
+   *   2. Services Included
+   *   3. Services Excluded
+   * The cover page is rendered separately, exactly like the other versions. Only existing classes
+   * (chn-overview, chn-ov-title, chn-ov-range, chn-table) are used, so the editor's HTML allow-list and
+   * the print CSS need nothing new.
+   */
+  async buildOfficeBodyHtml(itinerary: Itinerary, days: ItineraryDay[], rows: OfficeDayRow[]): Promise<string> {
+    const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
+    const agentNames = await this.resolveAgentNames(itinerary);
+    const nprPerUsd = await this.resolveNprPerUsd();
+
+    const fmtDate = (iso: string | null): string => {
+      const d = parseIsoDateUtc(iso);
+      return d ? `${d.getUTCDate()} ${MONTHS_SHORT_TITLE[d.getUTCMonth()]} ${d.getUTCFullYear()}` : '';
+    };
+    const lines = (items: string[], empty: string): string =>
+      items.length ? items.map((t) => `<p>${t}</p>`).join('') : `<p>${empty}</p>`;
+
+    const rowsHtml = rows
+      .map((row) => {
+        const activities = row.activities.length ? row.activities : row.title ? [row.title] : [];
+        const activityHtml = lines(activities.map((a) => escapeHtml(a)), '&nbsp;');
+
+        const stayParts: string[] = [];
+        for (const stay of row.stays) {
+          stayParts.push(`<strong>${escapeHtml(stay.hotelName || 'TBD')}</strong>`);
+          if (stay.rooms.length) {
+            for (const room of stay.rooms) {
+              const who = room.paxNames.length
+                ? `${room.paxNames.map((n) => escapeHtml(n)).join(', ')}${room.paxNames.length > 1 ? ' <em>(sharing)</em>' : ''}`
+                : '<em>No pax assigned</em>';
+              stayParts.push(`Room ${room.roomNo} · ${escapeHtml(room.roomTypeName || 'Room type not set')}: ${who}`);
+            }
+            if (stay.notInRoom.length) {
+              stayParts.push(
+                `<em>${stay.isNight ? 'Not staying this night' : 'Not in a room yet'}: ${stay.notInRoom.map((n) => escapeHtml(n)).join(', ')}</em>`,
+              );
+            }
+          } else if (stay.roomLines.length) {
+            stayParts.push(stay.roomLines.map((l) => escapeHtml(l)).join(', '));
+          }
+        }
+        const stayHtml = lines(stayParts, 'TBD');
+
+        const flightHtml = lines(
+          row.flights.map((f) => {
+            const who = f.paxName ? `${escapeHtml(f.paxName)} (${escapeHtml(f.paxLabel)})` : escapeHtml(f.paxLabel);
+            const detail = [f.flightNumber, f.time].filter(Boolean).map((v) => escapeHtml(v)).join(' · ');
+            return `<strong>${f.kind === 'arrival' ? 'Arrival' : 'Departure'}</strong> · ${who}${detail ? ` · ${detail}` : ''}`;
+          }),
+          '&ndash;',
+        );
+
+        const date = fmtDate(row.dateIso);
+        return `<tr><td>${row.dayNumber}</td><td>${date ? escapeHtml(date) : '&nbsp;'}</td><td>${activityHtml}</td><td>${stayHtml}</td><td>${flightHtml}</td></tr>`;
+      })
+      .join('');
+
+    const rangeLine = buildCoverDateLine({ startDate: itinerary.startDate, endDate: itinerary.endDate, days: sortedDays });
+    const overviewHtml = `
+      <div class="chn-overview">
+        ${rangeLine ? `<p class="chn-ov-range">${escapeHtml(rangeLine)}</p>` : ''}
+        <h2 class="chn-ov-title">Trip <em>Overview</em></h2>
+        <table class="chn-table"><thead><tr><th>DAY</th><th>DATE</th><th>ITINERARY/ACTIVITY</th><th>STAY &amp; PAX</th><th>FLIGHTS</th></tr></thead><tbody>${rowsHtml || '<tr><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>'}</tbody></table>
+      </div>
+    `;
+
+    return `
+      ${overviewHtml}
+
+      <h2>Services Included in the <em>Package</em></h2>
+      ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
+
+      <h2>Services Excluded in the <em>Package</em></h2>
+      ${SERVICES_EXCLUDED_LIST_HTML}
+    `;
+  }
+
   async buildDefaultBodyHtml(
     itinerary: Itinerary,
     days: ItineraryDay[],
@@ -1174,26 +1427,22 @@ export class ItineraryPdfService {
 
     if (detailLevel === 'short') {
       const shortSorted = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
-      const openingHtml = await this.buildOpeningSectionsHtml(itinerary, shortSorted);
+      const openingHtml = await this.buildOpeningSectionsHtml(itinerary, shortSorted, { highlightsOnly: true });
       return `${openingHtml}${this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate, nprPerUsd)}`;
     }
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
-    const resolved = await this.resolveDescriptions(sortedDays);
     const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
       heading: 'Quotes for Land Package <em>Based on</em>',
       includeAdditionalCost: true,
     });
     const openingSectionsHtml = await this.buildOpeningSectionsHtml(itinerary, sortedDays);
     const overviewHtml = this.buildTripOverviewHtml(itinerary, sortedDays, 'descriptive', imagesByDay);
-    const accommodationHtml = this.buildAccommodationSectionHtml(sortedDays, resolved);
 
     return withDefaultWeatherImage(`
       ${openingSectionsHtml}
 
       ${overviewHtml}
-
-      ${accommodationHtml}
 
       ${WHY_TRAVEL_WITH_US_HTML}
 
@@ -1203,7 +1452,7 @@ export class ItineraryPdfService {
       ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
 
       <h2>Services Excluded in the <em>Package</em></h2>
-      <ul><li>List what's excluded…</li></ul>
+      ${SERVICES_EXCLUDED_LIST_HTML}
 
       ${RMT_GENERAL_INFO_HTML}
 
@@ -1291,6 +1540,29 @@ export class ItineraryPdfService {
       height: ${HEADER_LOGO_HEIGHT}px;
       width: auto;
       object-fit: contain;
+    }
+
+    /* Footer strip on every body page (position: fixed repeats per printed
+       page). The gaps above/below the image are the band's own padding, so
+       the strip never touches the content or the page edge. */
+    .pdf-footer-band {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: ${FOOTER_BAND_HEIGHT}px;
+      box-sizing: border-box;
+      padding: ${FOOTER_GAP_ABOVE}px ${SIDE_MARGIN}px ${FOOTER_GAP_BELOW}px ${SIDE_MARGIN}px;
+      margin: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      z-index: 0;
+    }
+    .pdf-footer-band img {
+      display: block;
+      width: 100%;
+      height: ${FOOTER_IMAGE_HEIGHT}px;
+      object-fit: cover;
     }
 
     h2 {
@@ -1941,6 +2213,11 @@ export class ItineraryPdfService {
       column-gap: 10px;
       align-items: center;
     }
+    /* Client Itinerary: rows/header without an accommodation cell use 3 columns. */
+    .chn-overview .chn-ov-head:not(:has(.chn-ov-acc)),
+    .chn-overview .chn-ov-row:not(:has(.chn-ov-acc)) {
+      grid-template-columns: 42px 100px 1fr;
+    }
     .chn-overview .chn-ov-head {
       font-size: 7pt;
       letter-spacing: 2.5px;
@@ -2233,6 +2510,11 @@ export class ItineraryPdfService {
     nprPerUsd: number,
   ): string {
     const INCLUDE_FLIGHTS = false;
+    // Same rows, same names, same order and same merging as the Pricing Sheet
+    // (PricingSheet.tsx → buildPricing): Transportation → Flights →
+    // Accommodation → Guide & Staff → Permits & Fees → Activities → Activity
+    // Suppliers → Partner Inbound → Tour Leader. Shown as a plain bullet list —
+    // the categories are only used for ordering, never printed.
     type Row = { category: string; label: string; guideStyle?: boolean };
     const rows: Row[] = [];
     const clean = (v: unknown) => String(v ?? '').trim();
@@ -2297,11 +2579,11 @@ export class ItineraryPdfService {
             && pkg.pricingRows.some((r: any) => pkg.selectedPricingRowIds.includes(r.id)),
         );
         if (pkgs.length) {
-          for (const pkg of pkgs) push('Activity', `${clean(sup.vendorName)} – Package: ${clean(pkg.packageName) || 'Package'}`);
+          for (const pkg of pkgs) push('Activity Supplier', `${clean(sup.vendorName)} – Package: ${clean(pkg.packageName) || 'Package'}`);
         } else if (isPartnerInboundSelection(sup)) {
-          push('Activity', `${clean(sup.vendorName)} – Partner Inbound`);
+          push('Partner Inbound', `${clean(sup.vendorName)} – Partner Inbound`);
         } else {
-          push('Activity', sup.activityName ? `${clean(sup.vendorName)} – ${clean(sup.activityName)}` : sup.vendorName);
+          push('Activity Supplier', sup.activityName ? `${clean(sup.vendorName)} – ${clean(sup.activityName)}` : sup.vendorName);
         }
       }
     }
@@ -2328,26 +2610,54 @@ export class ItineraryPdfService {
 
     if (!rows.length) return `<ul><li>List what's included…</li></ul>`;
 
-    // Merge identical rows exactly like the costing sheet (× N / × N (N Days) for guides),
-    // keeping first-seen order within each category and the sheet's category order.
-    const categoryOrder = ['Accommodation', 'Transportation', 'Flight', 'Guide / Staff', 'Permit', 'Activity', 'Tour Leader'];
+    // Merge exactly like the Pricing Sheet, keeping first-seen order within each
+    // category and the sheet's category order:
+    //   • guides:                same name on several days → "Name × N (N Days)"
+    //   • flights, partner inbound: never merged; repeats numbered "(1)", "(2)"
+    //   • everything else:       identical rows → "Name × N"
+    const categoryOrder = [
+      'Transportation',
+      'Flight',
+      'Accommodation',
+      'Guide / Staff',
+      'Permit',
+      'Activity',
+      'Activity Supplier',
+      'Partner Inbound',
+      'Tour Leader',
+    ];
+    const neverMerge = new Set(['Flight', 'Partner Inbound']);
     const merged = new Map<string, { category: string; label: string; count: number; guideStyle: boolean }>();
+    const separate: { category: string; label: string }[] = [];
     for (const r of rows) {
+      if (neverMerge.has(r.category)) {
+        separate.push({ category: r.category, label: r.label });
+        continue;
+      }
       const key = `${r.category}::${r.label}`;
       const e = merged.get(key);
       if (e) e.count += 1;
       else merged.set(key, { category: r.category, label: r.label, count: 1, guideStyle: !!r.guideStyle });
     }
-    const ordered = [...merged.values()].sort(
-      (a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category),
-    );
-    const body = ordered
-      .map((r) => {
-        const suffix = r.count > 1 ? (r.guideStyle ? ` × ${r.count} (${r.count} Days)` : ` × ${r.count}`) : '';
-        return `<tr><td>${escapeHtml(r.label + suffix)}</td><td>${escapeHtml(r.category)}</td></tr>`;
-      })
-      .join('');
-    return `<table class="chn-table"><thead><tr><th>SERVICE</th><th>CATEGORY</th></tr></thead><tbody>${body}</tbody></table>`;
+    const labelTotals = new Map<string, number>();
+    for (const r of separate) labelTotals.set(`${r.category}::${r.label}`, (labelTotals.get(`${r.category}::${r.label}`) ?? 0) + 1);
+    const labelSeen = new Map<string, number>();
+    const items: { category: string; text: string }[] = [
+      ...[...merged.values()].map((r) => ({
+        category: r.category,
+        text: r.label + (r.count > 1 ? (r.guideStyle ? ` × ${r.count} (${r.count} Days)` : ` × ${r.count}`) : ''),
+      })),
+      ...separate.map((r) => {
+        const key = `${r.category}::${r.label}`;
+        if ((labelTotals.get(key) ?? 0) <= 1) return { category: r.category, text: r.label };
+        const n = (labelSeen.get(key) ?? 0) + 1;
+        labelSeen.set(key, n);
+        return { category: r.category, text: `${r.label} (${n})` };
+      }),
+    ];
+    // Array.prototype.sort is stable, so first-seen order is kept inside each category.
+    const ordered = items.sort((a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category));
+    return `<ul>${ordered.map((r) => `<li>${escapeHtml(r.text)}</li>`).join('')}</ul>`;
   }
 
   private buildLandPackageSectionHtml(
@@ -2418,36 +2728,20 @@ export class ItineraryPdfService {
   ): string {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
 
-    // Domestic flight fares are charged in USD on top of the land package
-    // (see buildLandPackageQuotes/flightLines), so they stay as their own
-    // "Additional Cost" line in both itinerary types.
-    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
-      heading: 'Land Package Quotes <em>Based on</em>',
-      includeAdditionalCost: true,
-    });
-
-    // Client Itinerary body after the shared opening sections:
-    // Trip Overview (day title + activity titles + meals line) ->
-    // Accommodation (every plan-page hotel) -> Why travel with us -> Additional Information -> pricing / inclusions.
+    // Client Itinerary body (after the cover page, which is rendered separately):
+    //   1. Trip details + Trip Highlights (from the shared opening builder, highlightsOnly —
+    //      details block on top, no photos)
+    //   2. Day to Day Itinerary (day / date / activities — no accommodation)
+    //   3. Services Included / Services Excluded
+    // No Accommodation section, Why-travel-with-us, Additional Information or pricing blocks.
     return `
       ${this.buildTripOverviewHtml(itinerary, sortedDays, 'client')}
-
-      ${this.buildAccommodationSectionHtml(sortedDays, null)}
-
-      ${WHY_TRAVEL_WITH_US_HTML}
-
-      ${ADDITIONAL_INFORMATION_HTML}
-
-      ${landPackageHtml}
-
-      <h2>Extra Services <em>Quotes</em></h2>
-      <ul><li>[Add extra services here — e.g. pre/post-night accommodation, airport transfers…]</li></ul>
 
       <h2>Services Included in the <em>Package</em></h2>
       ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
 
       <h2>Services Excluded in the <em>Package</em></h2>
-      <ul><li>List what's excluded…</li></ul>
+      ${SERVICES_EXCLUDED_LIST_HTML}
     `;
   }
 
@@ -2570,7 +2864,8 @@ export class ItineraryPdfService {
   <div class="pdf-header-band">
     <img src="${resolveHeaderLogo(headerLogos?.left, HEADER_LOGO_LEFT)}" />
     <img src="${resolveHeaderLogo(headerLogos?.right, HEADER_LOGO_RIGHT)}" />
-  </div>`;
+  </div>
+  <div class="pdf-footer-band"><img src="${FOOTER_STRIP()}" /></div>`;
   }
 
   /** Wraps already-resolved body HTML (resolveBodyHtmlForRender has already

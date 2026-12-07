@@ -13,7 +13,6 @@ import { EditBookingNumberDialog } from '../components/EditBookingNumberDialog';
 // import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientItinerary';
 // import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
 import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
-import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
 import { GuestListDownloadMenu } from '../components/GuestListDownloadMenu';
 import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
@@ -351,8 +350,18 @@ export default function BookingDetailPage() {
             )}
             {/* Rooming List / Guest Activity List Excel files, built from the pax details (hidden until pax exist). */}
             <GuestListDownloadMenu booking={booking} />
-            {/* An Operation member may send the PDF only while an Operation task for this booking is open. */}
-            {!isReservation && (!isOperation || canEditBooking) && <SendItineraryPdfDialog booking={booking} />}
+            {/* PDF page (same editor as the itinerary's PDF page, fed from this booking). An Operation member gets it only
+                while an Operation task for this booking is open. Confirmed bookings open it view / download only. */}
+            {!isReservation && (!isOperation || canEditBooking) && (
+              <Link href={`/bookings/${booking.id}/pdf`}>
+                <button
+                  className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF
+                </button>
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -364,7 +373,7 @@ export default function BookingDetailPage() {
         <div className={`px-6 py-2.5 border-b text-sm ${operationAccess.canWork ? 'bg-indigo-50 border-indigo-200 text-indigo-800' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
           <div className="max-w-7xl mx-auto">
             {operationAccess.canWork
-              ? 'Sales handed you this booking. Add the trip start date and pax details, send the itinerary PDF, use Amend once it is confirmed, and send the requests to Reservation, Transport, Ticketing and Permit with Assign Task on the Itinerary tab.'
+              ? 'Sales handed you this booking. Add the trip start date and pax details, prepare the itinerary PDF, use Amend once it is confirmed, and send the requests to Reservation, Transport, Ticketing and Permit with Assign Task on the Itinerary tab.'
               : 'You have no open Operation Team task on this booking, so it is view-only until Sales assigns it to you.'}
           </div>
         </div>
