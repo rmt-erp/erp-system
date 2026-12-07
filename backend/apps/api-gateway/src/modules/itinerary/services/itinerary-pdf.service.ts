@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import * as cheerio from 'cheerio';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { Itinerary, ItineraryDay } from '../entities/itinerary.entity';
@@ -127,6 +128,29 @@ const FRONTEND_WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
 function resolveWeatherImageForRender(html: string): string {
   if (!html.includes(FRONTEND_WEATHER_IMAGE_SRC)) return html;
   return html.split(FRONTEND_WEATHER_IMAGE_SRC).join(WEATHER_GRAPHIC());
+}
+
+/** The "Weather Information" text section (heading + its paragraphs) has been removed from every itinerary —
+ *  only the weather graphic stays. Older saved bodies still carry it, so it is dropped here at render time.
+ *  Returns `html` untouched (same string) when there is no such section. */
+function stripWeatherInformationSection(html: string): string {
+  if (!html || !/weather/i.test(html)) return html;
+  const $ = cheerio.load(html, null, false);
+  let changed = false;
+  $('h2').each((_, el) => {
+    const heading = $(el);
+    if (!/^weather\s+information$/i.test(heading.text().replace(/\s+/g, ' ').trim())) return;
+    // Its text lives in the plain paragraphs right after the heading; the weather graphic (a figure) is kept.
+    let next = heading.next();
+    while (next.length && next.is('p')) {
+      const after = next.next();
+      next.remove();
+      next = after;
+    }
+    heading.remove();
+    changed = true;
+  });
+  return changed ? $.html() : html;
 }
 
 function withDefaultWeatherImage(html: string): string {
@@ -842,9 +866,9 @@ const HIGHLIGHTS_PHOTO_RIGHT_SRC = '/pdf-assets/highlights-photo-right.jpg';
 const HIGHLIGHTS_PHOTO_LEFT = () => assetDataUri('highlights-photo-left.jpg', 'image/jpeg');
 const HIGHLIGHTS_PHOTO_RIGHT = () => assetDataUri('highlights-photo-right.jpg', 'image/jpeg');
 
-/** Transparent 1x1 GIF. The section photo frames are generated hidden (class chn-photo-off) with this as their src:
- *  nothing is shown, and no built-in photo is embedded in the PDF, until the office uploads that slot's picture
- *  (the Edit PDF editor swaps the src and drops the class — see applySectionPhotosToHtml in ItineraryPdfEditor.tsx). */
+/** Transparent 1x1 GIF — the placeholder src older generated bodies used for hidden section photo frames
+ *  (class chn-photo-off). New bodies ship the built-in default photos instead; the Edit PDF editor
+ *  (applySectionPhotosToHtml in ItineraryPdfEditor.tsx) puts the default back into any old frame that still has this. */
 const PHOTO_OFF_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 const WHY_PHOTO_SRCS = ['/pdf-assets/why-photo-1.jpg', '/pdf-assets/why-photo-2.jpg', '/pdf-assets/why-photo-3.jpg'];
@@ -945,7 +969,7 @@ function buildChnIntroHtml(
       <div class="chn-namaste-col">
         ${aHtml}
         <p>${decorateNamasteText(ai.b)}</p>
-        <figure class="chn-namaste-photo chn-photo-off"><img class="chn-namaste-img" src="${PHOTO_OFF_SRC}" alt="CHN community hosts"></figure>
+        <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
       </div>
       <div class="chn-namaste-col">
         <p>${decorateNamasteText(ai.c)}</p>
@@ -965,7 +989,7 @@ function buildChnIntroHtml(
       <div class="chn-namaste-col">
         <p><span class="chn-dropcap">N</span>Nepal is not just a destination; it is a living story of culture, wellness, and community. At <a href="https://communityhomestay.com">Community Homestay Network (CHN)</a>, we believe tourism can do more than showcase landscapes. By placing communities at the heart of travel, CHN empowers local hosts, artisans, and cultural custodians to shape experiences that honor their heritage, generate equitable benefits, and forge genuine connections between travelers and the people they meet.</p>
         <p>Our network spans over <strong>51 community homestays</strong> and <strong>95 immersive cultural experiences</strong>, reaching over <strong>408 households</strong> and <strong>2,000 community members</strong>, the majority of whom are women. CHN's leadership in responsible, community tourism has been recognized globally with <span class="chn-link">Global Good Awards</span>,</p>
-        <figure class="chn-namaste-photo chn-photo-off"><img class="chn-namaste-img" src="${PHOTO_OFF_SRC}" alt="CHN community hosts"></figure>
+        <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
       </div>
       <div class="chn-namaste-col">
         <p><span class="chn-link">IWTFF Awards</span> and <a href="https://arival.travel">Arival Spotlight Award</a>, while our work has been featured in the <a href="https://www.bbc.com">BBC</a>, <a href="https://www.nationalgeographic.com">National Geographic</a>, <a href="https://time.com">TIME</a>, and <a href="https://www.theguardian.com">The Guardian</a>. Recently, <a href="https://www.outsideonline.com">Outside</a> recognized CHN as one of the Best Adventure Travel Companies.</p>
@@ -985,21 +1009,21 @@ const WHY_TRAVEL_WITH_US_HTML = `
   <h2 class="chn-why-title">Why travel <em>with us</em></h2>
   <div class="chn-why-row">
     <div class="chn-why-text"><h3 class="chn-why-heading">i. Co-creation &amp; Market Readiness</h3><p>With our in-house product development team and a network of 51 communities across Nepal, we co-create distinctive, immersive tourism experiences that respond to diverse market interests and traveler preferences. Since developing a quality, market-ready experience takes over 6 months, we invest in sustained community engagement, capacity building and product refinement. This enables our travel partners to access experiences that are ready to be integrated into their itineraries and confidently marketed to their clients.</p></div>
-    <figure class="chn-why-photo chn-photo-off"><img class="chn-why-img" src="${PHOTO_OFF_SRC}" alt="Guest meeting a community host"></figure>
+    <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[0]}" alt="Guest meeting a community host"></figure>
   </div>
   <div class="chn-why-row">
     <div class="chn-why-text"><h3 class="chn-why-heading">ii. Advancing Women's Participation across Tourism Value Chains</h3><p>Our work has reached over 2,000 community members, the majority of whom are women. For us, women's participation goes beyond being hosts or entrepreneurs. We create pathways for women to lead homestays, local enterprises and become road captains (drivers), tour leaders and members of our team. By opening opportunities in roles traditionally dominated by men, we challenge established norms on women's representation and leadership in tourism.</p></div>
-    <figure class="chn-why-photo chn-photo-off"><img class="chn-why-img" src="${PHOTO_OFF_SRC}" alt="Community women in traditional dress"></figure>
+    <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[1]}" alt="Community women in traditional dress"></figure>
   </div>
   <div class="chn-why-row">
     <div class="chn-why-text"><h3 class="chn-why-heading">iii. Expertise across the Himalayas</h3><p>With over two decades of on-the-ground experience in Nepal, Bhutan and Tibet, our knowledge of the region runs deep. We curate community tourism experiences across all three destinations and handle every operational detail smoothly – permits, logistics and trusted local guides. If your clients want to extend beyond Nepal, our teams can seamlessly combine multiple countries into a single, well-paced itinerary.</p></div>
-    <figure class="chn-why-photo chn-photo-off"><img class="chn-why-img" src="${PHOTO_OFF_SRC}" alt="Community road captain with an electric vehicle"></figure>
+    <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[2]}" alt="Community road captain with an electric vehicle"></figure>
   </div>
   </div>
 `;
 
 // "Additional Information" — copied from the Beyond the Triangle sample
-// dossier (pages 14-15), i. Meals through viii. Weather. Static for now;
+// dossier (pages 14-15), i. Meals through vii. Visas. Static for now;
 // used by the Client Itinerary only.
 const ADDITIONAL_INFORMATION_HTML = `
   <div class="chn-addinfo">
@@ -1033,15 +1057,6 @@ const ADDITIONAL_INFORMATION_HTML = `
     <li>Multiple-entry visa valid for <strong>15 days</strong>: US $30</li>
     <li>Multiple-entry visa valid for <strong>30 days</strong>: US $50</li>
     <li>Multiple-entry visa valid for <strong>90 days</strong>: US $125</li>
-  </ul>
-
-  <h3 class="chn-addinfo-heading">viii. Weather</h3>
-  <p>Nepal has a generally temperate climate, but varying altitudes lead to distinct variations. The monsoon sweeps up from India each summer, making mid-June to mid-September humid and wet.</p>
-  <ul>
-    <li>Winter (December-February): Winter is cold and you will need to be prepared, but the air is very clear providing the best mountain views.</li>
-    <li>Spring (March-May): Days are increasingly warm; mist and clouds are not uncommon.</li>
-    <li>Summer (June-August): The monsoon season. It will rain every day, although not all day.</li>
-    <li>Autumn (September-November): The most pleasant season, in which days are warm but not hot and skies are clear.</li>
   </ul>
   </div>
 `;
@@ -1092,13 +1107,6 @@ const RMT_GENERAL_INFO_HTML = `
   <p>Please note it is your responsibility to arrange visas before you travel. Below are the visa requirements at the time of printing. NEPAL: All foreign nationals (except Indians) require a visa to enter Nepal. Visas are obtainable from embassies abroad or on arrival at Kathmandu's Tribhuvan airport. If getting the visa at the airport be prepared for long queues. You will also need to provide one passport photo and the following fees in US dollars' cash only: multiple entry visa valid for 15 days - US $30: multiple Entry Visa for 30 days - US $50 and multiple entry visa valid for 90 days - US $125.</p>
 
   </div>
-
-  <h2>Weather <em>Information</em></h2>
-  <p>Nepal has a generally temperate climate, but varying altitudes lead to distinct variations. The monsoon sweeps up from India each summer, making mid-June to mid-September humid and wet.</p>
-  <p>Winter (December-February) winter is cold and you will need to be prepared, but the air is very clear providing the best mountain views.</p>
-  <p>Spring (March-May) Days are increasingly warm; mist and clouds are not uncommon.</p>
-  <p>Summer (June-August) The monsoon season. It will rain every day, although not all day.</p>
-  <p>Autumn (September - November) the most pleasant season, in which days are warm but not hot and skies are clear.</p>
 `;
 
 /** "Services Excluded" list — one source of truth for BOTH the Descriptive and the Client Itinerary. */
@@ -1276,8 +1284,8 @@ export class ItineraryPdfService {
     const highlightsTopHtml = opts.highlightsOnly
       ? this.buildClientTripDetailsHtml(itinerary, sortedDays)
       : `<div class="chn-highlights-photos">
-          <figure class="chn-highlights-photo chn-highlights-photo-left chn-photo-off"><img class="chn-highlights-img" src="${PHOTO_OFF_SRC}" alt="Community kitchen"></figure>
-          <figure class="chn-highlights-photo chn-highlights-photo-right chn-photo-off"><img class="chn-highlights-img" src="${PHOTO_OFF_SRC}" alt="Guest with women entrepreneur"></figure>
+          <figure class="chn-highlights-photo chn-highlights-photo-left"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_LEFT_SRC}" alt="Community kitchen"></figure>
+          <figure class="chn-highlights-photo chn-highlights-photo-right"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_RIGHT_SRC}" alt="Guest with women entrepreneur"></figure>
         </div>`;
     const highlightsHtml = `
       <div class="chn-highlights">
@@ -1327,9 +1335,9 @@ export class ItineraryPdfService {
             <h2 class="chn-summary-title">Trip <em>Summary</em></h2>
             ${summaryBodyHtml}
           </div>
-          <figure class="chn-summary-photo-tall chn-photo-off"><img class="chn-summary-img" src="${PHOTO_OFF_SRC}" alt="Prayer wheels"></figure>
+          <figure class="chn-summary-photo-tall"><img class="chn-summary-img" src="${SUMMARY_PHOTO_TALL_SRC}" alt="Prayer wheels"></figure>
         </div>
-        <figure class="chn-summary-photo-wide chn-photo-off"><img class="chn-summary-img" src="${PHOTO_OFF_SRC}" alt="Community hosts crafting"></figure>
+        <figure class="chn-summary-photo-wide"><img class="chn-summary-img" src="${SUMMARY_PHOTO_WIDE_SRC}" alt="Community hosts crafting"></figure>
       </div>
 
       ${highlightsHtml}
@@ -3092,7 +3100,7 @@ export class ItineraryPdfService {
   private resolveBodyHtmlForRender(bodyHtml: string): string {
     return rewriteHtmlImgSrcsForRender(
       resolveNamastePhotoForRender(resolveWeatherImageForRender(
-        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(bodyHtml || ''))),
+        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(stripWeatherInformationSection(bodyHtml || '')))),
       )),
     );
   }
