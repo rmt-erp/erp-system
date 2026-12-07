@@ -522,6 +522,12 @@ export function DayItemRow({
   // Rooms currently selected on this hotel stay (empty = no room, e.g. only meals / extras were picked).
   const selectedRooms: Array<{ roomTypeName: string; capacity?: number; _quantity?: number }> =
     item.type === "hotel" ? (sel._assignedRoomTypes ?? sel._assignedRooms ?? []) : [];
+  // Inventory slot (e.g. "Sun 1") the selected rooms belong to — shown beside the room chips so it is
+  // visible even while the row is collapsed. Same fallback RoomAssignmentEditor uses.
+  const selectedInventoryLabel: string | null =
+    item.type === "hotel"
+      ? ((sel.selectedInventoryName as string | null | undefined) ?? sel.hotelInventory?.[0]?.name ?? null)
+      : null;
   const hasAssignedPackages = item.type === "hotel" && Array.isArray(sel._assignedPackages) && sel._assignedPackages.length > 0;
 
   // Single place that writes a new room selection onto the hotel and rebuilds its price snapshot.
@@ -662,6 +668,19 @@ export function DayItemRow({
           <div style={{ fontWeight: 600, fontSize: 13, color: "#0F172A" }}>{item.name}</div>
           {item.type === "hotel" && !hasAssignedPackages && selectedRooms.length > 0 ? (
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, marginTop: 4 }}>
+              {selectedInventoryLabel && (
+                <span
+                  title={`Room inventory: ${selectedInventoryLabel}`}
+                  style={{
+                    display: "inline-flex", alignItems: "center",
+                    fontSize: 11, fontWeight: 600, color: "#475569",
+                    background: "#F1F5F9", border: "1px solid #CBD5E1",
+                    borderRadius: 6, padding: "1px 7px",
+                  }}
+                >
+                  {selectedInventoryLabel}
+                </span>
+              )}
               {selectedRooms.map((r) => (
                 <span
                   key={r.roomTypeName}

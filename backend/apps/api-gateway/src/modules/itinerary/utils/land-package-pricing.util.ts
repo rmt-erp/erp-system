@@ -82,6 +82,16 @@ export interface FlightLineItem {
   isInternational: boolean;
   /** True for a "charter" flight (helicopter / custom route) selection. */
   isCharter?: boolean;
+  /** True for a foreigner-group airline selection (flat per-person USD fare, shown under Additional Costing like on the Pricing sheet). */
+  isForeigner?: boolean;
+  /** The airline / operator (vendor) name of this selection. */
+  vendorName?: string;
+  /** Service the selection was made from — lets the PDF look up charter details (aircraft type) on the service record. */
+  serviceId?: string | null;
+  /** Sector the selection was made from (matches a sector on the service's airlineV2). */
+  sectorId?: string | null;
+  /** Office notes typed on the selection, e.g. charter terms. */
+  notes?: string | null;
   /** Display label for this one selection, e.g. its sector/route name. */
   label: string;
   /** Per-person USD price for this single selection, for each entry in `paxList`. */
@@ -223,7 +233,7 @@ export function buildLandPackageQuotes(
     for (const a of day.airlineSelections ?? []) {
       if (!a.vendorId || !a._pricing) continue;
       const pricing = a._pricing as SelectionPricing;
-      const contributesFlight = pricing.type === 'airline' && pricing.airlineType !== 'foreigner' && pricing.pricePerPerson > 0;
+      const contributesFlight = pricing.type === 'airline' && pricing.pricePerPerson > 0;
       if (!contributesFlight) continue;
 
       // Every contributing airline selection becomes its own line item —
@@ -234,6 +244,11 @@ export function buildLandPackageQuotes(
       flightLines.push({
         isInternational: pricing.airlineType === 'international',
         isCharter: pricing.airlineType === 'charter',
+        isForeigner: pricing.airlineType === 'foreigner',
+        vendorName: a.vendorName || '',
+        serviceId: a.serviceId ?? null,
+        sectorId: a.sectorId ?? null,
+        notes: a.notes ?? null,
         label: a.sectorName || a.vendorName || '',
         perPax: paxList.map((pax) => costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)),
       });
