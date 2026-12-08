@@ -10,7 +10,6 @@ import { Activity, Agent } from '../../inventory/entities/inventory.entity';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
 import { ItineraryAiService } from './itinerary-ai.service';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
-import { computeTourLeaderHotelCosting, computeTourLeaderItemsCosting } from '../utils/resolve-pricing.util';
 import { isPartnerInboundSelection } from '../utils/partner-inbound.util';
 import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
@@ -51,7 +50,7 @@ export interface OfficeDayRow {
   dayNumber: number;
   /** yyyy-MM-dd of the day, resolved like the booking's Itinerary tab does. Null when the booking has no dates. */
   dateIso: string | null;
-  /** Fallback text when the day has no activities. */
+  /** The day accordion's title — this is what the Trip Overview's ITINERARY/ACTIVITY cell shows. */
   title: string;
   activities: string[];
   stays: OfficeDayStay[];
@@ -465,6 +464,133 @@ function activitySupplierDescription(vendor: Vendor | undefined, activityName?: 
 }
 
 /**
+ * Activity NAMES of a day, for the "ACTIVITIES" column of the Day by Day Itinerary: the activities picked
+ * from inventory (activity name), the activity suppliers (activity name, falling back to the vendor name)
+ * and the custom items typed on the plan page — in the same order and with the same de-dupe as the plan
+ * page's day accordion (see buildDayItemTitles). Hotels, transport, guides, permits and airlines are not
+ * activities and are left out.
+ */
+function buildDayActivityNames(day: any): string[] {
+  const clean = (v: unknown): string => String(v ?? '').replace(/\r/g, '').trim();
+  const items: { id: string; title: string }[] = [];
+  const add = (id: string, title: unknown) => {
+    const t = clean(title);
+    if (t) items.push({ id, title: t });
+  };
+
+  for (const ac of (day?.activitySelections ?? []) as any[]) {
+    if (!ac?.activityId) continue;
+    add(ac._instanceKey ? `ac-${ac._instanceKey}` : `ac-${ac.activityId}`, ac.activityName);
+  }
+  for (const sup of (day?.activitySupplierSelections ?? []) as any[]) {
+    if (!sup?.vendorId) continue;
+    if (sup._isPartnerInbound === true) continue; // partner inbound is a commercial line, not an activity
+    const id = sup._instanceKey
+      ? `as-${sup._instanceKey}`
+      : sup._rateKey != null
+        ? `as-${sup.vendorId}-${sup._rateKey}`
+        : `as-${sup.vendorId}`;
+    add(id, sup.activityName || sup.vendorName);
+  }
+
+  const savedOrder: string[] | null | undefined = day?._itemOrder;
+  let ordered = items;
+  if (savedOrder && savedOrder.length > 0) {
+    const orderMap = new Map(savedOrder.map((id, idx) => [id, idx]));
+    ordered = [...items].sort((a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999));
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  // Custom items typed on the plan page (day.activities) come first.
+  for (const a of (day?.activities ?? []) as any[]) {
+    if (a?.type && a.type !== 'custom') continue;
+    const t = clean(a?.title);
+    if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+  }
+  const seenIds = new Set<string>();
+  for (const it of ordered) {
+    if (seenIds.has(it.id)) continue;
+    seenIds.add(it.id);
+    if (seen.has(it.title)) continue;
+    seen.add(it.title);
+    out.push(it.title);
+  }
+  return out;
+}
+
+/** Distinct hotel names picked on a day (the ACCOMMODATION column of the Day by Day Itinerary). */
+function dayHotelNames(day: any): string[] {
+  return [...new Set(((day?.hotelSelections ?? []) as any[]).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean))];
+}
+
+/**
+ * Built-in text for a day's three paragraphs, used only when the AI step is unavailable for that day (no
+ * ChatGPT key, call failed, or the answer was not three paragraphs of a usable length). Takes the first
+ * ~150 words of the day's item descriptions, by whole sentences, and spreads them over three paragraphs.
+ * Returns fewer than three paragraphs only when the descriptions hold fewer than three sentences, and
+ * none when the day has no description at all.
+ */
+function fallbackDayNarrative(details: string[]): string[] {
+  const text = details.join(' ').replace(/\s+/g, ' ').trim();
+  const sentences = (text.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) ?? []).map((x) => x.trim()).filter(Boolean);
+  const picked: string[] = [];
+  let words = 0;
+  for (const sentence of sentences) {
+    const n = sentence.split(/\s+/).length;
+    if (picked.length && words + n > 150) break;
+    picked.push(sentence);
+    words += n;
+  }
+  if (!picked.length) return [];
+  // Three paragraphs of about equal length: a paragraph is closed where it lands closest to a third of the words,
+  // always leaving at least one sentence for every paragraph still to come.
+  const groups = Math.min(3, picked.length);
+  const target = words / groups;
+  const out: string[] = [];
+  let current: string[] = [];
+  let currentWords = 0;
+  picked.forEach((sentence, i) => {
+    current.push(sentence);
+    currentWords += sentence.split(/\s+/).length;
+    const sentencesLeft = picked.length - i - 1;
+    const groupsLeft = groups - out.length - 1;
+    const nextWords = sentencesLeft > 0 ? picked[i + 1].split(/\s+/).length : 0;
+    const closerToStop = currentWords + nextWords - target > target - currentWords;
+    if (out.length < groups - 1 && (closerToStop || sentencesLeft === groupsLeft)) {
+      out.push(current.join(' '));
+      current = [];
+      currentWords = 0;
+    }
+  });
+  if (current.length) out.push(current.join(' '));
+  return out;
+}
+
+/** Date of a day as "16 May 2027" from a yyyy-MM-dd string ('' when missing / invalid). */
+function formatIsoDayDate(iso: string | null | undefined): string {
+  const d = parseIsoDateUtc(iso);
+  return d ? `${d.getUTCDate()} ${MONTHS_SHORT_TITLE[d.getUTCMonth()]} ${d.getUTCFullYear()}` : '';
+}
+
+/** Extra input for the Day by Day Itinerary section of the Descriptive Itinerary. */
+interface DayByDayOptions {
+  /** Date of each day (yyyy-MM-dd) — only the booking PDF page passes this; without it no date is shown. */
+  dayDatesIso?: Map<number, string | null>;
+  /** The AI-written three paragraphs per day (ItineraryAiService.generateDayNarratives). */
+  narratives?: Map<number, string[]>;
+}
+
+/**
+ * The day accordion's TITLE (the name shown on the day's header on the plan / booking page, e.g.
+ * "Kathmandu"). A leading "Day 1:" style prefix is dropped because the DAY column already shows the
+ * number. Returns '' when the day has no title.
+ */
+function dayAccordionTitle(rawTitle: unknown): string {
+  return String(rawTitle ?? '').replace(/^\s*day\s*\d+\s*[:\-–—]?\s*/i, '').trim();
+}
+
+/**
  * Every item planned on a day (hotel, transport, airline, guide, permit,
  * activity, activity supplier, plus custom items typed in on the plan page),
  * as the plain-text DESCRIPTION of that item — in the same order the plan
@@ -872,16 +998,6 @@ function hotelSelectedMeals(h: any): string[] {
   return out;
 }
 
-/** Plain text -> one <p> per blank-line/line-break separated chunk (escaped). */
-function textToParagraphsHtml(text: string | null | undefined): string {
-  return String(text ?? '')
-    .split(/\r?\n+/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => `<p>${escapeHtml(l)}</p>`)
-    .join('');
-}
-
 interface StayRow {
   name: string;
   vendorId: string | undefined;
@@ -953,37 +1069,37 @@ const PHOTO_OFF_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAA
 const WHY_PHOTO_SRCS = ['/pdf-assets/why-photo-1.jpg', '/pdf-assets/why-photo-2.jpg', '/pdf-assets/why-photo-3.jpg'];
 const WHY_PHOTO_FILES = ['why-photo-1.jpg', 'why-photo-2.jpg', 'why-photo-3.jpg'];
 
-/** One sentence-bounded snippet (<= ~230 chars) from free text. */
-function shortSnippet(text: string | null | undefined, max = 230): string {
-  const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
-  if (flat.length <= max) return flat;
-  const cut = flat.slice(0, max);
-  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
-  if (end > max * 0.5) return cut.slice(0, end + 1);
-  return cut.replace(/\s+\S*$/, '') + '…';
+/** Trip Highlights fallback — used only when the AI step is unavailable (no ChatGPT key, call
+ *  failed, or the output was not exactly five titles). Takes the plan's own day accordion titles
+ *  (then, if there are fewer than five, the activity titles), de-duplicated, and spreads five of
+ *  them evenly across the trip. Returns fewer than five only when the plan itself has fewer. */
+function fallbackHighlightTitles(sortedDays: any[], count = 5): string[] {
+  const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const seen = new Set<string>();
+  const pool: string[] = [];
+  const add = (v: unknown) => {
+    const t = clean(v);
+    const key = t.toLowerCase();
+    if (!t || seen.has(key)) return;
+    seen.add(key);
+    pool.push(t);
+  };
+  sortedDays.forEach((d) => add(d?.title));
+  if (pool.length < count) {
+    sortedDays.forEach((d) => ((d?.activities as any[]) ?? []).forEach((a) => add(a?.title)));
+  }
+  if (pool.length <= count) return pool;
+  return Array.from({ length: count }, (_, i) => pool[Math.round((i * (pool.length - 1)) / (count - 1))]);
 }
 
-/** Trip Highlights blocks — one per plan-page day, built from that day's
- *  activity: heading = the activity's title, text = that activity's
- *  description (shortened). The activity used is the day's first one that
- *  has a description, else its first titled one (then the text is the day's
- *  other activity titles joined into a sentence, if any). A day with no
- *  activities falls back to the day title as the heading; a day with
- *  neither is skipped. */
-function buildHighlightBlocksHtml(sortedDays: any[]): string {
-  return sortedDays
-    .map((d) => {
-      const acts = ((d.activities as any[]) ?? []).filter((a) => String(a?.title ?? '').trim());
-      const chosen = acts.find((a) => String(a?.description ?? '').trim()) ?? acts[0];
-      const title = String(chosen?.title ?? d?.title ?? '').trim();
-      if (!title) return '';
-      const text = chosen && String(chosen.description ?? '').trim()
-        ? shortSnippet(chosen.description)
-        : acts.length > 1
-          ? acts.filter((a) => a !== chosen).map((a) => String(a.title).trim()).join(', ') + '.'
-          : '';
-      return `<div class="chn-highlight"><h3 class="chn-highlight-title">${escapeHtml(title)}</h3>${text ? `<p>${escapeHtml(text)}</p>` : ''}</div>`;
-    })
+/** Trip Highlights blocks — one title-only block per highlight title. The titles are written by
+ *  ItineraryAiService.generateTripHighlights() from every day accordion title and its items
+ *  (fallbackHighlightTitles() when the AI step is unavailable). No description text is rendered. */
+function buildHighlightBlocksHtml(titles: string[]): string {
+  return titles
+    .map((t) => String(t ?? '').trim())
+    .filter(Boolean)
+    .map((title) => `<div class="chn-highlight"><h3 class="chn-highlight-title">${escapeHtml(title)}</h3></div>`)
     .join('');
 }
 
@@ -1052,71 +1168,81 @@ function decorateNamasteText(text: string): string {
   return h;
 }
 
+/** The countries the Namaste page can welcome the traveller to (the drop cap is the first letter: N / B / T). */
+type NamasteCountry = 'Nepal' | 'Bhutan' | 'Tibet';
+
+/**
+ * Keyword fallback for the destination country — used only when the AI step is unavailable or gave no usable
+ * answer. Counts place / region names across the title, destination and every day title + item; the country with
+ * the most hits wins (ties and no hits → Nepal, the original default).
+ */
+function guessNamasteCountry(itinerary: Pick<Itinerary, 'title'> & { destination?: string | null }, sortedDays: any[]): NamasteCountry {
+  const text = [
+    itinerary.title,
+    itinerary.destination,
+    ...sortedDays.flatMap((d) => [d?.title, ...((d?.activities as any[]) ?? []).map((a) => a?.title)]),
+  ]
+    .map((v) => String(v ?? '').toLowerCase())
+    .join(' | ');
+  const score = (words: string[]) => words.reduce((n, w) => n + (text.match(new RegExp(`\\b${w}\\b`, 'g'))?.length ?? 0), 0);
+  const nepal = score(['nepal', 'kathmandu', 'pokhara', 'chitwan', 'lumbini', 'bhaktapur', 'patan', 'nagarkot', 'annapurna', 'lukla', 'langtang', 'mustang', 'janakpur', 'bandipur', 'namche']);
+  const bhutan = score(['bhutan', 'paro', 'thimphu', 'punakha', 'bumthang', 'phobjikha', 'wangdue', 'haa', 'trongsa', 'taktsang', 'dochula']);
+  const tibet = score(['tibet', 'lhasa', 'shigatse', 'gyantse', 'namtso', 'tsedang', 'potala', 'jokhang', 'kyirong', 'zhangmu', 'kailash', 'gyirong']);
+  if (bhutan > nepal && bhutan >= tibet) return 'Bhutan';
+  if (tibet > nepal && tibet > bhutan) return 'Tibet';
+  return 'Nepal';
+}
+
 function buildChnIntroHtml(
   _itinerary: Pick<Itinerary, 'title' | 'coverSubtitle'>,
   _sortedDays: any[],
-  ai: Record<'a' | 'b' | 'c' | 'd' | 'e' | 'f', string> | null = null,
+  country: NamasteCountry = 'Nepal',
 ): string {
-  // AI-written intro (different wording every generation); the static text below is the fallback.
-  if (ai) {
-    const first = ai.a.trim();
-    const aHtml = `<p><span class="chn-dropcap">${escapeHtml(first.charAt(0))}</span>${decorateNamasteText(first.slice(1))}</p>`;
-    return `
-  <div class="chn-namaste">
-    <h2 class="chn-namaste-title">Namaste from <em>Nepal</em></h2>
-    <div class="chn-namaste-cols">
-      <div class="chn-namaste-col">
-        ${aHtml}
-        <p>${decorateNamasteText(ai.b)}</p>
-        <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
-      </div>
-      <div class="chn-namaste-col">
-        <p>${decorateNamasteText(ai.c)}</p>
-        <p>${decorateNamasteText(ai.d)}</p>
-        <p>${decorateNamasteText(ai.e)}</p>
-        <p>${decorateNamasteText(ai.f)}</p>
-      </div>
-    </div>
-  </div>
-`;
-  }
+  // Fixed welcome text — only [Destination] changes with the trip's country (Nepal → N, Bhutan → B, Tibet → T drop cap).
+  const dest = escapeHtml(country);
+  const first = `${country} welcomes you with breathtaking scenery, rich traditions, and warm hospitality at every turn. At Royal Mountain Travel (RMT), we believe travel should leave a lasting, positive mark on the places and people it touches. Since 2005, we have planned journeys across Nepal, Tibet, and Bhutan, working closely with local suppliers, guides, and communities so that the benefits of tourism are shared fairly.`;
+  const second = `Your itinerary has been put together with care, balancing well-known sights with quieter corners that many visitors may miss. Each day moves at an easy pace, with time to linger, explore and take in your surroundings. Your overall experience has been designed for its comfort,meaning, character and setting.`;
+  const third = `From the moment you arrive until your final farewell, our team will be close at hand to make sure everything runs smoothly. Whether you need a change of plans, a quiet afternoon to rest, or a recommendation for a local café, we are always happy to help, so you can simply relax and enjoy your time here.`;
+  const fourth = `We hope the pages that follow give you a sense of what lies ahead. We look forward to welcoming you to ${country} and sharing a journey you will remember for years to come.`;
 
   return `
   <div class="chn-namaste">
-    <h2 class="chn-namaste-title">Namaste from <em>Nepal</em></h2>
+    <h2 class="chn-namaste-title">Namaste from <em>${dest}</em></h2>
     <div class="chn-namaste-cols">
       <div class="chn-namaste-col">
-        <p><span class="chn-dropcap">N</span>Nepal is not just a destination; it is a living story of culture, wellness, and community. At <a href="https://communityhomestay.com">Community Homestay Network (CHN)</a>, we believe tourism can do more than showcase landscapes. By placing communities at the heart of travel, CHN empowers local hosts, artisans, and cultural custodians to shape experiences that honor their heritage, generate equitable benefits, and forge genuine connections between travelers and the people they meet.</p>
-        <p>Our network spans over <strong>51 community homestays</strong> and <strong>95 immersive cultural experiences</strong>, reaching over <strong>408 households</strong> and <strong>2,000 community members</strong>, the majority of whom are women. CHN's leadership in responsible, community tourism has been recognized globally with <span class="chn-link">Global Good Awards</span>,</p>
+        <p><span class="chn-dropcap">${escapeHtml(first.charAt(0))}</span>${decorateNamasteText(first.slice(1))}</p>
+        <p>${decorateNamasteText(second)}</p>
         <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
       </div>
       <div class="chn-namaste-col">
-        <p><span class="chn-link">IWTFF Awards</span> and <a href="https://arival.travel">Arival Spotlight Award</a>, while our work has been featured in the <a href="https://www.bbc.com">BBC</a>, <a href="https://www.nationalgeographic.com">National Geographic</a>, <a href="https://time.com">TIME</a>, and <a href="https://www.theguardian.com">The Guardian</a>. Recently, <a href="https://www.outsideonline.com">Outside</a> recognized CHN as one of the Best Adventure Travel Companies.</p>
-        <p>This familiarization journey is part of Community Connect, CHN's flagship program for co-creating meaningful connections between Nepal's communities and the global travel industry. Since its launch in 2024, Community Connect has welcomed over 100 travel professionals, journalists, and content creators, offering them an opportunity to experience Nepal through the people, cultures, and women-led enterprises that make each destination unique.</p>
-        <p>The Travel Agents Special Edition brings together CHN's deep-rooted community network and entrepreneurial spirit with <a href="https://royalmt.com.np">Royal Mountain Travel</a>'s (RMT) two decades of expertise in crafting and delivering exceptional tours, treks, and community-centred journeys across Nepal, Tibet, and Bhutan. Together, CHN and RMT combine immersive, community-driven experiences with a commitment to create shared impact, sustainability, and service excellence, creating journeys that reward travelers and local hosts alike.</p>
-        <p>This itinerary is an opportunity to experience how a luxury journey can also be deeply meaningful through genuine community connection and wellness experiences. We are proud to present this journey.</p>
+        <p>${decorateNamasteText(third)}</p>
+        <p>${decorateNamasteText(fourth)}</p>
       </div>
     </div>
   </div>
 `;
 }
 
-// "Why travel with us" — copied from the Beyond the Triangle sample dossier
-// (page 13). Static for now; shared by the Descriptive and Client Itinerary.
+// "Why travel with us" — four points (i. Local Expertise … iv. Travel That Gives Back). Static; shared by the
+// Descriptive and Client Itinerary. The first three rows carry the built-in photos (slots 6-8 in the Edit PDF
+// editor); row iv is text only and uses the full width.
 const WHY_TRAVEL_WITH_US_HTML = `
   <div class="chn-why">
   <h2 class="chn-why-title">Why travel <em>with us</em></h2>
   <div class="chn-why-row">
-    <div class="chn-why-text"><h3 class="chn-why-heading">i. Co-creation &amp; Market Readiness</h3><p>With our in-house product development team and a network of 51 communities across Nepal, we co-create distinctive, immersive tourism experiences that respond to diverse market interests and traveler preferences. Since developing a quality, market-ready experience takes over 6 months, we invest in sustained community engagement, capacity building and product refinement. This enables our travel partners to access experiences that are ready to be integrated into their itineraries and confidently marketed to their clients.</p></div>
+    <div class="chn-why-text"><h3 class="chn-why-heading">i. Local Expertise Across the Himalayas</h3><p>We have planned journeys across Nepal, Tibet and Bhutan since 2005, and our team lives and works in the places you will visit. This local knowledge shows in the small details: the best time to reach a viewpoint, a quiet teahouse away from the crowds, or a local festival happening along your route. We take care of permits, logistics and connections between destinations, so you can combine more than one country in a single, well-paced journey.</p></div>
     <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[0]}" alt="Guest meeting a community host"></figure>
   </div>
   <div class="chn-why-row">
-    <div class="chn-why-text"><h3 class="chn-why-heading">ii. Advancing Women's Participation across Tourism Value Chains</h3><p>Our work has reached over 2,000 community members, the majority of whom are women. For us, women's participation goes beyond being hosts or entrepreneurs. We create pathways for women to lead homestays, local enterprises and become road captains (drivers), tour leaders and members of our team. By opening opportunities in roles traditionally dominated by men, we challenge established norms on women's representation and leadership in tourism.</p></div>
+    <div class="chn-why-text"><h3 class="chn-why-heading">ii. Journeys Shaped Around You</h3><p>Every itinerary we curate begins with you. Working hand in hand with local artisans, hosts and partners, our product development team creates exclusive experiences that open doors few travellers get to walk through. Each experience is tried and refined on the ground long before it reaches your itinerary. The pace, the places and the moments in between are all shaped around what matters most to you, so the journey feels truly your own.</p></div>
     <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[1]}" alt="Community women in traditional dress"></figure>
   </div>
   <div class="chn-why-row">
-    <div class="chn-why-text"><h3 class="chn-why-heading">iii. Expertise across the Himalayas</h3><p>With over two decades of on-the-ground experience in Nepal, Bhutan and Tibet, our knowledge of the region runs deep. We curate community tourism experiences across all three destinations and handle every operational detail smoothly – permits, logistics and trusted local guides. If your clients want to extend beyond Nepal, our teams can seamlessly combine multiple countries into a single, well-paced itinerary.</p></div>
+    <div class="chn-why-text"><h3 class="chn-why-heading">iii. Safe and Reliable Travel</h3><p>We don't hand your journey over to anyone else. With our own fleet and in-house guides, every road you travel and every step you take is in our care, so the journey you are promised is the journey you receive. Our road captains and guides bring the essential skills to keep you safe, from first aid to quick thinking when plans change. Licensed by the Government of Nepal and trained in leadership, our guides lead each day with quiet confidence, leaving you free to simply enjoy the journey.</p></div>
     <figure class="chn-why-photo"><img class="chn-why-img" src="${WHY_PHOTO_SRCS[2]}" alt="Community road captain with an electric vehicle"></figure>
+  </div>
+  <div class="chn-why-row">
+    <div class="chn-why-text"><h3 class="chn-why-heading">iv. Travel That Gives Back</h3><p>When you travel with us, the benefits reach the people who make your journey possible. We work with locally owned hotels, community lodges and family homestays, many of them run by women, so that more of your spending stays in local hands. We also open up roles once reserved for men, such as tour leaders and road captains. This commitment has earned us the Travelife "Excellence in Sustainability" certification, and it guides how we plan every journey.</p></div>
   </div>
   </div>
 `;
@@ -1359,7 +1485,7 @@ export class ItineraryPdfService {
    *                           titles + activity titles); falls back to a
    *                           built-in paragraph when no ChatGPT key is
    *                           configured or the call fails
-   *   3. Trip Highlights    — six-style titled blocks, one per plan-page day title
+   *   3. Trip Highlights    — five AI-written titles summarising all plan-page day titles + items
    */
   private async buildOpeningSectionsHtml(
     itinerary: Itinerary,
@@ -1375,30 +1501,45 @@ export class ItineraryPdfService {
     const midDestinations = destinations.slice(1, -1);
     const destinationTour = destinations.length > 1 ? destinations.join(', ') : (itinerary.destination ?? firstDestination);
 
-    // ── Trip Highlights — plan-page day accordion titles, one per day ──
+    // ── Trip Highlights — five AI-written titles summarising every plan-page day accordion title and its items ──
     // Client Itinerary (highlightsOnly): the page opens with the trip-details block (proposal file
     // name, pax size, arrival / departure date) and has NO photos. Descriptive Itinerary: unchanged
     // — the two photos on top, no details block.
-    const highlightBlocks = buildHighlightBlocksHtml(sortedDays);
-    const highlightsTopHtml = opts.highlightsOnly
-      ? this.buildClientTripDetailsHtml(itinerary, sortedDays)
-      : `<div class="chn-highlights-photos">
+    // The AI call is started here and awaited below, so it runs in parallel with the Trip Summary /
+    // Namaste calls. Any failure falls back to titles taken from the plan (never fails the PDF).
+    const highlightsPromise = this.aiService
+      .generateTripHighlights({
+        title: itinerary.title ?? '',
+        durationLabel: duration,
+        days: sortedDays.map((d) => ({
+          dayNumber: d.dayNumber,
+          title: (d.title ?? '').trim(),
+          activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
+        })),
+      })
+      .catch(() => null);
+    const renderHighlightsHtml = (aiTitles: string[] | null): string => {
+      const highlightBlocks = buildHighlightBlocksHtml(aiTitles ?? fallbackHighlightTitles(sortedDays));
+      const highlightsTopHtml = opts.highlightsOnly
+        ? this.buildClientTripDetailsHtml(itinerary, sortedDays)
+        : `<div class="chn-highlights-photos">
           <figure class="chn-highlights-photo chn-highlights-photo-left"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_LEFT_SRC}" alt="Community kitchen"></figure>
           <figure class="chn-highlights-photo chn-highlights-photo-right"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_RIGHT_SRC}" alt="Guest with women entrepreneur"></figure>
         </div>`;
-    const highlightsHtml = `
+      return `
       <div class="chn-highlights">
         ${highlightsTopHtml}
         <h2 class="chn-highlights-title">Trip <em>Highlights</em></h2>
-        <div class="chn-highlights-grid">${highlightBlocks || `<div class="chn-highlight"><h3 class="chn-highlight-title">Discover ${escapeHtml(destinationTour)}</h3><p>Discover ${escapeHtml(destinationTour)} at your own pace.</p></div>`}</div>
+        <div class="chn-highlights-grid">${highlightBlocks || `<div class="chn-highlight"><h3 class="chn-highlight-title">Discover ${escapeHtml(destinationTour)}</h3></div>`}</div>
       </div>
     `;
+    };
 
     // Client Itinerary: only the Trip Highlights page (trip details on top, no photos; no Namaste intro, no Trip Summary).
-    if (opts.highlightsOnly) return highlightsHtml;
+    if (opts.highlightsOnly) return renderHighlightsHtml(await highlightsPromise);
 
     // ── Trip Summary + Namaste intro (both AI-written, generated together) ──
-    const [aiSummary, aiNamaste] = await Promise.all([
+    const [aiSummary, aiCountry, aiHighlights] = await Promise.all([
       this.aiService.generateTripSummary({
         title: itinerary.title ?? '',
         durationLabel: duration,
@@ -1408,8 +1549,22 @@ export class ItineraryPdfService {
           activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
         })),
       }),
-      this.aiService.generateNamasteIntro(),
+      // Which country the trip is in (AI reads the title + every day title and item) — fills [Destination] on the Namaste page.
+      this.aiService
+        .detectDestinationCountry({
+          title: itinerary.title ?? '',
+          destination: itinerary.destination ?? null,
+          days: sortedDays.map((d) => ({
+            dayNumber: d.dayNumber,
+            title: (d.title ?? '').trim(),
+            activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
+          })),
+        })
+        .catch(() => null),
+      highlightsPromise,
     ]);
+    const namasteCountry: NamasteCountry = aiCountry ?? guessNamasteCountry(itinerary, sortedDays);
+    const highlightsHtml = renderHighlightsHtml(aiHighlights);
 
     let summaryBodyHtml: string;
     if (aiSummary) {
@@ -1426,7 +1581,7 @@ export class ItineraryPdfService {
     }
 
     return `
-      ${buildChnIntroHtml(itinerary, sortedDays, aiNamaste)}
+      ${buildChnIntroHtml(itinerary, sortedDays, namasteCountry)}
 
       <div class="chn-summary">
         <div class="chn-summary-top">
@@ -1459,6 +1614,7 @@ export class ItineraryPdfService {
     mode: 'client' | 'descriptive',
     imagesByDay: Map<number, string> = new Map(),
     resolved: ResolvedDescriptions | null = null,
+    dayOptions: DayByDayOptions = {},
   ): string {
     if (!sortedDays.length) return '';
     const rangeLine = buildCoverDateLine({ startDate: itinerary.startDate, endDate: itinerary.endDate, days: sortedDays });
@@ -1520,13 +1676,10 @@ export class ItineraryPdfService {
       const rows = sortedDays
         .map((day) => {
           const date = formatDayDate(itinerary.startDate, day.dayNumber);
-          // ITINERARY/ACTIVITY column: the DESCRIPTION of every item planned that day (hotel / activity
-          // supplier from vendors, transport / guide / permit / airline from services, activities from
-          // inventory) — not the item titles and not the day accordion title.
-          const itemDescriptions = buildDayItemDescriptions(day, resolved);
-          const actHtml = itemDescriptions.length
-            ? itemDescriptions.map((d) => textToParagraphsHtml(d)).join('')
-            : '<p>&nbsp;</p>';
+          // ITINERARY/ACTIVITY column: just the day accordion's TITLE (e.g. "Kathmandu") — no item
+          // titles, no descriptions. A day without a title leaves the cell empty.
+          const overviewTitle = dayAccordionTitle(day.title);
+          const actHtml = overviewTitle ? `<p>${escapeHtml(overviewTitle)}</p>` : '<p>&nbsp;</p>';
           const hotels = [
             ...new Set(
               ((day.hotelSelections ?? []) as any[]).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean),
@@ -1549,39 +1702,56 @@ export class ItineraryPdfService {
     })();
 
     // ── Descriptive Itinerary: "Day by Day Itinerary" ──
-    // Same table + styling as the Trip Overview above (it reuses the exact
-    // same chn-ov-* classes, so the editor's HTML allow-list and the print
-    // CSS need no new class names). Per day: DAY / DATE (editable text) /
-    // ITINERARY·ACTIVITY (each item's description, then the Meals line) / ACCOMMODATION (hotel names, TBD when none).
-    // A day's uploaded photo, when there is one, follows its row exactly as
-    // before (same figure, same top/bottom alternation).
+    // One block per day (no table):
+    //   DAY 1: KATHMANDU                                         16 May 2027   <- date: booking PDF only
+    //   ─────────
+    //   ACTIVITIES              ACCOMMODATION
+    //   <activity names>        <selected hotel(s), TBD when none>
+    //
+    //   three paragraphs summarising everything planned that day (AI-written, same length every day;
+    //   see ItineraryAiService.generateDayNarratives and fallbackDayNarrative).
+    // Elevation is left out for now (it is not stored in the system). A day's uploaded photo, when there
+    // is one, follows its block exactly as before (same figure, same top/bottom alternation).
     const dayRows = sortedDays
       .map((day) => {
-        const date = formatDayDate(itinerary.startDate, day.dayNumber);
-        // The day accordion title goes on top (bold), then item DESCRIPTIONS (hotel / activity supplier
-        // from vendors, transport / guide / permit / airline from services, activities from inventory).
-        const itemDescriptions = buildDayItemDescriptions(day, resolved);
-        // The day accordion's title (e.g. "Kathmandu") sits above the descriptions, in bold — same
-        // <p><strong> pattern the cell's CSS already styles. A leading "Day 1:" prefix is dropped
-        // (the DAY column already shows it); no title -> nothing is added.
-        const dayTitle = String(day.title ?? '').replace(/^\s*day\s*\d+\s*[:\-–—]?\s*/i, '').trim();
-        const dayTitleHtml = dayTitle ? `<p><strong>${escapeHtml(dayTitle)}</strong></p>` : '';
-        const descriptionsHtml = itemDescriptions.length
-          ? itemDescriptions.map((d) => textToParagraphsHtml(d)).join('')
-          : '<p>&nbsp;</p>';
-        const activitiesHtml = `${dayTitleHtml}${descriptionsHtml}`;
-        const mealsHtml = `<p><strong>Meals Included: </strong>[Add meals]</p>`;
-        const hotels = [
-          ...new Set(
-            ((day.hotelSelections ?? []) as any[]).map((h) => String(h?.vendorName ?? '').trim()).filter(Boolean),
-          ),
-        ];
-        const accHtml = hotels.length ? hotels.map((h) => `<p>${escapeHtml(h)}</p>`).join('') : '<p>TBD</p>';
-        const rowHtml = `<div class="chn-ov-row"><div class="chn-ov-day">${day.dayNumber}</div><div class="chn-ov-date"><p>${date ? escapeHtml(date) : '&nbsp;'}</p></div><div class="chn-ov-act">${activitiesHtml}${mealsHtml}</div><div class="chn-ov-acc">${accHtml}</div></div>`;
+        const dayTitle = dayAccordionTitle(day.title);
+        const dayLabel = `DAY ${day.dayNumber}`;
+        const titleHtml = dayTitle
+          ? `<p class="chn-dd-title"><span class="chn-dd-num">${dayLabel}:</span> ${escapeHtml(dayTitle)}</p>`
+          : `<p class="chn-dd-title"><span class="chn-dd-num">${dayLabel}</span></p>`;
+        const dateLabel = formatIsoDayDate(dayOptions.dayDatesIso?.get(day.dayNumber));
+        const dateHtml = dateLabel ? `<p class="chn-dd-date">${escapeHtml(dateLabel)}</p>` : '';
+
+        const activityNames = buildDayActivityNames(day);
+        const activitiesHtml = (activityNames.length ? activityNames : ['–'])
+          .map((n) => `<p class="chn-dd-val">${escapeHtml(n)}</p>`)
+          .join('');
+        const hotels = dayHotelNames(day);
+        const accommodationHtml = (hotels.length ? hotels : ['TBD'])
+          .map((h) => `<p class="chn-dd-val">${escapeHtml(h)}</p>`)
+          .join('');
+
+        const paragraphs = (() => {
+          const ai = dayOptions.narratives?.get(day.dayNumber);
+          return ai && ai.length ? ai : fallbackDayNarrative(buildDayItemDescriptions(day, resolved));
+        })();
+        const narrativeHtml = paragraphs.length
+          ? `<div class="chn-dd-body">${paragraphs.map((t) => `<p>${escapeHtml(t)}</p>`).join('')}</div>`
+          : '';
+
+        const blockHtml =
+          `<div class="chn-dd">` +
+          `<div class="chn-dd-head">${titleHtml}${dateHtml}</div>` +
+          `<div class="chn-dd-cols">` +
+          `<div class="chn-dd-col"><p class="chn-dd-label">ACTIVITIES</p>${activitiesHtml}</div>` +
+          `<div class="chn-dd-col"><p class="chn-dd-label">ACCOMMODATION</p>${accommodationHtml}</div>` +
+          `</div>` +
+          `${narrativeHtml}` +
+          `</div>`;
 
         const photoUrl = imagesByDay.get(day.dayNumber);
         const photoHtml = photoUrl ? buildDayImageFigure(day.dayNumber, photoUrl, dayImagePosition(day.dayNumber)) : '';
-        return `${rowHtml}${photoHtml}`;
+        return `${blockHtml}${photoHtml}`;
       })
       .join('');
 
@@ -1589,7 +1759,6 @@ export class ItineraryPdfService {
       ${overviewTableHtml}
       <div class="chn-overview">
         <h2 class="chn-ov-title">Day by Day <em>Itinerary</em></h2>
-        <div class="chn-ov-head"><div class="chn-ov-day">DAY</div><div class="chn-ov-date">DATE</div><div class="chn-ov-act">ITINERARY/ACTIVITY</div><div class="chn-ov-acc">ACCOMMODATION</div></div>
         ${dayRows}
       </div>
     `;
@@ -1656,8 +1825,9 @@ export class ItineraryPdfService {
 
     const rowsHtml = rows
       .map((row) => {
-        const activities = row.activities.length ? row.activities : row.title ? [row.title] : [];
-        const activityHtml = lines(activities.map((a) => escapeHtml(a)), '&nbsp;');
+        // ITINERARY/ACTIVITY: just the day accordion's title (same as the Trip Overview of the other versions).
+        const overviewTitle = dayAccordionTitle(row.title);
+        const activityHtml = lines(overviewTitle ? [escapeHtml(overviewTitle)] : [], '&nbsp;');
 
         const stayParts: string[] = [];
         for (const stay of row.stays) {
@@ -1719,6 +1889,7 @@ export class ItineraryPdfService {
     days: ItineraryDay[],
     detailLevel: BodyDetailLevel = 'full',
     images: Pick<ItineraryPdfImage, 'dayNumber' | 'imageUrl'>[] = [],
+    options: { dayDatesIso?: Map<number, string | null> } = {},
   ): Promise<string> {
     const agentNames = await this.resolveAgentNames(itinerary);
     const vatRate = await this.resolveVatRate();
@@ -1734,12 +1905,31 @@ export class ItineraryPdfService {
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const resolvedDescriptions = await this.resolveDescriptions(sortedDays);
+    // Day by Day Itinerary: the three AI-written paragraphs per day. Started here and awaited after the
+    // opening sections, so it runs in parallel with their AI calls. Never fails the PDF — a day without
+    // AI text gets the built-in fallback (see fallbackDayNarrative).
+    const dayNarrativesPromise = this.aiService
+      .generateDayNarratives({
+        title: itinerary.title ?? '',
+        days: sortedDays.map((d) => ({
+          dayNumber: d.dayNumber,
+          title: dayAccordionTitle(d.title),
+          activities: buildDayActivityNames(d),
+          accommodation: dayHotelNames(d),
+          details: buildDayItemDescriptions(d, resolvedDescriptions),
+        })),
+      })
+      .catch(() => new Map<number, string[]>());
     const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
       heading: 'Quotes for Land Package <em>Based on</em>',
       includeAdditionalCost: true,
     }, resolvedDescriptions);
     const openingSectionsHtml = await this.buildOpeningSectionsHtml(itinerary, sortedDays);
-    const overviewHtml = this.buildTripOverviewHtml(itinerary, sortedDays, 'descriptive', imagesByDay, resolvedDescriptions);
+    const dayNarratives = await dayNarrativesPromise;
+    const overviewHtml = this.buildTripOverviewHtml(itinerary, sortedDays, 'descriptive', imagesByDay, resolvedDescriptions, {
+      dayDatesIso: options.dayDatesIso,
+      narratives: dayNarratives,
+    });
 
     return withDefaultWeatherImage(`
       ${openingSectionsHtml}
@@ -1975,6 +2165,14 @@ export class ItineraryPdfService {
     table.chn-table td:last-child { text-align: center; }
     table.chn-table tbody tr:nth-child(odd) td { background: #fdf6e8; }
     table.chn-table td p { margin: 0; }
+    /* "Services Included" summary table: CATEGORY | WHAT'S INCLUDED — both columns left-aligned. */
+    table.chn-table.chn-table-summary { table-layout: fixed; }
+    table.chn-table.chn-table-summary th,
+    table.chn-table.chn-table-summary td { text-align: left; }
+    table.chn-table.chn-table-summary th:nth-child(1),
+    table.chn-table.chn-table-summary td:nth-child(1) { width: 30%; }
+    table.chn-table.chn-table-summary th:nth-child(2),
+    table.chn-table.chn-table-summary td:nth-child(2) { width: 70%; }
     /* Long tables may break across pages (row by row, header repeats) instead of
        being pushed whole onto the next page — which is what used to strand the
        heading above it at the bottom of one page with the table on the next. */
@@ -2455,7 +2653,7 @@ export class ItineraryPdfService {
     }
     .chn-highlights h3.chn-highlight-title {
       font-family: "Playfair Display", Georgia, "Times New Roman", serif;
-      font-size: 10.5pt;
+      font-size: 12.5pt;
       font-style: italic;
       font-weight: 400;
       color: #f7941c;
@@ -2464,14 +2662,14 @@ export class ItineraryPdfService {
     }
     .chn-highlights .chn-highlight p {
       font-family: "Playfair Display", Georgia, "Times New Roman", serif;
-      font-size: 10pt;
+      font-size: 12pt;
       line-height: 1.5;
       text-align: justify;
       margin: 0;
     }
 
     /* ── Client Itinerary "Itinerary:" list (see buildTripOverviewHtml) ───────── */
-    .chn-itin { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.35; color: #000; text-align: left; }
+    .chn-itin { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-size: 9pt; line-height: 1.35; color: #000; text-align: left; }
     .chn-itin .chn-itin-title { font-weight: 700; margin: 0 0 8px; }
     .chn-itin .chn-itin-day { display: grid; grid-template-columns: 62px 1fr; column-gap: 8px; margin: 0 0 14px; break-inside: avoid; page-break-inside: avoid; }
     .chn-itin .chn-itin-daylabel { font-weight: 700; }
@@ -2589,6 +2787,82 @@ export class ItineraryPdfService {
       margin: 10px 0 0;
     }
     .chn-overview .chn-ov-act p:has(> strong):first-child { margin-top: 0; }
+
+    /* ── "Day by Day Itinerary" day blocks (see buildTripOverviewHtml) ───────────
+       One block per day: "DAY 1: TITLE" (date on the right, booking PDF only), a short orange rule, an
+       ACTIVITIES / ACCOMMODATION row, then the day's three paragraphs. Class names are allow-listed in
+       RichTextEditor.tsx. */
+    .chn-overview .chn-dd {
+      font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+      color: #000;
+      margin: 0 0 30px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .chn-overview .chn-dd-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      column-gap: 16px;
+      margin: 0 0 22px;
+    }
+    .chn-overview .chn-dd-head p { margin: 0; }
+    .chn-overview .chn-dd-title {
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.25;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      color: #000;
+    }
+    .chn-overview .chn-dd-title::after {
+      content: "";
+      display: block;
+      width: 100px;
+      border-top: 2px solid #f7941c;
+      margin-top: 6px;
+    }
+    .chn-overview .chn-dd-num { color: #f7941c; }
+    .chn-overview .chn-dd-date {
+      font-size: 8pt;
+      font-weight: 700;
+      letter-spacing: 2.5px;
+      color: #f7941c;
+      white-space: nowrap;
+    }
+    .chn-overview .chn-dd-cols {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      column-gap: 16px;
+      margin: 0 0 20px;
+    }
+    .chn-overview .chn-dd-col { max-width: 48%; }
+    .chn-overview .chn-dd-col:first-child { text-align: left; }
+    .chn-overview .chn-dd-col:last-child { text-align: right; }
+    .chn-overview .chn-dd-label {
+      margin: 0 0 8px;
+      font-size: 7pt;
+      font-weight: 700;
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+      color: #f7941c;
+    }
+    .chn-overview .chn-dd-val {
+      margin: 0;
+      font-size: 9.5pt;
+      font-weight: 700;
+      line-height: 1.4;
+      color: #000;
+    }
+    .chn-overview .chn-dd-body p {
+      margin: 0 0 12px;
+      font-size: 10pt;
+      line-height: 1.45;
+      color: #222;
+      text-align: left;
+    }
+    .chn-overview .chn-dd-body p:last-child { margin-bottom: 0; }
 
     /* ── "Why travel with us" page (see WHY_TRAVEL_WITH_US_HTML) ─────────────── */
     .chn-why {
@@ -2764,8 +3038,29 @@ export class ItineraryPdfService {
       break-after: auto;
       page-break-after: auto;
     }
+    /* The table starts directly under the title: never a break between them (the title's own page break
+       above is the only one), and the table (or CKEditor's figure.table wrapper around it) is allowed to
+       split row by row — display:block + overflow:visible stop the wrapper behaving as one unbreakable
+       box that jumps whole to the next page and leaves the title alone on a near-empty page. */
     h2.chn-quotes-title + figure.table,
-    h2.chn-quotes-title + table.chn-table { break-before: auto; page-break-before: auto; }
+    h2.chn-quotes-title + table.chn-table {
+      break-before: auto;
+      page-break-before: auto;
+    }
+    h2.chn-quotes-title + figure.table {
+      display: block !important;
+      overflow: visible !important;
+      max-width: 100%;
+      margin: 0 0 20px;
+      break-inside: auto !important;
+      page-break-inside: auto !important;
+    }
+    h2.chn-quotes-title + figure.table > table.chn-table,
+    h2.chn-quotes-title + table.chn-table {
+      break-inside: auto !important;
+      page-break-inside: auto !important;
+      margin-top: 0;
+    }
 
     /* ── "Our Partners" page (see OUR_PARTNERS_HTML) ─────────────────────── */
     .chn-partners {
@@ -2832,176 +3127,158 @@ export class ItineraryPdfService {
 }
 
   /**
-   * "Services Included in the Package" — one table row per row of the
-   * costing (Pricing) sheet, WITHOUT any prices: the sheet's own row labels
-   * (hotel / room type / meals & packages, transport, guides, permits,
-   * activities, activity suppliers, partner inbound, tour leader lines), in
-   * the sheet's section order, merged the same way the sheet merges them
-   * ("× N" for the same item repeated, "× N (N Days)" for the same guide on
-   * several days). Rendered with the shared `table.chn-table` style.
+   * "Services Included in the Package" — an "Overall Package Summary" table (CATEGORY | WHAT'S INCLUDED),
+   * one short row per service category, WITHOUT any prices:
+   *   Transportation · Accommodation · Sightseeing · Activities · Entrance Fees · Guides · Tour Leader ·
+   *   Community Support
+   * Every row is worked out from the plan's own selections (hotels, transport, guides, permits,
+   * activities, day titles) and a category with nothing selected is simply left out. Flights are not
+   * listed — they are quoted separately under "Additional Cost". Rendered with `table.chn-table` plus the
+   * `chn-table-summary` modifier (left-aligned, fixed 30/70 columns — see bodyStyles()).
    *
-   * Flights are deliberately left out by default: they're quoted separately
-   * under "Additional Cost" on this PDF, not as part of the package price.
-   * Flip INCLUDE_FLIGHTS to list the (domestic) flight rows here as well.
-   *
-   * Falls back to the old editable placeholder list when the plan has no
-   * costed items yet, so the section never renders as an empty table.
+   * Falls back to the old editable placeholder list when the plan has nothing selected yet, so the
+   * section never renders as an empty table.
    */
   private buildServicesIncludedHtml(
     itinerary: Itinerary,
     sortedDays: ItineraryDay[],
-    agentNames: string[],
-    nprPerUsd: number,
+    _agentNames: string[],
+    _nprPerUsd: number,
   ): string {
-    const INCLUDE_FLIGHTS = false;
-    // Same rows, same names, same order and same merging as the Pricing Sheet
-    // (PricingSheet.tsx → buildPricing): Transportation → Flights →
-    // Accommodation → Guide & Staff → Permits & Fees → Activities → Activity
-    // Suppliers → Partner Inbound → Tour Leader. Shown as a plain bullet list —
-    // the categories are only used for ordering, never printed.
-    type Row = { category: string; label: string; guideStyle?: boolean };
-    const rows: Row[] = [];
+    // The "Community Connect Fund contribution" row is part of every package summary. Set to false to
+    // drop it.
+    const INCLUDE_COMMUNITY_SUPPORT = true;
+
+    const days = (sortedDays ?? []) as any[];
     const clean = (v: unknown) => String(v ?? '').trim();
-    const push = (category: string, label: string, guideStyle = false) => {
-      const l = clean(label);
-      if (l) rows.push({ category, label: l, guideStyle });
-    };
-
-    for (const day of (sortedDays ?? []) as any[]) {
-      // Hotels — same split as the costing sheet: room row, package rows, meal/extra rows.
-      for (const h of (day.hotelSelections ?? []) as any[]) {
-        if (!h.vendorId) continue;
-        const name = clean(h.vendorName);
-        const explicit: Array<{ roomTypeName?: string }> | null | undefined = h._assignedRoomTypes ?? h._assignedRooms;
-        const roomNames = Array.isArray(explicit)
-          ? Array.from(new Set(explicit.map((r) => clean(r?.roomTypeName)).filter(Boolean)))
-          : [];
-        const packages = ((h._assignedPackages ?? []) as any[]).filter(
-          (pkg) => pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0,
-        );
-        const selectedIds: string[] = h._selectedMealExtraIds ?? [];
-        const meals = ((h._vendorMealExtras ?? []) as any[]).filter((m) => selectedIds.includes(m.id ?? m.name));
-
-        const roomsDeselected = Array.isArray(explicit) && explicit.length === 0;
-        const showRoom = roomNames.length > 0 || (!roomsDeselected && packages.length === 0) || (packages.length === 0 && meals.length === 0);
-        if (showRoom) push('Accommodation', `${name}${roomNames.length ? ` – ${roomNames.join(', ')}` : ''}`);
-        for (const pkg of packages) push('Accommodation', `${name} – Package: ${clean(pkg.packageName) || 'Package'}`);
-        for (const m of meals) push('Accommodation', `${name} – ${clean(m.name) || 'Meal / Extra'} (Meal/Extra)`);
+    const unique = (list: string[]): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const raw of list) {
+        const v = clean(raw);
+        const k = v.toLowerCase();
+        if (v && !seen.has(k)) {
+          seen.add(k);
+          out.push(v);
+        }
       }
+      return out;
+    };
+    // "a", "a and b", "a, b and c"
+    const joinList = (list: string[]): string =>
+      list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+    const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
+    // ── Transportation ──────────────────────────────────────────────────────────
+    let airport = false;
+    let sightseeingTransport = false;
+    let intercity = false;
+    for (const day of days) {
       for (const t of (day.transportSelections ?? []) as any[]) {
         if (!t.vendorId) continue;
-        push('Transportation', t.vendorName);
-      }
-
-      if (INCLUDE_FLIGHTS) {
-        for (const a of (day.airlineSelections ?? []) as any[]) {
-          if (!a.vendorId || !a._pricing || a._pricing.airlineType === 'foreigner') continue;
-          push('Flight', `${clean(a.vendorName)}${a.sectorName ? ` – ${clean(a.sectorName)}` : ''}`);
-        }
-      }
-
-      for (const g of (day.guideSelections ?? []) as any[]) {
-        if (!g.serviceId || !(g.guideStaffRates || g._pricing)) continue;
-        push('Guide / Staff', `${clean(g.serviceName)}${g.roleName ? ` – ${clean(g.roleName)}` : ''}`, true);
-      }
-
-      for (const p of (day.permitSelections ?? []) as any[]) {
-        if (!p.serviceId || !(p.permitRates || p._pricing)) continue;
-        push('Permit', p.permitName ? `${clean(p.serviceName)} – ${clean(p.permitName)}` : p.serviceName);
-      }
-
-      for (const ac of (day.activitySelections ?? []) as any[]) {
-        if (!ac.activityId || !ac._pricing) continue;
-        push('Activity', ac.activityName);
-      }
-
-      for (const sup of (day.activitySupplierSelections ?? []) as any[]) {
-        if (!sup.vendorId || !sup._pricing) continue;
-        const pkgs = ((sup._assignedPackages ?? []) as any[]).filter(
-          (pkg) => Array.isArray(pkg?.pricingRows) && Array.isArray(pkg?.selectedPricingRowIds)
-            && pkg.pricingRows.some((r: any) => pkg.selectedPricingRowIds.includes(r.id)),
-        );
-        if (pkgs.length) {
-          for (const pkg of pkgs) push('Activity Supplier', `${clean(sup.vendorName)} – Package: ${clean(pkg.packageName) || 'Package'}`);
-        } else if (isPartnerInboundSelection(sup)) {
-          push('Partner Inbound', `${clean(sup.vendorName)} – Partner Inbound`);
-        } else {
-          push('Activity Supplier', sup.activityName ? `${clean(sup.vendorName)} – ${clean(sup.activityName)}` : sup.vendorName);
-        }
+        const text = [t.serviceName, t.vehicleTypeName, t.description, t.notes, t.vendorName].map(clean).join(' ');
+        const isAirport = /airport/i.test(text);
+        const isSight = /sight|city tour|local tour/i.test(text);
+        if (isAirport) airport = true;
+        if (isSight) sightseeingTransport = true;
+        if (/inter-?city|highway|long.?drive/i.test(text) || (!isAirport && !isSight)) intercity = true;
       }
     }
-
-    // Tour leader rows (hotel + permit/activity-supplier items), same source as the Pricing sheet.
-    try {
-      const it: any = itinerary;
-      const days = (sortedDays ?? []) as any[];
-      const paxList = [Math.max(it.groupSize || 1, 1)];
-      const gitFit = paxList[0] > 6 ? 'git' : 'fit';
-      if (it.hasTourLeader && (it.tourLeaderRooms?.length ?? 0) > 0) {
-        for (const l of computeTourLeaderHotelCosting(days, it.tourLeaderRooms ?? [], nprPerUsd, gitFit as any, agentNames, paxList)) {
-          push('Tour Leader', `Tour Leader — ${l.vendorName}`);
-        }
-      }
-      if (it.hasTourLeader && (it.tourLeaderCount ?? 0) > 0) {
-        for (const l of computeTourLeaderItemsCosting(days, it.tourLeaderCount ?? 0, agentNames, paxList)) {
-          push('Tour Leader', `Tour Leader — ${l.label}`);
-        }
-      }
-    } catch {
-      /* tour leader rows are optional — never let them break the PDF */
+    const transportParts: string[] = [];
+    if (airport) transportParts.push('Airport transfers');
+    if (intercity) transportParts.push(airport ? 'intercity transfers' : 'Intercity transfers');
+    if (sightseeingTransport) {
+      transportParts.push(airport || intercity ? 'sightseeing transportation' : 'Sightseeing transportation');
     }
+    const hasTransport = days.some((d) => ((d.transportSelections ?? []) as any[]).some((t) => t.vendorId));
+    const transportText = transportParts.length ? joinList(transportParts) : hasTransport ? 'Private vehicle transfers as per the itinerary' : '';
 
-    if (!rows.length) return `<ul><li>List what's included…</li></ul>`;
+    // ── Accommodation ───────────────────────────────────────────────────────────
+    const hotelNames = unique(
+      days.flatMap((d) => ((d.hotelSelections ?? []) as any[]).filter((h) => h.vendorId).map((h) => clean(h.vendorName))),
+    );
+    const accommodationText = hotelNames.length
+      ? `${hotelNames.length} ${plural(hotelNames.length, 'hotel/lodge/homestay arrangement', 'hotels/lodges/homestay arrangements')}`
+      : '';
 
-    // Merge exactly like the Pricing Sheet, keeping first-seen order within each
-    // category and the sheet's category order:
-    //   • guides:                same name on several days → "Name × N (N Days)"
-    //   • flights, partner inbound: never merged; repeats numbered "(1)", "(2)"
-    //   • everything else:       identical rows → "Name × N"
-    const categoryOrder = [
-      'Transportation',
-      'Flight',
-      'Accommodation',
-      'Guide / Staff',
-      'Permit',
-      'Activity',
-      'Activity Supplier',
-      'Partner Inbound',
-      'Tour Leader',
+    // ── Sightseeing — destinations named in the day titles / activities / permits ─
+    const PLACES = [
+      'Kathmandu', 'Patan', 'Bhaktapur', 'Bungamati', 'Khokana', 'Kirtipur', 'Thimi', 'Panauti', 'Dhulikhel',
+      'Namobuddha', 'Nagarkot', 'Bandipur', 'Pokhara', 'Chitwan', 'Lumbini', 'Gorkha', 'Tansen', 'Janakpur',
+      'Lukla', 'Namche', 'Mustang', 'Annapurna', 'Everest', 'Ilam', 'Rara',
     ];
-    const neverMerge = new Set(['Flight', 'Partner Inbound']);
-    const merged = new Map<string, { category: string; label: string; count: number; guideStyle: boolean }>();
-    const separate: { category: string; label: string }[] = [];
-    for (const r of rows) {
-      if (neverMerge.has(r.category)) {
-        separate.push({ category: r.category, label: r.label });
-        continue;
+    const placeText = days
+      .map((d) =>
+        [
+          d.title,
+          ...((d.activities ?? []) as any[]).map((a) => a?.title),
+          ...((d.activitySelections ?? []) as any[]).map((a) => a?.activityName),
+          ...((d.permitSelections ?? []) as any[]).map((p) => `${clean(p?.serviceName)} ${clean(p?.permitName)}`),
+        ]
+          .map(clean)
+          .join(' | '),
+      )
+      .join(' | ');
+    const places = PLACES.map((p) => ({ p, i: placeText.search(new RegExp(`\\b${p}\\b`, 'i')) }))
+      .filter((x) => x.i >= 0)
+      .sort((a, b) => a.i - b.i)
+      .map((x) => x.p);
+    const sightseeingText = joinList(places);
+
+    // ── Activities ──────────────────────────────────────────────────────────────
+    const activityNames = unique(
+      days.flatMap((d) => [
+        ...((d.activitySelections ?? []) as any[]).filter((a) => a.activityId && clean(a.activityName)).map((a) => clean(a.activityName)),
+        ...((d.activitySupplierSelections ?? []) as any[])
+          .filter((a) => a.vendorId && clean(a.activityName) && !isPartnerInboundSelection(a))
+          .map((a) => clean(a.activityName)),
+      ]),
+    );
+    const activitiesText = joinList(activityNames);
+
+    // ── Entrance fees ───────────────────────────────────────────────────────────
+    const hasPermits = days.some((d) => ((d.permitSelections ?? []) as any[]).some((p) => p.serviceId));
+    const entranceText = hasPermits ? 'Major sightseeing attraction entrance fees' : '';
+
+    // ── Guides — full days + half-days ──────────────────────────────────────────
+    let fullDays = 0;
+    let halfDays = 0;
+    for (const d of days) {
+      for (const g of (d.guideSelections ?? []) as any[]) {
+        if (!g.serviceId) continue;
+        const text = [g.serviceName, g.roleName, g.shortDescription, g.notes].map(clean).join(' ');
+        if (/half/i.test(text)) halfDays += 1;
+        else fullDays += 1;
       }
-      const key = `${r.category}::${r.label}`;
-      const e = merged.get(key);
-      if (e) e.count += 1;
-      else merged.set(key, { category: r.category, label: r.label, count: 1, guideStyle: !!r.guideStyle });
     }
-    const labelTotals = new Map<string, number>();
-    for (const r of separate) labelTotals.set(`${r.category}::${r.label}`, (labelTotals.get(`${r.category}::${r.label}`) ?? 0) + 1);
-    const labelSeen = new Map<string, number>();
-    const items: { category: string; text: string }[] = [
-      ...[...merged.values()].map((r) => ({
-        category: r.category,
-        text: r.label + (r.count > 1 ? (r.guideStyle ? ` × ${r.count} (${r.count} Days)` : ` × ${r.count}`) : ''),
-      })),
-      ...separate.map((r) => {
-        const key = `${r.category}::${r.label}`;
-        if ((labelTotals.get(key) ?? 0) <= 1) return { category: r.category, text: r.label };
-        const n = (labelSeen.get(key) ?? 0) + 1;
-        labelSeen.set(key, n);
-        return { category: r.category, text: `${r.label} (${n})` };
-      }),
+    let guidesText = '';
+    if (fullDays > 0) {
+      guidesText = `${fullDays} ${plural(fullDays, 'day', 'days')} of linguistic guide services`;
+      if (halfDays > 0) guidesText += ` + ${halfDays} ${plural(halfDays, 'half-day', 'half-days')}`;
+    } else if (halfDays > 0) {
+      guidesText = `${halfDays} ${plural(halfDays, 'half-day', 'half-days')} of linguistic guide services`;
+    }
+
+    // ── Tour leader ─────────────────────────────────────────────────────────────
+    const tourLeaderText = (itinerary as any)?.hasTourLeader ? 'Tour leader support throughout the itinerary' : '';
+
+    const summary: Array<[string, string]> = [
+      ['Transportation', transportText],
+      ['Accommodation', accommodationText],
+      ['Sightseeing', sightseeingText],
+      ['Activities', activitiesText],
+      ['Entrance Fees', entranceText],
+      ['Guides', guidesText],
+      ['Tour Leader', tourLeaderText],
     ];
-    // Array.prototype.sort is stable, so first-seen order is kept inside each category.
-    const ordered = items.sort((a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category));
-    return `<ul>${ordered.map((r) => `<li>${escapeHtml(r.text)}</li>`).join('')}</ul>`;
+    const filled = summary.filter(([, text]) => clean(text));
+    if (!filled.length) return `<ul><li>List what's included…</li></ul>`;
+    if (INCLUDE_COMMUNITY_SUPPORT) filled.push(['Community Support', 'Community Connect Fund contribution']);
+
+    const bodyRows = filled
+      .map(([category, text]) => `<tr><td>${escapeHtml(category)}</td><td>${escapeHtml(text)}</td></tr>`)
+      .join('');
+    return `<table class="chn-table chn-table-summary"><thead><tr><th>CATEGORY</th><th>WHAT'S INCLUDED</th></tr></thead><tbody>${bodyRows}</tbody></table>`;
   }
 
   private buildLandPackageSectionHtml(
@@ -3158,6 +3435,9 @@ export class ItineraryPdfService {
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
 <style>
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
@@ -3166,16 +3446,16 @@ export class ItineraryPdfService {
   .cover-logos { position: absolute; top: 78px; left: 0; right: 0; height: 84px; display: flex; justify-content: center; align-items: center; gap: 40px; }
   .cover-logos img { height: 76px; width: auto; object-fit: contain; }
   .cover-text { position: absolute; top: 196px; left: 48px; right: 48px; text-align: center; }
-  .cover-text .title { font-family: 'Arial Black', Arial, sans-serif; font-weight: 900; font-size: 46px; line-height: 1.05; color: #f7941c; margin: 0; text-transform: uppercase; word-break: break-word; }
-  .cover-text .subtitle { font-family: Georgia, 'Times New Roman', serif; font-style: italic; font-size: 30px; color: #6f675f; margin: 20px 0 0; }
-  .cover-text .dates { font-family: Georgia, 'Times New Roman', serif; font-weight: 700; font-size: 20px; letter-spacing: 0.32em; color: #c9690a; margin: 26px 0 0; text-transform: uppercase; }
+  .cover-text .title { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-weight: 900; font-size: 46px; line-height: 1.05; color: #f7941c; margin: 0; text-transform: uppercase; word-break: break-word; }
+  .cover-text .subtitle { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-style: italic; font-size: 30px; color: #6f675f; margin: 20px 0 0; }
+  .cover-text .dates { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-weight: 700; font-size: 20px; letter-spacing: 0.32em; color: #c9690a; margin: 26px 0 0; text-transform: uppercase; }
   .proposal { width: 620px; margin: 30px auto 0; padding: 14px 0; border-top: 1px solid #f0cfa3; border-bottom: 1px solid #f0cfa3; }
   .proposal-row { display: flex; justify-content: center; }
   .proposal-row + .proposal-row { margin-top: 12px; }
   .proposal-cell { flex: 1 1 0; min-width: 0; padding: 0 12px; text-align: center; }
   .proposal-cell + .proposal-cell { border-left: 1px solid #f3dfc2; }
-  .proposal-label { font-family: Arial, sans-serif; font-weight: 700; font-size: 9.5px; letter-spacing: 0.2em; color: #c9690a; margin: 0 0 4px; text-transform: uppercase; }
-  .proposal-value { font-family: Georgia, 'Times New Roman', serif; font-size: 16px; line-height: 1.25; color: #3b352f; margin: 0; max-height: 40px; overflow: hidden; word-break: break-word; }
+  .proposal-label { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-weight: 700; font-size: 9.5px; letter-spacing: 0.2em; color: #c9690a; margin: 0 0 4px; text-transform: uppercase; }
+  .proposal-value { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-size: 16px; line-height: 1.25; color: #3b352f; margin: 0; max-height: 40px; overflow: hidden; word-break: break-word; }
   .cover-photo { position: absolute; left: 0; right: 0; bottom: 0; height: ${COVER_PHOTO_HEIGHT}px; }
   /* The default background has a white sky — fade its top edge so the cropped pagoda dissolves into the page. */
   .cover-photo.is-default img { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 90px); mask-image: linear-gradient(to bottom, transparent 0, #000 90px); }
