@@ -2377,6 +2377,16 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return !!owned && owned === sectionOfType[type as string];
   };
 
+  // PICK-UP TIME of a transport line: same owners as the Status (Transport dept / admins / open Transport task),
+  // but it stays editable after the booking is confirmed — a pickup often moves late. The API enforces the same rule.
+  const canEditPickupTime = (() => {
+    if (readOnly || !hasHydrated || !user) return false;
+    if (isSuperAdmin) return true;
+    if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    if (taskGrants("transport")) return true;
+    return sectionForDepartment(user.department) === "transport";
+  })();
+
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
     // A booking reopened by an additional booking confirms itself once every line is sorted — pick that up.
@@ -2400,6 +2410,33 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     onSuccess: invalidate,
     onError: (e: any) =>
       toast({ title: "Could not update status", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+  });
+
+  const pickupMutation = useMutation({
+    mutationFn: (v: {
+      id: string;
+      pickupTime: string | null;
+      previousPickupTime?: string | null;
+      serviceId?: string | null;
+      defaultPickupTime?: string | null;
+    }) =>
+      bookingApi.updateTransportPickupTime(bookingId, v.id, {
+        pickupTime: v.pickupTime,
+        previousPickupTime: v.previousPickupTime ?? null,
+        serviceId: v.serviceId ?? null,
+        defaultPickupTime: v.defaultPickupTime ?? null,
+      }),
+    onSuccess: (row) => {
+      qc.setQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId], (old) =>
+        (old ?? []).map((s) => (s.id === row.id ? { ...s, pickupTime: row.pickupTime, pickupTimeServiceId: row.pickupTimeServiceId } : s)),
+      );
+      qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
+      qc.invalidateQueries({ queryKey: ["booking-tasks"] });
+      qc.invalidateQueries({ queryKey: ["notifications"] });
+      toast({ title: row.pickupTime ? "Transport pickup time updated" : "Pickup time reset to default" });
+    },
+    onError: (e: any) =>
+      toast({ title: "Could not update pickup time", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
   });
 
   // Assigning a guide saves the chosen guide's name onto that slot's guide
@@ -3431,17 +3468,65 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         <td className={tdc("transport", odd, "min-w-[150px]", true)}>
                           {slots.length === 0 ? empty : (
                             <div className="flex flex-col gap-2">
-                              {slots.map(({ item, k }, n) => {
-                                const pickupTime = k === 0 && item.pickupServiceId ? pickupTimeByService[item.pickupServiceId] : "";
+                              {slots.map(({ item, i, k }, n) => {
+                                const tRow = k === 0 ? supplierFor("transport" as SupplierType, row.dayNumber, i) : undefined;
+                                const override =
+                                  tRow?.pickupTime && (!tRow.pickupTimeServiceId || tRow.pickupTimeServiceId === (item.pickupServiceId ?? null))
+                                    ? tRow.pickupTime
+                                    : "";
+                                const serviceDefault = k === 0 && item.pickupServiceId ? pickupTimeByService[item.pickupServiceId] ?? "" : "";
+                                const pickupTime = k === 0 ? override || (item.pickupServiceId ? pickupTimeByService[item.pickupServiceId] ?? "" : "") : "";
                                 return (
                                   <div key={n} className={`${SLOT} font-medium text-slate-700`}>
                                     {k === 0 ? (
                                       <div>
                                         <div>{item.name || "—"}</div>
-                                        {pickupTime && (
-                                          <div className="text-[10.5px] font-normal leading-tight text-slate-500">
-                                            Pickup time: <span className="font-semibold tabular-nums text-slate-700">{pickupTime}</span>
+                                        {tRow && canEditPickupTime ? (
+                                          <div className="flex items-center gap-1 text-[10.5px] font-normal leading-tight text-slate-500">
+                                            Pickup time:
+                                            <input
+                                              type="time"
+                                              key={`${tRow.id}:${pickupTime}`}
+                                              defaultValue={pickupTime}
+                                              disabled={pickupMutation.isPending}
+                                              onBlur={(e) => {
+                                                const v = e.target.value;
+                                                if (!v || v === pickupTime) return;
+                                                pickupMutation.mutate({
+                                                  id: tRow.id,
+                                                  pickupTime: v,
+                                                  previousPickupTime: pickupTime || null,
+                                                  serviceId: item.pickupServiceId ?? null,
+                                                });
+                                              }}
+                                              className="h-5 rounded border border-slate-200 bg-white px-1 text-[10.5px] font-semibold tabular-nums text-slate-700 focus:border-sky-400 focus:outline-none"
+                                            />
+                                            {override && (
+                                              <button
+                                                type="button"
+                                                title={serviceDefault ? `Reset to the service's pickup time (${serviceDefault})` : "Remove the amended pickup time"}
+                                                disabled={pickupMutation.isPending}
+                                                onClick={() =>
+                                                  pickupMutation.mutate({
+                                                    id: tRow.id,
+                                                    pickupTime: null,
+                                                    previousPickupTime: override,
+                                                    serviceId: item.pickupServiceId ?? null,
+                                                    defaultPickupTime: serviceDefault || null,
+                                                  })
+                                                }
+                                                className="rounded border border-slate-200 bg-white px-1 text-[10px] font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+                                              >
+                                                Reset
+                                              </button>
+                                            )}
                                           </div>
+                                        ) : (
+                                          pickupTime && (
+                                            <div className="text-[10.5px] font-normal leading-tight text-slate-500">
+                                              Pickup time: <span className="font-semibold tabular-nums text-slate-700">{pickupTime}</span>
+                                            </div>
+                                          )
                                         )}
                                       </div>
                                     ) : (

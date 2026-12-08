@@ -619,7 +619,9 @@ function dayTransportPickupTimes(day: any, serviceById: Map<string, Service> | u
   for (const t of (day?.transportSelections ?? []) as any[]) {
     const id = t?.serviceId;
     if (!id) continue;
-    const time = String((serviceById.get(id) as any)?.pickupTime ?? '').trim();
+    // A pick-up time amended on a BOOKING's transport line (set by the booking PDF engine) beats the service's default.
+    const amended = String(t?._pickupTimeOverride ?? '').trim();
+    const time = amended || String((serviceById.get(id) as any)?.pickupTime ?? '').trim();
     if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time) && !out.includes(time)) out.push(time);
   }
   return out;

@@ -79,6 +79,18 @@ export class BookingSupplierStatus {
         | { vehicleNumber: string; roadCaptainId: string | null; roadCaptainName: string | null; vehicleTypeId?: string | null; vehicleTypeName?: string | null; tourOfficerId?: string | null; tourOfficerName?: string | null; flightTime?: string | null }[]
         | null;
 
+    /**
+     * Transport — the pick-up time ("HH:mm", 24-hour) the office set for THIS booking's line on the Itinerary table.
+     * null = nothing set here: the table then shows the transport service's own pick-up time (Service.pickupTime).
+     * Only this booking is affected — the service itself is never changed.
+     */
+    @Column({ name: 'pickup_time', type: 'varchar', length: 5, nullable: true })
+    pickupTime: string | null;
+
+    /** Transport — the service the pick-up time above was set for, so it is ignored if the line's service is later swapped. */
+    @Column({ name: 'pickup_time_service_id', type: 'varchar', length: 64, nullable: true })
+    pickupTimeServiceId: string | null;
+
     @Column({ name: 'confirmed_at', type: 'timestamptz', nullable: true })
     confirmedAt: Date | null;
 

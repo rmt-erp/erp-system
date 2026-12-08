@@ -12,7 +12,7 @@ import { BookingVendorEmailService } from '../services/booking-vendor-email.serv
 import { BookingGuideEmailService } from '../services/booking-guide-email.service';
 import { BookingVendorInvoiceService } from '../services/booking-vendor-invoice.service';
 import { BookingAutoConfirmService } from '../services/booking-auto-confirm.service';
-import { CreateSupplierStatusDto, UpdateItineraryTableLineDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
+import { CreateSupplierStatusDto, UpdateItineraryTableLineDto, UpdateSupplierStatusDto, UpdateTransportPickupTimeDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
 import {
@@ -160,6 +160,43 @@ export class BookingFulfillmentController {
     await this.supplierStatusService.assertRowUnlocked(bookingId, id, user);
     await this.supplierStatusService.assertMayWorkTableLine(bookingId, id, dto, user);
     return this.saveSupplierUpdate(bookingId, id, dto, user);
+  }
+
+  @Patch('itinerary-table/suppliers/:id/pickup-time')
+  @ApiOperation({
+    summary:
+      'Itinerary table: change the pick-up time of ONE transport line of this booking, and tell the people on its Transport task(s)',
+  })
+  // Same gate as the other table cells. Unlike them it is NOT switched off when the booking is confirmed: a pick-up
+  // time still changes after confirmation, and the Transport team has to hear about it. It never touches money or
+  // the vendor invoice, so the confirmed-booking lock and the approved-invoice lock do not apply.
+  @RequirePermission('bookings.edit', 'bookings.itinerary_update')
+  async updateTransportPickupTime(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTransportPickupTimeDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    // Visibility check only (throws if the user may not open this booking).
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    await this.supplierStatusService.assertMayWorkPickupTime(bookingId, id, user);
+    const { row, previous } = await this.supplierStatusService.setPickupTime(bookingId, id, dto, user?.id);
+    const isReset = dto.pickupTime === null;
+    const now = dto.pickupTime ?? dto.defaultPickupTime ?? null;
+    if (previous !== now) {
+      // Fire-and-forget (best-effort) — the time is already saved.
+      void this.taskService.notifyTransportPickupChange(
+        {
+          bookingId,
+          lineLabel: `${row.supplierName}${row.dayNumber ? ` (Day ${row.dayNumber})` : ''}`,
+          from: previous,
+          to: now,
+          reset: isReset,
+        },
+        user,
+      );
+    }
+    return row;
   }
 
   @Delete('suppliers/:id')

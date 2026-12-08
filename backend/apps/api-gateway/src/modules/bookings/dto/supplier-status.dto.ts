@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsString, IsInt, IsDateString, IsArray, ValidateNested } from 'class-validator';
+import { IsEnum, IsOptional, IsString, IsInt, IsDateString, IsArray, Matches, ValidateIf, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 import { SupplierType, SupplierBookingStatusValue } from '../entities/booking-supplier-status.entity';
@@ -133,4 +133,35 @@ export class UpdateItineraryTableLineDto {
   @ValidateNested({ each: true })
   @Type(() => VehicleAssignmentDto)
   vehicleAssignments?: VehicleAssignmentDto[] | null;
+}
+
+const PICKUP_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * PATCH bookings/:bookingId/itinerary-table/suppliers/:id/pickup-time — the pick-up time of ONE transport line of
+ * ONE booking (the transport service itself is never changed).
+ */
+export class UpdateTransportPickupTimeDto {
+  @ApiProperty({ example: '08:30', nullable: true, description: 'Pick-up time, 24-hour HH:mm. null = reset to the service default.' })
+  @ValidateIf((o) => o.pickupTime !== null)
+  @Matches(PICKUP_TIME_RE, { message: 'pickupTime must be a 24-hour time like 08:30' })
+  pickupTime: string | null;
+
+  /** On a reset (pickupTime null): the service's own time the line goes back to (only used to word the notification). */
+  @ApiPropertyOptional({ example: '08:00', nullable: true })
+  @IsOptional()
+  @Matches(PICKUP_TIME_RE, { message: 'defaultPickupTime must be a 24-hour time like 08:00' })
+  defaultPickupTime?: string | null;
+
+  /** The pick-up time the table showed before this change (only used to word the notification). */
+  @ApiPropertyOptional({ example: '08:00', nullable: true })
+  @IsOptional()
+  @Matches(PICKUP_TIME_RE, { message: 'previousPickupTime must be a 24-hour time like 08:00' })
+  previousPickupTime?: string | null;
+
+  /** The transport service this line points at — the time is only applied while the line still points at it. */
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  serviceId?: string | null;
 }
