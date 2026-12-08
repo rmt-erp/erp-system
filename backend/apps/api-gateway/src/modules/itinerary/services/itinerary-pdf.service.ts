@@ -2558,6 +2558,10 @@ export class ItineraryPdfService {
        back (plus chn-photo-hidden). The rules below hide the frame and let the text use its space. */
     figure.chn-photo-off { display: none !important; }
 
+    /* Empty section-photo slots carry a "Click to upload image" placeholder (an SVG tagged chn-upload-placeholder)
+       so the editor/preview show the exact frame size. It must never print: the frame keeps its size, but is blank. */
+    img[src*="chn-upload-placeholder"] { visibility: hidden; }
+
     /* Namaste from Nepal: no photo -> the two text columns become one balanced two-column flow. */
     .chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) {
       display: block;
