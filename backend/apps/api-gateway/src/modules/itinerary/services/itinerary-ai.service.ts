@@ -272,6 +272,200 @@ export class ItineraryAiService {
     }
   }
 
+  // ── Trip Highlights generation ────────────────────────────────────────────
+
+  /**
+   * Writes the five "Trip Highlights" titles for the itinerary PDF. The input
+   * is every plan-page day accordion title with all of its items (activity
+   * titles); the model condenses that whole trip into exactly five specific,
+   * client-facing highlight titles. Returns the five titles, or `null` when no
+   * key is configured, the call fails / times out, or the output is not
+   * exactly five usable titles — so the caller can fall back to titles taken
+   * straight from the plan instead of ever failing a PDF/regenerate over it.
+   */
+  async generateTripHighlights(input: {
+    title: string;
+    durationLabel: string;
+    days: { dayNumber: number; title: string; activities: string[] }[];
+  }): Promise<string[] | null> {
+    if (!input.days.length) return null;
+    let credentials: { apiKey: string; model: string } | null = null;
+    try {
+      credentials = await this.aiSettings.getCredentials();
+    } catch {
+      return null;
+    }
+    if (!credentials) return null;
+
+    const dayLines = input.days
+      .map((d) => `Day ${d.dayNumber}: ${d.title || '(untitled)'}${d.activities.length ? ` — ${d.activities.join('; ')}` : ''}`)
+      .join('\n');
+
+    const systemPrompt = [
+      'You are a professional travel copywriter for a community-based tourism company in Nepal.',
+      'From the day-by-day plan below, pick the FIVE strongest highlights of the whole trip and write one title for each, for the "Trip Highlights" page of a client-facing trip document.',
+      'Return a JSON object with exactly one field "titles": an array of exactly five strings, listed in the order the experiences happen on the trip.',
+      'Each title must be specific: name the actual place, experience or activity from the plan (for example "Sunrise Over the Himalaya at Nagarkot"), never a generic phrase such as "Cultural Experience" or "Scenic Beauty".',
+      'Each title is 3-9 words, in Title Case, with no numbering, no day labels, no trailing full stop, and no description or extra sentence.',
+      'Use ONLY the places and activities listed in the input. Never invent hotels, prices, dates, distances or activities. The five titles must cover five different experiences, not the same one worded differently.',
+      'Plain text only — no HTML, no markdown.',
+    ].join(' ');
+
+    const userPrompt = `Trip name: ${input.title}\nDuration: ${input.durationLabel}\n\nDays:\n${dayLines}`;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const response: any = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.apiKey}` },
+          body: JSON.stringify({
+            model: credentials.model || 'gpt-4o-mini',
+            temperature: 0.7,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        if (!response.ok) continue;
+        const data: any = await response.json();
+        const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content ?? '{}'));
+        const raw: unknown[] = Array.isArray(parsed?.titles) ? parsed.titles : [];
+        const titles = raw
+          .map((t) =>
+            String(t ?? '')
+              .replace(/<[^>]*>/g, '')
+              .replace(/\s+/g, ' ')
+              .replace(/^\s*(?:day\s*\d+\s*[:.\-–—]\s*|\d+[.)]\s*|[-•*]\s*)/i, '')
+              .replace(/[.\s]+$/, '')
+              .trim(),
+          )
+          .filter((t) => t && t.length <= 90);
+        if (titles.length !== 5) continue;
+        if (new Set(titles.map((t) => t.toLowerCase())).size !== 5) continue;
+        return titles;
+      } catch {
+        /* retry once, then fall back to titles taken from the plan */
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return null;
+  }
+
+  // ── Day-by-day narratives ─────────────────────────────────────────────────
+
+  /**
+   * Writes the short narrative under each day of the Descriptive Itinerary's "Day by Day Itinerary"
+   * (the text under "DAY 1: KATHMANDU" and its ACTIVITIES / ACCOMMODATION row). Every day gets EXACTLY
+   * three paragraphs of about the same length, summarising everything planned on that day (its
+   * activities, accommodation and the descriptions of every item on the day).
+   *
+   * Days are sent in small batches (run in parallel) and each batch gets one retry for the days that came
+   * back unusable. Returns a map dayNumber -> three paragraphs for the days it could write; a day that
+   * is missing from the map (no ChatGPT key, call failed / timed out, wrong paragraph count or length) is
+   * rendered by the caller's built-in fallback, so a PDF / regenerate never fails over it.
+   */
+  async generateDayNarratives(input: {
+    title: string;
+    days: { dayNumber: number; title: string; activities: string[]; accommodation: string[]; details: string[] }[];
+  }): Promise<Map<number, string[]>> {
+    const result = new Map<number, string[]>();
+    if (!input.days.length) return result;
+    let credentials: { apiKey: string; model: string } | null = null;
+    try {
+      credentials = await this.aiSettings.getCredentials();
+    } catch {
+      return result;
+    }
+    if (!credentials) return result;
+    const creds = credentials;
+
+    const MIN_WORDS = 25;
+    const MAX_WORDS = 70;
+    const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
+    const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, '')}…` : t);
+
+    const systemPrompt = [
+      'You are a professional travel copywriter for a community-based tourism company in Nepal.',
+      'For each day below, write the short narrative that sits under that day\'s heading in a client-facing day-by-day itinerary, summarising everything planned on that day.',
+      'Return a JSON object with exactly one field "days": an array with one object per input day, each shaped {"dayNumber": <the same number as the input>, "paragraphs": [<three strings>]}.',
+      'Every day has EXACTLY three paragraphs of 40-50 words each (about 135 words per day) — the same length for every day, however much or little source text a day has.',
+      'Paragraph 1: how the day begins — the place, the arrival or the transfer and travel of the day. Paragraph 2: the main experiences and activities of the day. Paragraph 3: the accommodation, when one is named, and how the day comes to a close; when the accommodation is "not yet selected", do not mention any hotel.',
+      'Use ONLY the information given for that day. Never invent hotels, prices, times, distances, altitudes, names or activities; when little is given, write calmly about the place and the listed activities without adding new facts.',
+      'Address the guests as "you". Warm, polished, professional tone. Plain text only — no HTML, no markdown, no bullet points, no headings, no emojis. Do not begin with "Day N" and do not repeat the day heading as a title. Do not start two days with the same words.',
+    ].join(' ');
+
+    const dayBlock = (d: (typeof input.days)[number]) => {
+      const details = d.details
+        .slice(0, 8)
+        .map((t) => `- ${clip(t.replace(/\s+/g, ' ').trim(), 600)}`)
+        .join('\n');
+      return [
+        `Day ${d.dayNumber}: ${d.title || '(untitled)'}`,
+        `Activities: ${d.activities.length ? d.activities.join('; ') : 'none listed'}`,
+        `Accommodation: ${d.accommodation.length ? d.accommodation.join('; ') : 'not yet selected'}`,
+        `Planned on this day (source text):\n${details || '- (nothing further listed)'}`,
+      ].join('\n');
+    };
+
+    const runBatch = async (batch: typeof input.days) => {
+      let pending = batch;
+      for (let attempt = 0; attempt < 2 && pending.length; attempt += 1) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 40_000);
+        try {
+          const response: any = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.apiKey}` },
+            body: JSON.stringify({
+              model: creds.model || 'gpt-4o-mini',
+              temperature: 0.6,
+              response_format: { type: 'json_object' },
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: `Trip name: ${input.title}\n\n${pending.map(dayBlock).join('\n\n')}` },
+              ],
+            }),
+          });
+          if (!response.ok) continue;
+          const data: any = await response.json();
+          const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content ?? '{}'));
+          const wanted = new Set(pending.map((d) => d.dayNumber));
+          for (const entry of Array.isArray(parsed?.days) ? parsed.days : []) {
+            const dayNumber = Number(entry?.dayNumber);
+            if (!wanted.has(dayNumber)) continue;
+            const paragraphs: string[] = (Array.isArray(entry?.paragraphs) ? entry.paragraphs : []).map((p: unknown) =>
+              String(p ?? '')
+                .replace(/<[^>]*>/g, '')
+                .replace(/\s+/g, ' ')
+                .trim(),
+            );
+            if (paragraphs.length !== 3) continue;
+            if (!paragraphs.every((p) => wordCount(p) >= MIN_WORDS && wordCount(p) <= MAX_WORDS)) continue;
+            result.set(dayNumber, paragraphs);
+          }
+        } catch {
+          /* retry once for the days still missing, then the caller's fallback text is used */
+        } finally {
+          clearTimeout(timer);
+        }
+        pending = pending.filter((d) => !result.has(d.dayNumber));
+      }
+    };
+
+    const BATCH_SIZE = 4;
+    const batches: (typeof input.days)[] = [];
+    for (let i = 0; i < input.days.length; i += BATCH_SIZE) batches.push(input.days.slice(i, i + BATCH_SIZE));
+    await Promise.all(batches.map((b) => runBatch(b)));
+    return result;
+  }
+
   /** Random style angles for the Trip Summary — one is picked per generation so the text differs each time. */
   private static readonly SUMMARY_STYLE_ANGLES = [
     'open with the arrival and let the journey unfold in order, with a calm and inviting voice',
@@ -390,6 +584,77 @@ export class ItineraryAiService {
         return out;
       } catch {
         /* retry once, then fall back to the static text */
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return null;
+  }
+
+  // ── Destination country (drives the Namaste page) ──────────────────────────
+
+  /**
+   * Reads the itinerary title, destination and every day title + item and decides which country the trip is
+   * mainly in: Nepal, Bhutan or Tibet. Returns `null` when no key is configured, the call fails/times out or the
+   * answer is not one of the three — the caller then falls back to a keyword scan, so a PDF never fails over it.
+   */
+  async detectDestinationCountry(input: {
+    title: string;
+    destination?: string | null;
+    days: { dayNumber: number; title: string; activities: string[] }[];
+  }): Promise<'Nepal' | 'Bhutan' | 'Tibet' | null> {
+    let credentials: { apiKey: string; model: string } | null = null;
+    try {
+      credentials = await this.aiSettings.getCredentials();
+    } catch {
+      return null;
+    }
+    if (!credentials) return null;
+
+    const systemPrompt = [
+      'You classify a travel itinerary by country.',
+      'Read the itinerary title, destination and every day title and item (places, hotels, activities, flights, transfers).',
+      'Decide which ONE country the trip is mainly in: "Nepal", "Bhutan" or "Tibet".',
+      'If the trip covers more than one of them, answer with the country where most of the days are spent (if tied, the country the trip starts in).',
+      'Return a JSON object with exactly one string field "country" whose value is exactly one of: Nepal, Bhutan, Tibet.',
+    ].join(' ');
+    const userPrompt = [
+      `Title: ${input.title || '-'}`,
+      `Destination: ${input.destination || '-'}`,
+      ...input.days.map(
+        (d) => `Day ${d.dayNumber}: ${d.title || '-'}${d.activities.length ? ` | ${d.activities.join('; ')}` : ''}`,
+      ),
+    ]
+      .join('\n')
+      .slice(0, 12_000);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const response: any = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.apiKey}` },
+          body: JSON.stringify({
+            model: credentials.model || 'gpt-4o-mini',
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        if (!response.ok) continue;
+        const data: any = await response.json();
+        const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content ?? '{}'));
+        const answer = String(parsed?.country ?? '').trim().toLowerCase();
+        if (answer === 'nepal') return 'Nepal';
+        if (answer === 'bhutan') return 'Bhutan';
+        if (answer === 'tibet') return 'Tibet';
+      } catch {
+        /* retry once, then the caller's keyword fallback is used */
       } finally {
         clearTimeout(timer);
       }

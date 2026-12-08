@@ -342,12 +342,15 @@ export class BookingPdfService {
 <html>
 <head>
 <meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
 <style>
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
   body {
     margin: 0; padding: 0; color: #000;
-    font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif;
+    font-family: "Playfair Display", Georgia, "Times New Roman", serif;
     font-size: 11.5pt; line-height: 1.5;
   }
 
@@ -436,7 +439,7 @@ export class BookingPdfService {
   private bodyStyles(): string {
     return `
       * { box-sizing: border-box; }
-      body { margin: 0; padding: 0; color: #000; font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif; font-size: 11.5pt; line-height: 1.5; }
+      body { margin: 0; padding: 0; color: #000; font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-size: 11.5pt; line-height: 1.5; }
       .doc { padding: 8px 4px; }
       h2 { font-size: 13pt; font-weight: 700; text-decoration: underline; margin: 22px 0 10px; }
       h3 { font-size: 12pt; font-weight: 700; margin: 18px 0 6px; }
@@ -464,6 +467,9 @@ export class BookingPdfService {
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
 <style>
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
@@ -473,8 +479,8 @@ export class BookingPdfService {
   .cover-logos { position: absolute; top: 36px; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 48px; z-index: 2; }
   .cover-logos img { height: 46px; object-fit: contain; }
   .cover-text { position: absolute; left: 48px; right: 48px; bottom: 100px; z-index: 2; color: #fff; }
-  .cover-text .kicker { font-family: Georgia, 'Times New Roman', serif; font-style: italic; font-size: 26pt; color: #6c7dfb; text-shadow: 2px 2px 0 #fff; margin: 0 0 4px; }
-  .cover-text .title { font-family: Arial Black, Arial, sans-serif; font-weight: 900; font-size: 58pt; line-height: 0.95; color: #f2894e; text-shadow: 3px 3px 0 #fff; margin: 0; text-transform: uppercase; word-break: break-word; }
+  .cover-text .kicker { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-style: italic; font-size: 26pt; color: #6c7dfb; text-shadow: 2px 2px 0 #fff; margin: 0 0 4px; }
+  .cover-text .title { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-weight: 900; font-size: 58pt; line-height: 0.95; color: #f2894e; text-shadow: 3px 3px 0 #fff; margin: 0; text-transform: uppercase; word-break: break-word; }
 </style>
 </head>
 <body>
@@ -505,6 +511,9 @@ export class BookingPdfService {
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
 <style>
   @page { size: A4; margin: 0; }
   ${this.bodyStyles()}

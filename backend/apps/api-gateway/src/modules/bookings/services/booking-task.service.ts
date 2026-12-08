@@ -17,6 +17,7 @@ import { Booking } from '../entities/booking.entity';
 import { Department } from '../../departments/entities/department.entity';
 import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto } from '../dto/task.dto';
 import {
+  departmentHandlesAllVendors,
   departmentOwnsSection,
   isTaskSection,
   OPERATION_HANDOFF_SECTIONS,
@@ -791,11 +792,24 @@ export class BookingTaskService {
     }
 
     // Optional: only notify specific people — each must belong to an owning department.
+    // STAY ONLY: the Operation department's members may be named too (the Assign Task dialog lets Sales notify
+    // Reservation, Operation or both). They become assignees, so they see the task in My Tasks; the task itself
+    // stays routed to the owning (Reservation) department. Every other section keeps the strict rule.
     const named = await this.resolveAssignees(dto.assigneeIds ?? []);
     if (named.length) {
+      const allowedIds = [...owningIds];
+      const allowedNames = owning.map((d) => d.name);
+      if (dto.section === 'stay') {
+        for (const d of activeDepartments) {
+          if (departmentHandlesAllVendors(d) && !allowedIds.includes(d.id)) {
+            allowedIds.push(d.id);
+            allowedNames.push(d.name);
+          }
+        }
+      }
       const rows = await this.userRepo.find({ where: { id: In(named.map((a) => a.id)) } });
-      if (rows.some((u) => !u.departmentId || !owningIds.includes(u.departmentId))) {
-        throw new BadRequestException(`Selected people must belong to the ${owning.map((d) => d.name).join(' / ')} department`);
+      if (rows.some((u) => !u.departmentId || !allowedIds.includes(u.departmentId))) {
+        throw new BadRequestException(`Selected people must belong to the ${allowedNames.join(' / ')} department`);
       }
     }
 

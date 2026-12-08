@@ -69,7 +69,7 @@ const BOTTOM_MARGIN_TOP = 26;
 export const SIDE_HEIGHT = 520; // like the Trip Summary tall photo (300 x 560)
 const PAGE_DESIGN_WIDTH = 793; // A4 @ 96dpi, same as PagedPdfPreview
 const PAGED_SCRIPT_SRC = '/pdf-assets/paged.js';
-const PRINT_CSS = '/pdf-assets/pdf-body-print.css';
+const PRINT_CSS = '/pdf-assets/pdf-body-print.css?v=20261208';
 /** Safety margin so a photo that "just fits" in Paged.js can't tip over in Chrome. */
 const FIT_TOLERANCE_PX = 24;
 /** Bottom layout: spare room on the page is taken up in steps of this many px

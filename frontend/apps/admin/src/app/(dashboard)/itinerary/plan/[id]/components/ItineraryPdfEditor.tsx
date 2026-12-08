@@ -247,9 +247,9 @@ const SECTION_PHOTO_SLOTS: SectionPhotoSlot[] = [
   { slot: 3, section: 'Trip Summary', position: 'Wide photo', selector: 'figure.chn-summary-photo-wide img', defaultSrc: '/pdf-assets/summary-photo-wide.jpg', width: 674, height: 240 },
   { slot: 4, section: 'Trip Highlights', position: 'Left photo', selector: 'figure.chn-highlights-photo-left img', defaultSrc: '/pdf-assets/highlights-photo-left.jpg', width: 270, height: 215 },
   { slot: 5, section: 'Trip Highlights', position: 'Right photo', selector: 'figure.chn-highlights-photo-right img', defaultSrc: '/pdf-assets/highlights-photo-right.jpg', width: 394, height: 215 },
-  { slot: 6, section: 'Why travel with us', position: 'Co-creation', selector: 'figure.chn-why-photo img', index: 0, defaultSrc: '/pdf-assets/why-photo-1.jpg', width: 297, height: 200 },
-  { slot: 7, section: 'Why travel with us', position: 'Women\'s participation', selector: 'figure.chn-why-photo img', index: 1, defaultSrc: '/pdf-assets/why-photo-2.jpg', width: 297, height: 200 },
-  { slot: 8, section: 'Why travel with us', position: 'Himalayan expertise', selector: 'figure.chn-why-photo img', index: 2, defaultSrc: '/pdf-assets/why-photo-3.jpg', width: 297, height: 200 },
+  { slot: 6, section: 'Why travel with us', position: 'Local expertise', selector: 'figure.chn-why-photo img', index: 0, defaultSrc: '/pdf-assets/why-photo-1.jpg', width: 297, height: 200 },
+  { slot: 7, section: 'Why travel with us', position: 'Journeys shaped around you', selector: 'figure.chn-why-photo img', index: 1, defaultSrc: '/pdf-assets/why-photo-2.jpg', width: 297, height: 200 },
+  { slot: 8, section: 'Why travel with us', position: 'Safe and reliable travel', selector: 'figure.chn-why-photo img', index: 2, defaultSrc: '/pdf-assets/why-photo-3.jpg', width: 297, height: 200 },
 ];
 const SECTION_PHOTO_COUNT = SECTION_PHOTO_SLOTS.length;
 

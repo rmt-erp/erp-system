@@ -68,6 +68,22 @@ export class BookingItineraryPdfService {
     return ids.map((id) => byId.get(id)).filter((r): r is Itinerary => !!r);
   }
 
+  /**
+   * Date of every day of the booking (yyyy-MM-dd, null when the booking has no dates), by day number — shown next to
+   * each day of the Descriptive Itinerary's "Day by Day Itinerary". Same rule as the booking's Itinerary tab and the
+   * Office Itinerary (see buildOfficeOverviewRows / dateForDay).
+   */
+  private dayDatesFor(booking: Booking, days: any[]): Map<number, string | null> {
+    const rows = buildOfficeOverviewRows({
+      days,
+      paxDetails: booking.paxDetails,
+      roomAssignments: booking.roomAssignments,
+      departureDate: toIsoDate(booking.departureDate),
+      returnDate: toIsoDate(booking.returnDate),
+    });
+    return new Map(rows.map((r) => [r.dayNumber, r.dateIso] as const));
+  }
+
   /** Everything the engine needs for one booking, resolved once per request. */
   private async prepare(booking: Booking): Promise<{ itinerary: Itinerary; days: any[] }> {
     const sources = await this.loadSources(booking);
@@ -125,7 +141,7 @@ export class BookingItineraryPdfService {
     const { itinerary, days } = await this.prepare(booking);
 
     let bodyHtml = booking.pdfBodyHtml;
-    if (!bodyHtml) bodyHtml = await this.pdfService.buildDefaultBodyHtml(itinerary, days, 'full', images);
+    if (!bodyHtml) bodyHtml = await this.pdfService.buildDefaultBodyHtml(itinerary, days, 'full', images, { dayDatesIso: this.dayDatesFor(booking, days) });
 
     return {
       booking,
@@ -156,7 +172,7 @@ export class BookingItineraryPdfService {
       });
       return { bodyHtml: await this.pdfService.buildOfficeBodyHtml(itinerary, days, rows) };
     }
-    return { bodyHtml: await this.pdfService.buildDefaultBodyHtml(itinerary, days, detailLevel, images) };
+    return { bodyHtml: await this.pdfService.buildDefaultBodyHtml(itinerary, days, detailLevel, images, { dayDatesIso: this.dayDatesFor(booking, days) }) };
   }
 
   // ── Rendering ──────────────────────────────────────────────────────────────
@@ -175,7 +191,7 @@ export class BookingItineraryPdfService {
     itinerary.pdfBodyHtml =
       overrides?.pdfBodyHtml ??
       booking.pdfBodyHtml ??
-      (await this.pdfService.buildDefaultBodyHtml(itinerary, days, 'full', images));
+      (await this.pdfService.buildDefaultBodyHtml(itinerary, days, 'full', images, { dayDatesIso: this.dayDatesFor(booking, days) }));
 
     const coverImage = images.find((i) => i.dayNumber === null);
     return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null, headerLogosFromImages(images));
