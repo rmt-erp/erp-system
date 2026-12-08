@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { bookingApi, type BookingTaskPriority } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
-import { departmentOwnsSection, ITINERARY_SCOPE_LABEL, TASK_SECTION_LABEL, type ItineraryScope, type TaskSection } from "@/lib/task-sections";
+import { departmentHandlesAllVendors, departmentOwnsSection, ITINERARY_SCOPE_LABEL, TASK_SECTION_LABEL, type ItineraryScope, type TaskSection } from "@/lib/task-sections";
 import { SectionTasksView } from "./SectionTasksView";
 
 const PRIORITIES: { value: BookingTaskPriority; label: string; active: string }[] = [
@@ -25,6 +25,9 @@ const PRIORITIES: { value: BookingTaskPriority; label: string; active: string }[
   { value: "high", label: "High", active: "border-amber-400 bg-amber-50 text-amber-700" },
   { value: "urgent", label: "Urgent", active: "border-rose-400 bg-rose-50 text-rose-700" },
 ];
+
+/** Stay only: which department(s) the "Who should be notified?" dropdown targets. */
+type StayAudience = "operation" | "reservation" | "both";
 
 /** One block booking an itinerary-level request can be sent for (see `blockBookings`). */
 export interface BlockTaskTarget {
@@ -129,6 +132,8 @@ export function AssignSectionTaskButton({
   const [priority, setPriority] = useState<BookingTaskPriority>("medium");
   const [onlySelected, setOnlySelected] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  // Stay section only: notify Reservation (default, as before), Operation, or both departments.
+  const [stayAudience, setStayAudience] = useState<StayAudience>("reservation");
   // Multi-package bookings: whole booking (default) or a hand-picked set of itineraries.
   const [wholeBooking, setWholeBooking] = useState(true);
   const [pickedItineraries, setPickedItineraries] = useState<string[]>([]);
@@ -166,7 +171,39 @@ export function AssignSectionTaskButton({
   const deptNames = owningDepartments.map((d) => d.name).join(" / ");
   const isOperation = section === "operation";
 
+  // ── Stay only: Operation / Reservation / Both department picker ──
+  const isStay = section === "stay";
+  const operationMembers = useMemo(() => {
+    const ids = new Set((options?.departments ?? []).filter((d) => departmentHandlesAllVendors(d)).map((d) => d.id));
+    return (options?.users ?? []).filter((u) => !!u.departmentId && ids.has(u.departmentId));
+  }, [options]);
+  const stayMembers = useMemo(() => {
+    if (stayAudience === "operation") return operationMembers;
+    if (stayAudience === "reservation") return members;
+    const seen = new Set<string>();
+    return [...members, ...operationMembers].filter((u) => (seen.has(u.id) ? false : (seen.add(u.id), true)));
+  }, [stayAudience, members, operationMembers]);
+  const bothCount = useMemo(
+    () => new Set([...members, ...operationMembers].map((u) => u.id)).size,
+    [members, operationMembers],
+  );
+  // The people offered under "Who should be notified?" — Stay follows the department dropdown.
+  const audienceMembers = isStay ? stayMembers : members;
+  // Stay with Operation / Both: the server only knows the owning (Reservation) department, so "Whole department"
+  // there has to name every member.
+  const namesWholeAudience = isStay && stayAudience !== "reservation";
+  const stayAudienceLabel =
+    stayAudience === "operation" ? "Operation department" : stayAudience === "both" ? "Operation & Reservation departments" : null;
+
+  function changeStayAudience(next: StayAudience) {
+    setStayAudience(next);
+    // Another department starts again on "Whole department", with nobody ticked.
+    setOnlySelected(false);
+    setPicked([]);
+  }
+
   function reset() {
+    setStayAudience("reservation");
     setNote("");
     setPriority("medium");
     setOnlySelected(false);
@@ -184,7 +221,11 @@ export function AssignSectionTaskButton({
         itineraryScope,
         note: note.trim() || undefined,
         priority,
-        assigneeIds: onlySelected && picked.length ? picked : undefined,
+        assigneeIds: onlySelected
+          ? picked
+          : namesWholeAudience
+            ? stayMembers.map((u) => u.id)
+            : undefined,
       };
       // Itinerary level: one request per block booking (each is tracked and resolved on its own).
       if (blockMode && blockBookings) {
@@ -220,10 +261,10 @@ export function AssignSectionTaskButton({
       const noun = blockMode ? (n > 1 ? "block bookings" : "block booking") : null;
       toast({
         title: blockMode
-          ? `Request sent to ${deptNames || label} for ${n} ${noun}`
+          ? `Request sent to ${stayAudienceLabel || deptNames || label} for ${n} ${noun}`
           : n > 1
-            ? `${n} requests sent to ${deptNames || label}`
-            : `Request sent to ${deptNames || label}`,
+            ? `${n} requests sent to ${stayAudienceLabel || deptNames || label}`
+            : `Request sent to ${stayAudienceLabel || deptNames || label}`,
         description:
           (blockMode
             ? `They'll see ${n > 1 ? "them" : "it"} on their dashboard and in My Tasks.`
@@ -249,7 +290,8 @@ export function AssignSectionTaskButton({
   });
 
   const noDepartment = !optionsLoading && !optionsError && owningDepartments.length === 0;
-  const needsPeople = onlySelected && picked.length === 0;
+  // "Only selected people" needs a tick. Operation / Both also need members, or Reservation would be notified instead.
+  const needsPeople = (onlySelected && picked.length === 0) || (namesWholeAudience && stayMembers.length === 0);
   const needsItinerary = isMultiPackage && !wholeBooking && pickedItineraries.length === 0;
   const needsBlocks = blockMode && !wholeBlocks && pickedBlocks.length === 0;
   const canSubmit =
@@ -524,6 +566,22 @@ export function AssignSectionTaskButton({
             {!noDepartment && !optionsError && (
               <div className="space-y-2">
                 <span className="text-xs font-semibold text-slate-600">Who should be notified?</span>
+                {isStay && (
+                  <select
+                    value={stayAudience}
+                    onChange={(e) => changeStayAudience(e.target.value as StayAudience)}
+                    aria-label="Department to notify"
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-400"
+                  >
+                    <option value="reservation">Reservation department{members.length ? ` (${members.length})` : ""}</option>
+                    <option value="operation" disabled={operationMembers.length === 0}>
+                      Operation department{operationMembers.length ? ` (${operationMembers.length})` : " (no members)"}
+                    </option>
+                    <option value="both" disabled={operationMembers.length === 0}>
+                      Both departments{operationMembers.length ? ` (${bothCount})` : ""}
+                    </option>
+                  </select>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -533,12 +591,12 @@ export function AssignSectionTaskButton({
                     }`}
                   >
                     <Users className="h-3 w-3" />
-                    Whole department{members.length ? ` (${members.length})` : ""}
+                    Whole department{audienceMembers.length ? ` (${audienceMembers.length})` : ""}
                   </button>
                   <button
                     type="button"
                     onClick={() => setOnlySelected(true)}
-                    disabled={members.length === 0}
+                    disabled={audienceMembers.length === 0}
                     className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       onlySelected ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
                     }`}
@@ -549,7 +607,7 @@ export function AssignSectionTaskButton({
 
                 {onlySelected && (
                   <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-slate-200 p-1.5">
-                    {members.map((u) => {
+                    {audienceMembers.map((u) => {
                       const checked = picked.includes(u.id);
                       return (
                         <label
@@ -572,7 +630,9 @@ export function AssignSectionTaskButton({
                   </div>
                 )}
                 <p className="text-[11px] text-slate-400">
-                  The whole department can always see the task in My Tasks — this only controls who gets the notification.
+                  {namesWholeAudience
+                    ? "The people notified also get the task in My Tasks. The Reservation department can still see it there."
+                    : "The whole department can always see the task in My Tasks — this only controls who gets the notification."}
                 </p>
               </div>
             )}

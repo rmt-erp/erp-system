@@ -66,6 +66,7 @@ const SUB_LINK_ICONS: Record<string, LucideIcon> = {
   "bookings-department-dashboard": LayoutDashboard,
   "all-bookings": CalendarCheck,
   "new-bookings": CalendarPlus,
+  "guide-planning": Compass,
 
   // Finance
   "finance-journal": BookOpen,

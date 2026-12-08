@@ -16,6 +16,7 @@
 // JSON values that carry day numbers. Nothing here mutates its input.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { dayDateOffset } from './vendor-email-lines.util';
 import { RevisionValidationError } from './booking-revision.util';
 import { daysBetween, shiftDateString, toIsoDate } from './booking-trip-amend.util';
 
@@ -1008,7 +1009,7 @@ export function planAdditions(
       // The date the user chose wins; without one the night takes the date of its place in the trip.
       const chosen = additionDateOf(e.day);
       if (chosen) setHotelNights(out, chosen);
-      else if (newDep) setHotelNights(out, shiftDateString(newDep, n - 1));
+      else if (newDep) setHotelNights(out, shiftDateString(newDep, dayDateOffset(out, n)));
       return out;
     }
     if (e.oldNumber !== null && e.oldNumber !== n) mapping.set(e.oldNumber, n);

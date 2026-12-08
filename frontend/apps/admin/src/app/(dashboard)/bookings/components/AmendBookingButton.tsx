@@ -7,6 +7,7 @@ import type { Booking, RevisionScope } from '@/lib/api/bookingApi';
 import { Modal } from '@/components/ui/modal';
 import { Checkbox } from '@/components/ui/checkbox';
 import { buildAmendQuery } from '@/lib/booking-amend';
+import { dayDateOffset } from '@/lib/booking-nights';
 import { AmendTripDetailsModal } from './AmendTripDetailsModal';
 
 const SCOPE_OPTIONS: {
@@ -94,7 +95,7 @@ function buildDayRows(booking: Booking): DayRow[] {
         dayNumber,
         title: (typeof d.title === 'string' && d.title.trim()) || `Day ${dayNumber}`,
         // A pre night / post night / transfer added with Additional booking shows the date that was chosen for it.
-        dateLabel: chosenDateLabel(d) ?? dayDateLabel(booking.departureDate, dayNumber),
+        dateLabel: chosenDateLabel(d) ?? dayDateLabel(booking.departureDate, dayDateOffset(d, dayNumber) + 1),
         tags: [
           count(d.hotelSelections, 'hotel'),
           count(d.transportSelections, 'transfer'),

@@ -57,7 +57,7 @@ import {
   shiftIsoDate,
 } from "./components/booking-days";
 import { ExtendStayControl } from "./components/ExtendStayControl";
-import { clampNights, findStaySourceDay, hotelNamesOf } from "@/lib/booking-nights";
+import { clampNights, dayDateOffset, findStaySourceDay, hotelNamesOf } from "@/lib/booking-nights";
 import type { NightKind } from "@/lib/booking-nights";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -1041,9 +1041,10 @@ function EditBookingPage() {
   // A day normally takes its date from its position (departure + day number − 1). A day with a pinned date
   // (`_additionalDate`, set when a pre night in front of it is removed — see handleDeleteDay) keeps exactly that date.
   const dateFor = (n: number): string | null => {
-    const pinned = (days.find((d) => d.dayNumber === n) as any)?._additionalDate;
+    const day = days.find((d) => d.dayNumber === n) as any;
+    const pinned = day?._additionalDate;
     if (typeof pinned === "string" && /^\d{4}-\d{2}-\d{2}$/.test(pinned.trim().slice(0, 10))) return pinned.trim().slice(0, 10);
-    return departureDate ? shiftIsoDate(departureDate, n - 1) : null;
+    return departureDate ? shiftIsoDate(departureDate, dayDateOffset(day, n)) : null;
   };
   const openOnly = (uid: string | undefined) => {
     if (uid) setOpenUids((prev) => ({ ...prev, [uid]: true }));
@@ -1105,7 +1106,7 @@ function EditBookingPage() {
         if (i >= removedIdx) return d;
         const existing = (d as any)._additionalDate;
         if (typeof existing === "string" && /^\d{4}-\d{2}-\d{2}$/.test(existing.trim().slice(0, 10))) return d; // already pinned — keep it
-        return { ...d, _additionalDate: shiftIsoDate(p.departureDate as string, i) } as ItineraryDay;
+        return { ...d, _additionalDate: shiftIsoDate(p.departureDate as string, dayDateOffset(d, i + 1)) } as ItineraryDay;
       });
       return { ...out, days: pinned, departureDate: shiftIsoDate(p.departureDate, 1), returnDate: p.returnDate };
     });

@@ -513,7 +513,7 @@ export function PagedPdfPreview({
         // a 404 here (wrong path, or the file missing from /public) makes
         // Paged.js fail to lay out pages with no obvious error otherwise.
         try {
-          const cssCheck = await fetch('/pdf-assets/pdf-body-print.css', { method: 'GET' });
+          const cssCheck = await fetch('/pdf-assets/pdf-body-print.css?v=20261209', { method: 'GET' });
           if (!cssCheck.ok) {
             throw new Error(`/pdf-assets/pdf-body-print.css returned ${cssCheck.status}`);
           }
@@ -639,8 +639,8 @@ export function PagedPdfPreview({
               ? passHtml
               : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
             headerLogosCss
-              ? ['/pdf-assets/pdf-body-print.css', { '/pdf-assets/header-logos-override.css': headerLogosCss }]
-              : ['/pdf-assets/pdf-body-print.css'],
+              ? ['/pdf-assets/pdf-body-print.css?v=20261209', { '/pdf-assets/header-logos-override.css': headerLogosCss }]
+              : ['/pdf-assets/pdf-body-print.css?v=20261209'],
             staging,
           );
 

@@ -321,6 +321,14 @@ function pushLine(out: VendorEmailLine[], base: Omit<VendorEmailLine, 'details' 
   out.push({ ...base, ...extra, notes: extra.notes?.toString().trim() || null });
 }
 
+/**
+ * Days between the departure date and an itinerary day that has no chosen date. Day 1 = departure date, except a
+ * post night: the first one falls ON the trip's last date (not the day after), so it sits one day earlier.
+ */
+export function dayDateOffset(day: any, dayNumber: number): number {
+  return Math.max(0, dayNumber - (day?._nightExtension === 'post' ? 2 : 1));
+}
+
 /** Every vendor line of one section of the booking, in itinerary order. Lines without a vendor id are skipped. */
 export function collectVendorLines(booking: Booking, section: VendorEmailSection): VendorEmailLine[] {
   const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
@@ -336,7 +344,7 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
     // An added day (pre / post night, airport transfer) can carry the date the user chose for it; every other day
     // is dated by its place in the trip.
     const chosenDate = toIsoDate(day?._additionalDate);
-    const dayDate = chosenDate ?? (departure ? addDaysIso(departure, dayNumber - 1) : null);
+    const dayDate = chosenDate ?? (departure ? addDaysIso(departure, dayDateOffset(day, dayNumber)) : null);
     const ctx = {
       section,
       dayNumber,

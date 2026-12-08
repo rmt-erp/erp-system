@@ -230,10 +230,21 @@ function PendingCell({ booking, suppliers, loading }: { booking: Booking; suppli
 // ── Invoice tracking: Invoice (dropdown) · Sent Date ───────────────────────────
 
 const INVOICE_OPTIONS: { value: InvoiceTrackingStatus | ''; label: string; className: string }[] = [
-  { value: '',                 label: '—',                className: 'bg-slate-50 text-slate-400 border-slate-200' },
-  { value: 'sent',             label: 'Sent',             className: 'bg-sky-50 text-sky-600 border-sky-200' },
-  { value: 'payment_received', label: 'Payment received', className: 'bg-emerald-50 text-emerald-600 border-emerald-200' },
+  { value: '',                     label: '—',                    className: 'bg-slate-50 text-slate-400 border-slate-200' },
+  { value: 'bank',                 label: 'BANK',                 className: 'bg-indigo-50 text-indigo-600 border-indigo-200' },
+  { value: 'invoice_prepared',     label: 'INVOICE PREPARED',     className: 'bg-amber-50 text-amber-600 border-amber-200' },
+  { value: 'invoice_sent',         label: 'INVOICE SENT',         className: 'bg-sky-50 text-sky-600 border-sky-200' },
+  { value: 'invoice_not_prepared', label: 'INVOICE NOT PREPARED', className: 'bg-rose-50 text-rose-600 border-rose-200' },
+  { value: 'payment_received',     label: 'PAYMENT RECEIVED',     className: 'bg-emerald-50 text-emerald-600 border-emerald-200' },
+  { value: 'locally_paid',         label: 'LOCALLY PAID',         className: 'bg-teal-50 text-teal-600 border-teal-200' },
 ];
+
+/**
+ * Bookings saved before the new options existed hold the old value 'sent' — that is now "Invoice sent".
+ * (A database migration converts them; this keeps the dropdown correct until it has run.)
+ */
+const normalizeInvoiceStatus = (v?: string | null): InvoiceTrackingStatus | '' =>
+  v === 'sent' ? 'invoice_sent' : ((v ?? '') as InvoiceTrackingStatus | '');
 
 const todayYmd = () => new Date().toISOString().slice(0, 10);
 /** Booking dates come back as "YYYY-MM-DD" (or a full ISO string) — a date input needs the first 10 characters. */
@@ -245,18 +256,18 @@ const dateInputClass =
 /**
  * Two <td>s — Invoice dropdown and Sent Date — saved per booking through
  * PATCH /bookings/:id/invoice-tracking. Optimistic: the cell flips immediately and rolls
- * back (with a toast) if the request fails. Choosing "Sent" stamps today as the Sent Date
+ * back (with a toast) if the request fails. Choosing "Invoice sent" stamps today as the Sent Date
  * when none is set yet; either date can be changed afterwards.
  */
 function InvoiceTrackingCells({ booking }: { booking: Booking }) {
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [status, setStatus] = useState<InvoiceTrackingStatus | ''>(booking.invoiceStatus ?? '');
+  const [status, setStatus] = useState<InvoiceTrackingStatus | ''>(normalizeInvoiceStatus(booking.invoiceStatus));
   const [sentDate, setSentDate] = useState(toDateInput(booking.invoiceSentDate));
   const [saving, setSaving] = useState(false);
 
   // Follow the server copy whenever the list is refetched.
-  useEffect(() => { setStatus(booking.invoiceStatus ?? ''); }, [booking.invoiceStatus]);
+  useEffect(() => { setStatus(normalizeInvoiceStatus(booking.invoiceStatus)); }, [booking.invoiceStatus]);
   useEffect(() => { setSentDate(toDateInput(booking.invoiceSentDate)); }, [booking.invoiceSentDate]);
 
   const save = async (
@@ -296,7 +307,7 @@ function InvoiceTrackingCells({ booking }: { booking: Booking }) {
     const prevSent = sentDate;
     setStatus(next);
     const patch: { invoiceStatus: InvoiceTrackingStatus | null; invoiceSentDate?: string } = { invoiceStatus: next || null };
-    if (next === 'sent' && !sentDate) {
+    if (next === 'invoice_sent' && !sentDate) {
       const t = todayYmd();
       setSentDate(t);
       patch.invoiceSentDate = t;

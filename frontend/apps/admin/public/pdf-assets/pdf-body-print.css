@@ -63,6 +63,10 @@ h2 {
   text-decoration: none;
   color: #000;
   margin: 0 0 26px;
+}
+/* Keep-with-next for every h2 EXCEPT the Land Package title (Paged.js ignores `break-after: auto`
+   overrides, so the exception has to be made here — see h2.chn-quotes-title below). */
+h2:not(.chn-quotes-title) {
   break-after: avoid;
   page-break-after: avoid;
 }
@@ -149,6 +153,14 @@ table.chn-table td {
 table.chn-table th:last-child, table.chn-table td:last-child { text-align: center; }
 table.chn-table tbody tr:nth-child(odd) td { background: #fdf6e8; }
 table.chn-table td p { margin: 0; }
+/* "Services Included" summary table: CATEGORY | WHAT'S INCLUDED — both columns left-aligned. */
+table.chn-table.chn-table-summary { table-layout: fixed; }
+table.chn-table.chn-table-summary th,
+table.chn-table.chn-table-summary td { text-align: left; }
+table.chn-table.chn-table-summary th:nth-child(1),
+table.chn-table.chn-table-summary td:nth-child(1) { width: 30%; }
+table.chn-table.chn-table-summary th:nth-child(2),
+table.chn-table.chn-table-summary td:nth-child(2) { width: 70%; }
 /* Long tables may break across pages (row by row, header repeats) instead of
    being pushed whole onto the next page — which is what used to strand the
    heading above it at the bottom of one page with the table on the next. */
@@ -236,13 +248,18 @@ figure.image-style-align-right.image_resized { max-width: 50%; }
    Chromium page.pdf() bug Paged.js itself doesn't have, but keeping the
    rule here too means neither renderer can silently drift from the other
    again). */
-figure,
+/* `figure:not(.table)` / `table:not(.chn-table)`: Paged.js applies break rules in the ORDER they appear in
+   this file and ignores selector specificity, so this later blanket rule used to override the earlier
+   `table.chn-table, figure.table { break-inside: auto }` and made every chn-table (and CKEditor's
+   figure.table wrapper) unbreakable — a tall table such as the Land Package quote then jumped whole to the
+   next page, leaving the page under its title empty. Excluding them here keeps those tables splittable. */
+figure:not(.table),
 figure.image-style-side,
 figure.image-style-align-left,
 figure.image-style-align-right,
 figure.image-style-align-center,
 figure.image_resized,
-table { break-inside: avoid; page-break-inside: avoid; }
+:not(figure.table) > table:not(.chn-table) { break-inside: avoid; page-break-inside: avoid; }
 
 /* Same fix, extended to any bare <img> that isn't wrapped in a <figure> —
    e.g. a row of partner/accreditation logos pasted or inserted without
@@ -612,15 +629,38 @@ a { color: inherit; }
   object-position: center top;
 }
 
+/* Namaste photo: a direct child of .chn-namaste, so it sits under BOTH text columns and runs the full page width.
+   (Pages saved before this change keep the photo inside the left column and use the rules above.) */
+.chn-namaste:has(> figure.chn-namaste-photo:not(.chn-photo-off)) {
+  display: flex;
+  flex-direction: column;
+  min-height: 755px;
+}
+.chn-namaste:has(> figure.chn-namaste-photo) > .chn-namaste-cols {
+  min-height: 0;
+  flex: 0 0 auto;
+}
+.chn-namaste > figure.chn-namaste-photo {
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 260px;
+  margin: 16px 0 0;
+  overflow: hidden;
+}
+.chn-namaste > figure.chn-namaste-photo img.chn-namaste-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
 /* ── "Trip Summary" page (see buildOpeningSectionsHtml) ─────────────────── */
 .chn-summary {
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
   color: #000;
   break-before: page;
-  break-after: page;
   break-inside: avoid;
   page-break-before: always;
-  page-break-after: always;
   page-break-inside: avoid;
 }
 .chn-summary .chn-summary-top {
@@ -654,16 +694,10 @@ a { color: inherit; }
   margin: 0 0 16px;
 }
 .chn-summary figure.chn-summary-photo-tall {
-  flex: 0 0 300px;
-  width: 300px;
-  height: 560px;
+  flex: 0 0 340px;
+  width: 340px;
+  height: 300px;
   margin: 0;
-  overflow: hidden;
-}
-.chn-summary figure.chn-summary-photo-wide {
-  width: 100%;
-  height: 240px;
-  margin: 26px 0 0;
   overflow: hidden;
 }
 .chn-summary img.chn-summary-img {
@@ -684,26 +718,14 @@ a { color: inherit; }
   page-break-before: always;
   page-break-after: always;
 }
-.chn-highlights .chn-highlights-photos {
-  display: flex;
-  gap: 10px;
-  height: 215px;
-}
-.chn-highlights figure.chn-highlights-photo {
-  margin: 0;
-  overflow: hidden;
-  height: 100%;
-}
-.chn-highlights figure.chn-highlights-photo-left { flex: 0 0 40%; }
-.chn-highlights figure.chn-highlights-photo-right { flex: 1 1 0; }
-.chn-highlights img.chn-highlights-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  object-fit: cover;
+/* Descriptive itinerary: Trip Highlights starts right after the Trip Summary text, not on a new page. */
+.chn-summary + .chn-highlights {
+  break-before: auto;
+  page-break-before: auto;
 }
 .chn-highlights h2.chn-highlights-title {
+  break-after: avoid;
+  page-break-after: avoid;
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
   font-size: 34px;
   font-weight: 700;
@@ -739,24 +761,24 @@ a { color: inherit; }
 }
 .chn-highlights h3.chn-highlight-title {
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
-  font-size: 10.5pt;
+  font-size: 16pt;
   font-style: italic;
-  font-weight: 400;
+  font-weight: 600;
   color: #f7941c;
   text-decoration: none;
   margin: 0 0 6px;
 }
 .chn-highlights .chn-highlight p {
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
-  font-size: 10pt;
+  font-size: 12pt;
   line-height: 1.5;
   text-align: justify;
   margin: 0;
 }
 
 /* ── Client Itinerary "Itinerary:" list (see buildTripOverviewHtml) ───────── */
-.chn-itin { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.35; color: #000; text-align: left; }
-.chn-itin .chn-itin-title { font-weight: 700; margin: 0 0 8px; }
+.chn-itin { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-size: 9pt; line-height: 1.35; color: #000; text-align: left; }
+.chn-itin .chn-itin-title { font-weight: 700; margin: 0 0 12px; }
 .chn-itin .chn-itin-day { display: grid; grid-template-columns: 62px 1fr; column-gap: 8px; margin: 0 0 14px; break-inside: avoid; page-break-inside: avoid; }
 .chn-itin .chn-itin-daylabel { font-weight: 700; }
 .chn-itin .chn-itin-head { font-weight: 700; margin: 0 0 2px; }
@@ -885,6 +907,82 @@ a { color: inherit; }
 }
 .chn-overview .chn-ov-act p:has(> strong):first-child { margin-top: 0; }
 
+/* ── "Day by Day Itinerary" day blocks (see buildTripOverviewHtml) ───────────
+   One block per day: "DAY 1: TITLE" (date on the right, booking PDF only), a short orange rule, an
+   ACTIVITIES / ACCOMMODATION row, then the day's three paragraphs. Class names are allow-listed in
+   RichTextEditor.tsx. */
+.chn-overview .chn-dd {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+  color: #000;
+  margin: 0 0 30px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.chn-overview .chn-dd-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 16px;
+  margin: 0 0 22px;
+}
+.chn-overview .chn-dd-head p { margin: 0; }
+.chn-overview .chn-dd-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: #000;
+}
+.chn-overview .chn-dd-title::after {
+  content: "";
+  display: block;
+  width: 100px;
+  border-top: 2px solid #f7941c;
+  margin-top: 6px;
+}
+.chn-overview .chn-dd-num { color: #f7941c; }
+.chn-overview .chn-dd-date {
+  font-size: 8pt;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: #f7941c;
+  white-space: nowrap;
+}
+.chn-overview .chn-dd-cols {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  column-gap: 16px;
+  margin: 0 0 20px;
+}
+.chn-overview .chn-dd-col { max-width: 48%; }
+.chn-overview .chn-dd-col:first-child { text-align: left; }
+.chn-overview .chn-dd-col:last-child { text-align: right; }
+.chn-overview .chn-dd-label {
+  margin: 0 0 8px;
+  font-size: 7pt;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  text-transform: uppercase;
+  color: #f7941c;
+}
+.chn-overview .chn-dd-val {
+  margin: 0;
+  font-size: 9.5pt;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #000;
+}
+.chn-overview .chn-dd-body p {
+  margin: 0 0 12px;
+  font-size: 10pt;
+  line-height: 1.45;
+  color: #222;
+  text-align: left;
+}
+.chn-overview .chn-dd-body p:last-child { margin-bottom: 0; }
+
 /* ── "Why travel with us" page (see WHY_TRAVEL_WITH_US_HTML) ─────────────── */
 .chn-why {
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
@@ -960,27 +1058,27 @@ a { color: inherit; }
 figure.chn-photo-off { display: none !important; }
 
 /* Namaste from Nepal: no photo -> the two text columns become one balanced two-column flow. */
-.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) {
+.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off),
+.chn-namaste:has(> figure.chn-namaste-photo.chn-photo-off) .chn-namaste-cols {
   display: block;
   column-count: 2;
   column-gap: 30px;
   min-height: 0;
 }
-.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col {
+.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col,
+.chn-namaste:has(> figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col {
   display: contents;
 }
 
-/* Trip Summary: tall photo off -> the text runs the full width; wide photo off -> its frame is gone. */
+/* Trip Summary: route map / photo off -> the text runs the full width. */
 .chn-summary .chn-summary-top:has(figure.chn-summary-photo-tall.chn-photo-off) .chn-summary-text {
   flex: 1 1 100%;
 }
 
-/* Trip Highlights: both photos off -> no photo band; one off -> the other takes the full width. */
-.chn-highlights .chn-highlights-photos:not(:has(figure.chn-highlights-photo:not(.chn-photo-off))) {
-  display: none;
-}
-.chn-highlights .chn-highlights-photos:has(figure.chn-highlights-photo.chn-photo-off) figure.chn-highlights-photo:not(.chn-photo-off) {
-  flex: 1 1 100%;
+/* Older saved bodies may still hold the removed Trip Summary wide photo / Trip Highlights photo band — never show them. */
+.chn-summary figure.chn-summary-photo-wide,
+.chn-highlights .chn-highlights-photos {
+  display: none !important;
 }
 
 /* Why travel with us: photo off -> that row's text spans the full width (the flex text box already grows). */
@@ -1049,14 +1147,40 @@ p + h2, ul + h2, ol + h2 { margin-top: 30px; }
    (one row per person in the group) it is what left the title alone on a page
    with the table pushed to the next one. The table itself still splits row
    by row and repeats its header. */
+/* "Services Excluded" always starts on a new page, never straight after "Services Included". */
+h2.chn-excluded-title {
+  break-before: page;
+  page-break-before: always;
+}
 h2.chn-quotes-title {
   break-before: page;
   page-break-before: always;
   break-after: auto;
   page-break-after: auto;
 }
+/* The table starts directly under the title: never a break between them (the title's own page break
+   above is the only one), and the table (or CKEditor's figure.table wrapper around it) is allowed to
+   split row by row — display:block + overflow:visible stop the wrapper behaving as one unbreakable
+   box that jumps whole to the next page and leaves the title alone on a near-empty page. */
 h2.chn-quotes-title + figure.table,
-h2.chn-quotes-title + table.chn-table { break-before: auto; page-break-before: auto; }
+h2.chn-quotes-title + table.chn-table {
+  break-before: auto;
+  page-break-before: auto;
+}
+h2.chn-quotes-title + figure.table {
+  display: block !important;
+  overflow: visible !important;
+  max-width: 100%;
+  margin: 0 0 20px;
+  break-inside: auto !important;
+  page-break-inside: auto !important;
+}
+h2.chn-quotes-title + figure.table > table.chn-table,
+h2.chn-quotes-title + table.chn-table {
+  break-inside: auto !important;
+  page-break-inside: auto !important;
+  margin-top: 0;
+}
 
 /* ── "Our Partners" page (see OUR_PARTNERS_HTML) ─────────────────────── */
 .chn-partners {

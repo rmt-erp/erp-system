@@ -26,6 +26,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { addDays, format } from "date-fns";
+import { dayDateOffset } from "@/lib/booking-nights";
 import { PackagePlus, CalendarPlus, Trash2, X } from "lucide-react";
 import { ItineraryDay } from "@/lib/api/itineraryApi";
 import { usePermission } from "@/hooks/use-permission";
@@ -403,8 +404,9 @@ export function BookingAddedServicesAccordion({
 
   function dateForDay(dayNumber: number): Date | null {
     if (!dep) return null;
-    if (ret && dayNumber === lastDayNumber) return ret;
-    return addDays(dep, dayNumber - 1);
+    const day = addedDays[dayNumber] as any;
+    if (ret && dayNumber === lastDayNumber && day?._nightExtension !== "post") return ret;
+    return addDays(dep, dayDateOffset(day, dayNumber));
   }
 
   // Synthetic, client-only "itinerary" — DayAccordion only ever reads these

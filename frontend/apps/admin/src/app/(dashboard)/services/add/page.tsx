@@ -40,6 +40,7 @@ import {
 } from '../components/Servicesharedairlinev2';
 
 import { Step4Transport } from '../../vendors/components/TransportStep4';
+import { PickupTimeField } from '../components/PIckupTimeField';
 import { GuideStaffStep } from '../components/GuideStaffStep';
 import { PermitStep }     from '../components/PermitStep';
 import { AirlineV2Step }  from '../components/Airlinev2step';
@@ -391,6 +392,7 @@ export default function AddServicePage() {
   const [s4Guide,           setS4Guide]           = useState<S4GuideStaff>({ ...EMPTY_S4_GUIDE_STAFF });
   const [s4Permit,          setS4Permit]          = useState<S4Permit>({ ...EMPTY_S4_PERMIT });
   const [transportRates,    setTransportRates]    = useState<any[]>([]);
+  const [pickupTime,        setPickupTime]        = useState('');
   const [inventoryVehicleTypes,      setInventoryVehicleTypes]      = useState<any[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<any[]>([]);
   const [usdRate,           setUsdRate]           = useState<number | null>(null);
@@ -589,6 +591,7 @@ export default function AddServicePage() {
         await serviceApi.create({
           ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
           ...buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName }),
+          pickupTime: pickupTime || null,
           agentPricing: agentPricingPayload,
         });
       } else if (isGuideStaff) {
@@ -718,6 +721,8 @@ export default function AddServicePage() {
         )}
 
         {step === 2 && isTransport && (
+          <>
+          <PickupTimeField value={pickupTime} onChange={setPickupTime} />
           <Step4Transport
             data={{ rates: transportRates }}
             onChange={next => setTransportRates(next.rates)}
@@ -727,6 +732,7 @@ export default function AddServicePage() {
             defaultPartnerMargin={markupPct}
             usdRate={usdRate}
           />
+          </>
         )}
 
         {step === 2 && isGuideStaff && (

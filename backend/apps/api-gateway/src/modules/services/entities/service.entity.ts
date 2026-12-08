@@ -225,6 +225,10 @@ export class Service {
   @Column({ name: 'airline_v2', type: 'jsonb', nullable: true })
   airlineV2: AirlineV2 | null;
 
+  /** Transport only: pick-up time in 24-hour "HH:mm". */
+  @Column({ name: 'pickup_time', type: 'varchar', length: 5, nullable: true })
+  pickupTime: string | null;
+
   // ── Activities ───────────────────────────────────────────────────────────────
 
   @Column({ name: 'service_activities', type: 'jsonb', nullable: true })
