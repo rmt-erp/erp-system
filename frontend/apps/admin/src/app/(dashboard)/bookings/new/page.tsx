@@ -1764,7 +1764,8 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
               <BookingDayAccordion
                 days={itemMode === "itinerary" ? displayItineraryDays : customDays}
                 departureDate={departureDate}
-                returnDate={returnDate}
+                // This recap lists the itinerary's own days only, so its last day must not take the date added by post nights.
+                returnDate={returnDate && postNights > 0 ? shiftIsoDate(returnDate, -postNights) : returnDate}
                 onDeleteDay={itemMode === "itinerary" && canDeleteItineraryDay ? handleDeleteItineraryDay : undefined}
               />
             </div>

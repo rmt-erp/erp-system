@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { dayDateOffset } from '../utils/vendor-email-lines.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Company } from '@app/settings';
@@ -268,7 +269,7 @@ export class BookingVoucherService {
       vendorName: t.vendorName,
       serviceName: t.serviceName ?? null,
       vehicleTypeName: t.vehicleTypeName ?? null,
-      date: this.dateForDay(booking, day.dayNumber),
+      date: this.dateForDay(booking, day),
       dayNumber: day.dayNumber ?? null,
       pax: booking.paxSize ?? null,
       notes: t.notes ?? null,
@@ -372,10 +373,14 @@ export class BookingVoucherService {
   }
 
   /** Best-effort calendar date for a given itinerary day number, off the booking's departure date. */
-  private dateForDay(booking: Booking, dayNumber: number | null | undefined): string | null {
+  private dateForDay(booking: Booking, day: any): string | null {
+    // A post night with a chosen date keeps it, as in the vendor emails and the itinerary tab.
+    const chosen = typeof day?._additionalDate === 'string' ? day._additionalDate.slice(0, 10) : '';
+    if (day?._nightExtension === 'post' && /^\d{4}-\d{2}-\d{2}$/.test(chosen)) return chosen;
+    const dayNumber: number | null | undefined = day?.dayNumber;
     if (!dayNumber || !booking.departureDate) return null;
     const d = new Date(booking.departureDate);
-    d.setDate(d.getDate() + (dayNumber - 1));
+    d.setDate(d.getDate() + dayDateOffset(day, dayNumber));
     return d.toISOString().slice(0, 10);
   }
 

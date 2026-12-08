@@ -27,6 +27,15 @@ export function clampNights(raw: number): number {
   return Math.max(1, Math.min(MAX_EXTRA_NIGHTS, n));
 }
 
+/**
+ * Days between the departure date and an itinerary day that has no chosen date. Day 1 = departure date, except a
+ * post night: the first one falls ON the trip's last date (not the day after), so it sits one day earlier.
+ * Mirrors dayDateOffset in the backend (utils/vendor-email-lines.util.ts).
+ */
+export function dayDateOffset(day: any, dayNumber: number): number {
+  return Math.max(0, dayNumber - (day?._nightExtension === "post" ? 2 : 1));
+}
+
 /** The priced hotel selections of a day (a selection without a vendor is skipped by the pricing sheet too). */
 export function dayHotels(day: any): any[] {
   return ((day?.hotelSelections ?? []) as any[]).filter((h) => !!h?.vendorId);

@@ -1,7 +1,16 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, Matches } from 'class-validator';
 
-export const INVOICE_TRACKING_STATUSES = ['sent', 'payment_received'] as const;
+// The options of the Invoice dropdown on the Bookings list / Department Dashboard table.
+// (Before, the only options were 'sent' and 'payment_received'; 'payment_received' is kept as-is.)
+export const INVOICE_TRACKING_STATUSES = [
+  'bank',
+  'invoice_prepared',
+  'invoice_sent',
+  'invoice_not_prepared',
+  'payment_received',
+  'locally_paid',
+] as const;
 export type InvoiceTrackingStatus = (typeof INVOICE_TRACKING_STATUSES)[number];
 
 /**

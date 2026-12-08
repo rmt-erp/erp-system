@@ -1,7 +1,7 @@
 import type { Booking } from '../entities/booking.entity';
 import { SupplierBookingStatusValue, SupplierType, type BookingSupplierStatus } from '../entities/booking-supplier-status.entity';
 import type { GuideStaffMember } from '../../inventory/entities/inventory.entity';
-import { addDaysIso, toIsoDate } from './vendor-email-lines.util';
+import { addDaysIso, dayDateOffset, toIsoDate } from './vendor-email-lines.util';
 
 /**
  * Works out, for ONE guide / staff member, the itinerary days they are assigned to on a booking —
@@ -79,7 +79,7 @@ export function collectGuideAssignments(
       if (!byId.has(member.id)) byId.set(member.id, { staff: member, days: [] });
       byId.get(member.id)!.days.push({
         dayNumber,
-        date: departure ? addDaysIso(departure, dayNumber - 1) : null,
+        date: departure ? addDaysIso(departure, dayDateOffset(day, dayNumber)) : null,
         program,
         activities,
         suppliers,

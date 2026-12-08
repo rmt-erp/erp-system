@@ -1,0 +1,369 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { Loader2, RefreshCw, Search, Users } from "lucide-react";
+import { guidePlanningApi, type GuidePlanningCell, type GuidePlanningRow } from "@/lib/api/guidePlanningApi";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Guide Planning — a VIEW-ONLY monthly allocation sheet.
+//
+// One row per booking (grouped by the month the trip starts), pulled from every booking's
+// itinerary through GET /guide-planning. Nothing on this page can be edited: guides are picked on
+// the booking's Itinerary table, the invoice status is set on the Bookings list — this page only
+// shows them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const NO_DATE = "no-date";
+
+/** "2027-01-03" → "03 Jan 2027" (parsed by hand so the time zone can never shift the day). */
+function fmtDate(ymd: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd ?? "");
+  if (!m) return "—";
+  return `${m[3]} ${MONTHS_SHORT[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+/** "2027-01" for a booking's start date, or NO_DATE. */
+const monthKeyOf = (r: GuidePlanningRow): string => (r.departureDate ? r.departureDate.slice(0, 7) : NO_DATE);
+
+function monthTitle(key: string): string {
+  if (key === NO_DATE) return "NO TRAVEL DATE";
+  const [y, m] = key.split("-");
+  return `${(MONTHS[Number(m) - 1] ?? m).toUpperCase()} ${y}`;
+}
+
+const INVOICE_LABEL: Record<string, string> = {
+  bank: "BANK",
+  invoice_prepared: "INVOICE PREPARED",
+  invoice_sent: "INVOICE SENT",
+  invoice_not_prepared: "INVOICE NOT PREPARED",
+  payment_received: "PAYMENT RECEIVED",
+  locally_paid: "LOCALLY PAID",
+  sent: "INVOICE SENT", // saved before the new options existed
+};
+
+/** "Day 2", "Days 2–5", "Days 1, 3, 4" */
+function daysLabel(days: number[]): string {
+  const d = [...days].sort((a, b) => a - b);
+  if (d.length === 0) return "";
+  if (d.length === 1) return `Day ${d[0]}`;
+  const contiguous = d.every((n, i) => i === 0 || n === d[i - 1] + 1);
+  return contiguous ? `Days ${d[0]}–${d[d.length - 1]}` : `Days ${d.join(", ")}`;
+}
+
+// ── Colours lifted from the planning sheet ───────────────────────────────────
+const ORANGE = "#FF9900";
+const BLUE = "#CFE2F3";
+const GREY = "#D9D9D9";
+
+const pillBase: React.CSSProperties = {
+  display: "block",
+  background: "#EEF0F3",
+  borderRadius: 999,
+  padding: "2px 10px",
+  fontSize: 11,
+  fontWeight: 600,
+  letterSpacing: "0.02em",
+  textTransform: "uppercase",
+  color: "#374151",
+  lineHeight: 1.35,
+  textAlign: "center",
+};
+
+const mutedPill: React.CSSProperties = {
+  ...pillBase,
+  background: "transparent",
+  color: "#9CA3AF",
+  fontWeight: 500,
+  fontStyle: "italic",
+  textTransform: "none",
+};
+
+const th: React.CSSProperties = {
+  background: GREY,
+  border: "1px solid #9CA3AF",
+  padding: "8px 6px",
+  fontSize: 11.5,
+  fontWeight: 700,
+  color: "#111827",
+  textAlign: "center",
+  verticalAlign: "middle",
+  whiteSpace: "normal",
+  lineHeight: 1.25,
+};
+
+const td: React.CSSProperties = {
+  border: "1px solid #D1D5DB",
+  padding: "5px 6px",
+  fontSize: 11.5,
+  color: "#1F2937",
+  textAlign: "center",
+  verticalAlign: "middle",
+  background: "#fff",
+};
+
+const band = (bg: string): React.CSSProperties => ({
+  background: bg,
+  border: "1px solid #9CA3AF",
+  padding: "6px 6px",
+  fontSize: 11.5,
+  fontWeight: 700,
+  color: "#111827",
+  textAlign: "center",
+  textTransform: "uppercase",
+});
+
+/** One guide column: the people planned, or a muted note when nobody is picked / there is no such slot. */
+function GuideCellView({ cell }: { cell: GuidePlanningCell }) {
+  if (cell.slots === 0) return <span style={{ color: "#9CA3AF" }}>—</span>;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      {cell.people.map((p) => (
+        <span key={p.name} style={pillBase} title={daysLabel(p.dayNumbers)}>
+          {p.name}
+        </span>
+      ))}
+      {cell.unassigned > 0 && (
+        <span style={mutedPill}>
+          {cell.people.length === 0 ? "Not assigned" : `+${cell.unassigned} not assigned`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function matchesSearch(r: GuidePlanningRow, q: string): boolean {
+  if (!q) return true;
+  const hay = [
+    r.bookingFileName,
+    r.bookingNumber,
+    r.agencyName,
+    r.salesTeam,
+    ...r.guide.people.map((p) => p.name),
+    ...r.assistantGuide.people.map((p) => p.name),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(q);
+}
+
+/** The booking's detail page, opened on the Itinerary tab and scrolled to (and highlighting) the Guide columns. */
+const guideSectionHref = (bookingId: string) => `/bookings/${bookingId}?tab=itinerary&section=guide`;
+
+const controlClass =
+  "h-9 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400";
+
+export default function GuidePlanningPage() {
+  const router = useRouter();
+  const openGuideSection = (bookingId: string, newTab: boolean) => {
+    const href = guideSectionHref(bookingId);
+    if (newTab) window.open(href, "_blank", "noopener");
+    else router.push(href);
+  };
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ["guide-planning"],
+    queryFn: guidePlanningApi.list,
+    staleTime: 30_000,
+  });
+
+  const [search, setSearch] = useState("");
+  const [year, setYear] = useState("all");
+  const [month, setMonth] = useState("all");
+
+  const rows = data ?? [];
+
+  const years = useMemo(() => {
+    const set = new Set<string>();
+    rows.forEach((r) => {
+      if (r.departureDate) set.add(r.departureDate.slice(0, 4));
+    });
+    return Array.from(set).sort();
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (!matchesSearch(r, q)) return false;
+      const key = monthKeyOf(r);
+      if (year !== "all" && key.slice(0, 4) !== year) return false;
+      if (month !== "all" && key.slice(5, 7) !== month) return false;
+      return true;
+    });
+  }, [rows, search, year, month]);
+
+  // Month blocks, earliest first (rows already arrive sorted by arrival date from the API).
+  const groups = useMemo(() => {
+    const map = new Map<string, GuidePlanningRow[]>();
+    for (const r of filtered) {
+      const key = monthKeyOf(r);
+      const list = map.get(key);
+      if (list) list.push(r);
+      else map.set(key, [r]);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => (a === NO_DATE ? 1 : b === NO_DATE ? -1 : a.localeCompare(b)))
+      .map(([key, list]) => ({ key, list }));
+  }, [filtered]);
+
+  const colW = [46, 170, 110, 150, 96, 96, 56, 230, 190, 160, 150];
+
+  return (
+    <div className="p-4 md:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="flex items-center gap-3">
+          <div className="h-9 w-9 rounded-lg bg-orange-50 flex items-center justify-center">
+            <Users className="h-5 w-5 text-orange-500" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">Guide Planning</h1>
+            <p className="text-xs text-slate-500">
+              Every booking&apos;s guide allocation by month — view only. Guides are chosen on each booking&apos;s Itinerary table.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search file, QT, agency, guide…"
+              className={`${controlClass} pl-8 w-64`}
+            />
+          </div>
+          <select value={year} onChange={(e) => setYear(e.target.value)} className={controlClass} aria-label="Year">
+            <option value="all">All years</option>
+            {years.map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+          <select value={month} onChange={(e) => setMonth(e.target.value)} className={controlClass} aria-label="Month">
+            <option value="all">All months</option>
+            {MONTHS.map((m, i) => (
+              <option key={m} value={String(i + 1).padStart(2, "0")}>{m}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="flex items-center justify-center gap-2 py-24 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading guide planning…
+        </div>
+      ) : isError ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          Could not load the guide planning sheet{error instanceof Error && error.message ? `: ${error.message}` : "."}
+        </div>
+      ) : groups.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-16 text-center text-sm text-slate-500">
+          {rows.length === 0 ? "No bookings to plan yet." : "No bookings match your filters."}
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
+          {/* Row hover / focus highlight (cells carry an inline white background, hence !important). */}
+          <style>{`.gp-row{cursor:pointer;outline:none}.gp-row:hover>td,.gp-row:focus-visible>td{background:#FFF7ED !important}`}</style>
+          <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 1400, tableLayout: "fixed" }}>
+            <colgroup>
+              {colW.map((w, i) => (
+                <col key={i} style={{ width: w }} />
+              ))}
+            </colgroup>
+            <thead>
+              <tr>
+                <th style={th}>S.No</th>
+                <th style={th}>Trip Code / Booking File</th>
+                <th style={th}>QT Ref No</th>
+                <th style={th}>Agency</th>
+                <th style={th}>Trip Start Date</th>
+                <th style={th}>Trip End Date</th>
+                <th style={th}>No of Pax</th>
+                <th style={th}>CEO / Tourleader / Trekking Guide / City Guide</th>
+                <th style={th}>Assistant Guide</th>
+                <th style={th}>Sales Team</th>
+                <th style={th}>Invoice Status</th>
+              </tr>
+            </thead>
+
+            {groups.map(({ key, list }) => {
+              const totalPax = list.reduce((sum, r) => sum + (r.paxSize || 0), 0);
+              return (
+                <tbody key={key}>
+                  <tr>
+                    <td colSpan={3} style={band(ORANGE)}>Allocation for the Month</td>
+                    <td colSpan={3} style={band(BLUE)}>{monthTitle(key)}</td>
+                    <td colSpan={4} style={band(ORANGE)}>Allocation Status</td>
+                    <td style={band(BLUE)} />
+                  </tr>
+
+                  {list.map((r, i) => (
+                    <tr
+                      key={r.bookingId}
+                      role="link"
+                      tabIndex={0}
+                      title="Open this booking's guide details"
+                      className="gp-row"
+                      onClick={() => openGuideSection(r.bookingId, false)}
+                      onAuxClick={(e) => {
+                        // Middle-click opens the booking in a new tab, like a normal link.
+                        if (e.button === 1) openGuideSection(r.bookingId, true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") openGuideSection(r.bookingId, e.metaKey || e.ctrlKey);
+                      }}
+                    >
+                      <td style={td}>{i + 1}</td>
+                      <td style={td}>{r.bookingFileName || "—"}</td>
+                      <td style={td}>{r.bookingNumber || ""}</td>
+                      <td style={td}>
+                        {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
+                      </td>
+                      <td style={td}>{fmtDate(r.departureDate)}</td>
+                      <td style={td}>{fmtDate(r.returnDate)}</td>
+                      <td style={td}>{r.paxSize || "—"}</td>
+                      <td style={td}><GuideCellView cell={r.guide} /></td>
+                      <td style={td}><GuideCellView cell={r.assistantGuide} /></td>
+                      <td style={td}>
+                        {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
+                      </td>
+                      <td style={td}>
+                        {r.invoiceStatus ? (
+                          <span style={pillBase}>{INVOICE_LABEL[r.invoiceStatus] ?? r.invoiceStatus}</span>
+                        ) : (
+                          <span style={{ color: "#9CA3AF" }}>—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+
+                  <tr>
+                    <td colSpan={6} style={{ ...band(GREY), textTransform: "none" }}>Total Pax Operated</td>
+                    <td colSpan={1} style={{ ...band(GREY), textTransform: "none" }}>{totalPax}</td>
+                    <td colSpan={4} style={band(GREY)} />
+                  </tr>
+                </tbody>
+              );
+            })}
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

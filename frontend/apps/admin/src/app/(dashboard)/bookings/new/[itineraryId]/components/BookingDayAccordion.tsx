@@ -18,6 +18,7 @@
 
 import React, { useState } from "react";
 import { addDays, format } from "date-fns";
+import { dayDateOffset } from "@/lib/booking-nights";
 import type { PackageDayInfo } from "@/lib/package-days";
 import {
   ChevronDown, ChevronRight, Hotel, Bus, Plane, User,
@@ -184,8 +185,9 @@ export function BookingDayAccordion({ days, departureDate, returnDate, onDeleteD
     if (!dep) return null;
     // Last day is pinned to the explicit return date (if set) rather than a
     // pure offset, since trips can end early/late relative to the itinerary length.
-    if (ret && dayNumber === lastDayNumber) return ret;
-    return addDays(dep, dayNumber - 1);
+    const day = sortedDays.find((d) => d.dayNumber === dayNumber) as any;
+    if (ret && dayNumber === lastDayNumber && day?._nightExtension !== "post") return ret;
+    return addDays(dep, dayDateOffset(day, dayNumber));
   }
 
   const toggle = (n: number) => setOpenDays(prev => ({ ...prev, [n]: !prev[n] }));

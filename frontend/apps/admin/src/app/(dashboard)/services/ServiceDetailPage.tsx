@@ -847,6 +847,19 @@ export default function ServiceDetailPage({
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-5 max-w-5xl">
 
+        {/* Transport: pick-up time, shown first above the tab content */}
+        {catName === 'Transport' && (
+          <div className="mb-5 flex items-center gap-3 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3">
+            <Clock className="w-4 h-4 text-teal-600 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Pick-up time</p>
+              {service.pickupTime
+                ? <p className="text-sm font-semibold text-stone-900 tabular-nums">{service.pickupTime}</p>
+                : <p className="text-xs text-stone-400">Not set</p>}
+            </div>
+          </div>
+        )}
+
         {currentTab === 'transport_pricing' && (
           <TransportPricingTab rates={(service.transportVendorRates ?? []) as any[]} />
         )}

@@ -1,6 +1,6 @@
 import type { Booking } from '../entities/booking.entity';
 import type { TicketingSectorClass } from '../entities/booking-ticketing.entity';
-import { addDaysIso, toIsoDate } from './vendor-email-lines.util';
+import { addDaysIso, dayDateOffset, toIsoDate } from './vendor-email-lines.util';
 
 /**
  * Ticketing works on the AIRLINE lines of a booking's frozen itinerary snapshot.
@@ -99,7 +99,7 @@ export function collectAirlineLines(booking: Booking): TicketingAirlineLine[] {
 
   days.forEach((day, idx) => {
     const dayNumber: number = day?.dayNumber ?? idx + 1;
-    const dayDate = departure ? addDaysIso(departure, dayNumber - 1) : null;
+    const dayDate = departure ? addDaysIso(departure, dayDateOffset(day, dayNumber)) : null;
     (day?.airlineSelections ?? []).forEach((a: any, i: number) => {
       const airlineType: string | null = a?._selectedAirlineType ?? a?._pricing?.airlineType ?? null;
       const sectorName: string | null = a?.sectorName ?? null;

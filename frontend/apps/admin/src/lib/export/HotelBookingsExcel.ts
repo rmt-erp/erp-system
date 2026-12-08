@@ -24,6 +24,7 @@
 import type { Booking } from '@/lib/api/bookingApi';
 import type { ItineraryDay } from '@/lib/api/itineraryApi';
 import { buildLegacyWorkingDays, normalizeDays, shiftIsoDate } from '@/app/(dashboard)/bookings/[id]/edit/components/booking-days';
+import { dayDateOffset } from '@/lib/booking-nights';
 import { groupSizeOf, type TourLeaderMap } from '@/lib/export/GroupSize';
 
 /** How the tour leader's room is named in the "ROOM REQUIRED" column (e.g. "1 SGL (TL)"). */
@@ -159,6 +160,12 @@ function bookingRoomTotal(b: Booking): number {
   return 1;
 }
 
+/** Date of a hotel night. A post night keeps its chosen date, else starts on the trip's last date. */
+function nightDateOf(dep: string, day: any): string {
+  const chosen = day?._nightExtension === 'post' ? ymd(day?._additionalDate) : null;
+  return chosen || shiftIsoDate(dep, dayDateOffset(day, day.dayNumber));
+}
+
 /** Every night of `b` spent at the hotel `key`, oldest first. */
 function nightsAtHotel(b: Booking, key: string): Night[] {
   const dep = ymd(b.departureDate);
@@ -176,7 +183,7 @@ function nightsAtHotel(b: Booking, key: string): Night[] {
       if (r != null) { rooms += r; known = true; }
     }
     nights.push({
-      date: shiftIsoDate(dep, day.dayNumber - 1),
+      date: nightDateOf(dep, day),
       rooms: known ? rooms : bookingRoomTotal(b),
       kind: nightKindOf(day, legacyPre),
     });
@@ -642,7 +649,7 @@ function nightsOfBooking(b: Booking): BookingNight[] {
     }
     if (!byHotel.size) continue;
 
-    const date = shiftIsoDate(dep, day.dayNumber - 1);
+    const date = nightDateOf(dep, day);
     const kind = nightKindOf(day, legacyPre);
     Array.from(byHotel.entries()).forEach(([key, e]) => {
       out.push({

@@ -11,6 +11,8 @@ import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settin
 import { ItineraryAiService } from './itinerary-ai.service';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
 import { isPartnerInboundSelection } from '../utils/partner-inbound.util';
+import { buildRouteMapSvg, routeFromDays, routeFromPlan, routeMapDataUri } from '../utils/itinerary-route-map.util';
+import type { RoutePlanInput } from '../utils/itinerary-route-map.util';
 import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
 /** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
@@ -131,6 +133,22 @@ const FRONTEND_WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
 function resolveWeatherImageForRender(html: string): string {
   if (!html.includes(FRONTEND_WEATHER_IMAGE_SRC)) return html;
   return html.split(FRONTEND_WEATHER_IMAGE_SRC).join(WEATHER_GRAPHIC());
+}
+
+/** "Services Excluded" always starts a new page (see h2.chn-excluded-title). Bodies saved before that class
+ *  existed, or rewritten by AI, get it here at render time. */
+function markServicesExcludedTitle(html: string): string {
+  if (!html || !/excluded/i.test(html)) return html;
+  const $ = cheerio.load(html, null, false);
+  let changed = false;
+  $('h2').each((_, el) => {
+    const heading = $(el);
+    if (heading.hasClass('chn-excluded-title')) return;
+    if (!/^services\s+excluded\b/i.test(heading.text().replace(/\s+/g, ' ').trim())) return;
+    heading.addClass('chn-excluded-title');
+    changed = true;
+  });
+  return changed ? $.html() : html;
 }
 
 /** The "Weather Information" text section (heading + its paragraphs) has been removed from every itinerary —
@@ -591,6 +609,23 @@ function dayAccordionTitle(rawTitle: unknown): string {
 }
 
 /**
+ * Pick-up time(s) of a day's transport, read from each transport line's Service record
+ * (Service.pickupTime, "HH:mm", set on the service's add / edit page). Only transport lines that point
+ * at a service with a valid time count; duplicates are dropped, plan order kept. Empty = nothing to show.
+ */
+function dayTransportPickupTimes(day: any, serviceById: Map<string, Service> | undefined): string[] {
+  if (!serviceById) return [];
+  const out: string[] = [];
+  for (const t of (day?.transportSelections ?? []) as any[]) {
+    const id = t?.serviceId;
+    if (!id) continue;
+    const time = String((serviceById.get(id) as any)?.pickupTime ?? '').trim();
+    if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time) && !out.includes(time)) out.push(time);
+  }
+  return out;
+}
+
+/**
  * Every item planned on a day (hotel, transport, airline, guide, permit,
  * activity, activity supplier, plus custom items typed in on the plan page),
  * as the plain-text DESCRIPTION of that item — in the same order the plan
@@ -1044,22 +1079,17 @@ function collectStays(days: any[]): StayRow[] {
 
 // ── "Namaste from Nepal" intro page ─────────────────────────────────────────
 // Copied from the Beyond the Triangle sample dossier (page 2) and laid out
-// the same way: big title, two justified columns, an orange drop-cap, the
-// group photo at the bottom of the left column and the trip name + route as
-// a closing sign-off at the bottom of the right column. Layout lives in the
+// the same way: big title, two justified columns, an orange drop-cap and the
+// group photo running the full page width underneath both columns. Layout lives in the
 // `.chn-namaste*` rules in bodyStyles() here AND in public/pdf-assets/
 // pdf-body-print.css (live preview); the class names are allow-listed in
 // RichTextEditor.tsx so the editor does not strip them.
 const NAMASTE_PHOTO_SRC = '/pdf-assets/namaste-photo.jpg';
 const NAMASTE_PHOTO = () => assetDataUri('namaste-photo.jpg', 'image/jpeg');
+// Legacy built-in Trip Summary side photo. New bodies carry the generated route map there instead (see
+// buildRouteMapSrc); this path is only resolved so bodies saved before the route map still render their photo.
 const SUMMARY_PHOTO_TALL_SRC = '/pdf-assets/summary-photo-tall.jpg';
-const SUMMARY_PHOTO_WIDE_SRC = '/pdf-assets/summary-photo-wide.jpg';
 const SUMMARY_PHOTO_TALL = () => assetDataUri('summary-photo-tall.jpg', 'image/jpeg');
-const SUMMARY_PHOTO_WIDE = () => assetDataUri('summary-photo-wide.jpg', 'image/jpeg');
-const HIGHLIGHTS_PHOTO_LEFT_SRC = '/pdf-assets/highlights-photo-left.jpg';
-const HIGHLIGHTS_PHOTO_RIGHT_SRC = '/pdf-assets/highlights-photo-right.jpg';
-const HIGHLIGHTS_PHOTO_LEFT = () => assetDataUri('highlights-photo-left.jpg', 'image/jpeg');
-const HIGHLIGHTS_PHOTO_RIGHT = () => assetDataUri('highlights-photo-right.jpg', 'image/jpeg');
 
 /** Transparent 1x1 GIF — the placeholder src older generated bodies used for hidden section photo frames
  *  (class chn-photo-off). New bodies ship the built-in default photos instead; the Edit PDF editor
@@ -1124,16 +1154,27 @@ function markEmptyPhotoFramesOff(html: string): string {
   });
 }
 
+/** The Trip Summary's wide bottom photo and the Trip Highlights photo band no longer exist. Bodies saved before
+ *  that still hold them, so they are removed here at render time (the stored body is left as it is). */
+function stripRemovedSectionPhotos(html: string): string {
+  if (!html) return html;
+  let out = html;
+  if (out.includes('chn-summary-photo-wide')) {
+    out = out.replace(/<figure\b[^>]*\bchn-summary-photo-wide\b[^>]*>[\s\S]*?<\/figure>/gi, '');
+  }
+  if (out.includes('chn-highlights-photos')) {
+    out = out.replace(/<div\b[^>]*\bchn-highlights-photos\b[^>]*>[\s\S]*?<\/div>/gi, '');
+  }
+  return out;
+}
+
 /** Swaps the frontend-relative paths of the built-in section photos (intro +
  *  trip summary) for inline data URIs at render time, same idea as the
  *  weather graphic — the stored body only ever holds the short path. */
 function resolveNamastePhotoForRender(html: string): string {
-  let out = html;
+  let out = stripRemovedSectionPhotos(html);
   if (out.includes(NAMASTE_PHOTO_SRC)) out = out.split(NAMASTE_PHOTO_SRC).join(NAMASTE_PHOTO());
   if (out.includes(SUMMARY_PHOTO_TALL_SRC)) out = out.split(SUMMARY_PHOTO_TALL_SRC).join(SUMMARY_PHOTO_TALL());
-  if (out.includes(SUMMARY_PHOTO_WIDE_SRC)) out = out.split(SUMMARY_PHOTO_WIDE_SRC).join(SUMMARY_PHOTO_WIDE());
-  if (out.includes(HIGHLIGHTS_PHOTO_LEFT_SRC)) out = out.split(HIGHLIGHTS_PHOTO_LEFT_SRC).join(HIGHLIGHTS_PHOTO_LEFT());
-  if (out.includes(HIGHLIGHTS_PHOTO_RIGHT_SRC)) out = out.split(HIGHLIGHTS_PHOTO_RIGHT_SRC).join(HIGHLIGHTS_PHOTO_RIGHT());
   WHY_PHOTO_SRCS.forEach((src, i) => {
     if (out.includes(src)) out = out.split(src).join(assetDataUri(WHY_PHOTO_FILES[i], 'image/jpeg'));
   });
@@ -1212,13 +1253,13 @@ function buildChnIntroHtml(
       <div class="chn-namaste-col">
         <p><span class="chn-dropcap">${escapeHtml(first.charAt(0))}</span>${decorateNamasteText(first.slice(1))}</p>
         <p>${decorateNamasteText(second)}</p>
-        <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
       </div>
       <div class="chn-namaste-col">
         <p>${decorateNamasteText(third)}</p>
         <p>${decorateNamasteText(fourth)}</p>
       </div>
     </div>
+    <figure class="chn-namaste-photo"><img class="chn-namaste-img" src="${NAMASTE_PHOTO_SRC}" alt="CHN community hosts"></figure>
   </div>
 `;
 }
@@ -1448,6 +1489,15 @@ export class ItineraryPdfService {
     };
   }
 
+  /** Only the transport services of the given days (for their pick-up time). Office Itinerary only. */
+  private async resolveTransportServices(days: ItineraryDay[]): Promise<Map<string, Service>> {
+    const ids = new Set<string>();
+    for (const day of days) for (const t of day.transportSelections ?? []) if (t.serviceId) ids.add(t.serviceId);
+    if (!ids.size) return new Map();
+    const services = await this.serviceRepo.find({ where: { id: In([...ids]) } }).catch(() => [] as Service[]);
+    return new Map(services.map((s) => [s.id, s]));
+  }
+
   /**
    * Client Itinerary only — the first block after the cover page:
    *   Arrival Date | Departure Date   (Proposal File Name and Pax Size were removed)
@@ -1478,14 +1528,41 @@ export class ItineraryPdfService {
   }
 
   /**
+   * The Trip Summary's route map, as an `<img>` src (a base64 SVG data URI). The AI's route (ordered stops + how each
+   * leg is travelled) is used first; when it is unavailable, the route is read straight from the day titles + items
+   * for every place the map knows. Returns `null` — the picture is then left out and the text uses the full width —
+   * when fewer than two places can be found, or if drawing fails for any reason. Never throws, so a PDF is never lost over it.
+   */
+  private buildRouteMapSrc(plan: RoutePlanInput | null, sortedDays: ItineraryDay[]): string | null {
+    try {
+      let stops = routeFromPlan(plan);
+      if (stops.length < 2) {
+        stops = routeFromDays(
+          sortedDays.map((d) => ({
+            title: d.title,
+            activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
+          })),
+        );
+      }
+      const svg = buildRouteMapSvg(stops);
+      return svg ? routeMapDataUri(svg) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * The three opening sections shared by BOTH the Descriptive and the Client
    * Itinerary body, in order:
    *   1. Namaste from Nepal — two-column CHN intro page (buildChnIntroHtml)
    *   2. Trip Summary       — AI-written from the plan page's days (day
    *                           titles + activity titles); falls back to a
    *                           built-in paragraph when no ChatGPT key is
-   *                           configured or the call fails
-   *   3. Trip Highlights    — five AI-written titles summarising all plan-page day titles + items
+   *                           configured or the call fails. Its right-hand
+   *                           picture is the trip's route map, generated from
+   *                           the same days (buildRouteMapSrc).
+   *   3. Trip Highlights    — five AI-written titles summarising all plan-page day titles + items.
+   *                           Descriptive: starts right after the Trip Summary text, no photos.
    */
   private async buildOpeningSectionsHtml(
     itinerary: Itinerary,
@@ -1503,8 +1580,8 @@ export class ItineraryPdfService {
 
     // ── Trip Highlights — five AI-written titles summarising every plan-page day accordion title and its items ──
     // Client Itinerary (highlightsOnly): the page opens with the trip-details block (proposal file
-    // name, pax size, arrival / departure date) and has NO photos. Descriptive Itinerary: unchanged
-    // — the two photos on top, no details block.
+    // name, pax size, arrival / departure date) and has NO photos. Descriptive Itinerary: no photos and
+    // no details block — the section follows the Trip Summary text directly.
     // The AI call is started here and awaited below, so it runs in parallel with the Trip Summary /
     // Namaste calls. Any failure falls back to titles taken from the plan (never fails the PDF).
     const highlightsPromise = this.aiService
@@ -1520,12 +1597,7 @@ export class ItineraryPdfService {
       .catch(() => null);
     const renderHighlightsHtml = (aiTitles: string[] | null): string => {
       const highlightBlocks = buildHighlightBlocksHtml(aiTitles ?? fallbackHighlightTitles(sortedDays));
-      const highlightsTopHtml = opts.highlightsOnly
-        ? this.buildClientTripDetailsHtml(itinerary, sortedDays)
-        : `<div class="chn-highlights-photos">
-          <figure class="chn-highlights-photo chn-highlights-photo-left"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_LEFT_SRC}" alt="Community kitchen"></figure>
-          <figure class="chn-highlights-photo chn-highlights-photo-right"><img class="chn-highlights-img" src="${HIGHLIGHTS_PHOTO_RIGHT_SRC}" alt="Guest with women entrepreneur"></figure>
-        </div>`;
+      const highlightsTopHtml = opts.highlightsOnly ? this.buildClientTripDetailsHtml(itinerary, sortedDays) : '';
       return `
       <div class="chn-highlights">
         ${highlightsTopHtml}
@@ -1539,7 +1611,7 @@ export class ItineraryPdfService {
     if (opts.highlightsOnly) return renderHighlightsHtml(await highlightsPromise);
 
     // ── Trip Summary + Namaste intro (both AI-written, generated together) ──
-    const [aiSummary, aiCountry, aiHighlights] = await Promise.all([
+    const [aiSummary, aiCountry, aiHighlights, aiRoutePlan] = await Promise.all([
       this.aiService.generateTripSummary({
         title: itinerary.title ?? '',
         durationLabel: duration,
@@ -1562,8 +1634,22 @@ export class ItineraryPdfService {
         })
         .catch(() => null),
       highlightsPromise,
+      // The trip's route (ordered stops + how each leg is travelled), read by the AI from every day title and
+      // item — drawn as the route map beside the Trip Summary text.
+      this.aiService
+        .generateRouteMapPlan({
+          title: itinerary.title ?? '',
+          destination: itinerary.destination ?? null,
+          days: sortedDays.map((d) => ({
+            dayNumber: d.dayNumber,
+            title: (d.title ?? '').trim(),
+            activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
+          })),
+        })
+        .catch(() => null),
     ]);
     const namasteCountry: NamasteCountry = aiCountry ?? guessNamasteCountry(itinerary, sortedDays);
+    const routeMapSrc = this.buildRouteMapSrc(aiRoutePlan, sortedDays);
     const highlightsHtml = renderHighlightsHtml(aiHighlights);
 
     let summaryBodyHtml: string;
@@ -1589,9 +1675,12 @@ export class ItineraryPdfService {
             <h2 class="chn-summary-title">Trip <em>Summary</em></h2>
             ${summaryBodyHtml}
           </div>
-          <figure class="chn-summary-photo-tall"><img class="chn-summary-img" src="${SUMMARY_PHOTO_TALL_SRC}" alt="Prayer wheels"></figure>
+          ${
+            routeMapSrc
+              ? `<figure class="chn-summary-photo-tall"><img class="chn-summary-img" src="${routeMapSrc}" alt="Trip route map"></figure>`
+              : `<figure class="chn-summary-photo-tall chn-photo-off"><img class="chn-summary-img" src="${PHOTO_OFF_SRC}" alt="Trip route map"></figure>`
+          }
         </div>
-        <figure class="chn-summary-photo-wide"><img class="chn-summary-img" src="${SUMMARY_PHOTO_WIDE_SRC}" alt="Community hosts crafting"></figure>
       </div>
 
       ${highlightsHtml}
@@ -1659,9 +1748,12 @@ export class ItineraryPdfService {
                 })
                 .join('')
             : '<p>No meals</p>';
+          // Transport pick-up time: its own row after Meals Included, only on a day whose transport has one.
+          const pickupTimes = dayTransportPickupTimes(day, resolved?.serviceById);
+          const pickupRowHtml = pickupTimes.length ? row('Pick up time:', `<p>${escapeHtml(pickupTimes.join(', '))}</p>`) : '';
           return `<div class="chn-itin-day"><div class="chn-itin-daylabel">Day ${String(day.dayNumber).padStart(2, '0')}:</div><div class="chn-itin-body">${
             headText ? `<div class="chn-itin-head">${escapeHtml(headText)}</div>` : ''
-          }${row('Activity of the day:', actHtml)}${row('Accommodation:', accHtml)}${row('Room Category:', roomHtml)}${row('Meals Included:', mealsHtml)}</div></div>`;
+          }${row('Activity of the day:', actHtml)}${row('Accommodation:', accHtml)}${row('Room Category:', roomHtml)}${row('Meals Included:', mealsHtml)}${pickupRowHtml}</div></div>`;
         })
         .join('');
       return `<div class="chn-itin"><div class="chn-itin-title">Itinerary:</div>${blocks}</div>`;
@@ -1735,8 +1827,13 @@ export class ItineraryPdfService {
           const ai = dayOptions.narratives?.get(day.dayNumber);
           return ai && ai.length ? ai : fallbackDayNarrative(buildDayItemDescriptions(day, resolved));
         })();
-        const narrativeHtml = paragraphs.length
-          ? `<div class="chn-dd-body">${paragraphs.map((t) => `<p>${escapeHtml(t)}</p>`).join('')}</div>`
+        // Transport pick-up time, on its own line at the end of the day (only when the day has one).
+        const pickupTimes = dayTransportPickupTimes(day, resolved?.serviceById);
+        const pickupLineHtml = pickupTimes.length
+          ? `<p><strong>Pick up time:</strong> ${escapeHtml(pickupTimes.join(', '))}</p>`
+          : '';
+        const narrativeHtml = paragraphs.length || pickupLineHtml
+          ? `<div class="chn-dd-body">${paragraphs.map((t) => `<p>${escapeHtml(t)}</p>`).join('')}${pickupLineHtml}</div>`
           : '';
 
         const blockHtml =
@@ -1815,6 +1912,8 @@ export class ItineraryPdfService {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const agentNames = await this.resolveAgentNames(itinerary);
     const nprPerUsd = await this.resolveNprPerUsd();
+    const transportServiceById = await this.resolveTransportServices(sortedDays);
+    const dayByNumber = new Map(sortedDays.map((d) => [d.dayNumber, d] as const));
 
     const fmtDate = (iso: string | null): string => {
       const d = parseIsoDateUtc(iso);
@@ -1827,7 +1926,15 @@ export class ItineraryPdfService {
       .map((row) => {
         // ITINERARY/ACTIVITY: just the day accordion's title (same as the Trip Overview of the other versions).
         const overviewTitle = dayAccordionTitle(row.title);
-        const activityHtml = lines(overviewTitle ? [escapeHtml(overviewTitle)] : [], '&nbsp;');
+        // Transport pick-up time: last line of the cell, only on a day whose transport has one.
+        const pickupTimes = dayTransportPickupTimes(dayByNumber.get(row.dayNumber), transportServiceById);
+        const activityHtml = lines(
+          [
+            ...(overviewTitle ? [escapeHtml(overviewTitle)] : []),
+            ...(pickupTimes.length ? [`<strong>Pick up time:</strong> ${escapeHtml(pickupTimes.join(', '))}`] : []),
+          ],
+          '&nbsp;',
+        );
 
         const stayParts: string[] = [];
         for (const stay of row.stays) {
@@ -1879,7 +1986,7 @@ export class ItineraryPdfService {
       <h2>Services Included in the <em>Package</em></h2>
       ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
 
-      <h2>Services Excluded in the <em>Package</em></h2>
+      <h2 class="chn-excluded-title">Services Excluded in the <em>Package</em></h2>
       ${SERVICES_EXCLUDED_LIST_HTML}
     `;
   }
@@ -1943,7 +2050,7 @@ export class ItineraryPdfService {
       <h2>Services Included in the <em>Package</em></h2>
       ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
 
-      <h2>Services Excluded in the <em>Package</em></h2>
+      <h2 class="chn-excluded-title">Services Excluded in the <em>Package</em></h2>
       ${SERVICES_EXCLUDED_LIST_HTML}
 
       ${RMT_GENERAL_INFO_HTML}
@@ -2526,15 +2633,38 @@ export class ItineraryPdfService {
       object-position: center top;
     }
 
+    /* Namaste photo: a direct child of .chn-namaste, so it sits under BOTH text columns and runs the full page width.
+       (Pages saved before this change keep the photo inside the left column and use the rules above.) */
+    .chn-namaste:has(> figure.chn-namaste-photo:not(.chn-photo-off)) {
+      display: flex;
+      flex-direction: column;
+      min-height: 755px;
+    }
+    .chn-namaste:has(> figure.chn-namaste-photo) > .chn-namaste-cols {
+      min-height: 0;
+      flex: 0 0 auto;
+    }
+    .chn-namaste > figure.chn-namaste-photo {
+      flex: 1 1 auto;
+      position: relative;
+      min-height: 260px;
+      margin: 16px 0 0;
+      overflow: hidden;
+    }
+    .chn-namaste > figure.chn-namaste-photo img.chn-namaste-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
     /* ── "Trip Summary" page (see buildOpeningSectionsHtml) ─────────────────── */
     .chn-summary {
       font-family: "Playfair Display", Georgia, "Times New Roman", serif;
       color: #000;
       break-before: page;
-      break-after: page;
       break-inside: avoid;
       page-break-before: always;
-      page-break-after: always;
       page-break-inside: avoid;
     }
     .chn-summary .chn-summary-top {
@@ -2568,16 +2698,10 @@ export class ItineraryPdfService {
       margin: 0 0 16px;
     }
     .chn-summary figure.chn-summary-photo-tall {
-      flex: 0 0 300px;
-      width: 300px;
-      height: 560px;
+      flex: 0 0 340px;
+      width: 340px;
+      height: 300px;
       margin: 0;
-      overflow: hidden;
-    }
-    .chn-summary figure.chn-summary-photo-wide {
-      width: 100%;
-      height: 240px;
-      margin: 26px 0 0;
       overflow: hidden;
     }
     .chn-summary img.chn-summary-img {
@@ -2598,26 +2722,14 @@ export class ItineraryPdfService {
       page-break-before: always;
       page-break-after: always;
     }
-    .chn-highlights .chn-highlights-photos {
-      display: flex;
-      gap: 10px;
-      height: 215px;
-    }
-    .chn-highlights figure.chn-highlights-photo {
-      margin: 0;
-      overflow: hidden;
-      height: 100%;
-    }
-    .chn-highlights figure.chn-highlights-photo-left { flex: 0 0 40%; }
-    .chn-highlights figure.chn-highlights-photo-right { flex: 1 1 0; }
-    .chn-highlights img.chn-highlights-img {
-      display: block;
-      width: 100%;
-      height: 100%;
-      max-width: none;
-      object-fit: cover;
+    /* Descriptive itinerary: Trip Highlights starts right after the Trip Summary text, not on a new page. */
+    .chn-summary + .chn-highlights {
+      break-before: auto;
+      page-break-before: auto;
     }
     .chn-highlights h2.chn-highlights-title {
+      break-after: avoid;
+      page-break-after: avoid;
       font-family: "Playfair Display", Georgia, "Times New Roman", serif;
       font-size: 34px;
       font-weight: 700;
@@ -2943,27 +3055,27 @@ export class ItineraryPdfService {
     img[src*="chn-upload-placeholder"] { visibility: hidden; }
 
     /* Namaste from Nepal: no photo -> the two text columns become one balanced two-column flow. */
-    .chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) {
+    .chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off),
+    .chn-namaste:has(> figure.chn-namaste-photo.chn-photo-off) .chn-namaste-cols {
       display: block;
       column-count: 2;
       column-gap: 30px;
       min-height: 0;
     }
-    .chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col {
+    .chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col,
+    .chn-namaste:has(> figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col {
       display: contents;
     }
 
-    /* Trip Summary: tall photo off -> the text runs the full width; wide photo off -> its frame is gone. */
+    /* Trip Summary: route map / photo off -> the text runs the full width. */
     .chn-summary .chn-summary-top:has(figure.chn-summary-photo-tall.chn-photo-off) .chn-summary-text {
       flex: 1 1 100%;
     }
 
-    /* Trip Highlights: both photos off -> no photo band; one off -> the other takes the full width. */
-    .chn-highlights .chn-highlights-photos:not(:has(figure.chn-highlights-photo:not(.chn-photo-off))) {
-      display: none;
-    }
-    .chn-highlights .chn-highlights-photos:has(figure.chn-highlights-photo.chn-photo-off) figure.chn-highlights-photo:not(.chn-photo-off) {
-      flex: 1 1 100%;
+    /* Older saved bodies may still hold the removed Trip Summary wide photo / Trip Highlights photo band — never show them. */
+    .chn-summary figure.chn-summary-photo-wide,
+    .chn-highlights .chn-highlights-photos {
+      display: none !important;
     }
 
     /* Why travel with us: photo off -> that row's text spans the full width (the flex text box already grows). */
@@ -3032,6 +3144,11 @@ export class ItineraryPdfService {
        table (one row per person in the group) it is what left the title
        alone on a page with the table pushed to the next one. The table itself
        still splits row by row and repeats its header. */
+    /* "Services Excluded" always starts on a new page, never straight after "Services Included". */
+    h2.chn-excluded-title {
+      break-before: page;
+      page-break-before: always;
+    }
     h2.chn-quotes-title {
       break-before: page;
       page-break-before: always;
@@ -3395,7 +3512,7 @@ export class ItineraryPdfService {
       <h2>Services Included in the <em>Package</em></h2>
       ${this.buildServicesIncludedHtml(itinerary, sortedDays, agentNames, nprPerUsd)}
 
-      <h2>Services Excluded in the <em>Package</em></h2>
+      <h2 class="chn-excluded-title">Services Excluded in the <em>Package</em></h2>
       ${SERVICES_EXCLUDED_LIST_HTML}
     `;
   }
@@ -3490,7 +3607,7 @@ export class ItineraryPdfService {
   private resolveBodyHtmlForRender(bodyHtml: string): string {
     return rewriteHtmlImgSrcsForRender(
       resolveNamastePhotoForRender(resolveWeatherImageForRender(
-        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(markEmptyPhotoFramesOff(stripWeatherInformationSection(bodyHtml || ''))))),
+        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(markEmptyPhotoFramesOff(stripWeatherInformationSection(markServicesExcludedTitle(bodyHtml || '')))))),
       )),
     );
   }

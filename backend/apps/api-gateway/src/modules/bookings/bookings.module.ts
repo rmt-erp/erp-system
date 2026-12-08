@@ -15,6 +15,7 @@ import { BookingAgentEmailController } from './controllers/booking-agent-email.c
 import { BookingBlockWorkflowController } from './controllers/booking-block-workflow.controller';
 import { BookingMemosController } from './controllers/booking-memos.controller';
 import { BookingLegacyNightsController } from './controllers/booking-legacy-nights.controller';
+import { GuidePlanningController } from './controllers/guide-planning.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -42,6 +43,7 @@ import { BookingAgentTeamAccessService } from './services/booking-agent-team-acc
 import { BookingSectionTaskAccessService } from './services/booking-section-task-access.service';
 import { BookingTablePermissionService } from './services/booking-table-permission.service';
 import { BookingMemoService } from './services/booking-memo.service';
+import { GuidePlanningService } from './services/guide-planning.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -135,7 +137,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -168,6 +170,8 @@ import { NotificationsModule } from '@app/notification';
         BookingTablePermissionService,
         // Memo tab on the booking page (titled notes with the date they were saved).
         BookingMemoService,
+        // Guide Planning sheet (Bookings → Guide Planning): read-only, one row per booking with its planned guides.
+        GuidePlanningService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingAutoConfirmService, BookingSectionTaskAccessService],
 })

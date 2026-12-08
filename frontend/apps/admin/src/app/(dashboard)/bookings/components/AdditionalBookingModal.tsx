@@ -1314,7 +1314,7 @@ export function AdditionalBookingModal({
 
   /**
    * The date the Pre night / Post night form starts on. Pre night: the day before the arrival date, or before the earliest
-   * pre night already in the booking or on the "To be added" list. Post night: the day after the departure date, or after the
+   * pre night already in the booking or on the "To be added" list. Post night: the departure date itself, or the day after the
    * last night of the latest post night in the booking / on the list. (Arrival date = booking.departureDate, departure date =
    * booking.returnDate.)
    */
@@ -1328,8 +1328,10 @@ export function AdditionalBookingModal({
       const earliest = spans.map((s) => s.date).sort()[0] ?? (isIsoDate(day(booking.departureDate)) ? day(booking.departureDate) : '');
       return earliest ? addDaysIso(earliest, -1) : '';
     }
-    const latest = spans.map((s) => addDaysIso(s.date, s.nights - 1)).sort().pop() ?? (isIsoDate(day(booking.returnDate)) ? day(booking.returnDate) : '');
-    return latest ? addDaysIso(latest, 1) : '';
+    const latest = spans.map((s) => addDaysIso(s.date, s.nights - 1)).sort().pop();
+    if (latest) return addDaysIso(latest, 1);
+    // The first post night starts ON the departure date.
+    return isIsoDate(day(booking.returnDate)) ? day(booking.returnDate) : '';
   };
 
   const pendingList =

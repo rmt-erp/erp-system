@@ -629,15 +629,38 @@ a { color: inherit; }
   object-position: center top;
 }
 
+/* Namaste photo: a direct child of .chn-namaste, so it sits under BOTH text columns and runs the full page width.
+   (Pages saved before this change keep the photo inside the left column and use the rules above.) */
+.chn-namaste:has(> figure.chn-namaste-photo:not(.chn-photo-off)) {
+  display: flex;
+  flex-direction: column;
+  min-height: 755px;
+}
+.chn-namaste:has(> figure.chn-namaste-photo) > .chn-namaste-cols {
+  min-height: 0;
+  flex: 0 0 auto;
+}
+.chn-namaste > figure.chn-namaste-photo {
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 260px;
+  margin: 16px 0 0;
+  overflow: hidden;
+}
+.chn-namaste > figure.chn-namaste-photo img.chn-namaste-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
 /* ── "Trip Summary" page (see buildOpeningSectionsHtml) ─────────────────── */
 .chn-summary {
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
   color: #000;
   break-before: page;
-  break-after: page;
   break-inside: avoid;
   page-break-before: always;
-  page-break-after: always;
   page-break-inside: avoid;
 }
 .chn-summary .chn-summary-top {
@@ -671,16 +694,10 @@ a { color: inherit; }
   margin: 0 0 16px;
 }
 .chn-summary figure.chn-summary-photo-tall {
-  flex: 0 0 300px;
-  width: 300px;
-  height: 560px;
+  flex: 0 0 340px;
+  width: 340px;
+  height: 300px;
   margin: 0;
-  overflow: hidden;
-}
-.chn-summary figure.chn-summary-photo-wide {
-  width: 100%;
-  height: 240px;
-  margin: 26px 0 0;
   overflow: hidden;
 }
 .chn-summary img.chn-summary-img {
@@ -701,26 +718,14 @@ a { color: inherit; }
   page-break-before: always;
   page-break-after: always;
 }
-.chn-highlights .chn-highlights-photos {
-  display: flex;
-  gap: 10px;
-  height: 215px;
-}
-.chn-highlights figure.chn-highlights-photo {
-  margin: 0;
-  overflow: hidden;
-  height: 100%;
-}
-.chn-highlights figure.chn-highlights-photo-left { flex: 0 0 40%; }
-.chn-highlights figure.chn-highlights-photo-right { flex: 1 1 0; }
-.chn-highlights img.chn-highlights-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  object-fit: cover;
+/* Descriptive itinerary: Trip Highlights starts right after the Trip Summary text, not on a new page. */
+.chn-summary + .chn-highlights {
+  break-before: auto;
+  page-break-before: auto;
 }
 .chn-highlights h2.chn-highlights-title {
+  break-after: avoid;
+  page-break-after: avoid;
   font-family: "Playfair Display", Georgia, "Times New Roman", serif;
   font-size: 34px;
   font-weight: 700;
@@ -1053,27 +1058,27 @@ a { color: inherit; }
 figure.chn-photo-off { display: none !important; }
 
 /* Namaste from Nepal: no photo -> the two text columns become one balanced two-column flow. */
-.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) {
+.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off),
+.chn-namaste:has(> figure.chn-namaste-photo.chn-photo-off) .chn-namaste-cols {
   display: block;
   column-count: 2;
   column-gap: 30px;
   min-height: 0;
 }
-.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col {
+.chn-namaste .chn-namaste-cols:has(figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col,
+.chn-namaste:has(> figure.chn-namaste-photo.chn-photo-off) .chn-namaste-col {
   display: contents;
 }
 
-/* Trip Summary: tall photo off -> the text runs the full width; wide photo off -> its frame is gone. */
+/* Trip Summary: route map / photo off -> the text runs the full width. */
 .chn-summary .chn-summary-top:has(figure.chn-summary-photo-tall.chn-photo-off) .chn-summary-text {
   flex: 1 1 100%;
 }
 
-/* Trip Highlights: both photos off -> no photo band; one off -> the other takes the full width. */
-.chn-highlights .chn-highlights-photos:not(:has(figure.chn-highlights-photo:not(.chn-photo-off))) {
-  display: none;
-}
-.chn-highlights .chn-highlights-photos:has(figure.chn-highlights-photo.chn-photo-off) figure.chn-highlights-photo:not(.chn-photo-off) {
-  flex: 1 1 100%;
+/* Older saved bodies may still hold the removed Trip Summary wide photo / Trip Highlights photo band — never show them. */
+.chn-summary figure.chn-summary-photo-wide,
+.chn-highlights .chn-highlights-photos {
+  display: none !important;
 }
 
 /* Why travel with us: photo off -> that row's text spans the full width (the flex text box already grows). */
@@ -1142,6 +1147,11 @@ p + h2, ul + h2, ol + h2 { margin-top: 30px; }
    (one row per person in the group) it is what left the title alone on a page
    with the table pushed to the next one. The table itself still splits row
    by row and repeats its header. */
+/* "Services Excluded" always starts on a new page, never straight after "Services Included". */
+h2.chn-excluded-title {
+  break-before: page;
+  page-break-before: always;
+}
 h2.chn-quotes-title {
   break-before: page;
   page-break-before: always;

@@ -176,6 +176,13 @@ export const navLinks: NavLink[] = [
         href: "/bookings/new",
         requiredPermission: "bookings.create",
       },
+      {
+        // View-only monthly guide allocation sheet built from every booking's itinerary.
+        id: "guide-planning",
+        name: "Guide Planning",
+        href: "/bookings/guide-planning",
+        requiredPermission: "bookings.view",
+      },
     ],
   },
 
