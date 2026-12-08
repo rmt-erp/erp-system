@@ -36,7 +36,7 @@ import { bookingDisplayRef } from '../utils/block-workflow.util';
 import { AmendLineNotice, describeNotice, taskCoversLine } from '../utils/booking-amend-lines.util';
 import { BookingOperationAccessService } from './booking-operation-access.service';
 
-type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed' | 'system_due' | 'line_amended';
+type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed' | 'system_due' | 'line_amended' | 'pickup_changed';
 
 /** "partially_paid" → "Partially paid", "wait_listed" → "Wait listed". Empty / null → null. */
 export const prettyStatus = (s?: string | null): string | null =>
@@ -1265,6 +1265,53 @@ export class BookingTaskService {
     }
   }
 
+  /**
+   * The pick-up time of a transport line was changed on the booking's Itinerary table.
+   *
+   * Told: every non-cancelled Transport task of the booking — its creator, everyone it is assigned to AND every
+   * member of the department(s) it was routed to (so the whole Transport team hears about it) — minus the person who
+   * made the change, each person once. A line is also written into each task's thread, which is what shows the task
+   * as "New activity" on My Tasks and the Department Dashboard. Best-effort: never throws, never blocks the save.
+   */
+  async notifyTransportPickupChange(
+    p: { bookingId: string; lineLabel: string; from?: string | null; to: string | null; reset?: boolean },
+    user?: RequestUser | null,
+  ): Promise<void> {
+    try {
+      const sections = sectionsMatching('transport');
+      const tasks = (await this.repo.find({ where: { bookingId: p.bookingId }, order: { createdAt: 'ASC' } })).filter(
+        (t) => !!t.section && (sections as string[]).includes(t.section) && t.status !== BookingTaskStatus.CANCELLED,
+      );
+      if (tasks.length === 0) return;
+
+      const summary = p.reset
+        ? `${p.lineLabel}: pickup time reset to default${p.to ? ` (${p.from && p.from !== p.to ? `${p.from} → ${p.to}` : p.to})` : ''}`
+        : p.from && p.from !== p.to
+          ? `${p.lineLabel}: pickup time amended ${p.from} → ${p.to}`
+          : `${p.lineLabel}: pickup time set to ${p.to}`;
+      const actor = fullName(user) ?? 'Someone';
+      const told = new Set<string>();
+
+      for (const task of tasks) {
+        await this.addSystemLine(task, `${actor} updated the transport pickup time — ${summary}`, user);
+
+        const audience = new Set<string>([...(task.assignees ?? []).map((a) => a.id), ...(task.assigneeId ? [task.assigneeId] : [])]);
+        if (task.authorId) audience.add(task.authorId);
+        for (const id of await this.departmentMemberIds(task.departmentIds ?? [])) audience.add(id);
+
+        const ids = await this.notify(task, 'pickup_changed', user ?? undefined, {
+          recipients: [...audience],
+          allowDepartment: true,
+          excerpt: excerpt(summary, 240),
+          exclude: told,
+        });
+        ids.forEach((id) => told.add(id));
+      }
+    } catch (err) {
+      this.logger.warn(`notifyTransportPickupChange failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
+    }
+  }
+
   /** The booking as a whole changed status (Confirmed, Cancelled …) — everyone on any open task of the booking is told. */
   async notifyBookingStatusChange(
     p: { bookingId: string; from?: string | null; to: string },
@@ -1566,6 +1613,13 @@ export class BookingTaskService {
         type: 'booking_task_vendor_response',
         title: `${sectionLabel ?? 'Vendor'} request on ${bookingLabel}: ${opts.excerpt?.split(' — ')[0] ?? 'updated'}`,
         message: `${actorName}${task.itineraryTitle ? ` · ${task.itineraryTitle}` : ''}${opts.excerpt?.includes(' — ') ? ` — ${opts.excerpt.split(' — ').slice(1).join(' — ')}` : ''}`,
+      },
+      // The pick-up time of a transport line was changed. Same notification type as a status change, so it shows in the
+      // bell, Task Updates, My Tasks and the dashboard like any other task update.
+      pickup_changed: {
+        type: 'booking_task_status_changed',
+        title: `Transport pickup time updated · Booking file ${bookingRef}`,
+        message: `${actorName} · ${opts.excerpt ?? dept}`,
       },
       // A booking amendment added / updated / removed lines the recipient's department looks after. Reuses the
       // 'status_changed' notification type so it shows in the bell, Task Updates and My Tasks like any other task update.

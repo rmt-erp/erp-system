@@ -11,7 +11,7 @@ import {
 import { Booking } from '../entities/booking.entity';
 import { BookingRevision } from '../entities/booking-revision.entity';
 import { isReadyToConfirm } from '../utils/booking-confirm-readiness.util';
-import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
+import { CreateSupplierStatusDto, UpdateSupplierStatusDto, UpdateTransportPickupTimeDto } from '../dto/supplier-status.dto';
 import { BookingStatus } from '../entities/booking.entity';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingSectionTaskAccessService } from './booking-section-task-access.service';
@@ -91,6 +91,44 @@ export class BookingSupplierStatusService {
     if (dto.supplierName !== undefined && row.supplierType !== SupplierType.GUIDE) {
       throw new BadRequestException('The guide can only be changed on a guide line');
     }
+  }
+
+  /**
+   * Who may change the pick-up time of a transport line: the same people who work the Transport band (the Transport
+   * department, an admin-tier role, or someone holding an open Transport task on this booking). Only transport lines
+   * have a pick-up time.
+   */
+  async assertMayWorkPickupTime(
+    bookingId: string,
+    id: string,
+    user?: { id?: string; roles?: string[] } | null,
+  ): Promise<void> {
+    await this.assertMayChangeStatus(bookingId, id, user);
+    const row = await this.repo.findOne({ where: { id, bookingId } });
+    if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+    if (row.supplierType !== SupplierType.TRANSPORT) {
+      throw new BadRequestException('A pick-up time can only be set on a transport line');
+    }
+  }
+
+  /**
+   * Saves the pick-up time of one transport line. Returns the saved row and the time the table showed before
+   * (`previousPickupTime` from the caller, else the time saved on the line), so the change can be reported.
+   */
+  async setPickupTime(
+    bookingId: string,
+    id: string,
+    dto: UpdateTransportPickupTimeDto,
+    userId?: string,
+  ): Promise<{ row: BookingSupplierStatus; previous: string | null }> {
+    const row = await this.repo.findOne({ where: { id, bookingId } });
+    if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+    const previous = dto.previousPickupTime ?? row.pickupTime ?? null;
+    // null = reset: drop this booking's own time so the transport service's default applies again.
+    row.pickupTime = dto.pickupTime ?? null;
+    row.pickupTimeServiceId = dto.pickupTime && dto.serviceId ? String(dto.serviceId) : null;
+    row.updatedBy = userId ?? row.updatedBy;
+    return { row: await this.repo.save(row), previous };
   }
 
   /**

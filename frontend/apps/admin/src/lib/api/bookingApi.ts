@@ -479,6 +479,10 @@ export interface BookingSupplierStatus {
   ttlDate?: string | null;
   /** Transport — vehicle number + road captain per booked vehicle. */
   vehicleAssignments?: VehicleAssignment[] | null;
+  /** Transport — pick-up time ("HH:mm") set for THIS booking's line; null = the service's own pick-up time applies. */
+  pickupTime?: string | null;
+  /** Transport — the service `pickupTime` was set for (ignored if the line's service has changed since). */
+  pickupTimeServiceId?: string | null;
   confirmedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1235,6 +1239,26 @@ export const bookingApi = {
   ) =>
     apiClient
       .patch<BookingSupplierStatus>(`/bookings/${bookingId}/itinerary-table/suppliers/${id}`, payload)
+      .then((r) => r.data),
+
+  /**
+   * Change the pick-up time of ONE transport line of this booking (the transport service itself is not touched) and
+   * notify the people on the booking's Transport task(s). Works on a confirmed booking too.
+   */
+  updateTransportPickupTime: (
+    bookingId: string,
+    id: string,
+    payload: {
+      /** "HH:mm", or null to reset the line to the transport service's own pick-up time. */
+      pickupTime: string | null;
+      previousPickupTime?: string | null;
+      serviceId?: string | null;
+      /** On a reset: the service's own time the line goes back to (wording of the notification only). */
+      defaultPickupTime?: string | null;
+    },
+  ) =>
+    apiClient
+      .patch<BookingSupplierStatus>(`/bookings/${bookingId}/itinerary-table/suppliers/${id}/pickup-time`, payload)
       .then((r) => r.data),
 
   removeSupplier: (bookingId: string, id: string) =>
