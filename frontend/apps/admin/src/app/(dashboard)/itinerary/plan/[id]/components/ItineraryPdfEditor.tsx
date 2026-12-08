@@ -531,10 +531,48 @@ function getPreviewSyncBlocks(previewEl: HTMLElement): HTMLElement[] {
   const blocks: HTMLElement[] = [];
   previewEl.querySelectorAll<HTMLElement>('.pagedjs_page_content').forEach((page) => {
     Array.from(page.querySelectorAll<HTMLElement>(SYNC_BLOCK_SELECTOR))
-      .filter((el) => !hasMatchingBlockAncestor(el, page))
+      // A paragraph / list item / table that Paged.js split across two pages exists TWICE in the preview
+      // (the first part and a continuation carrying data-split-from) but only once in the editor. Counting
+      // the continuation shifted every later block by one, so the panels drifted further apart the more
+      // splits there were — it is skipped so the two lists stay 1:1.
+      .filter((el) => !el.hasAttribute('data-split-from') && !hasMatchingBlockAncestor(el, page))
       .forEach((el) => blocks.push(el));
   });
   return blocks;
+}
+
+/** False for an element that takes no space (display:none), whose getBoundingClientRect() is all zeros. */
+function hasLayoutBox(el: Element): boolean {
+  return el.getClientRects().length > 0;
+}
+
+/** Tag + the start of the text — enough to tell whether two blocks are the "same" content. */
+function blockSignature(el: HTMLElement): string {
+  return `${el.tagName}:${(el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}`;
+}
+
+/** The block in `toBlocks` that matches `fromBlock` (at position `index` in its own list). Normally that is
+ *  simply the block at the same index; if its content doesn't match (the two lists got out of step), the
+ *  nearest block with the same tag and text is used instead. A block that takes no space is never returned —
+ *  the closest visible neighbour (next, else previous) stands in for it. */
+function pickTargetBlock(toBlocks: HTMLElement[], index: number, fromBlock: HTMLElement): HTMLElement {
+  const start = Math.min(index, toBlocks.length - 1);
+  let pick = start;
+  const wanted = blockSignature(fromBlock);
+  if (blockSignature(toBlocks[start]) !== wanted) {
+    for (let d = 1; d <= 300; d++) {
+      const lo = start - d;
+      const hi = start + d;
+      if (hi < toBlocks.length && blockSignature(toBlocks[hi]) === wanted && hasLayoutBox(toBlocks[hi])) { pick = hi; break; }
+      if (lo >= 0 && blockSignature(toBlocks[lo]) === wanted && hasLayoutBox(toBlocks[lo])) { pick = lo; break; }
+      if (hi >= toBlocks.length && lo < 0) break;
+    }
+  }
+  if (!hasLayoutBox(toBlocks[pick])) {
+    for (let i = pick + 1; i < toBlocks.length; i++) if (hasLayoutBox(toBlocks[i])) return toBlocks[i];
+    for (let i = pick - 1; i >= 0; i--) if (hasLayoutBox(toBlocks[i])) return toBlocks[i];
+  }
+  return toBlocks[pick];
 }
 
 /** `el`'s top position in `container`'s own content space — the scrollTop
@@ -556,6 +594,8 @@ function findScrollAnchor(blocks: HTMLElement[], container: HTMLElement): { inde
   const scrollTop = container.scrollTop;
   let index = 0;
   for (let i = 0; i < blocks.length; i++) {
+    // A block with no layout box (display:none — e.g. a hidden empty photo frame) has no real position.
+    if (!hasLayoutBox(blocks[i])) continue;
     if (topInContainerSpace(blocks[i], container) <= scrollTop) {
       index = i;
     } else {
@@ -592,7 +632,7 @@ function syncScrollByContent(
     return;
   }
   const { index, fraction } = findScrollAnchor(fromBlocks, from);
-  const target = toBlocks[Math.min(index, toBlocks.length - 1)];
+  const target = pickTargetBlock(toBlocks, index, fromBlocks[index]);
   const targetTop = topInContainerSpace(target, to);
   const targetHeight = target.getBoundingClientRect().height;
   to.scrollTop = targetTop + fraction * targetHeight;

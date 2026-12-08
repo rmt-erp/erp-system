@@ -90,8 +90,12 @@ const FOOTER_STRIP = () => assetDataUri('footer-strip.jpg', 'image/jpeg');
 const WEATHER_GRAPHIC = () => assetDataUri('weather.png', 'image/png');
 // Background photo shown on the cover when no cover image has been uploaded.
 const COVER_DEFAULT_BG = () => assetDataUri('cover-bg-default.jpg', 'image/jpeg');
-// Height of the cover photo band — must match PHOTO_H in ItineraryCoverPreview.tsx.
-const COVER_PHOTO_HEIGHT = 580;
+// Grey italic route line under the cover title — hidden. Set to true to bring it back (also set
+// SHOW_COVER_SUBTITLE in ItineraryCoverPreview.tsx).
+const SHOW_COVER_SUBTITLE = false;
+// Height of the cover photo band — must match PHOTO_H in ItineraryCoverPreview.tsx
+// (650 with the proposal block and no subtitle, 580 when the subtitle is shown).
+const COVER_PHOTO_HEIGHT = SHOW_COVER_SUBTITLE ? 580 : 650;
 
 // Top page margin reserved for the repeating header (orange bar + logos). Logos
 // are 52px tall, so with the 10px orange bar this leaves ~34px of clear space
@@ -576,6 +580,81 @@ function buildDayItemDescriptions(day: any, resolved: ResolvedDescriptions | nul
   return out;
 }
 
+/**
+ * Same items, same order and same de-dupe as buildDayItemDescriptions(), but as the item's TITLE (the
+ * name the plan page's day accordion shows for it) instead of its description. Used by the Client
+ * Itinerary's "Activity of the day:" line. Activity suppliers show their activity name (falling back
+ * to the vendor name); custom items typed on the plan page come first, exactly as in the description list.
+ */
+function buildDayItemTitles(day: any): string[] {
+  const clean = (v: unknown): string => String(v ?? '').replace(/\r/g, '').trim();
+  const items: { id: string; title: string }[] = [];
+  const add = (id: string, title: unknown) => {
+    const t = clean(title);
+    if (t) items.push({ id, title: t });
+  };
+
+  for (const h of (day?.hotelSelections ?? []) as any[]) {
+    if (!h?.vendorId) continue;
+    add(h._instanceKey ? `h-${h._instanceKey}` : `h-${h.vendorId}`, h.vendorName);
+  }
+  for (const t of (day?.transportSelections ?? []) as any[]) {
+    if (!t?.vendorId) continue;
+    add(t._instanceKey ? `t-${t._instanceKey}` : `t-${t.vendorId}`, t.vendorName);
+  }
+  for (const a of (day?.airlineSelections ?? []) as any[]) {
+    if (!a?.vendorId) continue;
+    add(a._instanceKey ? `a-${a._instanceKey}` : `a-${a.vendorId}`, a.vendorName);
+  }
+  for (const g of (day?.guideSelections ?? []) as any[]) {
+    if (!g?.serviceId) continue;
+    add(g._instanceKey ? `g-${g._instanceKey}` : `g-${g.serviceId}`, g.serviceName);
+  }
+  for (const p of (day?.permitSelections ?? []) as any[]) {
+    if (!p?.serviceId) continue;
+    add(p._instanceKey ? `p-${p._instanceKey}` : `p-${p.serviceId}`, p.serviceName);
+  }
+  for (const ac of (day?.activitySelections ?? []) as any[]) {
+    if (!ac?.activityId) continue;
+    add(ac._instanceKey ? `ac-${ac._instanceKey}` : `ac-${ac.activityId}`, ac.activityName);
+  }
+  for (const sup of (day?.activitySupplierSelections ?? []) as any[]) {
+    if (!sup?.vendorId) continue;
+    if (sup._isPartnerInbound === true) continue; // partner inbound is a commercial line, not an activity
+    const id = sup._instanceKey
+      ? `as-${sup._instanceKey}`
+      : sup._rateKey != null
+        ? `as-${sup.vendorId}-${sup._rateKey}`
+        : `as-${sup.vendorId}`;
+    add(id, sup.activityName || sup.vendorName);
+  }
+
+  const savedOrder: string[] | null | undefined = day?._itemOrder;
+  let ordered = items;
+  if (savedOrder && savedOrder.length > 0) {
+    const orderMap = new Map(savedOrder.map((id, idx) => [id, idx]));
+    ordered = [...items].sort((a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999));
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  // Custom items typed on the plan page (day.activities) come first.
+  for (const a of (day?.activities ?? []) as any[]) {
+    if (a?.type && a.type !== 'custom') continue;
+    const t = clean(a?.title);
+    if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+  }
+  const seenIds = new Set<string>();
+  for (const it of ordered) {
+    if (seenIds.has(it.id)) continue;
+    seenIds.add(it.id);
+    if (seen.has(it.title)) continue;
+    seen.add(it.title);
+    out.push(it.title);
+  }
+  return out;
+}
+
 function deriveNightsTable(days: any[]): Array<{ nights: number; destination: string; accommodation: string }> {
   const rows: Array<{ nights: number; destination: string; accommodation: string }> = [];
   let lastAccommodation: string | null = null;
@@ -908,6 +987,26 @@ function buildHighlightBlocksHtml(sortedDays: any[]): string {
     .join('');
 }
 
+
+/**
+ * Section photo slots (Namaste, Trip Summary, Trip Highlights, Why travel with us) that nobody uploaded a
+ * picture for still hold the editor's "Click to upload image" placeholder. In the PDF that placeholder is
+ * invisible but its frame kept its size, leaving a blank gap. Here every <figure> that only holds that
+ * placeholder gets the existing `chn-photo-off` class, so the print CSS hides the frame and lets the
+ * section's text reflow into the freed space (the same rules the "Hide image" toggle already uses).
+ * Frames with a real picture are never touched. Render-time only — the stored body keeps the placeholder.
+ */
+function markEmptyPhotoFramesOff(html: string): string {
+  if (!html || !html.includes('chn-upload-placeholder')) return html;
+  return html.replace(/<figure\b([^>]*)>([\s\S]*?)<\/figure>/gi, (whole, attrs: string, inner: string) => {
+    if (!/<img\b[^>]*chn-upload-placeholder/i.test(inner)) return whole;
+    if (/\bchn-photo-off\b/.test(attrs)) return whole;
+    if (/\bclass\s*=\s*"/i.test(attrs)) {
+      return `<figure${attrs.replace(/\bclass\s*=\s*"([^"]*)"/i, (_m, c: string) => `class="${c} chn-photo-off"`)}>${inner}</figure>`;
+    }
+    return `<figure class="chn-photo-off"${attrs}>${inner}</figure>`;
+  });
+}
 
 /** Swaps the frontend-relative paths of the built-in section photos (intro +
  *  trip summary) for inline data URIs at render time, same idea as the
@@ -1380,9 +1479,10 @@ export class ItineraryPdfService {
           const date = formatDayDateSlashed(itinerary.startDate, day.dayNumber);
           const dayTitle = String(day.title ?? '').replace(/^\s*day\s*\d+\s*[:\-–—]?\s*/i, '').trim();
           const headText = [date, dayTitle].filter(Boolean).join(': ');
-          const itemDescriptions = buildDayItemDescriptions(day, resolved);
-          const actHtml = itemDescriptions.length
-            ? itemDescriptions.map((d) => textToLinkedParagraphsHtml(d)).join('')
+          // "Activity of the day:" shows the item TITLES (not their descriptions).
+          const itemTitles = buildDayItemTitles(day);
+          const actHtml = itemTitles.length
+            ? itemTitles.map((t) => `<p>${escapeHtml(t)}</p>`).join('')
             : '<p>&nbsp;</p>';
           const seenHotels = new Set<string>();
           const hotels = ((day.hotelSelections ?? []) as any[]).filter((h) => {
@@ -1458,12 +1558,18 @@ export class ItineraryPdfService {
     const dayRows = sortedDays
       .map((day) => {
         const date = formatDayDate(itinerary.startDate, day.dayNumber);
-        // Item DESCRIPTIONS only (hotel / activity supplier from vendors, transport / guide / permit
-        // / airline from services, activities from inventory) — never the day accordion title.
+        // The day accordion title goes on top (bold), then item DESCRIPTIONS (hotel / activity supplier
+        // from vendors, transport / guide / permit / airline from services, activities from inventory).
         const itemDescriptions = buildDayItemDescriptions(day, resolved);
-        const activitiesHtml = itemDescriptions.length
+        // The day accordion's title (e.g. "Kathmandu") sits above the descriptions, in bold — same
+        // <p><strong> pattern the cell's CSS already styles. A leading "Day 1:" prefix is dropped
+        // (the DAY column already shows it); no title -> nothing is added.
+        const dayTitle = String(day.title ?? '').replace(/^\s*day\s*\d+\s*[:\-–—]?\s*/i, '').trim();
+        const dayTitleHtml = dayTitle ? `<p><strong>${escapeHtml(dayTitle)}</strong></p>` : '';
+        const descriptionsHtml = itemDescriptions.length
           ? itemDescriptions.map((d) => textToParagraphsHtml(d)).join('')
           : '<p>&nbsp;</p>';
+        const activitiesHtml = `${dayTitleHtml}${descriptionsHtml}`;
         const mealsHtml = `<p><strong>Meals Included: </strong>[Add meals]</p>`;
         const hotels = [
           ...new Set(
@@ -3084,7 +3190,7 @@ export class ItineraryPdfService {
     </div>
     <div class="cover-text">
       <p class="title">${title}</p>
-      ${subtitle ? `<p class="subtitle">${subtitle}</p>` : ''}
+      ${SHOW_COVER_SUBTITLE && subtitle ? `<p class="subtitle">${subtitle}</p>` : ''}
       ${dateLine ? `<p class="dates">${dateLine}</p>` : ''}
       ${proposalHtml}
     </div>
@@ -3104,7 +3210,7 @@ export class ItineraryPdfService {
   private resolveBodyHtmlForRender(bodyHtml: string): string {
     return rewriteHtmlImgSrcsForRender(
       resolveNamastePhotoForRender(resolveWeatherImageForRender(
-        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(stripWeatherInformationSection(bodyHtml || '')))),
+        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(markEmptyPhotoFramesOff(stripWeatherInformationSection(bodyHtml || ''))))),
       )),
     );
   }
