@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Booking } from '../entities/booking.entity';
+import { BookingSupplierStatus, SupplierType } from '../entities/booking-supplier-status.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { Itinerary } from '../../itinerary/entities/itinerary.entity';
 import {
@@ -53,6 +54,8 @@ export class BookingItineraryPdfService {
   constructor(
     @InjectRepository(Itinerary)
     private readonly itineraryRepo: Repository<Itinerary>,
+    @InjectRepository(BookingSupplierStatus)
+    private readonly supplierStatusRepo: Repository<BookingSupplierStatus>,
     private readonly pdfService: ItineraryPdfService,
     private readonly aiService: ItineraryAiService,
   ) {}
@@ -84,10 +87,49 @@ export class BookingItineraryPdfService {
     return new Map(rows.map((r) => [r.dayNumber, r.dateIso] as const));
   }
 
+  /**
+   * Pick-up times amended on the booking's Itinerary table (BookingSupplierStatus.pickupTime) win over the transport
+   * service's default in the PDFs. Same pairing as the table: Nth transport selection of a day <-> Nth transport
+   * row of that day; a time saved for another service than the line now points at is ignored. Days are copied,
+   * never mutated. Best-effort: any failure leaves the days as they were.
+   */
+  private async withAmendedPickupTimes(booking: Booking, days: any[]): Promise<any[]> {
+    try {
+      const rows = await this.supplierStatusRepo.find({
+        where: { bookingId: booking.id, supplierType: SupplierType.TRANSPORT },
+        order: { dayNumber: 'ASC', createdAt: 'ASC', id: 'ASC' },
+      });
+      if (!rows.some((r) => r.pickupTime)) return days;
+      const byDay = new Map<number, BookingSupplierStatus[]>();
+      for (const r of rows) {
+        const k = Number(r.dayNumber);
+        byDay.set(k, [...(byDay.get(k) ?? []), r]);
+      }
+      return days.map((day) => {
+        const dayRows = byDay.get(Number(day?.dayNumber));
+        if (!dayRows || !Array.isArray(day?.transportSelections)) return day;
+        return {
+          ...day,
+          transportSelections: day.transportSelections.map((t: any, i: number) => {
+            const r = dayRows[i];
+            if (!r?.pickupTime) return t;
+            if (r.pickupTimeServiceId && String(r.pickupTimeServiceId) !== String(t?.serviceId ?? '')) return t;
+            return { ...t, _pickupTimeOverride: r.pickupTime };
+          }),
+        };
+      });
+    } catch {
+      return days;
+    }
+  }
+
   /** Everything the engine needs for one booking, resolved once per request. */
   private async prepare(booking: Booking): Promise<{ itinerary: Itinerary; days: any[] }> {
     const sources = await this.loadSources(booking);
-    const days = resolveBookingWorkingDays(booking, (sources[0] as any)?.days ?? []);
+    const days = await this.withAmendedPickupTimes(
+      booking,
+      resolveBookingWorkingDays(booking, (sources[0] as any)?.days ?? []),
+    );
     const meta = combinePricingMeta(sources as any[]);
 
     const itinerary: any = {
