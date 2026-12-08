@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { dayDateOffset } from "@/lib/booking-nights";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -240,7 +241,10 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
 
   const dateFor = (n: number): string | null => {
     const dep = (booking?.departureDate ?? "").slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(dep) ? shiftIsoDate(dep, n - 1) : null;
+    const day = ((booking?.itinerarySnapshot ?? []) as any[]).find((d) => Number(d?.dayNumber) === n);
+    const chosen = day?._nightExtension === "post" ? String(day._additionalDate ?? "").slice(0, 10) : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(chosen)) return chosen;
+    return /^\d{4}-\d{2}-\d{2}$/.test(dep) ? shiftIsoDate(dep, dayDateOffset(day, n)) : null;
   };
 
   // Warn before the tab closes with unsaved edits.

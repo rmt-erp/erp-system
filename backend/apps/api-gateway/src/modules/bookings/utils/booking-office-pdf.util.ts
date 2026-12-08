@@ -1,3 +1,4 @@
+import { dayDateOffset } from './vendor-email-lines.util';
 import type { BookingPaxDetail, BookingRoomAssignment } from '../entities/booking.entity';
 import type { OfficeDayFlight, OfficeDayRow, OfficeDayStay, OfficeStayRoom } from '../../itinerary/services/itinerary-pdf.service';
 
@@ -97,8 +98,8 @@ export function buildOfficeOverviewRows(input: OfficeOverviewInput): OfficeDayRo
     const raw = typeof day?._additionalDate === 'string' ? day._additionalDate.trim().slice(0, 10) : '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(raw) && utcFromIso(raw) !== null) return raw;
     if (dep === null) return null;
-    if (ret !== null && day.dayNumber === lastDayNumber) return isoFromUtc(ret);
-    return isoFromUtc(dep + (Number(day.dayNumber) - 1) * 86_400_000);
+    if (ret !== null && day.dayNumber === lastDayNumber && day._nightExtension !== 'post') return isoFromUtc(ret);
+    return isoFromUtc(dep + dayDateOffset(day, Number(day.dayNumber)) * 86_400_000);
   };
 
   // ── Room sharing ──

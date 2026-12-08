@@ -163,6 +163,7 @@ export class ServiceService {
         serviceActivities:    src.serviceActivities,
         status:               'active' as ServiceStatus,
         notes:                src.notes,
+        pickupTime:           src.pickupTime,
       });
       await this.repo.save(copy);
       imported++;
@@ -197,6 +198,7 @@ export class ServiceService {
           airlineV2:            existing.airlineV2 ?? null,
           serviceActivities:    existing.serviceActivities ?? null,
           notes:                existing.notes ?? null,
+          pickupTime:           existing.pickupTime ?? null,
           // Record the DB updatedAt so the frontend can display
           // "was previously updated at …"
           updatedAt:            existing.updatedAt,

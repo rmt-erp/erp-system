@@ -32,8 +32,8 @@ export class BookingInvoiceTrackingService {
     if (dto.invoiceDate !== undefined) booking.invoiceDate = dto.invoiceDate;
     if (dto.invoiceSentDate !== undefined) booking.invoiceSentDate = dto.invoiceSentDate;
 
-    // Marking an invoice as Sent stamps today as the sent date unless one was given / is already stored.
-    if (dto.invoiceStatus === 'sent' && dto.invoiceSentDate === undefined && !booking.invoiceSentDate) {
+    // Marking an invoice as Invoice Sent stamps today as the sent date unless one was given / is already stored.
+    if (dto.invoiceStatus === 'invoice_sent' && dto.invoiceSentDate === undefined && !booking.invoiceSentDate) {
       booking.invoiceSentDate = new Date().toISOString().slice(0, 10);
     }
 

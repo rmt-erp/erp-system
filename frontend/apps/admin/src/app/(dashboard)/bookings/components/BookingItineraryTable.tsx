@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
+import { dayDateOffset } from "@/lib/booking-nights";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Loader2, PlaneLanding, PlaneTakeoff, ExternalLink } from "lucide-react";
 import { paxFlightLeg, type PaxFlightKind } from "@/lib/booking-pax";
@@ -21,6 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { apiClient } from "@/lib/api/client";
 import { vendorApi } from "@/lib/api/vendorApi";
+import { serviceApi } from "@/lib/api/serviceApi";
 import {
   bookingApi,
   type BookingPaxDetail,
@@ -82,6 +84,8 @@ interface RowItem {
   vendorId?: string | null;
   /** Transport items only — the transport service's name (used to spot "International" / "Mountain" services). */
   serviceName?: string | null;
+  /** Transport items only — the transport service's id, used only to show its pick-up time under the name. */
+  pickupServiceId?: string | null;
   vehicleTypeId?: string | null;
   vehicleTypeName?: string | null;
   vehicleQty?: number;
@@ -443,8 +447,18 @@ function mealNameMatchesPlan(mealName: string, code: string): boolean {
   return plan.keywords.some((kw) => kw === upper) || (mealName ?? "").trim() === plan.label;
 }
 
+// A hotel's "Meals & Extra Services" also holds transfers, spa, activities and so on, with no field telling them
+// apart, so a meal is recognised by its name. A package is not a meal, even when its name mentions one.
+const MEAL_WORDS = /\b(break ?fast|brunch|lunch|dinner|supper|meals?|buffet|bbq|barbe(que|cue)|high tea|(half|full) ?-?board|all ?-?inclusive)\b/i;
+const PACKAGE_WORDS = /\bpackages?\b|\b\d+\s*(n|d|nights?|days?)\b/i;
+
+function isMealName(name: string): boolean {
+  if (PACKAGE_WORDS.test(name)) return false;
+  return MEAL_WORDS.test(name) || MEAL_PLAN_CODES.some((p) => mealNameMatchesPlan(name, p.code));
+}
+
 /**
- * Every meal / extra chosen for a hotel stay on the itinerary:
+ * Every MEAL chosen for a hotel stay on the itinerary (other extras are left out):
  *  • vendor meals / extras ticked in the Meals & Extras tab (`_selectedMealExtraIds`),
  *  • meals that come with the room plan (BB, HB … in the assigned room names) — marked `included`,
  *  • older itineraries: mandatory / ticked `mealLines`.
@@ -455,7 +469,8 @@ function mealExtrasOf(h: any): MealExtraLine[] {
   const seen = new Set<string>();
   const add = (label: unknown, included = false) => {
     const text = typeof label === "string" ? label.trim() : "";
-    if (!text) return;
+    // The vendor's emoji prefix does not affect the word match, but would break an exact plan-code match.
+    if (!text || !isMealName(text.replace(/^[^A-Za-z0-9]+/, ""))) return;
     const key = text.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
@@ -578,6 +593,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         matchKey: `transport:${day.dayNumber}:${i}`,
         vendorId: t.vendorId ? String(t.vendorId) : null,
         serviceName: t.serviceName ?? null,
+        pickupServiceId: t.serviceId ? String(t.serviceId) : null,
         vehicleTypeId: t.vehicleTypeId ? String(t.vehicleTypeId) : null,
         vehicleTypeName: t.vehicleTypeName ?? null,
         vehicleQty: clampQty(t._vehicleQty),
@@ -2595,6 +2611,30 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
   const vehiclesByVendor: Record<string, TransportVehicle[] | null> = vehiclesByVendorData ?? {};
+
+  // Pick-up time of every transport service on this itinerary (Service.pickupTime, "HH:mm"), shown under the
+  // transport name. Read-only; a service that can't be read simply shows no time.
+  const transportServiceIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const r of rows) for (const t of r.transport) if (t.pickupServiceId) ids.add(t.pickupServiceId);
+    return Array.from(ids).sort();
+  }, [rows]);
+  const { data: pickupTimeByService = {} } = useQuery({
+    queryKey: ["booking-itinerary-transport-pickup-times", transportServiceIds.join("|")],
+    queryFn: async () => {
+      const entries = await Promise.all(
+        transportServiceIds.map(async (id) => {
+          const svc = await serviceApi.get(id).catch(() => null);
+          const time = String(svc?.pickupTime ?? "").trim();
+          return [id, /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : ""] as const;
+        }),
+      );
+      return Object.fromEntries(entries.filter(([, t]) => t)) as Record<string, string>;
+    },
+    enabled: sections.transport && transportServiceIds.length > 0,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const vehiclesLoading =
     sections.transport && ((transportVendorIds.length > 0 && vehiclesQueryLoading) || inhouseQueryLoading);
 
@@ -2639,8 +2679,32 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const chosen = chosenDateForDay(dayNumber);
     if (chosen) return chosen;
     if (!dep) return null;
-    if (ret && dayNumber === lastDayNumber) return ret;
-    return addDays(dep, dayNumber - 1);
+    const day = (days ?? []).find((d) => Number(d?.dayNumber) === dayNumber);
+    if (ret && dayNumber === lastDayNumber && !isPostNight(day)) return ret;
+    return addDays(dep, dayDateOffset(day, dayNumber));
+  }
+
+  function isPostNight(day: any): boolean {
+    return day?._nightExtension === "post";
+  }
+
+  /**
+   * The flight dates listed on a day. A post night shares its date with the trip's last day, so it leaves that date's
+   * flights to that day, and also picks up its check-out date when no itinerary day falls on it (no flight is lost
+   * or listed twice).
+   */
+  function flightDateKeys(dayNumber: number): string[] {
+    const d = dateForDay(dayNumber);
+    if (!d) return [];
+    const key = format(d, "yyyy-MM-dd");
+    const all = days ?? [];
+    if (!isPostNight(all.find((x) => Number(x?.dayNumber) === dayNumber))) return [key];
+    const next = format(addDays(d, 1), "yyyy-MM-dd");
+    const taken = (k: string, list: any[]) => list.some((x) => dateKeyForDay(Number(x?.dayNumber)) === k);
+    const keys: string[] = [];
+    if (!taken(key, all.filter((x) => !isPostNight(x)))) keys.push(key);
+    if (!taken(next, all)) keys.push(next);
+    return keys;
   }
 
   /** Days that fall on the same calendar date share one key (falls back to the day number when there are no dates). */
@@ -2656,21 +2720,20 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
    * a date have nothing to match. Sorted by flight time, arrival before departure when the times are equal, then by pax.
    */
   function paxFlightsForDay(dayNumber: number): PaxFlightRow[] {
-    const d = dateForDay(dayNumber);
-    if (!d || !paxDetails?.length) return [];
-    const key = format(d, "yyyy-MM-dd");
+    const keys = flightDateKeys(dayNumber);
+    if (!keys.length || !paxDetails?.length) return [];
     const rows: PaxFlightRow[] = [];
     paxDetails.forEach((p, idx) => {
       for (const kind of PAX_FLIGHT_KINDS) {
         const leg = paxFlightLeg(p, kind);
-        if (leg.date !== key) continue;
+        if (!leg.date || !keys.includes(leg.date)) continue;
         rows.push({
           paxId: p.id || `pax-${idx}`,
           paxLabel: `Pax ${p.label || idx + 1}`,
           paxName: p.paxName?.trim() || "",
           kind,
           flightNumber: leg.number,
-          flightDate: key,
+          flightDate: leg.date,
           flightTime: leg.time,
           nationality: p.nationality?.trim() || "",
           passportNo: p.passportNo?.trim() || "",
@@ -3368,9 +3431,25 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         <td className={tdc("transport", odd, "min-w-[150px]", true)}>
                           {slots.length === 0 ? empty : (
                             <div className="flex flex-col gap-2">
-                              {slots.map(({ item, k }, n) => (
-                                <div key={n} className={`${SLOT} font-medium text-slate-700`}>{k === 0 ? item.name || "—" : ""}</div>
-                              ))}
+                              {slots.map(({ item, k }, n) => {
+                                const pickupTime = k === 0 && item.pickupServiceId ? pickupTimeByService[item.pickupServiceId] : "";
+                                return (
+                                  <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                    {k === 0 ? (
+                                      <div>
+                                        <div>{item.name || "—"}</div>
+                                        {pickupTime && (
+                                          <div className="text-[10.5px] font-normal leading-tight text-slate-500">
+                                            Pickup time: <span className="font-semibold tabular-nums text-slate-700">{pickupTime}</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      ""
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </td>

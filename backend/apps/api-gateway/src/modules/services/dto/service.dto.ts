@@ -1,5 +1,5 @@
 import {
-  IsString, IsOptional, IsEnum, IsArray, IsUUID, IsObject, IsNumber
+  IsString, IsOptional, IsEnum, IsArray, IsUUID, IsObject, IsNumber, Matches
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PartialType, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -45,6 +45,10 @@ export class CreateServiceDto {
   status?: string;
 
   @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
+
+  @ApiPropertyOptional({ example: '14:30', nullable: true })
+  @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'pickupTime must be HH:mm (24-hour)' })
+  pickupTime?: string | null;
 }
 
 export class UpdateServiceDto extends PartialType(CreateServiceDto) {}

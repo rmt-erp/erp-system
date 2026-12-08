@@ -425,10 +425,22 @@ export function ItemSearchModal({
   const [totalCount, setTotalCount] = useState(0);
   const [visibleGroupCount, setVisibleGroupCount] = useState(ACTIVITY_VISIBLE_STEP);
   const [visibleServiceCount, setVisibleServiceCount] = useState(ACTIVITY_VISIBLE_STEP);
+  // Airline, group list + typed text: matching airlines from EVERY group, each tagged with its group.
+  const [airlineSearchResults, setAirlineSearchResults] = useState<
+    { opt: SelectOption; group: AirlinePartnerGroup }[]
+  >([]);
+  const [airlineSearchMore, setAirlineSearchMore] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Only the newest request may write results: a slower, older response (e.g. the unfiltered
+  // list fetched when a group opens) must never overwrite the filtered one.
+  const requestSeqRef = useRef(0);
+  // Airline partner groups rarely change — fetched once per modal, not on every keystroke.
+  const airlineGroupsCacheRef = useRef<AirlinePartnerGroup[] | null>(null);
 
   const loadFresh = useCallback(
     async (q: string) => {
+      const seq = ++requestSeqRef.current;
+      const isStale = () => seq !== requestSeqRef.current;
       setLoading(true);
       setPage(1);
       setItems([]);
@@ -438,18 +450,50 @@ export function ItemSearchModal({
       try {
         if (type === "activity") {
           const { groups } = await fetchActivityGroups(q);
+          if (isStale()) return;
           setActivityGroups(groups);
           // Deliberately NOT resetting selectedGroup here: typing in the search box
           // while inside a group must keep you in that group and just filter its
           // services (previously it bounced you back to the group list).
         } else if (type === "airline" && !selectedAirlineGroup) {
           // Step 1: show airline partner groups (local / foreigner), not services yet.
+          // With text typed, ALSO search the airlines inside every group, so an airline can be
+          // found by its name without knowing its group first (each result shows its group).
           setLoadingGroups(true);
-          const groups = await fetchAirlinePartnerGroups();
-          const filtered = q
-            ? groups.filter((g) => g.name.toLowerCase().includes(q.toLowerCase()))
-            : groups;
-          setAirlineGroups(filtered);
+          const groups = airlineGroupsCacheRef.current ?? (await fetchAirlinePartnerGroups());
+          if (isStale()) return;
+          airlineGroupsCacheRef.current = groups;
+          const needle = q.trim().toLowerCase();
+          setAirlineGroups(needle ? groups.filter((g) => g.name.toLowerCase().includes(needle)) : groups);
+          if (!needle) {
+            setAirlineSearchResults([]);
+            setAirlineSearchMore(false);
+          } else {
+            const settled = await Promise.allSettled(
+              groups.map(async (g) => {
+                const r =
+                  g.airlineType === "international" || g.airlineType === "charter"
+                    ? await fetchServicesByCategory("airline", q.trim(), 1, PAGE_SIZE, undefined, g.airlineType)
+                    : await fetchServicesByCategory("airline", q.trim(), 1, PAGE_SIZE, g.id);
+                return { group: g, ...r };
+              }),
+            );
+            if (isStale()) return;
+            const seen = new Set<string>();
+            const found: { opt: SelectOption; group: AirlinePartnerGroup }[] = [];
+            let more = false;
+            for (const res of settled) {
+              if (res.status !== "fulfilled") continue;
+              if (res.value.total > res.value.items.length) more = true;
+              for (const opt of res.value.items) {
+                if (seen.has(opt.id)) continue;
+                seen.add(opt.id);
+                found.push({ opt, group: res.value.group });
+              }
+            }
+            setAirlineSearchResults(found);
+            setAirlineSearchMore(more);
+          }
           setLoadingGroups(false);
         } else {
           let result: { items: SelectOption[]; total: number } = {
@@ -481,18 +525,24 @@ export function ItemSearchModal({
             result = await fetchActivitySupplierVendors(q, 1, PAGE_SIZE);
           else if (type === "partnerInbound")
             result = await fetchPartnerInboundVendors(q, 1, PAGE_SIZE);
+          if (isStale()) return;
           setItems(result.items);
           setTotalCount(result.total);
           setHasMore(result.items.length < result.total);
         }
       } catch {
+        if (isStale()) return;
         setItems([]);
         setActivityGroups([]);
         setAirlineGroups([]);
+        setAirlineSearchResults([]);
+        setAirlineSearchMore(false);
         setHasMore(false);
       } finally {
-        setLoading(false);
-        setLoadingGroups(false);
+        if (!isStale()) {
+          setLoading(false);
+          setLoadingGroups(false);
+        }
       }
     },
     [type, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds, selectedAirlineGroup],
@@ -501,6 +551,7 @@ export function ItemSearchModal({
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return;
     const nextPage = page + 1;
+    const seq = requestSeqRef.current;
     setLoadingMore(true);
     try {
       let result: { items: SelectOption[]; total: number } = {
@@ -532,6 +583,8 @@ export function ItemSearchModal({
         result = await fetchActivitySupplierVendors(query, nextPage, PAGE_SIZE);
       else if (type === "partnerInbound")
         result = await fetchPartnerInboundVendors(query, nextPage, PAGE_SIZE);
+      // A new search started while this page was loading — its results belong to the old search.
+      if (seq !== requestSeqRef.current) return;
       setItems((prev) => {
         const existingIds = new Set(prev.map((i) => i.id));
         return [...prev, ...result.items.filter((i) => !existingIds.has(i.id))];
@@ -904,9 +957,9 @@ export function ItemSearchModal({
           )}
 
           {/* Airline: partner group list */}
-          {isAirlineGroupView && !loadingGroups && airlineGroups.length === 0 && (
+          {isAirlineGroupView && !loadingGroups && airlineGroups.length === 0 && !(query.trim() && airlineSearchResults.length > 0) && (
             <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
-              No airline partner groups found
+              {query.trim() ? `No airlines or groups match “${query.trim()}”` : "No airline partner groups found"}
             </div>
           )}
           {isAirlineGroupView &&
@@ -965,6 +1018,87 @@ export function ItemSearchModal({
                 <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0 }} />
               </button>
             ))}
+
+          {/* Airline: airlines from every group matching the typed text — each shows the group it belongs to */}
+          {isAirlineGroupView && query.trim() && !loadingGroups && airlineSearchResults.length > 0 && (
+            <>
+              <div
+                style={{
+                  padding: "8px 18px",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  letterSpacing: 0.6,
+                  textTransform: "uppercase",
+                  color: "#94A3B8",
+                  background: "#F8FAFC",
+                  borderBottom: "1px solid #F1F5F9",
+                }}
+              >
+                Airlines matching “{query.trim()}” · {airlineSearchResults.length}
+              </div>
+              {airlineSearchResults.map(({ opt, group }) => (
+                <button
+                  key={`${group.id}:${opt.id}`}
+                  onClick={() => onSelect({ ...opt, raw: { ...opt.raw, _selectedAirlineType: group.airlineType } })}
+                  style={{
+                    width: "100%",
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: 12,
+                    padding: "12px 18px",
+                    border: "none",
+                    background: "none",
+                    cursor: "pointer",
+                    borderBottom: "1px solid #F8FAFC",
+                    textAlign: "left",
+                    transition: "background 0.1s",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = "#F8FAFC")}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{opt.label}</div>
+                    <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 3 }}>
+                      <span style={{ fontSize: 11, color: "#64748B" }}>
+                        Group: <span style={{ fontWeight: 600, color: "#334155" }}>{group.name}</span>
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 9.5,
+                          fontWeight: 700,
+                          padding: "1px 6px",
+                          borderRadius: 5,
+                          background:
+                            group.airlineType === "charter"       ? "#FFEDD5" :
+                            group.airlineType === "international" ? "#E0E7FF" :
+                            group.airlineType === "foreigner"     ? "#FEF3C7" : "#DCFCE7",
+                          color:
+                            group.airlineType === "charter"       ? "#C2410C" :
+                            group.airlineType === "international" ? "#4338CA" :
+                            group.airlineType === "foreigner"     ? "#D97706" : "#16A34A",
+                        }}
+                      >
+                        {group.airlineType === "charter"       ? "Charter" :
+                         group.airlineType === "international" ? "International" :
+                         group.airlineType === "foreigner"     ? "Foreigner" : "Domestic"}
+                      </span>
+                    </div>
+                  </div>
+                  {opt.badge && (
+                    <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 6, background: meta.bg, color: meta.text, flexShrink: 0 }}>
+                      {opt.badge}
+                    </span>
+                  )}
+                  <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0, marginTop: 2 }} />
+                </button>
+              ))}
+              {airlineSearchMore && (
+                <div style={{ padding: "12px 18px", textAlign: "center", fontSize: 11, color: "#94A3B8" }}>
+                  More airlines match — type more of the name, or open a group to see all of its airlines.
+                </div>
+              )}
+            </>
+          )}
 
           {/* Non-activity, non-airline-group flat list */}
           {type !== "activity" &&

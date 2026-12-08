@@ -187,17 +187,19 @@ export function AssignSectionTaskButton({
     () => new Set([...members, ...operationMembers].map((u) => u.id)).size,
     [members, operationMembers],
   );
+  // The people offered under "Who should be notified?" — Stay follows the department dropdown.
+  const audienceMembers = isStay ? stayMembers : members;
+  // Stay with Operation / Both: the server only knows the owning (Reservation) department, so "Whole department"
+  // there has to name every member.
+  const namesWholeAudience = isStay && stayAudience !== "reservation";
   const stayAudienceLabel =
     stayAudience === "operation" ? "Operation department" : stayAudience === "both" ? "Operation & Reservation departments" : null;
 
   function changeStayAudience(next: StayAudience) {
     setStayAudience(next);
-    // "Both" selects everybody straight away; the other two start empty so the user picks whom to notify.
-    setPicked(
-      next === "both"
-        ? Array.from(new Set([...members, ...operationMembers].map((u) => u.id)))
-        : [],
-    );
+    // Another department starts again on "Whole department", with nobody ticked.
+    setOnlySelected(false);
+    setPicked([]);
   }
 
   function reset() {
@@ -219,7 +221,11 @@ export function AssignSectionTaskButton({
         itineraryScope,
         note: note.trim() || undefined,
         priority,
-        assigneeIds: (isStay || onlySelected) && picked.length ? picked : undefined,
+        assigneeIds: onlySelected
+          ? picked
+          : namesWholeAudience
+            ? stayMembers.map((u) => u.id)
+            : undefined,
       };
       // Itinerary level: one request per block booking (each is tracked and resolved on its own).
       if (blockMode && blockBookings) {
@@ -284,8 +290,8 @@ export function AssignSectionTaskButton({
   });
 
   const noDepartment = !optionsLoading && !optionsError && owningDepartments.length === 0;
-  // Stay: Operation / Both need at least one person; Reservation with nobody picked notifies the whole department (as before).
-  const needsPeople = isStay ? stayAudience !== "reservation" && picked.length === 0 : onlySelected && picked.length === 0;
+  // "Only selected people" needs a tick. Operation / Both also need members, or Reservation would be notified instead.
+  const needsPeople = (onlySelected && picked.length === 0) || (namesWholeAudience && stayMembers.length === 0);
   const needsItinerary = isMultiPackage && !wholeBooking && pickedItineraries.length === 0;
   const needsBlocks = blockMode && !wholeBlocks && pickedBlocks.length === 0;
   const canSubmit =
@@ -561,74 +567,21 @@ export function AssignSectionTaskButton({
               <div className="space-y-2">
                 <span className="text-xs font-semibold text-slate-600">Who should be notified?</span>
                 {isStay && (
-                  <>
-                    <select
-                      value={stayAudience}
-                      onChange={(e) => changeStayAudience(e.target.value as StayAudience)}
-                      aria-label="Department to notify"
-                      className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-400"
-                    >
-                      <option value="reservation">Reservation department{members.length ? ` (${members.length})` : ""}</option>
-                      <option value="operation" disabled={operationMembers.length === 0}>
-                        Operation department{operationMembers.length ? ` (${operationMembers.length})` : " (no members)"}
-                      </option>
-                      <option value="both" disabled={operationMembers.length === 0}>
-                        Both departments{operationMembers.length ? ` (${bothCount})` : ""}
-                      </option>
-                    </select>
-
-                    {stayMembers.length > 0 && (
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-400">
-                          {picked.length} of {stayMembers.length} selected
-                        </span>
-                        <span className="flex gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setPicked(stayMembers.map((u) => u.id))}
-                            className="font-semibold text-orange-600 hover:underline"
-                          >
-                            Select all
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPicked([])}
-                            className="font-semibold text-slate-500 hover:underline"
-                          >
-                            Clear
-                          </button>
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-slate-200 p-1.5">
-                      {stayMembers.length === 0 && (
-                        <p className="px-2 py-1.5 text-xs text-slate-400">No people found in this department.</p>
-                      )}
-                      {stayMembers.map((u) => {
-                        const checked = picked.includes(u.id);
-                        return (
-                          <label
-                            key={u.id}
-                            className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-slate-50 ${
-                              checked ? "bg-orange-50/60" : ""
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => togglePerson(u.id)}
-                              className="h-3.5 w-3.5 accent-orange-500"
-                            />
-                            <span className="font-medium text-slate-700">{u.name}</span>
-                            <span className="truncate text-slate-400">{u.email}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </>
+                  <select
+                    value={stayAudience}
+                    onChange={(e) => changeStayAudience(e.target.value as StayAudience)}
+                    aria-label="Department to notify"
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-400"
+                  >
+                    <option value="reservation">Reservation department{members.length ? ` (${members.length})` : ""}</option>
+                    <option value="operation" disabled={operationMembers.length === 0}>
+                      Operation department{operationMembers.length ? ` (${operationMembers.length})` : " (no members)"}
+                    </option>
+                    <option value="both" disabled={operationMembers.length === 0}>
+                      Both departments{operationMembers.length ? ` (${bothCount})` : ""}
+                    </option>
+                  </select>
                 )}
-                {!isStay && (
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -638,12 +591,12 @@ export function AssignSectionTaskButton({
                     }`}
                   >
                     <Users className="h-3 w-3" />
-                    Whole department{members.length ? ` (${members.length})` : ""}
+                    Whole department{audienceMembers.length ? ` (${audienceMembers.length})` : ""}
                   </button>
                   <button
                     type="button"
                     onClick={() => setOnlySelected(true)}
-                    disabled={members.length === 0}
+                    disabled={audienceMembers.length === 0}
                     className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       onlySelected ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
                     }`}
@@ -651,11 +604,10 @@ export function AssignSectionTaskButton({
                     Only selected people
                   </button>
                 </div>
-                )}
 
-                {!isStay && onlySelected && (
+                {onlySelected && (
                   <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-slate-200 p-1.5">
-                    {members.map((u) => {
+                    {audienceMembers.map((u) => {
                       const checked = picked.includes(u.id);
                       return (
                         <label
@@ -678,10 +630,8 @@ export function AssignSectionTaskButton({
                   </div>
                 )}
                 <p className="text-[11px] text-slate-400">
-                  {isStay
-                    ? stayAudience === "reservation"
-                      ? "Pick people to notify only them, or leave everyone unticked to notify the whole Reservation department. The whole department can always see the task in My Tasks."
-                      : "Only the people ticked are notified and get the task in My Tasks. The Reservation department can still see it in My Tasks."
+                  {namesWholeAudience
+                    ? "The people notified also get the task in My Tasks. The Reservation department can still see it there."
                     : "The whole department can always see the task in My Tasks — this only controls who gets the notification."}
                 </p>
               </div>

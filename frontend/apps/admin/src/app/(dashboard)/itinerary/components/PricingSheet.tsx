@@ -26,6 +26,7 @@ import {
   computeTourLeaderItemsCosting,
   hasPricedActivityPackages,
   activitySupplierPackageParts,
+  isPorterSelection,
   GitFitType,
   SelectionPricing,
   SingleSupplementBreakdownRow,
@@ -217,6 +218,12 @@ export interface LineItem {
   _sources?: Array<{ _dayIndex: number; _selIndex: number }>;
   /** Guide rows only: this guide's service is flagged "guide transport" → cells are editable (see PricingSheet). */
   _guideTransport?: boolean;
+  /**
+   * Guide rows only: this selection is a porter (see isPorterSelection). Porters
+   * keep being merged into one "× N (N Days)" row by consolidateGuides(); every
+   * other guide/staff selection gets its own row.
+   */
+  _isPorter?: boolean;
   /** Guide-transport rows only: parallel to `costs` — true where that column holds a manual price override. */
   _editedCols?: boolean[];
   /**
@@ -456,18 +463,31 @@ function consolidateItems(items: LineItem[]): LineItem[] {
   }));
 }
 
-// Consolidates guide rows by name: same guide across multiple days is merged
-// into a single row with summed costs and a "× N (N Days)" suffix.
-// All source day/sel pairs are preserved in _sources so zero-overrides
-// can be applied to each underlying day entry individually.
+// Consolidates guide rows.
+//  • PORTERS: same porter across multiple days is merged into a single row
+//    with summed costs and a "× N (N Days)" suffix (unchanged behaviour).
+//    All source day/sel pairs are preserved in _sources so zero-overrides
+//    can be applied to each underlying day entry individually.
+//  • EVERY OTHER guide/staff selection (guide, assistant guide, driver-guide,
+//    etc.) is NOT merged: a guide added twice (×2) is shown as two separate
+//    rows, one per selection, each pointing at its own day/sel pair so the
+//    per-row zero/edit/remove actions only touch that one selection.
 function consolidateGuides(items: LineItem[]): LineItem[] {
-  const map = new Map<
+  const porterMap = new Map<
     string,
     { costs: number[]; blocksPerPax: string[][][]; sources: Array<{ _dayIndex: number; _selIndex: number }>; verify: VerifyEntry[]; transport: boolean; edited: boolean[] }
   >();
+  // Output slots in first-seen order, so porter rows stay where their first
+  // occurrence was and separate guide rows keep the order they were added in.
+  type Slot = { kind: "porter"; label: string } | { kind: "single"; item: LineItem };
+  const slots: Slot[] = [];
 
   for (const item of items) {
-    const existing = map.get(item.label);
+    if (!item._isPorter) {
+      slots.push({ kind: "single", item });
+      continue;
+    }
+    const existing = porterMap.get(item.label);
     if (existing) {
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
       existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
@@ -478,7 +498,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
         existing.sources.push({ _dayIndex: item._dayIndex, _selIndex: item._selIndex });
       }
     } else {
-      map.set(item.label, {
+      porterMap.set(item.label, {
         costs: [...item.costs],
         blocksPerPax: item.costs.map((_, i) => [item.breakdowns?.[i] ?? []]),
         verify: [...(item.verify ?? [])],
@@ -489,16 +509,36 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
             ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
             : [],
       });
+      slots.push({ kind: "porter", label: item.label });
     }
   }
 
-  return Array.from(map.entries()).map(([label, { costs, blocksPerPax, sources, verify, transport, edited }]) => {
+  // How many separate rows share a label so far — used to give the 2nd, 3rd…
+  // row its own comment-thread key (the first keeps the plain label, so any
+  // existing comment on a single guide row is not orphaned).
+  const seenLabels = new Map<string, number>();
+
+  return slots.map((slot): LineItem => {
+    if (slot.kind === "single") {
+      const item = slot.item;
+      const n = (seenLabels.get(item.label) ?? 0) + 1;
+      seenLabels.set(item.label, n);
+      return {
+        ...item,
+        _guideTransport: item._guideTransport || undefined,
+        _editedCols: item._guideTransport ? item._editedCols : undefined,
+        verify: item.verify && item.verify.length ? item.verify : undefined,
+        _mergeKey: n > 1 ? `${item.label}#${n}` : undefined,
+      };
+    }
+
+    const { costs, blocksPerPax, sources, verify, transport, edited } = porterMap.get(slot.label)!;
     const count = sources.length;
-    const mergedLabel = count > 1 ? `${label} × ${count} (${count} Days)` : label;
+    const mergedLabel = count > 1 ? `${slot.label} × ${count} (${count} Days)` : slot.label;
     return {
       label: mergedLabel,
       costs,
-      // Same-name guide merged across multiple days — number each day's
+      // Same-name porter merged across multiple days — number each day's
       // contribution so the tooltip explains every day's charge instead of
       // only showing one day's math for a summed total.
       breakdowns: blocksPerPax.map((blocks) =>
@@ -513,6 +553,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
       _sources: count > 1 ? sources : undefined,
       _guideTransport: transport || undefined,
       _editedCols: transport ? edited : undefined,
+      _isPorter: true,
       verify: verify.length ? verify : undefined,
     };
   });
@@ -911,6 +952,7 @@ export function buildPricing(
         ),
         _dayIndex: dayIndex,
         _selIndex: selIndex,
+        _isPorter: isPorterSelection(g),
         _guideTransport:
           guideTransportById && g.serviceId in guideTransportById
             ? !!guideTransportById[g.serviceId]

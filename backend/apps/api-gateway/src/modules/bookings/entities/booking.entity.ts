@@ -471,9 +471,9 @@ export class Booking {
     // ── Invoice tracking (Bookings list / Department Dashboard table) ────────
     // Set through PATCH /bookings/:id/invoice-tracking — NOT through the normal
     // booking update, so it keeps working after the booking is confirmed/locked.
-    /** null = nothing yet · 'sent' · 'payment_received' */
+    /** null = nothing yet · 'bank' · 'invoice_prepared' · 'invoice_sent' · 'invoice_not_prepared' · 'payment_received' · 'locally_paid' */
     @Column({ name: 'invoice_status', type: 'varchar', length: 30, nullable: true })
-    invoiceStatus: 'sent' | 'payment_received' | null;
+    invoiceStatus: 'bank' | 'invoice_prepared' | 'invoice_sent' | 'invoice_not_prepared' | 'payment_received' | 'locally_paid' | null;
 
     /** Date the invoice was issued (YYYY-MM-DD). */
     @Column({ name: 'invoice_date', type: 'date', nullable: true })

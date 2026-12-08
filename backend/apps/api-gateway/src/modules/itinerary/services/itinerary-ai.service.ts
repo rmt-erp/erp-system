@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { AiSettingsService } from '../../ai-settings/ai-settings.service';
 import type { BodyDetailLevel } from './itinerary-pdf.service';
+import type { RoutePlanInput } from '../utils/itinerary-route-map.util';
 
 function pickRandom<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)];
@@ -350,6 +351,82 @@ export class ItineraryAiService {
         return titles;
       } catch {
         /* retry once, then fall back to titles taken from the plan */
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return null;
+  }
+
+  // ── Trip route map generation ─────────────────────────────────────────────
+
+  /**
+   * Reads the WHOLE itinerary — the trip name plus every day accordion title and every item listed inside it —
+   * and returns the trip's route as an ordered list of stops (towns, villages, trek camps, base camps), each with
+   * how it is reached from the previous stop (road / trek / flight) and approximate coordinates. The route-map
+   * builder (utils/itinerary-route-map.util.ts) turns this into the illustrated map shown on the Trip Summary page.
+   * Returns `null` when no key is configured, the call fails / times out, or fewer than two stops come back — the
+   * caller then reads the route straight from the day titles + items instead, so a PDF never fails over the map.
+   */
+  async generateRouteMapPlan(input: {
+    title: string;
+    destination?: string | null;
+    days: { dayNumber: number; title: string; activities: string[] }[];
+  }): Promise<RoutePlanInput | null> {
+    if (!input.days.length) return null;
+    let credentials: { apiKey: string; model: string } | null = null;
+    try {
+      credentials = await this.aiSettings.getCredentials();
+    } catch {
+      return null;
+    }
+    if (!credentials) return null;
+
+    const dayLines = input.days
+      .map((d) => `Day ${d.dayNumber}: ${d.title || '(untitled)'}${d.activities.length ? ` | ${d.activities.join('; ')}` : ''}`)
+      .join('\n')
+      .slice(0, 14_000);
+
+    const systemPrompt = [
+      'You draw the route map for a client-facing trip document of a tour company in Nepal / the Himalaya.',
+      'Read the trip name and EVERY day title and every item listed inside it (transfers, flights, treks, sightseeing, hotels, activities), then list the route the travellers follow as an ordered list of stops.',
+      'Return a JSON object with exactly one field \"stops\": an array of 2 to 16 objects, in the order the travellers visit them, each with: \"name\" (string), \"lat\" (number), \"lon\" (number) and \"legFromPrevious\" (\"road\", \"trek\" or \"flight\"; null for the first stop).',
+      'A stop is a named place: a city, town, village, trek camp / lodge stop, pass, lake or base camp (for example \"Kathmandu\", \"Pokhara\", \"Ghorepani\", \"Annapurna Base Camp\"). Never list an individual hotel, restaurant, shop or museum as a stop, and never invent a place that is not in the input.',
+      'Use the place name in common English spelling, without day numbers or descriptions. Do not repeat a stop twice in a row, and list a place again only when the route really returns to it (for example the way back through Pokhara to Kathmandu).',
+      'If the trip starts in a city and returns to it at the end, list that city again as the final stop so the route closes the loop.',
+      '\"legFromPrevious\" is how the travellers get from the previous stop to this one: \"trek\" when they walk / hike / trek, \"flight\" when they fly (including helicopter flights), otherwise \"road\" (car, bus, jeep, drive, train, boat).',
+      '\"lat\" and \"lon\" are the approximate decimal coordinates of the place (Himalayan region: latitude 24-33, longitude 78-94).',
+      'Return only the JSON object.',
+    ].join(' ');
+
+    const userPrompt = `Trip name: ${input.title || '-'}\nDestination: ${input.destination || '-'}\n\nDays:\n${dayLines}`;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const response: any = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.apiKey}` },
+          body: JSON.stringify({
+            model: credentials.model || 'gpt-4o-mini',
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        if (!response.ok) continue;
+        const data: any = await response.json();
+        const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content ?? '{}'));
+        const stops: unknown[] = Array.isArray(parsed?.stops) ? parsed.stops : [];
+        if (stops.length < 2) continue;
+        return { stops: stops as NonNullable<RoutePlanInput['stops']> };
+      } catch {
+        /* retry once, then the caller reads the route from the day titles + items */
       } finally {
         clearTimeout(timer);
       }

@@ -92,6 +92,8 @@ export interface Service {
   airlineV2?:            AirlineV2 | null;
   serviceActivities?:    ServiceActivityRecord[] | null;
   agentPricing?:         ServiceAgentPricingRecord[] | null;
+  /** Transport only: pick-up time in 24-hour "HH:mm". */
+  pickupTime?:           string | null;
   createdAt:        string;
   updatedAt:        string;
 }
@@ -111,6 +113,7 @@ export interface CreateServicePayload {
   serviceActivities?:    ServiceActivityRecord[];
   agentPricing?:         ServiceAgentPricingRecord[];
   fiscalYearId?:         string;
+  pickupTime?:           string | null;
 }
 
 export type UpdateServicePayload = Partial<CreateServicePayload>;

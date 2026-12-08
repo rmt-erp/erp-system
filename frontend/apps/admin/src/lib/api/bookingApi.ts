@@ -130,7 +130,13 @@ export interface BookingPackageInfo {
   overlapsWithPrevious?: boolean;
 }
 
-export type InvoiceTrackingStatus = 'sent' | 'payment_received';
+export type InvoiceTrackingStatus =
+  | 'bank'
+  | 'invoice_prepared'
+  | 'invoice_sent'
+  | 'invoice_not_prepared'
+  | 'payment_received'
+  | 'locally_paid';
 
 export interface UpdateInvoiceTrackingPayload {
   invoiceStatus?: InvoiceTrackingStatus | null;

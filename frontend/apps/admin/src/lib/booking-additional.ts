@@ -15,7 +15,7 @@
 
 import { apiClient } from '@/lib/api/client';
 import { fetchServiceCategories } from '@/lib/api/serviceApi';
-import { buildNightDays, clampNights, dayHotels, findStaySourceDay, hotelNamesOf } from '@/lib/booking-nights';
+import { buildNightDays, clampNights, dayDateOffset, dayHotels, findStaySourceDay, hotelNamesOf } from '@/lib/booking-nights';
 import { buildHotelPricing } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 import { buildHotelInventoryFromVendor } from '@/app/(dashboard)/itinerary/components/PriceVerify';
 import { paxFlightLeg, type PaxFlightKind } from '@/lib/booking-pax';
@@ -317,7 +317,7 @@ export function listExistingAdditions(
           return groupPaxByFlight(list).map((g) => `${flightText(g)} — ${g.paxIds.map((id) => paxName.get(id) ?? 'Pax').join(', ')}`);
         });
     const chosen = typeof d._additionalDate === 'string' ? d._additionalDate.slice(0, 10) : '';
-    const date = isIsoDate(chosen) ? chosen : isIsoDate(departure) && Number.isFinite(n) && n >= 1 ? addDaysIso(departure, n - 1) : null;
+    const date = isIsoDate(chosen) ? chosen : isIsoDate(departure) && Number.isFinite(n) && n >= 1 ? addDaysIso(departure, dayDateOffset(d, n)) : null;
     out[kind].push({
       dayNumber: n,
       date,

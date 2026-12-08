@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, Trash2, Truck, Info, X, EyeOff, Eye, Users, Calendar, AlertCircle, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Sec, Field, inputCls } from './vendorShared';
@@ -248,7 +249,10 @@ export function Step4Transport({
   transportServices,
   defaultPartnerMargin,
   usdRate,
+  editable = false,
 }: {
+  /** Service edit mode: title, margin, KM and multiplier can also be changed in the matrix. */
+  editable?: boolean;
   data: TransportStep4Data;
   onChange: (next: TransportStep4Data) => void;
   partnerType: TransportPartnerType;
@@ -456,23 +460,47 @@ export function Step4Transport({
   const removeRow = (id: string) =>
     onChange({ rates: data.rates.filter(r => r.id !== id) });
 
-  const updateRow = (id: string, patch: Partial<TransportRateRow>) => {
-    onChange({
-      rates: data.rates.map(r => {
-        if (r.id !== id) return r;
-        const u = { ...r, ...patch };
-        if (u.partnerType === 'LOCAL_VEHICLE') {
-          u.perPersonTotalUsd   = calcLocalTotal(u.perPersonBaseRate   ?? 0, u.partnerMargin, usdRate);
-          u.reservationTotalUsd = calcLocalTotal(u.reservationBaseRate ?? 0, u.partnerMargin, usdRate);
-          u.totalUsd = u.perPersonTotalUsd;
-          u.baseRate = u.perPersonBaseRate ?? 0;
-        } else {
-          u.totalUsd = calcTotal(u.baseRate, u.partnerMargin, u.vehicleMarkup, u.km, u.partnerType, usdRate);
-        }
-        return u;
-      }),
-    });
+  const recalc = (u: TransportRateRow): TransportRateRow => {
+    if (u.partnerType === 'LOCAL_VEHICLE') {
+      u.perPersonTotalUsd   = calcLocalTotal(u.perPersonBaseRate   ?? 0, u.partnerMargin, usdRate);
+      u.reservationTotalUsd = calcLocalTotal(u.reservationBaseRate ?? 0, u.partnerMargin, usdRate);
+      u.totalUsd = u.perPersonTotalUsd;
+      u.baseRate = u.perPersonBaseRate ?? 0;
+    } else {
+      u.totalUsd = calcTotal(u.baseRate, u.partnerMargin, u.vehicleMarkup, u.km, u.partnerType, usdRate);
+    }
+    return u;
   };
+
+  // Matched by object, so rows saved without an id are never edited together.
+  const updateRow = (row: TransportRateRow, patch: Partial<TransportRateRow>) =>
+    onChange({ rates: data.rates.map(r => r === row ? recalc({ ...r, ...patch }) : r) });
+
+  const inGroup = (r: TransportRateRow, name: string, local: boolean) =>
+    r.serviceName === name && (r.partnerType === 'LOCAL_VEHICLE') === local;
+
+  const renameService = (from: string, to: string, local: boolean): boolean => {
+    if (!to || data.rates.some(r => r.serviceName.toLowerCase() === to.toLowerCase() && r.serviceName !== from)) return false;
+    onChange({ rates: data.rates.map(r => inGroup(r, from, local) ? { ...r, serviceName: to } : r) });
+    return true;
+  };
+
+  const updateServicePricing = (name: string, local: boolean, patch: { partnerMargin?: number; km?: number | null }) =>
+    onChange({ rates: data.rates.map(r => inGroup(r, name, local) ? recalc({ ...r, ...patch }) : r) });
+
+  const updateVehicleMarkup = (vehicleTypeId: string, vehicleMarkup: number) =>
+    onChange({
+      rates: data.rates.map(r =>
+        r.vehicleTypeId === vehicleTypeId && r.partnerType !== 'LOCAL_VEHICLE' ? recalc({ ...r, vehicleMarkup }) : r),
+    });
+
+  const addCell = (template: TransportRateRow, vc: { id: string; name: string; markup: number }) =>
+    onChange({
+      rates: [...data.rates, recalc({
+        ...template, id: uid(), serviceId: `custom_${suid()}`,
+        vehicleTypeId: vc.id, vehicleTypeName: vc.name, vehicleMarkup: vc.markup, baseRate: 0,
+      })],
+    });
 
   // Update all rows for a service name (validFrom/validUntil)
   const updateServiceDateRows = (serviceName: string, patch: { validFrom?: string | null; validUntil?: string | null }) => {
@@ -973,10 +1001,10 @@ export function Step4Transport({
               <p className="text-xs text-stone-400">No pricing entries yet. Add services above.</p>
             </div>
           ) : (
-            <div className="border border-stone-200 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
+            <MatrixShell enabled={editable}>
+              <div data-matrix-scroll className="overflow-auto">
                 <table className="w-full text-xs min-w-max">
-                  <thead>
+                  <thead className="sticky top-0 z-20 bg-stone-50">
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th
                         className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[220px] border-r border-stone-200 z-10"
@@ -1022,7 +1050,7 @@ export function Step4Transport({
                       const isExpiringSoon = vs === 'expiring-soon';
                       return (
                         <tr
-                          key={serviceName}
+                          key={idx}
                           className={cn(
                             'border-b border-stone-100 last:border-0',
                             isExpired      ? 'bg-red-50/40'   :
@@ -1033,8 +1061,15 @@ export function Step4Transport({
                           <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
                             <div className="flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
-                              <span className={cn('text-sm font-semibold leading-tight break-words max-w-[160px] block', isExpired ? 'text-red-700' : 'text-stone-800')}>{serviceName}</span>
+                              {editable
+                                ? <NameInput key={serviceName} value={serviceName} onCommit={v => renameService(serviceName, v, true)} />
+                                : <span className={cn('text-sm font-semibold leading-tight break-words max-w-[160px] block', isExpired ? 'text-red-700' : 'text-stone-800')}>{serviceName}</span>}
                             </div>
+                            {editable && (
+                              <div className="mt-1.5 pl-3.5 flex gap-2">
+                                <NumberEdit label="Margin %" value={row?.partnerMargin ?? 0} onChange={v => updateServicePricing(serviceName, true, { partnerMargin: v })} />
+                              </div>
+                            )}
                             {/* Validity badge */}
                             {(row.validFrom || row.validUntil) && (
                               <div className="mt-1.5 pl-3.5">
@@ -1065,7 +1100,7 @@ export function Step4Transport({
                               <textarea
                                 rows={2}
                                 value={row.description ?? ''}
-                                onChange={e => updateRow(row.id, { description: e.target.value || null })}
+                                onChange={e => updateRow(row, { description: e.target.value || null })}
                                 placeholder="Add a description…"
                                 className="w-full text-[10px] text-stone-500 italic bg-transparent border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded-lg px-2 py-1 resize-none focus:outline-none focus:bg-white transition-all placeholder:text-stone-300"
                               />
@@ -1080,8 +1115,8 @@ export function Step4Transport({
                               accentColor="sky"
                               usdRate={usdRate}
                               isExpired={isExpired}
-                              onBaseRateChange={v => updateRow(row.id, { perPersonBaseRate: v })}
-                              onVehicleDetailChange={v => updateRow(row.id, { perPersonVehicleDetail: v })}
+                              onBaseRateChange={v => updateRow(row, { perPersonBaseRate: v })}
+                              onVehicleDetailChange={v => updateRow(row, { perPersonVehicleDetail: v })}
                             />
                           </td>
 
@@ -1093,8 +1128,8 @@ export function Step4Transport({
                               accentColor="violet"
                               usdRate={usdRate}
                               isExpired={isExpired}
-                              onBaseRateChange={v => updateRow(row.id, { reservationBaseRate: v })}
-                              onVehicleDetailChange={v => updateRow(row.id, { reservationVehicleDetail: v })}
+                              onBaseRateChange={v => updateRow(row, { reservationBaseRate: v })}
+                              onVehicleDetailChange={v => updateRow(row, { reservationVehicleDetail: v })}
                             />
                           </td>
 
@@ -1122,7 +1157,7 @@ export function Step4Transport({
                   {'  ·  '}No vehicle multiplier applied.
                 </p>
               </div>
-            </div>
+            </MatrixShell>
           )}
         </Sec>
       )}
@@ -1140,7 +1175,7 @@ export function Step4Transport({
               <p className="text-xs text-stone-400">No pricing entries yet. Add services above.</p>
             </div>
           ) : (
-            <div className="border border-stone-200 rounded-xl overflow-hidden">
+            <MatrixShell enabled={editable}>
               {disabledVehicleIds.size > 0 && (
                 <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex items-center gap-2">
                   <EyeOff className="w-3 h-3 text-stone-400 shrink-0" />
@@ -1149,9 +1184,9 @@ export function Step4Transport({
                   </p>
                 </div>
               )}
-              <div className="overflow-x-auto">
+              <div data-matrix-scroll className="overflow-auto">
                 <table className="w-full text-xs min-w-max">
-                  <thead>
+                  <thead className="sticky top-0 z-20 bg-stone-50">
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th
                         className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[220px] border-r border-stone-200"
@@ -1173,7 +1208,9 @@ export function Step4Transport({
                             </button>
                           </div>
                           <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">
-                            ×{vc.markup} multiplier
+                            {editable
+                              ? <NumberEdit label="×" value={vc.markup} onChange={v => updateVehicleMarkup(vc.id, v)} />
+                              : <>×{vc.markup} multiplier</>}
                           </div>
                         </th>
                       ))}
@@ -1198,7 +1235,7 @@ export function Step4Transport({
                       const isExpiringSoon = vs === 'expiring-soon';
                       return (
                         <tr
-                          key={serviceName}
+                          key={idx}
                           className={cn(
                             'border-b border-stone-100 last:border-0',
                             isExpired      ? 'bg-red-50/40'   :
@@ -1209,7 +1246,9 @@ export function Step4Transport({
                           <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
                             <div className="flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                              <span className={cn('text-sm font-semibold leading-tight break-words max-w-[160px] block', isExpired ? 'text-red-700' : 'text-stone-800')}>{serviceName}</span>
+                              {editable
+                                ? <NameInput key={serviceName} value={serviceName} onCommit={v => renameService(serviceName, v, false)} />
+                                : <span className={cn('text-sm font-semibold leading-tight break-words max-w-[160px] block', isExpired ? 'text-red-700' : 'text-stone-800')}>{serviceName}</span>}
                               {isExpired && (
                                 <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
                                   <AlertCircle className="w-2.5 h-2.5" />Expired
@@ -1223,6 +1262,14 @@ export function Step4Transport({
                             </div>
                             {anyRow?.partnerType === 'RATE_WITH_KM' && anyRow.km && (
                               <p className="text-[10px] text-stone-400 mt-0.5 pl-3.5">{anyRow.km} km</p>
+                            )}
+                            {editable && (
+                              <div className="mt-1.5 pl-3.5 flex gap-2">
+                                <NumberEdit label="Margin %" value={anyRow?.partnerMargin ?? 0} onChange={v => updateServicePricing(serviceName, false, { partnerMargin: v })} />
+                                {anyRow?.partnerType === 'RATE_WITH_KM' && (
+                                  <NumberEdit label="KM" value={anyRow.km ?? 0} onChange={v => updateServicePricing(serviceName, false, { km: v })} />
+                                )}
+                              </div>
                             )}
                             {/* Validity badge */}
                             {(anyRow?.validFrom || anyRow?.validUntil) && (
@@ -1273,7 +1320,9 @@ export function Step4Transport({
                             return (
                               <td key={vc.id} className="px-3 py-2.5">
                                 {row ? (
-                                  <MatrixCell row={row} usdRate={usdRate} isExpired={isExpired} onBaseRateChange={v => updateRow(row.id, { baseRate: v })} />
+                                  <MatrixCell row={row} usdRate={usdRate} isExpired={isExpired} onBaseRateChange={v => updateRow(row, { baseRate: v })} />
+                                ) : editable && anyRow ? (
+                                  <button type="button" onClick={() => addCell(anyRow, vc)} className="w-full text-[10px] text-stone-500 border border-dashed border-stone-300 rounded-lg py-2">+ Add price</button>
                                 ) : (
                                   <div className="text-center text-stone-300 text-[10px] py-2">—</div>
                                 )}
@@ -1303,11 +1352,107 @@ export function Step4Transport({
                   <span className="font-mono text-stone-500">⌈ base × vehicleMult × km × (1 + margin%) ÷ usdRate ⌉</span>
                 </p>
               </div>
-            </div>
+            </MatrixShell>
           )}
         </Sec>
       )}
     </div>
+  );
+}
+
+// ── Matrix shell: bounded scroll inline, "View more" opens it full screen ───────
+function MatrixShell({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+
+  // Blur first so a title still being typed is saved before the table moves.
+  const toggle = (next: boolean) => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    setOpen(next);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') toggle(false); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (!enabled) return <div className="border border-stone-200 rounded-xl overflow-hidden">{children}</div>;
+
+  const button = (
+    <button
+      type="button"
+      onClick={() => toggle(!open)}
+      className="text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-50"
+    >
+      {open ? 'Close' : 'View more'}
+    </button>
+  );
+
+  if (!open) {
+    return (
+      <div className="border border-stone-200 rounded-xl overflow-hidden [&_[data-matrix-scroll]]:max-h-[28rem]">
+        <div className="flex justify-end px-3 py-2 border-b border-stone-200">{button}</div>
+        {children}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="Pricing matrix" className="fixed inset-0 z-[100] flex flex-col bg-white">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-stone-200">
+        <h2 className="text-sm font-bold text-stone-800">Pricing Matrix</h2>
+        {button}
+      </div>
+      <div className="flex-1 min-h-0 flex flex-col [&_[data-matrix-scroll]]:flex-1 [&_[data-matrix-scroll]]:min-h-0">
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ── Inline editors (edit mode) ─────────────────────────────────────────────────
+/** Commits on blur / Enter, because rows are grouped by name. Empty or duplicate names are reverted. */
+function NameInput({ value, onCommit }: { value: string; onCommit: (v: string) => boolean }) {
+  const [draft, setDraft] = useState(value);
+  const commit = () => {
+    const next = draft.trim();
+    if (next === value || !onCommit(next)) setDraft(value);
+  };
+  return (
+    <input
+      aria-label="Service name"
+      title="Names must be unique"
+      value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+      }}
+      className="w-full min-w-[160px] text-sm font-semibold text-stone-800 bg-white border border-stone-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-slate-300"
+    />
+  );
+}
+
+function NumberEdit({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="inline-flex items-center gap-1 text-[10px] font-normal text-stone-500 normal-case">
+      {label}
+      <input
+        type="number"
+        min={0}
+        step="any"
+        value={value || ''}
+        onChange={e => onChange(parseFloat(e.target.value) || 0)}
+        className="w-16 px-1.5 py-1 text-[11px] text-right bg-white border border-stone-200 rounded-md"
+      />
+    </label>
   );
 }
 

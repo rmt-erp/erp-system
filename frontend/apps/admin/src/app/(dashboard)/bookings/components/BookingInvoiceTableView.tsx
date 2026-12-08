@@ -130,15 +130,26 @@ export interface InvoiceTableLine {
   total: number;
 }
 
-const CATEGORY_LABEL: Record<string, string> = {
-  hotel: 'Accommodation',
-  transport: 'Transport',
-  airline: 'Flight',
-  guide: 'Guide / Staff',
-  permit: 'Permit',
-  activity: 'Activity',
-  custom: 'Tour Leader',
-};
+/** The costing sheet's section totals, in the sheet's order. */
+const SECTIONS: { category: string; label: string }[] = [
+  { category: 'transport', label: 'Total Transportation Charge' },
+  { category: 'airline', label: 'Total Flight Charge' },
+  { category: 'hotel', label: 'Total Accommodation Charge' },
+  { category: 'guide', label: 'Total Staff Charge' },
+  { category: 'permit', label: 'Total Permits' },
+  { category: 'activity', label: 'Total Activities Charge' },
+  { category: 'custom', label: 'Total Tour Leader Cost' },
+];
+
+/** One row per section instead of one per item. Per pax = the section's total shared across the group. */
+function sectionRows(lines: InvoiceTableLine[], pax: number) {
+  const known = new Set(SECTIONS.map((s) => s.category));
+  return [...SECTIONS, { category: 'other', label: 'Other Charges' }].flatMap(({ category, label }) => {
+    const own = lines.filter((l) => (l.category && known.has(l.category) ? l.category : 'other') === category);
+    const total = Math.round(own.reduce((sum, l) => sum + Number(l.total || 0), 0) * 100) / 100;
+    return total ? [{ label, perPax: total / pax, total }] : [];
+  });
+}
 
 export function BookingInvoiceTableView({
   booking,
@@ -165,6 +176,8 @@ export function BookingInvoiceTableView({
   useEffect(() => setLogoFailed(false), [logoSrc]);
   const currency = currencyProp ?? booking.currency;
   const lines: InvoiceTableLine[] = linesProp ?? booking.costing?.lines ?? [];
+  const paxCount = Math.max(1, booking.paxSize ?? booking.adultsCount ?? 1);
+  const rows = sectionRows(lines, paxCount);
   const tripCode = booking.bookingNumber ?? booking.itineraryId?.slice(0, 8).toUpperCase();
   const invoiceNo = booking.bookingNumber;
   const invoiceDate = formatDate(booking.createdAt);
@@ -217,7 +230,7 @@ export function BookingInvoiceTableView({
               </tr>
               <tr>
                 <td style={labelCell}>Number of Pax:</td>
-                <td style={valueCell}>{booking.paxSize}</td>
+                <td style={valueCell}>{paxCount}</td>
               </tr>
             </tbody>
           </table>
@@ -241,7 +254,7 @@ export function BookingInvoiceTableView({
         <table style={{ borderCollapse: 'collapse', width: '100%' }}>
           <thead>
             <tr>
-              {['S.No.', 'Invoice Ref.No.', 'Particulars', 'Invoice Description', 'Qty / Pax', 'Unit Price', 'Total'].map((h, i) => (
+              {['S.No.', 'Invoice Ref.No.', 'Particulars', 'Invoice Description', 'Qty / Pax', 'Per Pax', 'Total'].map((h, i) => (
                 <th
                   key={h}
                   style={{
@@ -255,7 +268,7 @@ export function BookingInvoiceTableView({
             </tr>
           </thead>
           <tbody>
-            {lines.length === 0 ? (
+            {rows.length === 0 ? (
               <tr>
                 <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>1</td>
                 <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}></td>
@@ -266,15 +279,15 @@ export function BookingInvoiceTableView({
                 <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>-</td>
               </tr>
             ) : (
-              lines.map((l, i) => (
-                <tr key={i}>
+              rows.map((r, i) => (
+                <tr key={r.label}>
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{i + 1}</td>
                   <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}></td>
-                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{l.label}</td>
-                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{l.dayNumber ? `Day ${l.dayNumber}` : (l.category ? CATEGORY_LABEL[l.category] ?? '' : '')}</td>
-                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{l.quantity}</td>
-                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(l.unitPrice)}</td>
-                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(l.total)}</td>
+                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{r.label}</td>
+                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>Per pax</td>
+                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{paxCount}</td>
+                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(r.perPax)}</td>
+                  <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(r.total)}</td>
                 </tr>
               ))
             )}
