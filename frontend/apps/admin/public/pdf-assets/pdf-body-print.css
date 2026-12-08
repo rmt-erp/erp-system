@@ -156,6 +156,16 @@ table.chn-table,
 figure.table { break-inside: auto; page-break-inside: auto; }
 table.chn-table thead { display: table-header-group; }
 table.chn-table tr { break-inside: avoid; page-break-inside: avoid; }
+/* Fixed column widths: when one very long row is split across pages, the continuation holds only some of
+   the row's cells and, with auto widths, every page would size its columns differently (and squeeze the
+   narrow ones). Fixed widths keep the columns identical on every page. Office Itinerary (5 columns) and
+   Accommodation (3 columns) tables; any other chn-table keeps the automatic layout. */
+table.chn-table:has(th:nth-child(5)):not(:has(th:nth-child(6))) { table-layout: fixed; }
+table.chn-table:has(th:nth-child(5)):not(:has(th:nth-child(6))) :is(th, td):nth-child(1) { width: 6%; }
+table.chn-table:has(th:nth-child(5)):not(:has(th:nth-child(6))) :is(th, td):nth-child(2) { width: 15%; }
+table.chn-table:has(th:nth-child(5)):not(:has(th:nth-child(6))) :is(th, td):nth-child(3) { width: 38%; }
+table.chn-table:has(th:nth-child(5)):not(:has(th:nth-child(6))) :is(th, td):nth-child(4) { width: 26%; }
+table.chn-table:has(th:nth-child(5)):not(:has(th:nth-child(6))) :is(th, td):nth-child(5) { width: 15%; }
 
 figure { margin: 10px 0; }
 figure img, img { max-width: 100%; height: auto; }
@@ -792,9 +802,20 @@ a { color: inherit; }
   column-gap: 10px;
   align-items: center;
 }
+/* Pin every cell to its own column. When a long row is split across pages, the continuation only holds the
+   cells that still have content (usually just the activity text); without a fixed column it would be
+   auto-placed into the first, 42px-wide track and squeeze into a thin strip. */
+.chn-overview .chn-ov-head > .chn-ov-day,
+.chn-overview .chn-ov-row > .chn-ov-day { grid-column: 1; grid-row: 1; }
+.chn-overview .chn-ov-head > .chn-ov-date,
+.chn-overview .chn-ov-row > .chn-ov-date { grid-column: 2; grid-row: 1; }
+.chn-overview .chn-ov-head > .chn-ov-act,
+.chn-overview .chn-ov-row > .chn-ov-act { grid-column: 3; grid-row: 1; }
+.chn-overview .chn-ov-head > .chn-ov-acc,
+.chn-overview .chn-ov-row > .chn-ov-acc { grid-column: 4; grid-row: 1; }
 /* Client Itinerary: rows/header without an accommodation cell use 3 columns. */
 .chn-overview .chn-ov-head:not(:has(.chn-ov-acc)),
-.chn-overview .chn-ov-row:not(:has(.chn-ov-acc)) {
+.chn-overview .chn-ov-row:not(:has(.chn-ov-acc)):not([data-split-from]):not([data-split-to]) {
   grid-template-columns: 42px 100px 1fr;
 }
 .chn-overview .chn-ov-head {
