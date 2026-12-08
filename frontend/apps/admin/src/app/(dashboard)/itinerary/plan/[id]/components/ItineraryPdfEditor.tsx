@@ -233,21 +233,61 @@ interface SectionPhotoSlot {
   selector: string;
   /** Which match of `selector` (0-based) — for sections with several identical frames. Default 0. */
   index?: number;
-  /** Built-in photo shown when nothing has been uploaded. */
+  /** Legacy built-in photo. No longer shown for empty slots (an upload placeholder is), but still used to
+   *  recognise bodies saved before the placeholder existed. */
   defaultSrc: string;
+  /** Frame size in CSS px (A4 content width = 674px — see pdf-body-print.css) — the placeholder is drawn at exactly this size. */
+  width: number;
+  height: number;
 }
 
 const SECTION_PHOTO_SLOTS: SectionPhotoSlot[] = [
-  { slot: 1, section: 'Namaste from Nepal', position: 'Group photo', selector: 'figure.chn-namaste-photo img', defaultSrc: '/pdf-assets/namaste-photo.jpg' },
-  { slot: 2, section: 'Trip Summary', position: 'Tall photo', selector: 'figure.chn-summary-photo-tall img', defaultSrc: '/pdf-assets/summary-photo-tall.jpg' },
-  { slot: 3, section: 'Trip Summary', position: 'Wide photo', selector: 'figure.chn-summary-photo-wide img', defaultSrc: '/pdf-assets/summary-photo-wide.jpg' },
-  { slot: 4, section: 'Trip Highlights', position: 'Left photo', selector: 'figure.chn-highlights-photo-left img', defaultSrc: '/pdf-assets/highlights-photo-left.jpg' },
-  { slot: 5, section: 'Trip Highlights', position: 'Right photo', selector: 'figure.chn-highlights-photo-right img', defaultSrc: '/pdf-assets/highlights-photo-right.jpg' },
-  { slot: 6, section: 'Why travel with us', position: 'Co-creation', selector: 'figure.chn-why-photo img', index: 0, defaultSrc: '/pdf-assets/why-photo-1.jpg' },
-  { slot: 7, section: 'Why travel with us', position: 'Women\'s participation', selector: 'figure.chn-why-photo img', index: 1, defaultSrc: '/pdf-assets/why-photo-2.jpg' },
-  { slot: 8, section: 'Why travel with us', position: 'Himalayan expertise', selector: 'figure.chn-why-photo img', index: 2, defaultSrc: '/pdf-assets/why-photo-3.jpg' },
+  { slot: 1, section: 'Namaste from Nepal', position: 'Group photo', selector: 'figure.chn-namaste-photo img', defaultSrc: '/pdf-assets/namaste-photo.jpg', width: 322, height: 380 },
+  { slot: 2, section: 'Trip Summary', position: 'Tall photo', selector: 'figure.chn-summary-photo-tall img', defaultSrc: '/pdf-assets/summary-photo-tall.jpg', width: 300, height: 560 },
+  { slot: 3, section: 'Trip Summary', position: 'Wide photo', selector: 'figure.chn-summary-photo-wide img', defaultSrc: '/pdf-assets/summary-photo-wide.jpg', width: 674, height: 240 },
+  { slot: 4, section: 'Trip Highlights', position: 'Left photo', selector: 'figure.chn-highlights-photo-left img', defaultSrc: '/pdf-assets/highlights-photo-left.jpg', width: 270, height: 215 },
+  { slot: 5, section: 'Trip Highlights', position: 'Right photo', selector: 'figure.chn-highlights-photo-right img', defaultSrc: '/pdf-assets/highlights-photo-right.jpg', width: 394, height: 215 },
+  { slot: 6, section: 'Why travel with us', position: 'Co-creation', selector: 'figure.chn-why-photo img', index: 0, defaultSrc: '/pdf-assets/why-photo-1.jpg', width: 297, height: 200 },
+  { slot: 7, section: 'Why travel with us', position: 'Women\'s participation', selector: 'figure.chn-why-photo img', index: 1, defaultSrc: '/pdf-assets/why-photo-2.jpg', width: 297, height: 200 },
+  { slot: 8, section: 'Why travel with us', position: 'Himalayan expertise', selector: 'figure.chn-why-photo img', index: 2, defaultSrc: '/pdf-assets/why-photo-3.jpg', width: 297, height: 200 },
 ];
 const SECTION_PHOTO_COUNT = SECTION_PHOTO_SLOTS.length;
+
+// ── "Click to upload image" placeholder for empty section-photo slots ─────
+// An empty slot used to show the built-in default photo. It now shows a dashed "upload image" box of exactly the
+// frame's size instead, so the editor and the live preview show precisely how much room a photo will take without
+// loading every default picture. It is a self-sizing SVG data URI (intrinsic size = frame size), so it keeps its
+// size in the editor panel (which has no `.chn-*` frame rules) and fills the fixed frame in the preview.
+// `chn-upload-placeholder` is the marker used to recognise it (and to keep it out of the printed PDF — see
+// the print rule in itinerary-pdf.service.ts).
+const UPLOAD_PLACEHOLDER_MARKER = 'chn-upload-placeholder';
+
+function buildUploadPlaceholderSrc(width: number, height: number): string {
+  const cx = width / 2;
+  const cy = height / 2;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    `<desc>${UPLOAD_PLACEHOLDER_MARKER}</desc>` +
+    `<rect width="${width}" height="${height}" fill="#f1f5f9"/>` +
+    `<rect x="1.5" y="1.5" width="${width - 3}" height="${height - 3}" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="8 6"/>` +
+    `<g transform="translate(${cx - 24} ${cy - 48}) scale(2)" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7"/>` +
+    `<line x1="16" x2="22" y1="5" y2="5"/><line x1="19" x2="19" y1="2" y2="8"/>` +
+    `<circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></g>` +
+    `<text x="${cx}" y="${cy + 18}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#64748b">Click to upload image</text>` +
+    `<text x="${cx}" y="${cy + 38}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#94a3b8">${width} × ${height} px</text>` +
+    `</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function uploadPlaceholderSrcFor(def: { width: number; height: number }): string {
+  return buildUploadPlaceholderSrc(def.width, def.height);
+}
+
+/** True for any src produced by buildUploadPlaceholderSrc. */
+function isUploadPlaceholderSrc(src: string | null | undefined): boolean {
+  return !!src && src.startsWith('data:image/svg+xml') && src.includes(UPLOAD_PLACEHOLDER_MARKER);
+}
 
 // ── Header / cover logos ─────────────────────────────────────────────────
 // The two logos printed in the page header and on the cover (Royal Mountain
@@ -274,8 +314,8 @@ const PHOTO_HIDDEN_CLASS = 'chn-photo-hidden';
  * Applies the uploaded section photos to `html`:
  *  - slot has an upload      -> the frame shows it, in the exact place the built-in photo used to be
  *                               (unless the office hid it on purpose — chn-photo-hidden — which is kept);
- *  - slot has no upload      -> the built-in default photo (def.defaultSrc) is shown, frame visible — also
- *                               repairing older bodies whose frames were generated hidden (chn-photo-off + blank gif).
+ *  - slot has no upload      -> a "Click to upload image" placeholder of the frame's exact size is shown, frame visible — also
+ *                               repairing older bodies whose frames held the built-in photo or were generated hidden.
  * `opts.showSlot` un-hides that slot (used right after a new upload).
  * Only touches `src` / the two classes of those frames; a src the office set some other way is left exactly
  * as it is. Returns `html` unchanged (same string) when nothing needs to change or none of the frames exist.
@@ -317,23 +357,30 @@ function applySectionPhotosToHtml(
         }
       }
     } else {
-      // Nothing uploaded: only ever clear OUR placeholder, our upload or the old built-in photo — a src the
-      // office set some other way is left exactly as it is (and stays visible).
+      // Nothing uploaded: show the "Click to upload image" placeholder at the frame's exact size. Only ever
+      // replace OUR placeholder, our upload or the old built-in photo — a src the office set some other way
+      // is left exactly as it is (and stays visible).
       const norm = normalizeImgSrc(currentSrc);
       const isOurs =
         !currentSrc ||
         currentSrc === PHOTO_OFF_SRC ||
+        isUploadPlaceholderSrc(currentSrc) ||
         norm === normalizeImgSrc(def.defaultSrc) ||
         currentSrc.includes('/static/itinerary-pdf-images/');
       if (isOurs) {
-        if (norm !== normalizeImgSrc(def.defaultSrc)) {
-          imgEl.setAttribute('src', def.defaultSrc);
+        const placeholderSrc = uploadPlaceholderSrcFor(def);
+        if (currentSrc !== placeholderSrc) {
+          imgEl.setAttribute('src', placeholderSrc);
           changed = true;
         }
-        if (fig && (fig.classList.contains(PHOTO_OFF_CLASS) || fig.classList.contains(PHOTO_HIDDEN_CLASS))) {
-          fig.classList.remove(PHOTO_OFF_CLASS);
-          fig.classList.remove(PHOTO_HIDDEN_CLASS);
-          changed = true;
+        if (fig) {
+          // Frames generated hidden (chn-photo-off + blank gif) become visible placeholders again; a frame the
+          // office hid on purpose (chn-photo-hidden) stays hidden until they show it again.
+          const hiddenOnPurpose = fig.classList.contains(PHOTO_HIDDEN_CLASS);
+          if (!hiddenOnPurpose && fig.classList.contains(PHOTO_OFF_CLASS)) {
+            fig.classList.remove(PHOTO_OFF_CLASS);
+            changed = true;
+          }
         }
       }
     }
@@ -412,7 +459,7 @@ function identifyClickedPhoto(img: HTMLImageElement, zone: HTMLElement, images: 
   }
   // …then by the photo's current src (built-in default or this slot's upload).
   const src = normalizeImgSrc(img.getAttribute('src'));
-  if (src) {
+  if (src && !isUploadPlaceholderSrc(src)) {
     for (const def of SECTION_PHOTO_SLOTS) {
       const uploaded = images.find((i) => i.dayNumber === SECTION_PHOTO_BUCKET && i.sortOrder === def.slot);
       if (src === normalizeImgSrc(def.defaultSrc) || (uploaded && src === normalizeImgSrc(uploaded.imageUrl))) {
@@ -1426,7 +1473,7 @@ export function ItineraryPdfEditor({
                 {target.kind === 'section' ? 'Change this image, hide it, or keep it the same?' : 'Change this image, or keep it the same?'}
               </p>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={src} alt={target.label} className="mt-3 w-full h-40 object-cover rounded-lg border border-slate-200" />
+              <img src={src} alt={target.label} className="mt-3 w-full h-40 object-contain bg-slate-50 rounded-lg border border-slate-200" />
               <div className="mt-4 flex flex-col gap-2">
                 <button
                   type="button"
@@ -1668,7 +1715,7 @@ function GalleryImagesPanel({
               slotIndex={def.slot}
               label={def.section}
               sublabel={def.position}
-              placeholderSrc={def.defaultSrc}
+              sizeLabel={`${def.width} × ${def.height} px`}
               image={sectionImageBySlot.get(def.slot) ?? null}
               isPending={pendingSectionSlot === def.slot}
               onUpload={(file) => onUploadSectionSlot(def.slot, file)}
@@ -1718,11 +1765,12 @@ function GalleryImagesPanel({
 }
 
 /** Empty-slot thumbnail: a dashed "Upload image" prompt so a slot with no picture never looks blank. */
-function UploadImagePrompt() {
+function UploadImagePrompt({ sizeLabel }: { sizeLabel?: string } = {}) {
   return (
     <div className="w-full h-full flex flex-col items-center justify-center gap-1 border border-dashed border-slate-300 bg-slate-100/70 text-slate-400 group-hover:text-slate-600 group-hover:border-slate-400 transition-colors">
       <ImagePlus className="w-5 h-5" />
       <span className="text-[10px] font-medium">Upload image</span>
+      {sizeLabel && <span className="text-[9px] text-slate-400">{sizeLabel}</span>}
     </div>
   );
 }
@@ -1808,6 +1856,7 @@ function GallerySlotTile({
   label,
   sublabel,
   placeholderSrc,
+  sizeLabel,
   fit = 'cover',
   image,
   isPending,
@@ -1823,6 +1872,8 @@ function GallerySlotTile({
   sublabel?: string;
   /** Photo shown (dimmed) while nothing is uploaded — the one currently in the document. */
   placeholderSrc?: string;
+  /** Frame size shown inside the empty "Upload image" prompt, e.g. "674 × 240 px". */
+  sizeLabel?: string;
   /** How the thumbnail fills its box — 'contain' for logos so they're never cropped. */
   fit?: 'cover' | 'contain';
   image: ItineraryPdfImage | null;
@@ -1858,7 +1909,7 @@ function GallerySlotTile({
             <span className="absolute left-1 bottom-1 rounded bg-white/90 px-1 text-[9px] font-medium text-slate-500">Default</span>
           </>
         ) : (
-          <UploadImagePrompt />
+          <UploadImagePrompt sizeLabel={sizeLabel} />
         )}
         {(isPending || !showPrompt) && (
           <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/40 transition-colors flex items-center justify-center">
@@ -1872,13 +1923,13 @@ function GallerySlotTile({
           </div>
         )}
       </button>
-      {image && onToggleHidden && (
+      {onToggleHidden && (
         <button
           type="button"
           onClick={onToggleHidden}
           disabled={isPending}
           className="absolute bottom-[38px] right-1 z-10 h-4 px-1 rounded bg-white/90 text-slate-600 hover:text-slate-900 flex items-center gap-0.5 text-[9px] font-medium shadow-sm disabled:opacity-60"
-          title={hidden ? 'Show this image in the document' : 'Hide this image (keeps the upload)'}
+          title={hidden ? 'Show this image in the document' : image ? 'Hide this image (keeps the upload)' : 'Hide this empty image slot (the text fills the space)'}
         >
           {hidden ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
           {hidden ? 'Show' : 'Hide'}
