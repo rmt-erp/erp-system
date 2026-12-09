@@ -1,0 +1,313 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight, Loader2, Plus, RefreshCw, Search, ShoppingBag } from "lucide-react";
+import { extraSalesApi, type ExtraSale } from "@/lib/api/extraSalesApi";
+import { useCanCreateExtraSale } from "@/hooks/use-can-create-extra-sale";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Extra Sales — every extra sale in one table (like All Bookings).
+// "Create Extra Sale" is only shown to the Sales department and the Super Admin.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 25;
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2027-01-03" → "03 Jan 2027" (parsed by hand so the time zone can never shift the day). */
+function fmtDate(ymd: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd ?? "");
+  if (!m) return "—";
+  return `${m[3]} ${MONTHS_SHORT[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+/** An ISO timestamp → "03 Jan 2027". */
+function fmtCreated(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return `${String(d.getDate()).padStart(2, "0")} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+const money = (n: number | null | undefined, currency: string) =>
+  `${currency} ${Number(n ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const controlClass =
+  "h-9 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400";
+
+const thClass =
+  "whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500";
+const tdClass = "border-b border-slate-100 px-3 py-2.5 align-top text-[12.5px] text-slate-700";
+
+function Dash() {
+  return <span className="text-slate-300">—</span>;
+}
+
+/**
+ * The EX number opens the extra sale's itinerary:
+ *   • linked to a QT booking → that booking's detail page, Itinerary tab, "Extra itinerary";
+ *   • not linked             → its own booking-style page (the EX number plays the QT number).
+ * An extra sale saved before itineraries were kept has no page yet; the first click creates it.
+ */
+function ExNumberLink({ x }: { x: ExtraSale }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const linkClass = "font-semibold text-orange-600 hover:text-orange-700 hover:underline";
+
+  if (x.extraBookingId) {
+    const href = x.bookingId
+      ? `/bookings/${x.bookingId}?tab=itinerary&scope=extra`
+      : `/bookings/${x.extraBookingId}`;
+    return (
+      <Link href={href} className={linkClass} title="Open the itinerary of this extra sale">
+        {x.exNumber}
+      </Link>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      title={failed ? "Could not open — click to try again" : "Open the itinerary of this extra sale"}
+      className={`${linkClass} text-left disabled:opacity-60`}
+      onClick={async () => {
+        setBusy(true);
+        setFailed(false);
+        try {
+          const t = await extraSalesApi.open(x.id);
+          router.push(t.standalone ? `/bookings/${t.extraBookingId}` : `/bookings/${t.bookingId}?tab=itinerary&scope=extra`);
+        } catch {
+          setFailed(true);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {x.exNumber}
+      {busy && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
+      {failed && <span className="ml-1 text-[11px] font-normal text-rose-600">retry</span>}
+    </button>
+  );
+}
+
+function ExtraSaleRow({ x }: { x: ExtraSale }) {
+  const services = x.serviceItems ?? [];
+  return (
+    <tr className="hover:bg-orange-50/50">
+      <td className={`${tdClass} whitespace-nowrap`}>
+        <ExNumberLink x={x} />
+      </td>
+      <td className={`${tdClass} whitespace-nowrap`}>{x.qtNumber || <Dash />}</td>
+      <td className={tdClass}>{x.companyName || <Dash />}</td>
+      <td className={`${tdClass} whitespace-nowrap`}>{fmtDate(x.serviceDate)}</td>
+      <td className={tdClass}>{x.paxGroupName || <Dash />}</td>
+      <td className={`${tdClass} whitespace-nowrap`}>{x.fileNumber || <Dash />}</td>
+      <td className={tdClass}>{x.agentName || <Dash />}</td>
+      <td className={tdClass}>{x.tourLeader || <Dash />}</td>
+      <td className={`${tdClass} text-center`}>{x.paxCount ?? <Dash />}</td>
+      <td className={tdClass}>
+        {services.length === 0 ? (
+          <Dash />
+        ) : (
+          <div className="flex flex-col gap-0.5">
+            {services.map((s, i) => (
+              <span key={`${s.id ?? s.name}-${i}`}>{s.name}</span>
+            ))}
+          </div>
+        )}
+      </td>
+      <td className={`${tdClass} whitespace-nowrap`}>
+        {money(x.unitPrice, x.currency)}
+        <span className="ml-1 text-[11px] text-slate-400">{x.priceBasis === "per_person" ? "/ person" : "total"}</span>
+      </td>
+      <td className={`${tdClass} whitespace-nowrap font-semibold text-slate-900`}>{money(x.totalAmount, x.currency)}</td>
+      <td className={tdClass}>
+        <div>{x.createdByName || <Dash />}</div>
+        <div className="text-[11px] text-slate-400">{fmtCreated(x.createdAt)}</div>
+      </td>
+    </tr>
+  );
+}
+
+export default function ExtraSalesPage() {
+  const canCreate = useCanCreateExtraSale();
+
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [year, setYear] = useState("all");
+  const [page, setPage] = useState(1);
+
+  // Search as the user types, without firing a request for every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const yearsQuery = useQuery({
+    queryKey: ["extra-sales", "years"],
+    queryFn: extraSalesApi.years,
+    staleTime: 60_000,
+  });
+
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ["extra-sales", "list", { search, year, page }],
+    queryFn: () =>
+      extraSalesApi.list({
+        search: search || undefined,
+        year: year === "all" ? undefined : Number(year),
+        page,
+        limit: PAGE_SIZE,
+      }),
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
+  });
+
+  const rows = data?.data ?? [];
+  const meta = data?.meta;
+  const filtersActive = !!search || year !== "all";
+
+  return (
+    <div className="p-4 md:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-orange-50">
+            <ShoppingBag className="h-5 w-5 text-orange-500" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">Extra Sales</h1>
+            <p className="text-xs text-slate-500">Every extra service sold, with its EX reference number.</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search EX no, QT, file, pax, agent…"
+              className={`${controlClass} w-72 pl-8`}
+            />
+          </div>
+          <select
+            value={year}
+            onChange={(e) => {
+              setYear(e.target.value);
+              setPage(1);
+            }}
+            className={controlClass}
+            aria-label="Year"
+          >
+            <option value="all">All years</option>
+            {(yearsQuery.data ?? []).map((y) => (
+              <option key={y} value={String(y)}>
+                {y}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+          {/* Sales department + Super Admin only */}
+          {canCreate && (
+            <Link
+              href="/extra-sales/new"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-orange-500 px-3 text-sm font-medium text-white shadow-sm hover:bg-orange-600"
+            >
+              <Plus className="h-4 w-4" />
+              Create Extra Sale
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="flex items-center justify-center gap-2 py-24 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading extra sales…
+        </div>
+      ) : isError ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          Could not load extra sales{error instanceof Error && error.message ? `: ${error.message}` : "."}
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-16 text-center text-sm text-slate-500">
+          {filtersActive ? "No extra sales match your filters." : "No extra sales yet."}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1500px] border-collapse">
+              <thead>
+                <tr>
+                  <th className={thClass}>EX No</th>
+                  <th className={thClass}>QT No</th>
+                  <th className={thClass}>Company</th>
+                  <th className={thClass}>Service Date</th>
+                  <th className={thClass}>Pax / Group</th>
+                  <th className={thClass}>File No</th>
+                  <th className={thClass}>Agent</th>
+                  <th className={thClass}>Group / Tour Leader</th>
+                  <th className={`${thClass} text-center`}>Pax</th>
+                  <th className={thClass}>Service</th>
+                  <th className={thClass}>Price</th>
+                  <th className={thClass}>Total</th>
+                  <th className={thClass}>Created By</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((x) => (
+                  <ExtraSaleRow key={x.id} x={x} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {meta && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+              <span>
+                {meta.total} extra sale{meta.total === 1 ? "" : "s"}
+                {isFetching ? " · updating…" : ""}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={meta.page <= 1}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span>
+                  Page {meta.page} of {meta.totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.min(meta.totalPages, p + 1))}
+                  disabled={meta.page >= meta.totalPages}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  aria-label="Next page"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

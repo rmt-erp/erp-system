@@ -8,6 +8,7 @@ import { Package, ExternalLink, Lock, Eye, Filter } from 'lucide-react';
 import { Booking } from '@/lib/api/bookingApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
 import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
+import { ExtraSalesItinerary, useBookingExtraSales } from './ExtraSalesItinerary';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { additionalKindOfDay } from '@/lib/booking-additional';
 import { useItineraryAccess } from '@/hooks/use-itinerary-access';
@@ -34,6 +35,8 @@ import { parseItineraryScope, taskScopeOf } from '@/lib/task-sections';
  * When the booking has additional days (pre night, post night, airport arrival / departure — see
  * lib/booking-additional.ts), the table is split in two tabs: "Main itinerary" (the trip itself) and "Additional
  * booking itinerary" (those added days). Same table, same columns, same controls — only the days it is given differ.
+ * A third tab, "Extra itinerary", sits next to them whenever extra sales (Extra Sales page) are linked to this booking: it
+ * shows each extra sale's services in that same table (see ExtraSalesItinerary).
  * Day numbers are never changed, so every status / PNR / voucher key keeps pointing at the same day. A booking with no
  * additional day shows no tabs and the table exactly as before.
  *
@@ -68,10 +71,18 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
   const linkedTask = linkedTaskId ? linkedLookup.find((t) => t.id === linkedTaskId) : undefined;
   const linkedScope = linkedScopeParam ?? (linkedTask ? taskScopeOf(linkedTask) : null);
 
-  const [tab, setTab] = useState<'main' | 'additional'>(linkedScope ?? 'main');
+  // Extra sales linked to this booking by QT number. Work-department users who only see their own part of the itinerary
+  // (taskView) and saved versions (readOnly) don't get the tab.
+  const extraSales = useBookingExtraSales(booking.id, !readOnly && !taskView);
+  const hasExtra = !readOnly && !taskView && extraSales.length > 0;
+  // The Extra Sales list opens a linked extra sale with ?tab=itinerary&scope=extra.
+  const wantsExtra = onItineraryLink && searchParams?.get('scope')?.toLowerCase() === 'extra';
+
+  const [tab, setTab] = useState<'main' | 'additional' | 'extra'>(linkedScope ?? (wantsExtra ? 'extra' : 'main'));
   useEffect(() => {
     if (linkedScope) setTab(linkedScope);
-  }, [linkedScope, linkedTaskId]);
+    else if (wantsExtra) setTab('extra');
+  }, [linkedScope, linkedTaskId, wantsExtra]);
   const { mainDays, additionalDays } = useMemo(
     () => ({
       mainDays: days.filter((d: any) => additionalKindOfDay(d) === null),
@@ -80,15 +91,17 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
     [days],
   );
   const split = additionalDays.length > 0 && mainDays.length > 0;
-  const activeTab = split ? tab : 'main';
-  const shownDays = !split ? days : activeTab === 'main' ? mainDays : additionalDays;
+  const activeTab: 'main' | 'additional' | 'extra' = tab === 'extra' ? (hasExtra ? 'extra' : 'main') : split ? tab : 'main';
+  const onExtraTab = activeTab === 'extra';
+  const showTabs = split || hasExtra;
+  const shownDays = !split ? days : activeTab === 'additional' ? additionalDays : mainDays;
   // The table dates a day from the departure date, and gives the LAST day it is shown the return date. With a split,
   // only the tab that holds the last day of the whole booking may use the return date.
   const lastDayOfBooking = days.reduce((max: number, d: any) => Math.max(max, Number(d?.dayNumber) || 0), 0);
   const shownHasLastDay = shownDays.some((d: any) => Number(d?.dayNumber) === lastDayOfBooking);
   // The half of the Itinerary tab the table below stands for (a booking made only of additional days is all "additional").
   const tableScope: 'main' | 'additional' =
-    split ? activeTab : days.length > 0 && additionalDays.length === days.length ? 'additional' : 'main';
+    split ? (activeTab === 'additional' ? 'additional' : 'main') : days.length > 0 && additionalDays.length === days.length ? 'additional' : 'main';
   const shownReturnDate = !split || shownHasLastDay ? (booking.returnDate ?? null) : null;
 
   return (
@@ -158,13 +171,14 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
       {!readOnly && !taskView && <BookingItineraryPdfSection booking={booking} viewOnly={salesView} />}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-        {split && (
-          <div role="tablist" aria-label="Itinerary" className="mb-4 inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+        {showTabs && (
+          <div role="tablist" aria-label="Itinerary" className="mb-4 inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1">
             {(
               [
-                { id: 'main', label: 'Main itinerary', count: mainDays.length },
-                { id: 'additional', label: 'Additional booking itinerary', count: additionalDays.length },
-              ] as const
+                { id: 'main', label: 'Main itinerary', count: split ? mainDays.length : days.length },
+                ...(split ? [{ id: 'additional', label: 'Additional booking itinerary', count: additionalDays.length }] : []),
+                ...(hasExtra ? [{ id: 'extra', label: 'Extra itinerary', count: extraSales.length }] : []),
+              ] as { id: 'main' | 'additional' | 'extra'; label: string; count: number }[]
             ).map((t) => (
               <button
                 key={t.id}
@@ -182,6 +196,9 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
             ))}
           </div>
         )}
+        {onExtraTab ? (
+          <ExtraSalesItinerary sales={extraSales} />
+        ) : (
         <BookingItineraryTable
           key={activeTab}
           itineraryScope={tableScope}
@@ -195,6 +212,7 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
           // "Email vendor" on the Stay band is for the main itinerary only.
           hideStayVendorEmail={shownDays.length > 0 && shownDays.every((d: any) => additionalKindOfDay(d) !== null)}
         />
+        )}
       </div>
     </div>
   );

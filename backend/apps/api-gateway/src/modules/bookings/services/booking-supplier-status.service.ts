@@ -17,6 +17,17 @@ import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingSectionTaskAccessService } from './booking-section-task-access.service';
 import { sectionOfSupplierType } from '../utils/vendor-invoice-lock.util';
 import { describeMissingVehicle, findMissingVehicleNumbers, missingVehicleSlots, vehicleQty } from '../utils/booking-vehicle.util';
+import { activeStayFinalization, nightHasPax, withoutStayFinalized, withStayFinalized } from '../utils/stay-finalize.util';
+
+/**
+ * Is this the Sales department? Matched loosely on its code and name, exactly like `isSalesDepartment` in the
+ * front end (hooks/use-is-sales.ts) — keep the two in step.
+ */
+const isSalesDepartment = (dept: { code?: string | null; name?: string | null } | null | undefined): boolean =>
+  [dept?.code, dept?.name]
+    .map((v) => (v ?? '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean)
+    .some((k) => k.includes('sales'));
 
 @Injectable()
 export class BookingSupplierStatusService {
@@ -48,6 +59,9 @@ export class BookingSupplierStatusService {
    * creator (Sales) can no longer change it. A user who holds an OPEN task assigned from that
    * section's band of the booking's Itinerary table may change it too (for as long as the task is
    * open). Throws 403 otherwise.
+   *
+   * GUIDE lines are the exception: the guide and its status are worked by the Sales department (and the admin
+   * tier) only — the Guide department and task holders can view them but not change them.
    */
   async assertMayChangeStatus(
     bookingId: string,
@@ -61,6 +75,10 @@ export class BookingSupplierStatusService {
     const section = BookingSupplierStatusService.SECTION_BY_SUPPLIER_TYPE[row.supplierType];
     const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
     const dept = dbUser?.department ?? null;
+    if (section === 'guide') {
+      if (isSalesDepartment(dept)) return;
+      throw new ForbiddenException('Only the Sales department can change the guide or the guide status of this line');
+    }
     if (dept && departmentOwnsSection(dept, section)) return;
     // Assigned a task from this band of the Itinerary table → may work this band's lines on this booking.
     if (await this.sectionTaskAccess.holdsOpenTask(bookingId, user, section)) return;
@@ -94,18 +112,22 @@ export class BookingSupplierStatusService {
   }
 
   /**
-   * Who may change the pick-up time of a transport line: the same people who work the Transport band (the Transport
-   * department, an admin-tier role, or someone holding an open Transport task on this booking). Only transport lines
-   * have a pick-up time.
+   * Who may change the pick-up time of a transport line: the Sales department and the admin tier (everyone else,
+   * the Transport department included, can only view it). Only transport lines have a pick-up time.
    */
   async assertMayWorkPickupTime(
     bookingId: string,
     id: string,
     user?: { id?: string; roles?: string[] } | null,
   ): Promise<void> {
-    await this.assertMayChangeStatus(bookingId, id, user);
     const row = await this.repo.findOne({ where: { id, bookingId } });
     if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+    if (!hasAdminTierRole(user?.roles)) {
+      const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+      if (!isSalesDepartment(dbUser?.department ?? null)) {
+        throw new ForbiddenException('Only the Sales department can change the pick-up time of this line');
+      }
+    }
     if (row.supplierType !== SupplierType.TRANSPORT) {
       throw new BadRequestException('A pick-up time can only be set on a transport line');
     }
@@ -397,5 +419,63 @@ export class BookingSupplierStatusService {
       pending: rows.filter((r) => r.status === SupplierBookingStatusValue.PENDING).length,
       cancelled: rows.filter((r) => r.status === SupplierBookingStatusValue.CANCELLED).length,
     };
+  }
+
+  /**
+   * Stay → View more → "Finalize Booking" (and taking it back). Marks ONE Pre / Post night hotel line of the itinerary as
+   * finalized, so the vendor email lists only the finalized pax of that night (see utils/stay-finalize.util.ts).
+   *
+   * Who may do it: the same people who may change the status of that hotel line (Reservation, the admin tier, or someone
+   * holding an open Stay task). It writes only `_stayFinalized` on that hotel line — no price, room, pax, status or date
+   * is touched — so it is allowed on a confirmed booking too (Pre / Post nights are added to those).
+   */
+  async setNightFinalized(
+    bookingId: string,
+    dto: { dayNumber: number; hotelIndex: number; finalized: boolean },
+    user?: { id?: string; roles?: string[] } | null,
+  ): Promise<{ dayNumber: number; hotelIndex: number; finalized: boolean; finalizedAt: string | null; finalizedByName: string | null }> {
+    const rows = await this.repo.find({
+      where: { bookingId, supplierType: SupplierType.HOTEL, dayNumber: dto.dayNumber },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+    const line = rows[dto.hotelIndex];
+    if (!line) throw new BadRequestException('This stay has no supplier line yet — reload the booking and try again');
+    await this.assertMayChangeStatus(bookingId, line.id, user);
+
+    const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id } }) : null;
+    const byName = dbUser ? `${dbUser.firstName ?? ''} ${dbUser.lastName ?? ''}`.trim() || null : null;
+
+    return this.bookingRepo.manager.transaction(async (m) => {
+      // Locked, so two people finalizing at the same time cannot overwrite each other's change of the itinerary.
+      const booking = await m.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
+      if (!booking) throw new NotFoundException('Booking not found');
+      const days: any[] | null = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : null;
+      const day = days?.find((d) => Number(d?.dayNumber) === dto.dayNumber);
+      if (!days || !day) throw new NotFoundException(`Day ${dto.dayNumber} was not found on this booking`);
+      if (day._nightExtension !== 'pre' && day._nightExtension !== 'post') {
+        throw new BadRequestException('Only a Pre / Post night can be finalized');
+      }
+      const hotels: any[] = Array.isArray(day.hotelSelections) ? day.hotelSelections : [];
+      const hotel = hotels[dto.hotelIndex];
+      if (!hotel) throw new NotFoundException('That stay was not found on this day');
+      if (dto.finalized && !nightHasPax(hotel)) {
+        throw new BadRequestException('Put at least one pax in a room on this night before finalizing it');
+      }
+
+      const updatedHotel = dto.finalized ? withStayFinalized(hotel, { id: user?.id ?? null, name: byName }) : withoutStayFinalized(hotel);
+      const nextDays = days.map((d) =>
+        d === day ? { ...d, hotelSelections: hotels.map((h, i) => (i === dto.hotelIndex ? updatedHotel : h)) } : d,
+      );
+      await m.update(Booking, { id: bookingId }, { itinerarySnapshot: nextDays });
+
+      const marker = dto.finalized ? activeStayFinalization(updatedHotel) : null;
+      return {
+        dayNumber: dto.dayNumber,
+        hotelIndex: dto.hotelIndex,
+        finalized: !!marker,
+        finalizedAt: marker?.at || null,
+        finalizedByName: marker?.byName ?? null,
+      };
+    });
   }
 }

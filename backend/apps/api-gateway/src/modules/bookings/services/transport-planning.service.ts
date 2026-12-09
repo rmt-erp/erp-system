@@ -1,0 +1,227 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { Booking, BookingStatus } from '../entities/booking.entity';
+import { BookingSupplierStatus, SupplierType } from '../entities/booking-supplier-status.entity';
+import { BookingFilterDto } from '../dto/booking-filter.dto';
+import { BookingsService } from './bookings.service';
+import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
+import { toIsoDate } from '../utils/booking-trip-amend.util';
+import { vehicleQty } from '../utils/booking-vehicle.util';
+import { RequestUser } from '../../itinerary/services/itinerary.service';
+import { RoadCaptain } from '../../inventory/entities/inventory.entity';
+
+/** One road captain / vehicle type / vehicle number on a booking, and the itinerary days it covers. */
+export interface TransportPlanningItem {
+  name: string;
+  dayNumbers: number[];
+}
+
+/** What one column of the Transport Planning sheet shows for a booking. */
+export interface TransportPlanningCell {
+  /** How many vehicle slots the itinerary has (summed over its days; a line with quantity 2 is 2 slots). */
+  slots: number;
+  /** Distinct values picked for those slots. */
+  items: TransportPlanningItem[];
+  /** How many of the slots have nothing picked yet. */
+  unassigned: number;
+}
+
+export interface TransportPlanningRow {
+  bookingId: string;
+  /** Booking ref number (QT ref), e.g. 026QT0001. */
+  bookingNumber: string | null;
+  /** Trip code / booking file name, e.g. GPAANEA270103-O1. */
+  bookingFileName: string | null;
+  agencyName: string | null;
+  /** yyyy-MM-dd */
+  departureDate: string | null;
+  /** yyyy-MM-dd */
+  returnDate: string | null;
+  paxSize: number;
+  /** Road captain picked for each booked vehicle. */
+  roadCaptain: TransportPlanningCell;
+  /** Booked vehicle type (e.g. Hiace, Land Cruiser). */
+  vehicle: TransportPlanningCell;
+  /** Vehicle (plate) number picked for each booked vehicle. */
+  vehicleNumber: TransportPlanningCell;
+  /** Sales team member = the booking's creator. */
+  salesTeam: string | null;
+  /** Invoice tracking status of the booking, or null. */
+  invoiceStatus: Booking['invoiceStatus'];
+  /** The booking's own status (draft / confirmed / …). */
+  bookingStatus: string;
+}
+
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
+
+const isCancelledBooking = (b: any): boolean => /^cancel+ed$/.test(norm(b?.status));
+
+const emptyCell = (): TransportPlanningCell => ({ slots: 0, items: [], unassigned: 0 });
+
+/**
+ * Transport Planning sheet (Resource Planning → Transport Planning): one row per booking with the road captain,
+ * booked vehicle and vehicle number planned on it.
+ *
+ * READ-ONLY. Nothing here writes to the database.
+ *
+ * Bookings come from BookingsService#findAll — the same call (and the same visibility rules) the All Bookings list
+ * and the Guide Planning sheet use — so a user only ever sees bookings they could already open. Vehicles are worked
+ * out exactly the way the booking's Itinerary table does it: the Nth transport selection of a day is paired with the
+ * Nth transport supplier-status row of that day, and that row's vehicleAssignments[k] holds the road captain,
+ * vehicle type and vehicle number of vehicle k (a selection with quantity 2 has 2 vehicles).
+ */
+@Injectable()
+export class TransportPlanningService {
+  constructor(
+    private readonly bookingsService: BookingsService,
+    @InjectRepository(BookingSupplierStatus)
+    private readonly statusRepo: Repository<BookingSupplierStatus>,
+    @InjectRepository(RoadCaptain)
+    private readonly roadCaptainRepo: Repository<RoadCaptain>,
+  ) {}
+
+  async list(currentUser?: RequestUser): Promise<TransportPlanningRow[]> {
+    // 1. Every visible standard (non-block) booking, earliest arrival first. Paged so one huge response
+    //    is never built in a single query.
+    const PAGE = 200;
+    const bookings: any[] = [];
+    for (let page = 1; page <= 200; page++) {
+      const res = await this.bookingsService.findAll(
+        { bookingType: 'standard', sortBy: 'arrival', page, limit: PAGE } as BookingFilterDto,
+        currentUser,
+      );
+      bookings.push(...res.data);
+      if (page >= res.meta.totalPages) break;
+    }
+    // Cancelled trips are not part of the plan.
+    const live = bookings.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
+    if (!live.length) return [];
+
+    // Road captains by id — only used when an assignment saved the id without the name.
+    const captainNameById = new Map<string, string>();
+    try {
+      for (const c of await this.roadCaptainRepo.find()) {
+        if (c.id && c.name) captainNameById.set(c.id, c.name);
+      }
+    } catch {
+      /* no inventory lookup → only the saved names are shown */
+    }
+
+    // 2. Transport supplier-status rows of those bookings, in the same order BookingSupplierStatusService#list uses.
+    const rowsByBooking = new Map<string, BookingSupplierStatus[]>();
+    const ids = live.map((b) => b.id as string);
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = await this.statusRepo.find({
+        where: { bookingId: In(chunk), supplierType: SupplierType.TRANSPORT },
+        order: { dayNumber: 'ASC', createdAt: 'ASC', id: 'ASC' },
+      });
+      for (const r of rows) {
+        const arr = rowsByBooking.get(r.bookingId);
+        if (arr) arr.push(r);
+        else rowsByBooking.set(r.bookingId, [r]);
+      }
+    }
+
+    // 3. One row per booking, earliest trip first (the page re-orders upcoming vs past). Same-date rows are ordered by
+    //    agency, then file name, so the order never jumps around.
+    const ordered = [...live].sort((a, b) => {
+      const da = toIsoDate(a.departureDate) ?? '9999-12-31';
+      const db = toIsoDate(b.departureDate) ?? '9999-12-31';
+      if (da !== db) return da < db ? -1 : 1;
+      return (
+        String(a.agentName ?? '').localeCompare(String(b.agentName ?? '')) ||
+        String(a.bookingFileName ?? '').localeCompare(String(b.bookingFileName ?? '')) ||
+        String(a.id).localeCompare(String(b.id))
+      );
+    });
+    return ordered.map((b) => {
+      const { roadCaptain, vehicle, vehicleNumber } = this.vehiclesOf(b, rowsByBooking.get(b.id) ?? [], captainNameById);
+      return {
+        bookingId: b.id,
+        bookingNumber: b.bookingNumber || null,
+        bookingFileName: b.bookingFileName || null,
+        agencyName: b.agentName || null,
+        departureDate: toIsoDate(b.departureDate),
+        returnDate: toIsoDate(b.returnDate),
+        paxSize: Number(b.paxSize ?? b.adultsCount ?? 0) || 0,
+        roadCaptain,
+        vehicle,
+        vehicleNumber,
+        salesTeam: b.createdByName || null,
+        invoiceStatus: b.invoiceStatus ?? null,
+        bookingStatus: String(b.status),
+      };
+    });
+  }
+
+  private vehiclesOf(
+    booking: any,
+    transportRows: BookingSupplierStatus[],
+    captainNameById: Map<string, string>,
+  ): { roadCaptain: TransportPlanningCell; vehicle: TransportPlanningCell; vehicleNumber: TransportPlanningCell } {
+    const roadCaptain = emptyCell();
+    const vehicle = emptyCell();
+    const vehicleNumber = emptyCell();
+
+    let days: any[] = [];
+    try {
+      days = resolveBookingWorkingDays(booking);
+    } catch {
+      /* a booking whose days cannot be read simply shows no vehicles — never break the whole sheet */
+    }
+
+    // key (lower-cased value) → entry, per column, so the same value on several days is one entry.
+    const seen = {
+      roadCaptain: new Map<string, TransportPlanningItem>(),
+      vehicle: new Map<string, TransportPlanningItem>(),
+      vehicleNumber: new Map<string, TransportPlanningItem>(),
+    };
+
+    const add = (cell: TransportPlanningCell, map: Map<string, TransportPlanningItem>, value: string, dayNumber: number) => {
+      cell.slots += 1;
+      if (!value) {
+        cell.unassigned += 1;
+        return;
+      }
+      const key = norm(value);
+      const existing = map.get(key);
+      if (existing) {
+        if (!existing.dayNumbers.includes(dayNumber)) existing.dayNumbers.push(dayNumber);
+      } else {
+        const created = { name: value, dayNumbers: [dayNumber] };
+        map.set(key, created);
+        cell.items.push(created);
+      }
+    };
+
+    days.forEach((day, idx) => {
+      const dayNumber: number = day?.dayNumber ?? idx + 1;
+      const rowsForDay = transportRows.filter((r) => r.dayNumber === dayNumber);
+
+      (day?.transportSelections ?? []).forEach((t: any, i: number) => {
+        // Pairing is positional: the Nth selection of the day ↔ the Nth transport row of the day.
+        const row = rowsForDay[i];
+        if (String(row?.status) === 'cancelled') return;
+
+        const assignments = Array.isArray(row?.vehicleAssignments) ? row!.vehicleAssignments! : [];
+        const qty = Math.max(vehicleQty(t?._vehicleQty), assignments.length);
+
+        for (let k = 0; k < qty; k++) {
+          const a: any = assignments[k] ?? {};
+          const captain = String(a.roadCaptainName ?? '').trim() || (a.roadCaptainId ? captainNameById.get(a.roadCaptainId) ?? '' : '');
+          // Vehicle type: the one picked for this vehicle, else the one on the itinerary line.
+          const type = String(a.vehicleTypeName ?? '').trim() || String(t?.vehicleTypeName ?? '').trim();
+          const number = String(a.vehicleNumber ?? '').trim();
+
+          add(roadCaptain, seen.roadCaptain, captain, dayNumber);
+          add(vehicle, seen.vehicle, type, dayNumber);
+          add(vehicleNumber, seen.vehicleNumber, number, dayNumber);
+        }
+      });
+    });
+
+    return { roadCaptain, vehicle, vehicleNumber };
+  }
+}

@@ -33,10 +33,9 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
-import { addDaysIso, collectVendorLines, itineraryIdsOf, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { collectVendorLines, itineraryIdsOf, mainItineraryDates, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
-import { buildStayRoomDetailsXlsx, stayRoomDetailsFilename } from '../utils/stay-room-details-excel.util';
 import {
   AMENDMENT_NOTE_MARKER,
   defaultVendorTemplate,
@@ -48,6 +47,7 @@ import {
   buildSalesContactsHtml,
   buildServicesTableHtml,
   buildStayDetailsHtml,
+  buildStayPackageServicesHtml,
   buildStayGroupDetailsHtml,
   escapeHtml,
   formatEmailDate,
@@ -516,19 +516,11 @@ export class BookingVendorEmailService {
 
     // Pre-nights / Post-nights are extra one-night days added before / after the itinerary, and the booking's departure /
     // return dates are moved to include them. Arrival and departure of the ITINERARY itself exclude them: arrival is the
-    // first day after the pre-nights, departure is the last day before the post-nights.
-    const snapshotDays: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
-    if (tripStart && snapshotDays.some((d) => d?._nightExtension === 'pre' || d?._nightExtension === 'post')) {
-      const numbered = snapshotDays.map((d, i) => ({ n: Number(d?.dayNumber) || i + 1, kind: d?._nightExtension }));
-      const own = numbered.filter((d) => d.kind !== 'pre' && d.kind !== 'post').map((d) => d.n);
-      if (own.length > 0) {
-        const depart = tripStart;
-        const first = Math.min(...own);
-        const last = Math.max(...own);
-        if (numbered.some((d) => d.kind === 'pre')) tripStart = addDaysIso(depart, first - 1);
-        if (numbered.some((d) => d.kind === 'post')) tripEnd = addDaysIso(depart, last - 1);
-      }
-    }
+    // first day after the pre-nights, departure is the last day before the post-nights (an Airport departure day, stored
+    // after the post-nights, is not the itinerary's last day either — see mainItineraryDates).
+    const mainDates = mainItineraryDates(Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [], tripStart, tripEnd);
+    tripStart = mainDates.start;
+    tripEnd = mainDates.end;
 
     // Service Required Date: when THIS vendor is needed — first check-in / service date to last
     // check-out / service date. Falls back to the trip dates if the lines carry none.
@@ -626,6 +618,7 @@ export class BookingVendorEmailService {
               });
             })()
           : '',
+      packageServicesHtml: section === 'stay' ? buildStayPackageServicesHtml(lines) : '',
       salesContactsHtml: section === 'stay' ? buildSalesContactsHtml(stayExtras.salesContacts ?? []) : '',
       // The sender's signature image is added at the end on send; without one, sign off with name / email / company.
       senderSignatureHtml: hasSignatureImage
@@ -794,31 +787,6 @@ export class BookingVendorEmailService {
       attachments.push({ filename: `${v.voucherNumber}.pdf`, content, contentType: 'application/pdf' });
     }
     const voucherNumbers = vouchers.map((v) => v.voucherNumber);
-
-    // Final booking of a HOTEL: the room-details Excel (pax, marital status, passport no., room per pax) goes along
-    // with the PDF. Other sections are unchanged.
-    if (dto.kind === VendorEmailKind.FINAL && dto.section === 'stay') {
-      try {
-        const checkIns = lines.map((l) => l.date).filter((d): d is string => !!d).sort();
-        const checkOuts = lines.map((l) => stayCheckOutOf(l) ?? l.date).filter((d): d is string => !!d).sort();
-        const qtRef = await this.qtRefFor(booking);
-        const content = buildStayRoomDetailsXlsx(booking, {
-          vendorName: vendorInfo.name,
-          bookingReference: qtRef || booking.bookingNumber || '',
-          guests: this.guestsText(booking),
-          checkIn: checkIns[0] ?? null,
-          checkOut: checkOuts[checkOuts.length - 1] ?? null,
-        });
-        attachments.push({
-          filename: stayRoomDetailsFilename(booking.bookingFileName?.trim() || booking.bookingNumber || '', vendorInfo.name),
-          content,
-          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        });
-      } catch (err: any) {
-        // Nothing has been sent yet, so fail loudly rather than send a final email without its Excel.
-        throw new BadRequestException(`Could not create the room-details Excel: ${err?.message ?? 'unknown error'}`);
-      }
-    }
 
     // Final booking of a HOTEL: the Rooming List (Excel) that the booking page's "Guest Lists" menu produces. It is built in the
     // browser (same file as the download) and sent along with this request; only an .xlsx file is accepted here.

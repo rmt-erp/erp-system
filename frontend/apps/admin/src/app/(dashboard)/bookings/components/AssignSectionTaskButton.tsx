@@ -630,9 +630,11 @@ export function AssignSectionTaskButton({
                   </div>
                 )}
                 <p className="text-[11px] text-slate-400">
-                  {namesWholeAudience
-                    ? "The people notified also get the task in My Tasks. The Reservation department can still see it there."
-                    : "The whole department can always see the task in My Tasks — this only controls who gets the notification."}
+                  {onlySelected
+                    ? "Only the people you tick are notified and see this task in My Tasks and on the dashboard — nobody else in the department does."
+                    : namesWholeAudience
+                      ? "Every member of the department chosen above is notified and sees the task in My Tasks."
+                      : "Everyone in the department is notified and sees the task in My Tasks and on the dashboard."}
                 </p>
               </div>
             )}

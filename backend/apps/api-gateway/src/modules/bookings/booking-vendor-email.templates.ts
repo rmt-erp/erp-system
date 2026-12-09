@@ -1,6 +1,6 @@
 import type { BookingPaxDetail } from './entities/booking.entity';
 import { VendorEmailKind, VendorEmailSection } from './entities/booking-vendor-email.entity';
-import { addDaysIso, nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/vendor-email-lines.util';
+import { addDaysIso, nightsBetween, stayCheckOutOf, type VendorEmailLine, type VendorPackageService } from './utils/vendor-email-lines.util';
 
 /**
  * The three vendor emails the Reservation department sends, as built-in defaults.
@@ -68,6 +68,7 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{postNightDates}}',
   '{{senderSignature}}',
   '{{groupDetails}}',
+  '{{packageServices}}',
   '{{salesContacts}}',
   '{{fileAndReference}}',
   '{{flightSectors}}',
@@ -194,6 +195,7 @@ const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
 <p>Namaste and Warm Greeting from {{agentCompany}}!</p>
 <p>Please kindly herewith find the Preliminary booking for the captioned group as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
 {{groupDetails}}
+{{packageServices}}
 <p>Please do not hesitate to contact us or write to us should you require more information. You may call us in our office numbers during office hours or in case of emergency, please do not hesitate to contact us at mobile numbers given below:</p>
 {{salesContacts}}`,
 };
@@ -207,7 +209,8 @@ const STAY_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
   name: 'Amendment – stay (standard)',
   // "Amended Booking <Booking File Name> (<Booking Reference>)".
   subject: 'Amended Booking {{fileAndReference}}',
-  bodyHtml: STAY_PRELIMINARY_TEMPLATE.bodyHtml.replace('find the Preliminary booking for', 'find the Amended booking for'),
+  // The "Services:" block (selected hotel package) belongs to the preliminary email only.
+  bodyHtml: STAY_PRELIMINARY_TEMPLATE.bodyHtml.replace('find the Preliminary booking for', 'find the Amended booking for').replace('{{packageServices}}\n', ''),
 };
 
 /**
@@ -216,7 +219,7 @@ const STAY_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
  *   - QT REF NO and CLIENT NAME ("Attached Rooming List") in the trip block, and the tour leader's phone after the name
  *   - the "Mode of Payment" line (billed to the agent's invoicing company) after the visits / extra-night tables
  *   - "Thank You," after the sales contacts
- * The service voucher(s), the room-details Excel and the Rooming List (Excel) go along as attachments on send.
+ * The service voucher(s) and the Rooming List (Excel) go along as attachments on send.
  */
 const STAY_FINAL_TEMPLATE: BuiltInVendorTemplate = {
   name: 'Final booking – stay (standard)',
@@ -347,6 +350,8 @@ export interface VendorEmailMergeFields {
   stayDetailsHtml: string;
   /** Raw HTML (already safe) — the stay preliminary's trip details, visit dates and extra-night tables (buildStayGroupDetailsHtml). */
   groupDetailsHtml: string;
+  /** Raw HTML (already safe) — "Services:" block of the stay preliminary: the selected hotel package(s), day by day (buildStayPackageServicesHtml). '' when none. */
+  packageServicesHtml: string;
   /** Raw HTML (already safe) — the sales members of the booking's agent, one "Name: phone" per line (buildSalesContactsHtml). */
   salesContactsHtml: string;
   /** Stay emails: date(s) of the extra Pre-nights, e.g. "8 November 2026 to 9 November 2026 (2 nights)"; '' when none. */
@@ -398,6 +403,7 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     agentCompany: f.agentCompany,
     stayDetails: '',
     groupDetails: '',
+    packageServices: '',
     salesContacts: '',
     preNightDates: f.preNightDates,
     postNightDates: f.postNightDates,
@@ -446,6 +452,7 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     agentCompany: escapeHtml(f.agentCompany),
     stayDetails: f.stayDetailsHtml,
     groupDetails: f.groupDetailsHtml,
+    packageServices: f.packageServicesHtml,
     salesContacts: f.salesContactsHtml,
     preNightDates: escapeHtml(f.preNightDates),
     postNightDates: escapeHtml(f.postNightDates),
@@ -893,8 +900,10 @@ function extraNightRoomBlocks(nightLines: VendorEmailLine[], ctx: StayGroupConte
  */
 function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[], ctx: StayGroupContext): string {
   if (nightLines.length === 0) return '';
-  const withRooms = nightLines.filter((l) => (l.nightRooms ?? []).length > 0);
-  const legacyLines = nightLines.filter((l) => (l.nightRooms ?? []).length === 0);
+  // A night with its own room list is listed only once it is finalized (Stay → View more → Finalize Booking). Older nights
+  // without such a list (they cannot be finalized) keep the old layout below.
+  const withRooms = nightLines.filter((l) => (l.nightRooms ?? []).length > 0 && l.nightFinalized === true);
+  const legacyLines = nightLines.filter((l) => l.nightRooms == null);
 
   const blocks: string[] = withRooms.length ? extraNightRoomBlocks(withRooms, ctx) : [];
 
@@ -906,6 +915,9 @@ function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[]
       blocks.push(extraNightBlockHtml(name ? ctx.membersByRoomType.get(name) ?? [] : [], name, dateText));
     }
   }
+
+  // Nothing finalized (and nothing older) to list → no table.
+  if (blocks.length === 0) return '';
 
   const title = `EXTRA NIGHT BOOKINGS - ${kind === 'pre' ? 'PRE' : 'POST'} NIGHT`;
   return (
@@ -996,6 +1008,36 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
   return [`<p>${details}</p>`, ...visitBlocks, extraNightTableHtml('pre', preLines, ctx), extraNightTableHtml('post', postLines, ctx)]
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * "Services:" block of the stay preliminary email — the hotel package(s) selected on the stay, day by day:
+ *
+ *   Services:
+ *   Heritage Escape (2N/3D)
+ *   Day 1: Arrival & welcome
+ *   Day 2: Valley walk
+ *
+ * Only the package itself is listed — never the activities inside it. '' when the stay has no package (the placeholder then
+ * leaves nothing behind). The same package picked on several nights is listed once.
+ */
+export function buildStayPackageServicesHtml(lines: VendorEmailLine[]): string {
+  const seen = new Set<string>();
+  const packages: VendorPackageService[] = [];
+  for (const l of lines) {
+    for (const p of l.packageServices ?? []) {
+      if (seen.has(p.packageId)) continue;
+      seen.add(p.packageId);
+      packages.push(p);
+    }
+  }
+  if (packages.length === 0) return '';
+  const blocks = packages.map((p) => {
+    const head = `<strong>${escapeHtml(p.duration ? `${p.name} (${p.duration})` : p.name)}</strong>`;
+    const days = p.days.map((d) => `Day ${d.dayIndex}${d.title ? `: ${escapeHtml(d.title)}` : ''}`);
+    return [head, ...days].join('<br/>');
+  });
+  return `<p><strong>Services:</strong><br/>${blocks.join('<br/><br/>')}</p>`;
 }
 
 /** The sales members of the booking's agent — bold, "Name: phone", one per line. '' when the agent has none. */

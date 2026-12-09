@@ -26,6 +26,7 @@ import { BookingVendorInvoicesPanel } from '../components/BookingVendorInvoicePa
 import { BookingFinancePanel } from '../components/BookingFinancePanel';
 import { vendorInvoiceApi } from '@/lib/api/VendorInvoiceApi';
 import { BookingLockedBanner } from '../components/BookingLockedBanner';
+import { ExtraSaleBanner } from '../components/ExtraSalesBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
 import { AdditionalBookingButton } from '../components/AdditionalBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
@@ -375,6 +376,9 @@ export default function BookingDetailPage() {
       </div>
 
       <BookingLockedBanner booking={booking} />
+
+      {/* Only on the page of an extra sale (its number is the EX number): company, date, price, review, link to its QT booking. */}
+      <ExtraSaleBanner bookingId={booking.id} />
 
       {/* Operation Team: say whether this booking is theirs to work right now. */}
       {operationAccess.isOperation && !operationAccess.loading && (
