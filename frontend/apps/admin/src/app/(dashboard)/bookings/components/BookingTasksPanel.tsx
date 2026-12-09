@@ -66,7 +66,7 @@ const STATUS_META: Record<BookingTaskStatus, { label: string; icon: typeof Circl
   cancelled: { label: 'Cancelled', icon: XCircle, className: 'text-slate-300', badge: 'bg-slate-100 text-slate-400' },
 };
 
-const PRIORITY_META: Record<BookingTaskPriority, { label: string; className: string }> = {
+export const PRIORITY_META: Record<BookingTaskPriority, { label: string; className: string }> = {
   low: { label: 'Low', className: 'bg-slate-100 text-slate-500' },
   medium: { label: 'Medium', className: 'bg-blue-50 text-blue-600' },
   high: { label: 'High', className: 'bg-amber-50 text-amber-700' },
@@ -77,14 +77,14 @@ const isClosed = (s: BookingTaskStatus) => s === 'done' || s === 'cancelled';
 
 // ── Searchable multi-select (departments / users) ───────────────────────────
 
-interface MultiOption {
+export interface MultiOption {
   value: string;
   label: string;
   sublabel?: string;
   color?: string | null;
 }
 
-function MultiSelect({
+export function MultiSelect({
   options,
   selected,
   onChange,

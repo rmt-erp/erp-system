@@ -20,6 +20,7 @@ import {
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { Modal } from "@/components/ui/modal";
 import { apiClient } from "@/lib/api/client";
 import { vendorApi } from "@/lib/api/vendorApi";
 import { serviceApi } from "@/lib/api/serviceApi";
@@ -33,6 +34,8 @@ import {
   type VehicleAssignment,
 } from "@/lib/api/bookingApi";
 import { isBookingLocked } from "@/lib/booking-lock";
+import { bookingRef } from "@/lib/booking-ref";
+import type { AmendChangeGroup } from "@/lib/booking-amend-changes";
 import { roomTypeCounts } from "@/lib/booking-pax";
 import {
   bookingTicketingApi,
@@ -58,6 +61,7 @@ import {
   type TaskSection,
 } from "@/lib/task-sections";
 import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
+import { AmendTaskForm } from "./AmendTaskModal";
 import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
 import { SectionGuideEmailButton } from "./SectionGuideEmailButton";
 import type { VendorEmailSection } from "@/lib/api/BookingVendorEmailApi";
@@ -222,6 +226,48 @@ const clampQty = (v: unknown): number => {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_VEHICLE_SLOTS) : 1;
 };
 const SLOT = "flex min-h-8 items-center";
+
+const PICKUP_HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
+const PICKUP_MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
+const PICKUP_SELECT_CLS =
+  "h-5 rounded border border-slate-200 bg-white px-0.5 text-[10.5px] font-semibold tabular-nums text-slate-700 focus:border-sky-400 focus:outline-none disabled:opacity-50";
+
+/**
+ * 24-hour time picker (00–23 : 00–59) — a plain <input type="time"> follows the browser's locale and can show AM / PM.
+ * `value` is "HH:mm" (or "" when not set); it only ever reports a complete "HH:mm".
+ */
+function Pickup24Field({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const [hour = "", minute = ""] = /^\d{2}:\d{2}$/.test(value) ? value.split(":") : [];
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <select
+        aria-label="Pickup hour (24-hour)"
+        className={PICKUP_SELECT_CLS}
+        value={hour}
+        disabled={disabled}
+        onChange={(e) => onChange(`${e.target.value}:${minute || "00"}`)}
+      >
+        <option value="" disabled>--</option>
+        {PICKUP_HOURS.map((h) => (
+          <option key={h} value={h}>{h}</option>
+        ))}
+      </select>
+      <span className="text-slate-500">:</span>
+      <select
+        aria-label="Pickup minute"
+        className={PICKUP_SELECT_CLS}
+        value={minute}
+        disabled={disabled}
+        onChange={(e) => onChange(`${hour || "00"}:${e.target.value}`)}
+      >
+        <option value="" disabled>--</option>
+        {PICKUP_MINUTES.map((m) => (
+          <option key={m} value={m}>{m}</option>
+        ))}
+      </select>
+    </span>
+  );
+}
 
 /** Comparison key for role / service names: "Trekking Guide", "trekking-guide" and "TREKKING  GUIDE" all match. */
 const looseKey = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -2362,14 +2408,25 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return !!(booking as any)?.isAgentTeamMember;
   }, [hasHydrated, user, isSuperAdmin, booking, isLocked]);
 
+  // Super Admin / Admin, and staff of the Sales department. Sales may work the GUIDE column and the transport
+  // PICKUP TIME (everyone else only views them); the admin tier edits everything.
+  const isAdminTierUser = !!user && (isSuperAdmin || (user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r))));
+  const isSalesDeptUser = !!user && isSalesDepartment(user.department);
+
+  // The GUIDE column (which guide + the guide status): Sales department and the admin tier only; locked on a
+  // confirmed booking and on old (read-only) versions like the other cells. The API enforces the same rule.
+  const canEditGuide = hasHydrated && !!user && !isLocked && (isAdminTierUser || isSalesDeptUser);
+
   // STATUS changes (Pending / Confirmed / Cancelled) belong to the department that owns the section:
-  // hotel lines → Reservation, transport lines → Transport, flight lines → Ticketing, guide lines → Guide.
-  // Admin-tier roles keep an override; the booking's creator (Sales) can no longer change them.
+  // hotel lines → Reservation, transport lines → Transport, flight lines → Ticketing. GUIDE lines are the
+  // exception: Sales (and the admin tier) change the guide status; the Guide department only views it.
+  // Admin-tier roles keep an override; the booking's creator (Sales) can no longer change the others.
   // The API enforces the same rule (BookingSupplierStatusService#assertMayChangeStatus).
   const canEditStatusFor = (type: SupplierType): boolean => {
     if (!hasHydrated || !user || isLocked) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    if (type === ("guide" as SupplierType)) return isSalesDeptUser;
     const owned = sectionForDepartment(user.department);
     const sectionOfType: Record<string, SectionKey> = { hotel: "stay", transport: "transport", flight: "flight", guide: "guide" };
     // Assigned a task from this band → may change its lines' status while the task is open.
@@ -2377,15 +2434,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return !!owned && owned === sectionOfType[type as string];
   };
 
-  // PICK-UP TIME of a transport line: same owners as the Status (Transport dept / admins / open Transport task),
-  // but it stays editable after the booking is confirmed — a pickup often moves late. The API enforces the same rule.
-  const canEditPickupTime = (() => {
-    if (readOnly || !hasHydrated || !user) return false;
-    if (isSuperAdmin) return true;
-    if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
-    if (taskGrants("transport")) return true;
-    return sectionForDepartment(user.department) === "transport";
-  })();
+  // PICK-UP TIME of a transport line: the Sales department and the admin tier only — everyone else (Transport
+  // included) just sees it. It stays editable after the booking is confirmed — a pickup often moves late.
+  // The API enforces the same rule (BookingSupplierStatusService#assertMayWorkPickupTime).
+  const canEditPickupTime = !readOnly && hasHydrated && !!user && (isAdminTierUser || isSalesDeptUser);
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
@@ -2438,6 +2490,20 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     onError: (e: any) =>
       toast({ title: "Could not update pickup time", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
   });
+
+  // Pickup time is NOT saved as it is edited: the picked time waits here (keyed by the transport line's id) until the
+  // user presses Save. `null` = "reset to the service's own pickup time". Nothing here touches the server.
+  const [pickupDrafts, setPickupDrafts] = useState<Record<string, string | null>>({});
+  const setPickupDraft = (id: string, value: string | null) => setPickupDrafts((prev) => ({ ...prev, [id]: value }));
+  const clearPickupDraft = (id: string) =>
+    setPickupDrafts((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  // The task window that opens after a pickup time was saved (same window as the one after an amendment).
+  const [pickupTask, setPickupTask] = useState<{ groups: AmendChangeGroup[]; label: string } | null>(null);
+  const [pickupTaskBusy, setPickupTaskBusy] = useState(false);
 
   // Assigning a guide saves the chosen guide's name onto that slot's guide
   // supplier-status row. Updated optimistically so the other dropdowns on the
@@ -2870,6 +2936,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   }
 
   function handleSelectGuide(dayNumber: number, index: number, guide: GuideStaff) {
+    if (!canEditGuide) return;
     const supplier = supplierFor("guide" as SupplierType, dayNumber, index);
     if (!supplier) {
       toast({
@@ -2881,6 +2948,60 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     }
     if (normName(supplier.supplierName) === normName(guide.name)) return;
     assignGuideMutation.mutate({ id: supplier.id, guideName: guide.name });
+  }
+
+  // ── Transport: pickup time — Save, then the task window ──────────────────
+
+  /**
+   * Saves the pickup time the user picked (or the reset to the service's own time when `next` is null) and, once
+   * it is saved, opens the task window with the transport date, pickup time, vehicle number(s) and road captain(s).
+   */
+  async function savePickupTime(args: {
+    row: DayRow;
+    item: RowItem;
+    index: number;
+    supplierId: string;
+    /** Pickup time shown before this edit ("" when none). */
+    previous: string;
+    /** The time to save, or null to go back to the service's own time. */
+    next: string | null;
+    /** The service's own pickup time ("" when none). */
+    serviceDefault: string;
+  }) {
+    const { row, item, index, supplierId, previous, next, serviceDefault } = args;
+    try {
+      await pickupMutation.mutateAsync({
+        id: supplierId,
+        pickupTime: next,
+        previousPickupTime: previous || null,
+        serviceId: item.pickupServiceId ?? null,
+        defaultPickupTime: next === null ? serviceDefault || null : null,
+      });
+    } catch {
+      // pickupMutation already shows the error toast; the draft stays so the user can try again.
+      return;
+    }
+    clearPickupDraft(supplierId);
+
+    const newTime = next ?? serviceDefault;
+    const lines: AmendChangeGroup["lines"] = [
+      { label: "Date", to: row.date ? format(row.date, "d MMM yyyy") : `Day ${row.dayNumber}` },
+      previous && previous !== newTime
+        ? { label: "Pickup time", from: previous, to: newTime || "—" }
+        : { label: "Pickup time", to: newTime || "—" },
+    ];
+    const slotTotal = isFlightTransport(item) ? 1 : slotCountFor(row.dayNumber, item, index);
+    for (let k = 0; k < slotTotal; k++) {
+      const a = assignmentFor(row.dayNumber, index, k);
+      const rcName = a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "");
+      const suffix = slotTotal > 1 ? ` (${k + 1} of ${slotTotal})` : "";
+      lines.push({ label: `Vehicle number${suffix}`, to: a.vehicleNumber || "Not assigned yet" });
+      lines.push({ label: `Road captain${suffix}`, to: rcName || "Not assigned yet" });
+    }
+    setPickupTask({
+      groups: [{ title: `Transport — Day ${row.dayNumber}${item.name ? ` · ${item.name}` : ""}`, lines }],
+      label: bookingRef(booking),
+    });
   }
 
   // ── Transport: vehicle number + road captain ──────────────────────────────
@@ -3482,45 +3603,62 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       <div>
                                         <div>{item.name || "—"}</div>
                                         {tRow && canEditPickupTime ? (
-                                          <div className="flex items-center gap-1 text-[10.5px] font-normal leading-tight text-slate-500">
-                                            Pickup time:
-                                            <input
-                                              type="time"
-                                              key={`${tRow.id}:${pickupTime}`}
-                                              defaultValue={pickupTime}
-                                              disabled={pickupMutation.isPending}
-                                              onBlur={(e) => {
-                                                const v = e.target.value;
-                                                if (!v || v === pickupTime) return;
-                                                pickupMutation.mutate({
-                                                  id: tRow.id,
-                                                  pickupTime: v,
-                                                  previousPickupTime: pickupTime || null,
-                                                  serviceId: item.pickupServiceId ?? null,
-                                                });
-                                              }}
-                                              className="h-5 rounded border border-slate-200 bg-white px-1 text-[10.5px] font-semibold tabular-nums text-slate-700 focus:border-sky-400 focus:outline-none"
-                                            />
-                                            {override && (
-                                              <button
-                                                type="button"
-                                                title={serviceDefault ? `Reset to the service's pickup time (${serviceDefault})` : "Remove the amended pickup time"}
-                                                disabled={pickupMutation.isPending}
-                                                onClick={() =>
-                                                  pickupMutation.mutate({
-                                                    id: tRow.id,
-                                                    pickupTime: null,
-                                                    previousPickupTime: override,
-                                                    serviceId: item.pickupServiceId ?? null,
-                                                    defaultPickupTime: serviceDefault || null,
-                                                  })
-                                                }
-                                                className="rounded border border-slate-200 bg-white px-1 text-[10px] font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-50"
-                                              >
-                                                Reset
-                                              </button>
-                                            )}
-                                          </div>
+                                          (() => {
+                                            const hasDraft = Object.prototype.hasOwnProperty.call(pickupDrafts, tRow.id);
+                                            const draft = hasDraft ? pickupDrafts[tRow.id] : undefined;
+                                            // What the picker shows: the pending pick, the service's own time (pending reset) or what is saved.
+                                            const shown = draft === null ? serviceDefault : draft ?? pickupTime;
+                                            const dirty = hasDraft && (draft === null || draft !== pickupTime);
+                                            const busy = pickupMutation.isPending;
+                                            return (
+                                              <div className="flex flex-wrap items-center gap-1 text-[10.5px] font-normal leading-tight text-slate-500">
+                                                Pickup time:
+                                                <Pickup24Field value={shown} disabled={busy} onChange={(v) => setPickupDraft(tRow.id, v)} />
+                                                {dirty && (
+                                                  <>
+                                                    <button
+                                                      type="button"
+                                                      disabled={busy || !shown}
+                                                      onClick={() =>
+                                                        savePickupTime({
+                                                          row,
+                                                          item,
+                                                          index: i,
+                                                          supplierId: tRow.id,
+                                                          previous: pickupTime,
+                                                          next: draft === null ? null : (draft as string),
+                                                          serviceDefault,
+                                                        })
+                                                      }
+                                                      className="inline-flex items-center gap-1 rounded bg-sky-600 px-1.5 text-[10px] font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                                                    >
+                                                      {busy && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                                                      Save
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      disabled={busy}
+                                                      onClick={() => clearPickupDraft(tRow.id)}
+                                                      className="rounded border border-slate-200 bg-white px-1 text-[10px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                                                    >
+                                                      Cancel
+                                                    </button>
+                                                  </>
+                                                )}
+                                                {override && !dirty && (
+                                                  <button
+                                                    type="button"
+                                                    title={serviceDefault ? `Reset to the service's pickup time (${serviceDefault})` : "Remove the amended pickup time"}
+                                                    disabled={busy}
+                                                    onClick={() => setPickupDraft(tRow.id, null)}
+                                                    className="rounded border border-slate-200 bg-white px-1 text-[10px] font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+                                                  >
+                                                    Reset
+                                                  </button>
+                                                )}
+                                              </div>
+                                            );
+                                          })()
                                         ) : (
                                           pickupTime && (
                                             <div className="text-[10.5px] font-normal leading-tight text-slate-500">
@@ -3900,7 +4038,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     : "No guides found in the inventory"
                                 }
                                 onSelect={(g) => handleSelectGuide(row.dayNumber, i, g)}
-                                disabled={isLocked || (salesView && !taskGrants("guide"))}
+                                disabled={!canEditGuide}
                                 loading={guidesLoading}
                               />
                             </div>
@@ -4190,6 +4328,31 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 : "Loading vehicles…"}
         </div>
       )}
+
+      {/* After a pickup time is saved: the same "New task" window that opens after an amendment is saved. */}
+      <Modal
+        isOpen={!!pickupTask}
+        onClose={(next) => {
+          if (!next && !pickupTaskBusy) setPickupTask(null);
+        }}
+        size="lg"
+        title="New task"
+        description={`The pickup time of ${pickupTask?.label || "this booking"} is saved. Send the transport details to the teams who need to act on it.`}
+      >
+        {pickupTask && (
+          <AmendTaskForm
+            bookingId={bookingId}
+            bookingLabel={pickupTask.label}
+            groups={pickupTask.groups}
+            defaultDetails={`${pickupTask.label ? `${pickupTask.label}: the` : "The"} transport pickup time was updated. Please review the details below and update your side.`}
+            changesHeading="Pickup details"
+            changesNote="sent with the task"
+            descriptionHeading="TRANSPORT PICKUP DETAILS"
+            onClose={() => setPickupTask(null)}
+            onBusyChange={setPickupTaskBusy}
+          />
+        )}
+      </Modal>
     </div>
   );
 }

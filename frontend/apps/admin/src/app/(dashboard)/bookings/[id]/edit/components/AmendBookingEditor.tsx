@@ -27,6 +27,9 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { Modal } from "@/components/ui/modal";
 import { Textarea } from "@/components/ui/textarea";
+import { buildDayChangeGroups, buildPriceChangeGroup } from "@/lib/booking-ammend-day-changes";
+import type { AmendChangeGroup } from "@/lib/booking-amend-changes";
+import { AmendTaskForm, amendTaskDescription, amendTaskTitle } from "../../../components/AmendTaskModal";
 import { buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../../../itinerary/components/PricingSheet";
 import { DayAccordion } from "../../../../itinerary/plan/[id]/components/DayAccordion";
 import {
@@ -103,6 +106,10 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  // Set once the amendment is saved. The page stays put and the "New task" form is shown in the same dialog;
+  // only when that is created / skipped / closed do we refresh and go back to the booking page.
+  const [followUp, setFollowUp] = useState<{ versionNumber: number; groups: AmendChangeGroup[] } | null>(null);
+  const [taskBusy, setTaskBusy] = useState(false);
 
   // ── Load ───────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -274,6 +281,14 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
     setConfirmOpen(true);
   };
 
+  /** Last step, after the "New task" form: refresh the booking data and go back to the booking page. */
+  const finish = () => {
+    void queryClient.invalidateQueries({
+      predicate: (q) => ["booking", "bookings", "booking-revisions"].includes(String(q.queryKey?.[0])),
+    });
+    router.push(`/bookings/${bookingId}`);
+  };
+
   const submit = async () => {
     if (!booking || !hasChanges || saving) return;
     setSaving(true);
@@ -312,16 +327,44 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
 
       const result = await bookingApi.createRevision(booking.id, payload);
       setDone(true);
-      void queryClient.invalidateQueries({
-        predicate: (q) => ["booking", "bookings", "booking-revisions"].includes(String(q.queryKey?.[0])),
-      });
       toast({
         title: `Amendment saved as version ${result.revision.revisionNumber}`,
         description: result.pdfBodyStale
           ? "This booking has a hand-edited itinerary PDF. It does not follow these changes, so regenerate it from the itinerary."
           : undefined,
       });
-      router.push(`/bookings/${booking.id}`);
+
+      // Everything that was amended, for the task created next.
+      let groups: AmendChangeGroup[] = [];
+      try {
+        groups = buildDayChangeGroups(originalDays, dayUpdates);
+        if (willUpdateCosting && newTotal !== null) {
+          const price = buildPriceChangeGroup({
+            currency,
+            oldTotal: storedTotal,
+            newTotal,
+            categories: categoryDiffs,
+            categoryLabel: (c) => CATEGORY_LABEL[c] ?? c,
+          });
+          if (price) groups.push(price);
+        }
+      } catch (diffError) {
+        // The amendment is already saved — never let a problem listing the changes stop the task window.
+        console.error("Could not list the amended details", diffError);
+      }
+      const info = [
+        {
+          label: "Amended",
+          to: scope === "both" ? (willUpdateCosting ? "Itinerary details and costing" : "Itinerary details only") : SCOPE_LABEL[scope],
+        },
+        ...(willUpdateCosting ? [] : [{ label: `The price stays at ${booking.currency} ${money(storedTotal)}` }]),
+        ...(reason.trim() ? [{ label: `Reason: ${reason.trim()}` }] : []),
+        ...(result.pdfBodyStale ? [{ label: "This booking has a hand-edited itinerary PDF — regenerate it from the itinerary" }] : []),
+      ];
+      groups.push({ title: "Amendment", kind: "info", lines: info });
+
+      // Do NOT leave the page yet: show the "New task" form first (see finish()).
+      setFollowUp({ versionNumber: result.revision.revisionNumber, groups });
     } catch (e: any) {
       setSaveError(errMsg(e, "Failed to save the amendment"));
     } finally {
@@ -524,11 +567,33 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
       {/* Review and save */}
       <Modal
         isOpen={confirmOpen}
-        onClose={(open) => { if (!saving) setConfirmOpen(open); }}
+        onClose={(open) => {
+          if (saving || taskBusy) return;
+          // Closing the "New task" form (X / Esc) counts as skipping it.
+          if (followUp) {
+            if (!open) finish();
+            return;
+          }
+          setConfirmOpen(open);
+        }}
         size="lg"
-        title="Save this amendment"
-        description={`This creates version ${Math.max(baseRevision, 1) + 1} of ${booking.bookingNumber}. The earlier versions stay available to view and compare.`}
+        title={followUp ? amendTaskTitle : "Save this amendment"}
+        description={
+          followUp
+            ? amendTaskDescription(booking.bookingNumber ?? "", followUp.versionNumber)
+            : `This creates version ${Math.max(baseRevision, 1) + 1} of ${booking.bookingNumber}. The earlier versions stay available to view and compare.`
+        }
       >
+        {followUp ? (
+          <AmendTaskForm
+            bookingId={booking.id}
+            bookingLabel={booking.bookingNumber ?? ""}
+            versionNumber={followUp.versionNumber}
+            groups={followUp.groups}
+            onClose={finish}
+            onBusyChange={setTaskBusy}
+          />
+        ) : (
         <div className="space-y-4">
           <div>
             <p className="text-xs font-semibold text-slate-500 mb-1.5">Days changed</p>
@@ -610,6 +675,7 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
             </button>
           </div>
         </div>
+        )}
       </Modal>
     </div>
   );

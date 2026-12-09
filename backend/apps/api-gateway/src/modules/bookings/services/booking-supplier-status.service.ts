@@ -18,6 +18,16 @@ import { BookingSectionTaskAccessService } from './booking-section-task-access.s
 import { sectionOfSupplierType } from '../utils/vendor-invoice-lock.util';
 import { describeMissingVehicle, findMissingVehicleNumbers, missingVehicleSlots, vehicleQty } from '../utils/booking-vehicle.util';
 
+/**
+ * Is this the Sales department? Matched loosely on its code and name, exactly like `isSalesDepartment` in the
+ * front end (hooks/use-is-sales.ts) — keep the two in step.
+ */
+const isSalesDepartment = (dept: { code?: string | null; name?: string | null } | null | undefined): boolean =>
+  [dept?.code, dept?.name]
+    .map((v) => (v ?? '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean)
+    .some((k) => k.includes('sales'));
+
 @Injectable()
 export class BookingSupplierStatusService {
   constructor(
@@ -48,6 +58,9 @@ export class BookingSupplierStatusService {
    * creator (Sales) can no longer change it. A user who holds an OPEN task assigned from that
    * section's band of the booking's Itinerary table may change it too (for as long as the task is
    * open). Throws 403 otherwise.
+   *
+   * GUIDE lines are the exception: the guide and its status are worked by the Sales department (and the admin
+   * tier) only — the Guide department and task holders can view them but not change them.
    */
   async assertMayChangeStatus(
     bookingId: string,
@@ -61,6 +74,10 @@ export class BookingSupplierStatusService {
     const section = BookingSupplierStatusService.SECTION_BY_SUPPLIER_TYPE[row.supplierType];
     const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
     const dept = dbUser?.department ?? null;
+    if (section === 'guide') {
+      if (isSalesDepartment(dept)) return;
+      throw new ForbiddenException('Only the Sales department can change the guide or the guide status of this line');
+    }
     if (dept && departmentOwnsSection(dept, section)) return;
     // Assigned a task from this band of the Itinerary table → may work this band's lines on this booking.
     if (await this.sectionTaskAccess.holdsOpenTask(bookingId, user, section)) return;
@@ -94,18 +111,22 @@ export class BookingSupplierStatusService {
   }
 
   /**
-   * Who may change the pick-up time of a transport line: the same people who work the Transport band (the Transport
-   * department, an admin-tier role, or someone holding an open Transport task on this booking). Only transport lines
-   * have a pick-up time.
+   * Who may change the pick-up time of a transport line: the Sales department and the admin tier (everyone else,
+   * the Transport department included, can only view it). Only transport lines have a pick-up time.
    */
   async assertMayWorkPickupTime(
     bookingId: string,
     id: string,
     user?: { id?: string; roles?: string[] } | null,
   ): Promise<void> {
-    await this.assertMayChangeStatus(bookingId, id, user);
     const row = await this.repo.findOne({ where: { id, bookingId } });
     if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+    if (!hasAdminTierRole(user?.roles)) {
+      const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+      if (!isSalesDepartment(dbUser?.department ?? null)) {
+        throw new ForbiddenException('Only the Sales department can change the pick-up time of this line');
+      }
+    }
     if (row.supplierType !== SupplierType.TRANSPORT) {
       throw new BadRequestException('A pick-up time can only be set on a transport line');
     }
