@@ -17,6 +17,7 @@ import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingSectionTaskAccessService } from './booking-section-task-access.service';
 import { sectionOfSupplierType } from '../utils/vendor-invoice-lock.util';
 import { describeMissingVehicle, findMissingVehicleNumbers, missingVehicleSlots, vehicleQty } from '../utils/booking-vehicle.util';
+import { activeStayFinalization, nightHasPax, withoutStayFinalized, withStayFinalized } from '../utils/stay-finalize.util';
 
 /**
  * Is this the Sales department? Matched loosely on its code and name, exactly like `isSalesDepartment` in the
@@ -418,5 +419,63 @@ export class BookingSupplierStatusService {
       pending: rows.filter((r) => r.status === SupplierBookingStatusValue.PENDING).length,
       cancelled: rows.filter((r) => r.status === SupplierBookingStatusValue.CANCELLED).length,
     };
+  }
+
+  /**
+   * Stay → View more → "Finalize Booking" (and taking it back). Marks ONE Pre / Post night hotel line of the itinerary as
+   * finalized, so the vendor email lists only the finalized pax of that night (see utils/stay-finalize.util.ts).
+   *
+   * Who may do it: the same people who may change the status of that hotel line (Reservation, the admin tier, or someone
+   * holding an open Stay task). It writes only `_stayFinalized` on that hotel line — no price, room, pax, status or date
+   * is touched — so it is allowed on a confirmed booking too (Pre / Post nights are added to those).
+   */
+  async setNightFinalized(
+    bookingId: string,
+    dto: { dayNumber: number; hotelIndex: number; finalized: boolean },
+    user?: { id?: string; roles?: string[] } | null,
+  ): Promise<{ dayNumber: number; hotelIndex: number; finalized: boolean; finalizedAt: string | null; finalizedByName: string | null }> {
+    const rows = await this.repo.find({
+      where: { bookingId, supplierType: SupplierType.HOTEL, dayNumber: dto.dayNumber },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+    const line = rows[dto.hotelIndex];
+    if (!line) throw new BadRequestException('This stay has no supplier line yet — reload the booking and try again');
+    await this.assertMayChangeStatus(bookingId, line.id, user);
+
+    const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id } }) : null;
+    const byName = dbUser ? `${dbUser.firstName ?? ''} ${dbUser.lastName ?? ''}`.trim() || null : null;
+
+    return this.bookingRepo.manager.transaction(async (m) => {
+      // Locked, so two people finalizing at the same time cannot overwrite each other's change of the itinerary.
+      const booking = await m.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
+      if (!booking) throw new NotFoundException('Booking not found');
+      const days: any[] | null = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : null;
+      const day = days?.find((d) => Number(d?.dayNumber) === dto.dayNumber);
+      if (!days || !day) throw new NotFoundException(`Day ${dto.dayNumber} was not found on this booking`);
+      if (day._nightExtension !== 'pre' && day._nightExtension !== 'post') {
+        throw new BadRequestException('Only a Pre / Post night can be finalized');
+      }
+      const hotels: any[] = Array.isArray(day.hotelSelections) ? day.hotelSelections : [];
+      const hotel = hotels[dto.hotelIndex];
+      if (!hotel) throw new NotFoundException('That stay was not found on this day');
+      if (dto.finalized && !nightHasPax(hotel)) {
+        throw new BadRequestException('Put at least one pax in a room on this night before finalizing it');
+      }
+
+      const updatedHotel = dto.finalized ? withStayFinalized(hotel, { id: user?.id ?? null, name: byName }) : withoutStayFinalized(hotel);
+      const nextDays = days.map((d) =>
+        d === day ? { ...d, hotelSelections: hotels.map((h, i) => (i === dto.hotelIndex ? updatedHotel : h)) } : d,
+      );
+      await m.update(Booking, { id: bookingId }, { itinerarySnapshot: nextDays });
+
+      const marker = dto.finalized ? activeStayFinalization(updatedHotel) : null;
+      return {
+        dayNumber: dto.dayNumber,
+        hotelIndex: dto.hotelIndex,
+        finalized: !!marker,
+        finalizedAt: marker?.at || null,
+        finalizedByName: marker?.byName ?? null,
+      };
+    });
   }
 }

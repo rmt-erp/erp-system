@@ -12,7 +12,7 @@ import { BookingVendorEmailService } from '../services/booking-vendor-email.serv
 import { BookingGuideEmailService } from '../services/booking-guide-email.service';
 import { BookingVendorInvoiceService } from '../services/booking-vendor-invoice.service';
 import { BookingAutoConfirmService } from '../services/booking-auto-confirm.service';
-import { CreateSupplierStatusDto, UpdateItineraryTableLineDto, UpdateSupplierStatusDto, UpdateTransportPickupTimeDto } from '../dto/supplier-status.dto';
+import { CreateSupplierStatusDto, FinalizeStayNightDto, UpdateItineraryTableLineDto, UpdateSupplierStatusDto, UpdateTransportPickupTimeDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
 import {
@@ -160,6 +160,25 @@ export class BookingFulfillmentController {
     await this.supplierStatusService.assertRowUnlocked(bookingId, id, user);
     await this.supplierStatusService.assertMayWorkTableLine(bookingId, id, dto, user);
     return this.saveSupplierUpdate(bookingId, id, dto, user);
+  }
+
+  @Patch('itinerary-table/stay-finalize')
+  @ApiOperation({
+    summary:
+      'Itinerary table → Stay → View more: finalize (or re-open) ONE Pre / Post night, so the stay vendor email lists only its finalized pax',
+  })
+  // Same gate as the other table cells; the real rule (the department that owns hotel lines, the admin tier, or an
+  // open Stay task) is enforced in the service. Not switched off on a confirmed booking: Pre / Post nights are added
+  // to those, and this only writes a marker on the night's hotel line.
+  @RequirePermission('bookings.edit', 'bookings.itinerary_update')
+  async finalizeStayNight(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: FinalizeStayNightDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    // Visibility check only (throws if the user may not open this booking).
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.supplierStatusService.setNightFinalized(bookingId, dto, user);
   }
 
   @Patch('itinerary-table/suppliers/:id/pickup-time')

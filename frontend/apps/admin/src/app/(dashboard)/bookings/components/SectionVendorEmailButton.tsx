@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   BedDouble,
   CheckCircle2,
-  FileSpreadsheet,
   Layers,
   Loader2,
   Lock,
@@ -251,7 +250,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   });
   const roomingPaxCount = bookingQuery.data?.paxDetails?.length ?? 0;
 
-  // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default on) and/or
+  // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default off) and/or
   // the booking's Total Invoice (default off). Built from the booking's latest pricing sheet, previewable before sending.
   const invoice = useVendorInvoiceAttachments({
     bookingId,
@@ -271,7 +270,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     setBodyHtml(compose.bodyHtml);
     setAttachVouchers(true);
     setAttachRooming(true);
-    invoice.setAttachHotel(true);
+    invoice.setAttachHotel(false);
     invoice.setAttachTotal(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compose]);
@@ -313,7 +312,6 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     onSuccess: (res) => {
       const bits: string[] = [];
       if (res.voucherNumbers.length) bits.push(`Voucher${res.voucherNumbers.length > 1 ? "s" : ""} attached: ${res.voucherNumbers.join(", ")}.`);
-      if (res.attachments?.some((f) => /^Room-Details.*\.xlsx$/i.test(f))) bits.push("Room details Excel attached.");
       if (res.attachments?.some((f) => /rooming-list\.xlsx$/i.test(f))) bits.push("Rooming list attached.");
       const invoicePdfs = res.attachments?.filter((f) => /^Invoice-.*\.pdf$/i.test(f)) ?? [];
       if (invoicePdfs.length) bits.push(`Invoice${invoicePdfs.length > 1 ? "s" : ""} attached: ${invoicePdfs.join(", ")}.`);
@@ -712,20 +710,6 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                       <span>
                         Replace <strong>{AMENDMENT_NOTE_MARKER}</strong> with what changed before you can send.
                       </span>
-                    </div>
-                  )}
-
-                  {kind === "final" && section === "stay" && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                      <div className="flex items-start gap-2">
-                        <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                        <div>
-                          <p className="text-xs font-semibold text-slate-800">Room details (Excel)</p>
-                          <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
-                            Attached automatically when you send: pax, room selected for each pax, passport no. and marital status.
-                          </p>
-                        </div>
-                      </div>
                     </div>
                   )}
 

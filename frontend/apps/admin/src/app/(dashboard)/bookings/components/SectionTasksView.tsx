@@ -101,11 +101,14 @@ export function SectionTasksView({
     const assignees = task.assignees ?? [];
     const isOpen = expanded.has(task.id);
 
-    // Same rule as the Communication tab (and the API): the sender, the named people and — for an
-    // "Assign Task" request — the department it went to can take part. Everyone else is view-only.
+    // Same rule as the Communication tab (and the API): the sender, the named people and — when nobody
+    // is named — the whole department it went to can take part. Everyone else is view-only.
     const isOwner =
       !!user && (task.authorId === user.id || assignees.some((a) => a.id === user.id) || task.assigneeId === user.id);
-    const isDepartmentMember = !!user && !!user.department?.id && (task.departmentIds ?? []).includes(user.department.id);
+    // A request sent to named people is private to them — the rest of the department is not "on" it.
+    const nobodyNamed = assignees.length === 0 && !task.assigneeId;
+    const isDepartmentMember =
+      nobodyNamed && !!user && !!user.department?.id && (task.departmentIds ?? []).includes(user.department.id);
     const canParticipate = isOwner || isDepartmentMember;
     const fromMe = !!user && task.authorId === user.id;
 

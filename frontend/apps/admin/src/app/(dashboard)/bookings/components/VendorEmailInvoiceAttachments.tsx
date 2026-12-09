@@ -95,7 +95,7 @@ export function useVendorInvoiceAttachments({
   /** Only load pricing while the Final booking email of a hotel is open. */
   enabled: boolean;
 }) {
-  const [attachHotel, setAttachHotel] = useState(true);
+  const [attachHotel, setAttachHotel] = useState(false);
   const [attachTotal, setAttachTotal] = useState(false);
 
   const latest = useBookingLatestPricing(booking ?? null, enabled && !!booking);

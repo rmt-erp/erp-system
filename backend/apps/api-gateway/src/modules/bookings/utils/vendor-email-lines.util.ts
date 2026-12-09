@@ -1,6 +1,7 @@
 import type { Booking } from '../entities/booking.entity';
 import type { VendorEmailSection } from '../entities/booking-vendor-email.entity';
-import { parsePackageDuration } from './package-days.util';
+import { packageSpanDays, parsePackageDuration } from './package-days.util';
+import { activeStayFinalization, finalizedNightRooms } from './stay-finalize.util';
 
 /**
  * Turns a booking's frozen itinerarySnapshot into the "services" lines that go into an email to
@@ -48,6 +49,28 @@ export interface VendorEmailLine {
    * has no such list (older bookings, bookings without pax details).
    */
   nightRooms?: { roomNo: number; roomTypeName: string; paxIds: string[] }[] | null;
+  /**
+   * Stays only, Pre / Post nights only: true when the night was finalized (Stay → View more → Finalize Booking) and its pax
+   * / rooms have not changed since. The Pre / Post night tables of the emails list only finalized nights that carry their own
+   * room list.
+   */
+  nightFinalized?: boolean;
+  /**
+   * Stays only: the hotel package(s) selected on this stay (`_assignedPackages`) — the package name, its duration and its
+   * day-by-day titles. The package's activities are NOT included. Empty / undefined when no package is selected, and for
+   * Pre / Post nights (they never carry the package).
+   */
+  packageServices?: VendorPackageService[];
+}
+
+/** One selected hotel package, as listed under "Services:" in the stay preliminary email. */
+export interface VendorPackageService {
+  packageId: string;
+  name: string;
+  /** Raw duration text from the vendor, e.g. "2N/3D"; '' when unknown. */
+  duration: string;
+  /** Day-by-day titles of the package (1-based `dayIndex`); `title` is '' when the day has no title of its own. */
+  days: { dayIndex: number; title: string }[];
 }
 
 /** What one hotel stay needs for the "Booking details" table of the stay email. */
@@ -304,6 +327,37 @@ function mealPlansOf(selection: any, roomNames: string[]): string[] {
   return [...new Set(codes)];
 }
 
+const isGenericDayTitle = (t: string) => /^day\s*\d+$/i.test(t.trim());
+
+/**
+ * The hotel package(s) selected on a hotel stay: what `_assignedPackages` points at inside the packages the hotel offers
+ * (`packages[]`). Only the package name, duration and day-by-day titles are kept — never the activities. A package that is no
+ * longer in the offered list falls back to the name / duration frozen on the assignment itself.
+ */
+function packageServicesOf(h: any): VendorPackageService[] {
+  const offered: any[] = Array.isArray(h?.packages) ? h.packages : [];
+  const out: VendorPackageService[] = [];
+  const seen = new Set<string>();
+  for (const a of Array.isArray(h?._assignedPackages) ? h._assignedPackages : []) {
+    const id = String(a?.packageId ?? '');
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const pkg = offered.find((p) => String(p?.id) === id) ?? null;
+    const name = String(a?.packageName ?? a?.name ?? pkg?.name ?? '').trim();
+    if (!name) continue;
+    const duration = String(pkg?.duration ?? a?.duration ?? '').trim();
+    const listed: any[] = [...(Array.isArray(pkg?.days) ? pkg.days : [])].sort((x, y) => (x?.dayNumber ?? 0) - (y?.dayNumber ?? 0));
+    const titles = listed.map((d) => {
+      const t = typeof d?.title === 'string' ? d.title.trim() : '';
+      return t && !isGenericDayTitle(t) ? t : '';
+    });
+    // Days are listed only when the package actually describes them; a package with no day list is just its name.
+    const days = listed.length === 0 ? [] : Array.from({ length: Math.max(packageSpanDays(pkg), listed.length) }, (_, i) => ({ dayIndex: i + 1, title: titles[i] ?? '' }));
+    out.push({ packageId: id, name, duration, days });
+  }
+  return out;
+}
+
 /** The room-by-room pax list a Pre / Post night keeps on its hotel line, cleaned up; null when it has none. */
 function nightRoomsOfHotel(h: any): { roomNo: number; roomTypeName: string; paxIds: string[] }[] | null {
   if (!Array.isArray(h?._nightRooms)) return null;
@@ -317,7 +371,20 @@ function nightRoomsOfHotel(h: any): { roomNo: number; roomTypeName: string; paxI
   return rooms.some((r) => r.paxIds.length > 0) ? rooms : null;
 }
 
-function pushLine(out: VendorEmailLine[], base: Omit<VendorEmailLine, 'details' | 'notes' | 'service'>, extra: Pick<VendorEmailLine, 'service' | 'details' | 'notes'> & { stay?: VendorStayInfo | null }) {
+/**
+ * The rooms the Pre / Post night tables list for one night. A night that was finalized (Stay → View more → Finalize
+ * Booking) lists only its finalized rooms — rooms with at least one pax, so a pax who is not staying gets no row. A night
+ * that was not finalized (or whose pax changed since) keeps its rooms here, but the tables skip it (see `nightFinalized`).
+ */
+function nightRoomsForEmail(h: any): { roomNo: number; roomTypeName: string; paxIds: string[] }[] | null {
+  // No room list at all = an older night (null → the tables keep the old layout for it). A room list nobody is in = [].
+  if (!Array.isArray(h?._nightRooms)) return null;
+  const rooms = nightRoomsOfHotel(h);
+  if (!rooms) return [];
+  return activeStayFinalization(h) ? finalizedNightRooms(rooms) : rooms;
+}
+
+function pushLine(out: VendorEmailLine[], base: Omit<VendorEmailLine, 'details' | 'notes' | 'service'>, extra: Pick<VendorEmailLine, 'service' | 'details' | 'notes'> & { stay?: VendorStayInfo | null; packageServices?: VendorPackageService[] }) {
   out.push({ ...base, ...extra, notes: extra.notes?.toString().trim() || null });
 }
 
@@ -396,7 +463,7 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
         const rooms = servicesOnly ? [] : roomCounts(booking, h, useRoomingList);
         // The "· N nights" label shows when the line spans more than one night (package / explicit range) — as before for explicit ranges.
         const showNights = nights > 1 || explicitNights != null;
-        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, nightRooms: isNightExtension ? nightRoomsOfHotel(h) : null, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
+        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, nightRooms: isNightExtension ? nightRoomsForEmail(h) : null, nightFinalized: isNightExtension ? activeStayFinalization(h) !== null : false, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
           // An extra Pre / Post night says so in the services table; the itinerary's own nights are labelled as before.
           service: isNightExtension
             ? `Accommodation · ${day._nightExtension === 'pre' ? 'Pre-night' : 'Post-night'}`
@@ -406,6 +473,7 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
           details,
           notes: h.notes,
           stay: { rooms, mealPlans: mealPlansOf(h, rooms.map((r) => r.name)), category: roomCategoryOf(h, rooms.length > 0) },
+          packageServices: isNightExtension ? [] : packageServicesOf(h),
         });
       }
     }
@@ -454,6 +522,41 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
   });
 
   return out;
+}
+
+/**
+ * Arrival / departure dates of the MAIN itinerary (yyyy-MM-dd) when the booking carries extra Pre / Post nights.
+ *
+ * `departure` / `returnDate` are the booking's own dates, which already include the extra nights (they move earlier for
+ * Pre nights and later for Post nights). The itinerary's own arrival is the first day after the Pre nights, its own departure
+ * the last day before the Post nights. An Airport departure day is an added day too (it is stored AFTER the Post nights), so
+ * it never counts as the itinerary's last day — otherwise the Post nights would be counted into the departure date.
+ * Without any Pre / Post night the booking's dates are returned unchanged.
+ */
+export function mainItineraryDates(
+  days: any[],
+  departure: string | null,
+  returnDate: string | null,
+): { start: string | null; end: string | null } {
+  let start = departure;
+  let end = returnDate;
+  const snapshotDays = Array.isArray(days) ? days : [];
+  if (!start || !snapshotDays.some((d) => d?._nightExtension === 'pre' || d?._nightExtension === 'post')) return { start, end };
+
+  const numbered = snapshotDays.map((d, i) => ({
+    n: Number(d?.dayNumber) || i + 1,
+    kind: d?._nightExtension as string | undefined,
+    airportDeparture: d?._airportTransfer === 'departure',
+  }));
+  const own = numbered.filter((d) => d.kind !== 'pre' && d.kind !== 'post').map((d) => d.n);
+  if (own.length === 0) return { start, end };
+  const ownForDeparture = numbered.filter((d) => d.kind !== 'pre' && d.kind !== 'post' && !d.airportDeparture).map((d) => d.n);
+  const first = Math.min(...own);
+  const last = Math.max(...(ownForDeparture.length > 0 ? ownForDeparture : own));
+  const base = start;
+  if (numbered.some((d) => d.kind === 'pre')) start = addDaysIso(base, first - 1);
+  if (numbered.some((d) => d.kind === 'post')) end = addDaysIso(base, last - 1);
+  return { start, end };
 }
 
 /** The itinerary ids a set of lines touches (own package plus a shared handover package). */

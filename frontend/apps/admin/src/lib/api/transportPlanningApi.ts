@@ -1,0 +1,51 @@
+import { apiClient } from './client';
+import type { InvoiceTrackingStatus } from './bookingApi';
+
+/**
+ * Transport Planning sheet (Resource Planning → Transport Planning). Read-only.
+ * Mirrors backend/.../bookings/services/transport-planning.service.ts.
+ */
+
+/** One road captain / vehicle type / vehicle number planned on a booking, and the itinerary days it covers. */
+export interface TransportPlanningItem {
+  name: string;
+  dayNumbers: number[];
+}
+
+/** What one column shows for a booking. */
+export interface TransportPlanningCell {
+  /** How many vehicle slots the itinerary has. */
+  slots: number;
+  /** Distinct values picked for those slots. */
+  items: TransportPlanningItem[];
+  /** How many of the slots have nothing picked yet. */
+  unassigned: number;
+}
+
+export interface TransportPlanningRow {
+  bookingId: string;
+  /** Booking ref number (QT ref). */
+  bookingNumber: string | null;
+  /** Trip code / booking file name. */
+  bookingFileName: string | null;
+  agencyName: string | null;
+  /** yyyy-MM-dd */
+  departureDate: string | null;
+  /** yyyy-MM-dd */
+  returnDate: string | null;
+  paxSize: number;
+  roadCaptain: TransportPlanningCell;
+  /** Booked vehicle type. */
+  vehicle: TransportPlanningCell;
+  vehicleNumber: TransportPlanningCell;
+  /** Sales team member = the booking's creator. */
+  salesTeam: string | null;
+  /** Invoice tracking status of the booking. */
+  invoiceStatus: InvoiceTrackingStatus | null;
+  /** The booking's own status (draft / confirmed / …). */
+  bookingStatus: string;
+}
+
+export const transportPlanningApi = {
+  list: () => apiClient.get<TransportPlanningRow[]>('/transport-planning').then((r) => r.data),
+};

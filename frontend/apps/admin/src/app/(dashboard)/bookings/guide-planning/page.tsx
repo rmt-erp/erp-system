@@ -177,6 +177,11 @@ export default function GuidePlanningPage() {
   const [search, setSearch] = useState("");
   const [year, setYear] = useState("all");
   const [month, setMonth] = useState("all");
+  // Trip start date range (yyyy-MM-dd, both ends inclusive), trip code and QT ref filters.
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [tripFilter, setTripFilter] = useState("");
+  const [qtFilter, setQtFilter] = useState("");
 
   const rows = data ?? [];
 
@@ -188,16 +193,45 @@ export default function GuidePlanningPage() {
     return Array.from(set).sort();
   }, [rows]);
 
+  // Suggestions for the trip code / QT ref boxes (typing still works for anything not listed).
+  const tripOptions = useMemo(
+    () => Array.from(new Set(rows.map((r) => r.bookingFileName).filter((v): v is string => !!v))).sort(),
+    [rows],
+  );
+  const qtOptions = useMemo(
+    () => Array.from(new Set(rows.map((r) => r.bookingNumber).filter((v): v is string => !!v))).sort(),
+    [rows],
+  );
+
+  const hasExtraFilters = !!(dateFrom || dateTo || tripFilter.trim() || qtFilter.trim());
+  const clearExtraFilters = () => {
+    setDateFrom("");
+    setDateTo("");
+    setTripFilter("");
+    setQtFilter("");
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const tripFilterQ = tripFilter.trim().toLowerCase();
+    const qtFilterQ = qtFilter.trim().toLowerCase();
     return rows.filter((r) => {
       if (!matchesSearch(r, q)) return false;
       const key = monthKeyOf(r);
       if (year !== "all" && key.slice(0, 4) !== year) return false;
       if (month !== "all" && key.slice(5, 7) !== month) return false;
+      // Trip start date range. A booking with no travel date can't be placed in a range, so it is hidden while one is set.
+      if (dateFrom || dateTo) {
+        const start = r.departureDate ? r.departureDate.slice(0, 10) : null;
+        if (!start) return false;
+        if (dateFrom && start < dateFrom) return false;
+        if (dateTo && start > dateTo) return false;
+      }
+      if (tripFilterQ && !(r.bookingFileName ?? "").toLowerCase().includes(tripFilterQ)) return false;
+      if (qtFilterQ && !(r.bookingNumber ?? "").toLowerCase().includes(qtFilterQ)) return false;
       return true;
     });
-  }, [rows, search, year, month]);
+  }, [rows, search, year, month, dateFrom, dateTo, tripFilter, qtFilter]);
 
   // Month blocks, earliest first (rows already arrive sorted by arrival date from the API).
   const groups = useMemo(() => {
@@ -262,6 +296,69 @@ export default function GuidePlanningPage() {
             Refresh
           </button>
         </div>
+      </div>
+
+      {/* Date range / trip / QT filters */}
+      <div className="flex flex-wrap items-end gap-3 mb-4">
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
+          Trip start — from
+          <input
+            type="date"
+            value={dateFrom}
+            max={dateTo || undefined}
+            onChange={(e) => setDateFrom(e.target.value)}
+            className={controlClass}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
+          Trip start — to
+          <input
+            type="date"
+            value={dateTo}
+            min={dateFrom || undefined}
+            onChange={(e) => setDateTo(e.target.value)}
+            className={controlClass}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
+          Trip code
+          <input
+            list="planning-trip-options"
+            value={tripFilter}
+            onChange={(e) => setTripFilter(e.target.value)}
+            placeholder="e.g. GPAANEA270103"
+            className={`${controlClass} w-52`}
+          />
+          <datalist id="planning-trip-options">
+            {tripOptions.map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
+          QT ref no
+          <input
+            list="planning-qt-options"
+            value={qtFilter}
+            onChange={(e) => setQtFilter(e.target.value)}
+            placeholder="e.g. 026QT0001"
+            className={`${controlClass} w-44`}
+          />
+          <datalist id="planning-qt-options">
+            {qtOptions.map((q) => (
+              <option key={q} value={q} />
+            ))}
+          </datalist>
+        </label>
+        {hasExtraFilters && (
+          <button
+            type="button"
+            onClick={clearExtraFilters}
+            className="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            Clear filters
+          </button>
+        )}
       </div>
 
       {isLoading ? (

@@ -256,6 +256,11 @@ export function AmendTaskForm({
             searchPlaceholder="Search people…"
             emptyText={options ? (departmentIds.length > 0 ? 'No users in the selected department(s)' : 'No users found') : 'Loading users…'}
           />
+          <p className="mt-1 text-[11px] text-slate-400">
+            {assigneeIds.length > 0
+              ? 'Only the people picked here are notified and see this task.'
+              : 'Nobody picked — everyone in the selected department(s) is notified and sees this task.'}
+          </p>
         </div>
 
         <div>

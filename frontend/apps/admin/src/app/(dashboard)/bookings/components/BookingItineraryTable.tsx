@@ -37,6 +37,7 @@ import { isBookingLocked } from "@/lib/booking-lock";
 import { bookingRef } from "@/lib/booking-ref";
 import type { AmendChangeGroup } from "@/lib/booking-amend-changes";
 import { roomTypeCounts } from "@/lib/booking-pax";
+import { finalizeStayNight, stayFinalizationOf, type FinalizeStayNightResult } from "@/lib/booking-stay-finalize";
 import {
   bookingTicketingApi,
   TICKET_FILE_ACCEPT,
@@ -103,6 +104,19 @@ interface RowItem {
   roomPax?: StayRoomPax[];
   /** Hotel items only — `trip`: the booking's room sharing (pax in no room are listed as "not in a room"); `night`: the room list of a pre / post night (pax in no room are not staying). */
   roomPaxScope?: "trip" | "night";
+  /**
+   * Hotel items of a Pre / Post night only — where the "Finalize Booking" button of the Stay → "View more" window writes to
+   * (`dayNumber` + this hotel line's place among the day's hotel lines) and whether the night is finalized right now.
+   * `outdated`: it was finalized, but its pax / rooms changed afterwards, so it has to be finalized again.
+   */
+  nightFinalize?: {
+    dayNumber: number;
+    hotelIndex: number;
+    finalized: boolean;
+    outdated: boolean;
+    finalizedAt: string | null;
+    finalizedByName: string | null;
+  };
   /** Hotel items only — every meal / extra picked for the stay on the itinerary (`included` = comes with the room plan, no extra charge). */
   mealExtras?: MealExtraLine[];
 }
@@ -630,6 +644,10 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
           roomCategory: roomCategoryOf(h),
           roomPax: roomPax.length > 0 ? roomPax : undefined,
           roomPaxScope: ownList || hasOwnRooms ? "night" : "trip",
+          nightFinalize:
+            isExtensionDay && ownList
+              ? { dayNumber: day.dayNumber, hotelIndex: i, ...stayFinalizationOf(h) }
+              : undefined,
           mealExtras: mealExtrasOf(h),
         };
       }),
@@ -1657,12 +1675,30 @@ function StayRoomPaxViewMore({
   item,
   paxDetails,
   dayLabel,
+  bookingId,
+  readOnly = false,
 }: {
   item: RowItem;
   paxDetails: BookingPaxDetail[];
   dayLabel: string;
+  bookingId?: string;
+  readOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const nf = item.nightFinalize;
+  // Finalize Booking / Re-open: saves a marker on this night's hotel line; the vendor email then lists only the finalized pax.
+  const finalizeMutation = useMutation({
+    mutationFn: (finalized: boolean) =>
+      finalizeStayNight(bookingId as string, { dayNumber: nf!.dayNumber, hotelIndex: nf!.hotelIndex, finalized }),
+    onSuccess: (res: FinalizeStayNightResult) => {
+      qc.invalidateQueries({ queryKey: ["booking", bookingId] });
+      toast({ title: res.finalized ? "Booking finalized" : "Finalization removed" });
+    },
+    onError: (e: any) =>
+      toast({ title: "Could not update this night", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+  });
   const rooms = item.roomPax ?? [];
   if (rooms.length === 0) return null;
 
@@ -1736,6 +1772,45 @@ function StayRoomPaxViewMore({
               {isNight ? "Not staying this night" : "Not in a room yet"}: {notPlaced.map((p) => nameOf(p.id)).join(", ")}
             </p>
           )}
+
+          {nf && bookingId && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="min-w-0 flex-1 text-xs text-slate-600">
+                {nf.finalized ? (
+                  <>
+                    <span className="font-semibold text-emerald-700">Finalized</span>
+                    {nf.finalizedByName ? ` by ${nf.finalizedByName}` : ""}
+                    {nf.finalizedAt && !Number.isNaN(Date.parse(nf.finalizedAt)) ? ` · ${format(new Date(nf.finalizedAt), "d MMM yyyy, HH:mm")}` : ""}
+                    <span className="block text-[11px] text-slate-500">The vendor email lists only the pax above.</span>
+                  </>
+                ) : nf.outdated ? (
+                  <>
+                    <span className="font-semibold text-amber-700">Pax changed since this was finalized</span>
+                    <span className="block text-[11px] text-slate-500">Finalize again so the vendor email uses the new list.</span>
+                  </>
+                ) : (
+                  <span>Not finalized yet.</span>
+                )}
+              </div>
+              {!readOnly && nf.finalized && (
+                <Button type="button" variant="outline" size="sm" disabled={finalizeMutation.isPending} onClick={() => finalizeMutation.mutate(false)}>
+                  {finalizeMutation.isPending && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+                  Re-open
+                </Button>
+              )}
+              {!readOnly && !nf.finalized && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={finalizeMutation.isPending || !rooms.some((r) => r.paxIds.length > 0)}
+                  onClick={() => finalizeMutation.mutate(true)}
+                >
+                  {finalizeMutation.isPending && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+                  {nf.outdated ? "Finalize again" : "Finalize Booking"}
+                </Button>
+              )}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </>
@@ -1752,11 +1827,15 @@ function StayRoomCell({
   field,
   paxDetails = [],
   dayLabel = "",
+  bookingId,
+  readOnly = false,
 }: {
   items: RowItem[];
   field: "rooms" | "category";
   paxDetails?: BookingPaxDetail[];
   dayLabel?: string;
+  bookingId?: string;
+  readOnly?: boolean;
 }) {
   if (items.length === 0) return <span className="text-slate-300">—</span>;
   return (
@@ -1772,7 +1851,7 @@ function StayRoomCell({
                 <div key={j} className="font-medium text-slate-700">{line}</div>
               ))
             )}
-            {field === "rooms" && <StayRoomPaxViewMore item={it} paxDetails={paxDetails} dayLabel={dayLabel} />}
+            {field === "rooms" && <StayRoomPaxViewMore item={it} paxDetails={paxDetails} dayLabel={dayLabel} bookingId={bookingId} readOnly={readOnly} />}
           </div>
         );
       })}
@@ -3527,7 +3606,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               const stayCells = (
                 <>
                   <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} heldRooms={blockHeldRooms} /></td>
-                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="rooms" paxDetails={paxDetails ?? []} dayLabel={`Day ${row.dayNumber}`} /></td>
+                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="rooms" paxDetails={paxDetails ?? []} dayLabel={`Day ${row.dayNumber}`} bookingId={bookingId} readOnly={readOnly} /></td>
                   <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="category" /></td>
                   <td className={tdc("stay", odd, "min-w-[160px]")}><StayMealsCell items={row.accommodation} /></td>
                   <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>

@@ -117,7 +117,9 @@ export class BookingAgentEmailService {
       dto.message?.trim() ||
       `${greeting}\n\nPlease find attached the itinerary and price for ${booking.customerName ?? 'your client'}'s trip.`;
 
-    const pax = (booking.adultsCount ?? 0) + (booking.childrenCount ?? 0);
+    // paxSize is the booking's total head count and is what every other email / PDF shows; adults + children can lag
+    // behind it after an edit, so they are only the fallback.
+    const pax = Number(booking.paxSize) || (booking.adultsCount ?? 0) + (booking.childrenCount ?? 0);
     const rows: [string, string][] = [
       ['Booking', booking.bookingNumber],
       ['Itinerary', booking.itineraryTitle ?? '—'],

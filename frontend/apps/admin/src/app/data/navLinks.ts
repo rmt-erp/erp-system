@@ -13,53 +13,61 @@ export const navLinks: NavLink[] = [
     requiredPermission: "dashboard.view",
   },
 
-  // ── VENDORS / INVENTORY ──────────────────────────────────────────────────
+  // ── PARTNER (dropdown) ───────────────────────────────────────────────────
+  // Dropdown trigger only — no page of its own. Vendors keeps its own
+  // sub-navigation (shown in the left section sidebar).
   {
-    id: "vendors",
-    name: "Vendors",
+    id: "partner",
+    name: "Partner",
     href: "/vendors/vendor-master",
-    requiredPermission: "vendors.view",
-    subLinks: [
+    children: [
       {
-        id: "vendor-master",
-        name: "Vendor Master",
+        id: "vendors",
+        name: "Vendors",
         href: "/vendors/vendor-master",
         requiredPermission: "vendors.view",
+        subLinks: [
+          {
+            id: "vendor-master",
+            name: "Vendor Master",
+            href: "/vendors/vendor-master",
+            requiredPermission: "vendors.view",
+          },
+          {
+            id: "rate-cards",
+            name: "Rate Cards",
+            href: "/vendors/rate-cards",
+            requiredPermission: "rateCards.manage",
+          },
+          {
+            id: "hotel-inventory",
+            name: "Hotel Inventory",
+            href: "/vendors/hotel-inventory",
+            requiredPermission: "inventory.hotels.view",
+          },
+          {
+            id: "transport-fleet",
+            name: "Transport Fleet",
+            href: "/vendors/transport-fleet",
+            requiredPermission: "inventory.transport.view",
+          },
+          {
+            id: "guide-master",
+            name: "Guide Master",
+            href: "/vendors/guide-master",
+            requiredPermission: "inventory.guides.view",
+          },
+          {
+            id: "purchase-orders",
+            name: "Purchase Orders",
+            href: "/vendors/purchase-orders",
+            requiredPermission: "po.view",
+          },
+        ],
       },
-      {
-        id: "rate-cards",
-        name: "Rate Cards",
-        href: "/vendors/rate-cards",
-        requiredPermission: "rateCards.manage",
-      },
-      {
-        id: "hotel-inventory",
-        name: "Hotel Inventory",
-        href: "/vendors/hotel-inventory",
-        requiredPermission: "inventory.hotels.view",
-      },
-      {
-        id: "transport-fleet",
-        name: "Transport Fleet",
-        href: "/vendors/transport-fleet",
-        requiredPermission: "inventory.transport.view",
-      },
-      {
-        id: "guide-master",
-        name: "Guide Master",
-        href: "/vendors/guide-master",
-        requiredPermission: "inventory.guides.view",
-      },
-      {
-        id: "purchase-orders",
-        name: "Purchase Orders",
-        href: "/vendors/purchase-orders",
-        requiredPermission: "po.view",
-      },
+      { id: "services", name: "Services", href: "/services", requiredPermission: "services.view" },
     ],
   },
-
-  { id: "services", name: "Services", href: "/services", requiredPermission: "services.view" },
 
   // ── ITINERARY (replaces Finance in navigation) ────────────────────────────
   {
@@ -176,51 +184,17 @@ export const navLinks: NavLink[] = [
         href: "/bookings/new",
         requiredPermission: "bookings.create",
       },
-      {
-        // View-only monthly guide allocation sheet built from every booking's itinerary.
-        id: "guide-planning",
-        name: "Guide Planning",
-        href: "/bookings/guide-planning",
-        requiredPermission: "bookings.view",
-      },
     ],
   },
 
-  // ── FINANCE ──────────────────────────────────────────────────────────────
-  // Double-entry accounting (Phase 1): chart of accounts, journal, reports.
-  // The /finance route prefix itself is gated by "finance.view"
-  // (see lib/route-permissions.ts); each sub-link adds its own permission.
+  // ── EXTRA SALES ──────────────────────────────────────────────────────────
+  // All extra sales in one table; "Create Extra Sale" (Sales department + Super Admin only)
+  // is a button on that page, so there is no sub-navigation here.
   {
-    id: "finance",
-    name: "Finance",
-    href: "/finance/journal",
-    requiredPermission: "finance.view",
-    subLinks: [
-      {
-        id: "finance-journal",
-        name: "Journal Entries",
-        href: "/finance/journal",
-        requiredPermission: "finance.journal.view",
-      },
-      {
-        id: "finance-accounts",
-        name: "Chart of Accounts",
-        href: "/finance/accounts",
-        requiredPermission: "finance.accounts.view",
-      },
-      {
-        id: "finance-trial-balance",
-        name: "Trial Balance",
-        href: "/finance/trial-balance",
-        requiredPermission: "finance.reports.view",
-      },
-      {
-        id: "finance-ledger",
-        name: "Account Ledger",
-        href: "/finance/ledger",
-        requiredPermission: "finance.reports.view",
-      },
-    ],
+    id: "extra-sales",
+    name: "Extra Sales",
+    href: "/extra-sales",
+    requiredPermission: "bookings.view",
   },
 
   // ── STAFF / GUIDES ───────────────────────────────────────────────────────
@@ -303,15 +277,28 @@ export const navLinks: NavLink[] = [
   //   ],
   // },
 
-  // ── SETTINGS ─────────────────────────────────────────────────────────────
+  // ── RESOURCE PLANNING (dropdown) ─────────────────────────────────────────
   {
-    id: "settings",
-    name: "Settings",
-    href: "/settings",
-    requiredPermission: "settings.view",
+    id: "resource-planning",
+    name: "Resource Planning",
+    href: "/bookings/transport-planning",
+    children: [
+      {
+        // NOTE: page not built yet — create app/(dashboard)/bookings/transport-planning/page.tsx
+        id: "transport-planning",
+        name: "Transport Planning",
+        href: "/bookings/transport-planning",
+        requiredPermission: "bookings.view",
+      },
+      {
+        // View-only monthly guide allocation sheet built from every booking's itinerary.
+        id: "guide-planning",
+        name: "Guide Planning",
+        href: "/bookings/guide-planning",
+        requiredPermission: "bookings.view",
+      },
+    ],
   },
-
-  { id: "docs", name: "Help", href: "/docs" },
 
   // ── MY TASKS ─────────────────────────────────────────────────────────────
   // Per-user task inbox (tasks you created or are assigned to). The navbar
@@ -322,5 +309,57 @@ export const navLinks: NavLink[] = [
     name: "My Tasks",
     href: "/my-tasks",
     requiredPermission: "bookings.view",
+  },
+
+  // ── OTHERS (dropdown, always last) ───────────────────────────────────────
+  {
+    id: "others",
+    name: "Others",
+    href: "/finance/journal",
+    children: [
+      // ── FINANCE ──
+      // Double-entry accounting (Phase 1): chart of accounts, journal, reports.
+      // The /finance route prefix itself is gated by "finance.view"
+      // (see lib/route-permissions.ts); each sub-link adds its own permission.
+      {
+        id: "finance",
+        name: "Finance",
+        href: "/finance/journal",
+        requiredPermission: "finance.view",
+        subLinks: [
+          {
+            id: "finance-journal",
+            name: "Journal Entries",
+            href: "/finance/journal",
+            requiredPermission: "finance.journal.view",
+          },
+          {
+            id: "finance-accounts",
+            name: "Chart of Accounts",
+            href: "/finance/accounts",
+            requiredPermission: "finance.accounts.view",
+          },
+          {
+            id: "finance-trial-balance",
+            name: "Trial Balance",
+            href: "/finance/trial-balance",
+            requiredPermission: "finance.reports.view",
+          },
+          {
+            id: "finance-ledger",
+            name: "Account Ledger",
+            href: "/finance/ledger",
+            requiredPermission: "finance.reports.view",
+          },
+        ],
+      },
+      {
+        id: "settings",
+        name: "Settings",
+        href: "/settings",
+        requiredPermission: "settings.view",
+      },
+      { id: "docs", name: "Help", href: "/docs" },
+    ],
   },
 ];
