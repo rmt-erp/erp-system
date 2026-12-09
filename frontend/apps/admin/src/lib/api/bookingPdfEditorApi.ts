@@ -42,5 +42,6 @@ export const bookingPdfEditorApi: PdfEditorApi = {
   regenerateDefaultBody: (id, level) => bookingApi.regenerateDefaultBody(id, level),
   aiRephraseBodyStream: (id, bodyHtml, level, tone, onChunk) =>
     bookingApi.aiRephraseBodyStream(id, bodyHtml, level, tone, onChunk),
+  aiFillDayGaps: (id, request) => bookingApi.aiFillDayGaps(id, request),
   downloadPdf: (id, live, filename) => bookingApi.downloadLivePdf(id, live, filename),
 };

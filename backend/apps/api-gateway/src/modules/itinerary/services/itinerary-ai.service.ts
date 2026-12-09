@@ -543,6 +543,128 @@ export class ItineraryAiService {
     return result;
   }
 
+  /**
+   * Writes EXTRA text for days of the "Day by Day Itinerary" that leave empty space at the foot of their page.
+   * The caller (the Edit PDF page's day-gap planner) measures the space, asks for about `targetWords` new words per
+   * day and trims the text sentence by sentence until it really fits, so a little too much is fine but too little
+   * leaves the gap. The text continues the day's existing narrative: it never repeats it and never adds facts that
+   * are not in the day's own data (no new hotels, prices, times, distances, altitudes or names).
+   *
+   * Returns a map dayNumber -> 1-3 paragraphs for the days it could write. A day that is missing (no ChatGPT key,
+   * call failed or timed out, unusable answer) is simply left as it is, so nothing ever fails over this.
+   */
+  async generateDayGapText(input: {
+    title: string;
+    days: { dayNumber: number; title: string; activities: string[]; accommodation: string[]; existing: string[]; targetWords: number }[];
+  }): Promise<Map<number, string[]>> {
+    const result = new Map<number, string[]>();
+    if (!input.days.length) return result;
+    let credentials: { apiKey: string; model: string } | null = null;
+    try {
+      credentials = await this.aiSettings.getCredentials();
+    } catch {
+      return result;
+    }
+    if (!credentials) return result;
+    const creds = credentials;
+
+    const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
+    const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, '')}…` : t);
+    // One paragraph per ~70 words, at most three.
+    const paragraphsFor = (words: number) => Math.min(3, Math.max(1, Math.round(words / 70)));
+
+    const systemPrompt = [
+      'You are a professional travel copywriter for a community-based tourism company in Nepal.',
+      'Each day below already has a short narrative under its heading in a client-facing day-by-day itinerary, but there is empty space left under it on the page. Write ADDITIONAL text that continues that narrative and fills the space.',
+      'Return a JSON object with exactly one field "days": an array with one object per input day, each shaped {"dayNumber": <the same number as the input>, "paragraphs": [<strings>]}.',
+      'For each day write the number of paragraphs and the total number of words that day asks for (a little over is fine, never under by much). Each paragraph is 2-4 full sentences.',
+      'Continue naturally from the existing text: do NOT repeat or rephrase what it already says, do not summarise it, and do not start with a greeting or a heading. Add depth — the atmosphere of the place, what the listed activities are like for the guests, the pace of the day and how it connects to the journey.',
+      'Use ONLY the information given for that day. Never invent hotels, prices, times, distances, altitudes, names, weather, facilities or activities that are not listed; when little is given, write calmly about the place and the listed activities without adding new facts. When the accommodation is "not yet selected", do not mention any hotel.',
+      'Address the guests as "you". Warm, polished, professional tone, in the same voice as the existing text. Plain text only — no HTML, no markdown, no bullet points, no headings, no emojis. Every paragraph must end with a complete sentence.',
+    ].join(' ');
+
+    const dayBlock = (d: (typeof input.days)[number]) =>
+      [
+        `Day ${d.dayNumber}: ${d.title || '(untitled)'}`,
+        `Activities: ${d.activities.length ? d.activities.join('; ') : 'none listed'}`,
+        `Accommodation: ${d.accommodation.length ? d.accommodation.join('; ') : 'not yet selected'}`,
+        `Existing text (already on the page — continue from it, do not repeat it):\n${
+          d.existing.length ? d.existing.map((t) => `- ${clip(t.replace(/\s+/g, ' ').trim(), 700)}`).join('\n') : '- (none)'
+        }`,
+        `Write: ${paragraphsFor(d.targetWords)} paragraph(s), about ${d.targetWords} words in total.`,
+      ].join('\n');
+
+    const runBatch = async (batch: typeof input.days) => {
+      let pending = batch;
+      for (let attempt = 0; attempt < 2 && pending.length; attempt += 1) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 40_000);
+        try {
+          const response: any = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.apiKey}` },
+            body: JSON.stringify({
+              model: creds.model || 'gpt-4o-mini',
+              temperature: 0.6,
+              response_format: { type: 'json_object' },
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: `Trip name: ${input.title}\n\n${pending.map(dayBlock).join('\n\n')}` },
+              ],
+            }),
+          });
+          if (!response.ok) continue;
+          const data: any = await response.json();
+          const parsed = JSON.parse(String(data?.choices?.[0]?.message?.content ?? '{}'));
+          const wanted = new Map(pending.map((d) => [d.dayNumber, d]));
+          for (const entry of Array.isArray(parsed?.days) ? parsed.days : []) {
+            const dayNumber = Number(entry?.dayNumber);
+            const day = wanted.get(dayNumber);
+            if (!day) continue;
+            const paragraphs: string[] = (Array.isArray(entry?.paragraphs) ? entry.paragraphs : [])
+              .map((p: unknown) =>
+                String(p ?? '')
+                  .replace(/<[^>]*>/g, '')
+                  .replace(/\s+/g, ' ')
+                  .trim(),
+              )
+              .filter(Boolean)
+              .slice(0, 3);
+            if (!paragraphs.length) continue;
+            const total = paragraphs.reduce((n, p) => n + wordCount(p), 0);
+            // Far too short to be worth placing, or wildly over what was asked for (the caller trims, but not that much).
+            if (total < Math.min(15, day.targetWords) || total > day.targetWords * 2 + 40) continue;
+            result.set(dayNumber, paragraphs);
+          }
+        } catch {
+          /* retry once for the days still missing, then the day is left as it is */
+        } finally {
+          clearTimeout(timer);
+        }
+        pending = pending.filter((d) => !result.has(d.dayNumber));
+      }
+    };
+
+    const BATCH_SIZE = 4;
+    const batches: (typeof input.days)[] = [];
+    for (let i = 0; i < input.days.length; i += BATCH_SIZE) batches.push(input.days.slice(i, i + BATCH_SIZE));
+    await Promise.all(batches.map((b) => runBatch(b)));
+    return result;
+  }
+
+  /** Same as generateDayGapText, taking the request body as posted and returning a plain list (for the controllers). */
+  async generateDayGapTextList(input: {
+    title?: string;
+    days: { dayNumber: number; title?: string; activities: string[]; accommodation: string[]; existing: string[]; targetWords: number }[];
+  }): Promise<{ dayNumber: number; paragraphs: string[] }[]> {
+    const map = await this.generateDayGapText({
+      title: input.title ?? '',
+      days: (input.days ?? []).map((d) => ({ ...d, title: d.title ?? '' })),
+    });
+    return Array.from(map.entries()).map(([dayNumber, paragraphs]) => ({ dayNumber, paragraphs }));
+  }
+
   /** Random style angles for the Trip Summary — one is picked per generation so the text differs each time. */
   private static readonly SUMMARY_STYLE_ANGLES = [
     'open with the arrival and let the journey unfold in order, with a calm and inviting voice',

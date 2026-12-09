@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { ItineraryDay, AiTone } from './itineraryApi';
+import type { ItineraryDay, AiTone, AiDayFillRequest } from './itineraryApi';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -1026,6 +1026,16 @@ export const bookingApi = {
         { timeout: bookingApi.AI_REPHRASE_TIMEOUT_MS },
       )
       .then((r) => r.data.bodyHtml),
+
+  /** "Fill page gaps" — extra Day by Day text for days with empty space under them. Returns it; nothing is saved. */
+  aiFillDayGaps: (id: string, request: AiDayFillRequest) =>
+    apiClient
+      .post<{ days: { dayNumber: number; paragraphs: string[] }[] }>(
+        `/bookings/${id}/pdf-document/ai-day-fill`,
+        request,
+        { timeout: bookingApi.AI_REPHRASE_TIMEOUT_MS },
+      )
+      .then((r) => r.data.days ?? []),
 
   /**
    * Streaming twin of aiRephraseBody over Server-Sent Events, for live "AI is writing…" progress. Raw `fetch`

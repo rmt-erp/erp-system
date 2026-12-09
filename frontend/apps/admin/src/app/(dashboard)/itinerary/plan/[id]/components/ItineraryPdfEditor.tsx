@@ -13,8 +13,17 @@ import {
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
 import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X, Eye, EyeOff } from 'lucide-react';
 import type { AxiosError } from 'axios';
-import type { ItineraryPdfImage, UpdateItineraryPdfPayload, WysiwygItineraryPdfDocument } from '@/lib/api/itineraryApi';
+import type { AiDayFillRequest, ItineraryPdfImage, UpdateItineraryPdfPayload, WysiwygItineraryPdfDocument } from '@/lib/api/itineraryApi';
+import { planDayGapFill } from '@/lib/dayGapFiller';
 import { hasLegacyGalleryFigures, planGalleryPlacement, stripGalleryFigures } from '@/lib/galleryPagePlanner';
+import {
+  planOverviewGapImages,
+  hasLegacyOverviewGap,
+  hasOverviewGap,
+  OV_GAP_SLOT,
+  OV_GAP_FRAME_WIDTH,
+  OV_GAP_FRAME_HEIGHT,
+} from '@/lib/overviewGapPlanner';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -284,6 +293,9 @@ const SECTION_PHOTO_SLOTS: SectionPhotoSlot[] = [
   { slot: 6, section: 'Why travel with us', position: 'Local expertise', selector: 'figure.chn-why-photo img', index: 0, defaultSrc: '/pdf-assets/why-photo-1.jpg', width: 297, height: 200 },
   { slot: 7, section: 'Why travel with us', position: 'Journeys shaped around you', selector: 'figure.chn-why-photo img', index: 1, defaultSrc: '/pdf-assets/why-photo-2.jpg', width: 297, height: 200 },
   { slot: 8, section: 'Why travel with us', position: 'Safe and reliable travel', selector: 'figure.chn-why-photo img', index: 2, defaultSrc: '/pdf-assets/why-photo-3.jpg', width: 297, height: 200 },
+  // Trip Overview bottom photo: only exists when the Trip Overview table leaves half a page or more empty (placed by
+  // overviewGapPlanner.ts). Until a picture is uploaded it shows the "Click to upload image" placeholder.
+  { slot: OV_GAP_SLOT, section: 'Trip Overview', position: 'Bottom photo (when the page is half empty)', selector: 'figure.chn-ov-gap-photo img', defaultSrc: '', width: OV_GAP_FRAME_WIDTH, height: OV_GAP_FRAME_HEIGHT },
 ];
 const SECTION_PHOTO_COUNT = Math.max(...SECTION_PHOTO_SLOTS.map((d) => d.slot));
 
@@ -709,6 +721,8 @@ export interface PdfEditorApi {
     tone: AiTone,
     onChunk?: (delta: string) => void,
   ) => Promise<string>;
+  /** "Fill page gaps": extra Day by Day text for days with empty space under them. Omit to turn the feature off. */
+  aiFillDayGaps?: (id: string, request: AiDayFillRequest) => Promise<{ dayNumber: number; paragraphs: string[] }[]>;
   downloadPdf: (
     id: string,
     live: { coverTitle: string; coverSubtitle: string; proposalFor?: string; proposalValidity?: string; pdfBodyHtml: string },
@@ -726,6 +740,7 @@ export const itineraryPdfEditorApi: PdfEditorApi = {
   updatePdfContent: (id, payload) => itineraryApi.updatePdfContent(id, payload),
   regenerateDefaultBody: (id, level) => itineraryApi.regenerateDefaultBody(id, level === 'office' ? 'full' : level),
   aiRephraseBodyStream: (id, bodyHtml, level, tone, onChunk) => itineraryApi.aiRephraseBodyStream(id, bodyHtml, level, tone, onChunk),
+  aiFillDayGaps: (id, request) => itineraryApi.aiFillDayGaps(id, request),
   downloadPdf: (id, live, filename) => itineraryApi.downloadPdf(id, live, filename),
 };
 
@@ -802,6 +817,76 @@ export function ItineraryPdfEditor({
   const placeRunRef = useRef(0);
   const [placingGallery, setPlacingGallery] = useState(false);
 
+  // Trip Overview gap photos (overviewGapPlanner): when the Trip Overview table ends on a page with a big gap at the
+  // foot, the two Trip Highlights photos are added there. Needs a pagination pass, so it runs after the body has been
+  // set; if the text changed in the meantime the result is dropped rather than overwriting what was typed.
+  const applyOverviewGap = async (html: string) => {
+    try {
+      // The planner only decides where the frame goes; the "Click to upload image" placeholder (or the uploaded
+      // picture) is put into it by the same function that fills every other section photo.
+      const planned = applySectionPhotosToHtml(await planOverviewGapImages(html), data?.images ?? [], SECTION_PHOTO_COUNT);
+      if (planned !== html && bodyHtmlRef.current === html) {
+        setBodyHtml(planned);
+        bodyHtmlRef.current = planned;
+        setDirty(true);
+      }
+    } catch {
+      /* the body simply stays without the frame */
+    }
+  };
+
+  // Day by Day gap fill (dayGapFiller): when a day leaves empty space at the foot of its page (the next day did not
+  // fit and moved on), the AI continues that day's text to fill it. Needs a pagination pass and an AI call, so it is
+  // async and runs after the body has been set (Regenerate / Generate with AI) or from the "Fill page gaps" button.
+  // If the text changed in the meantime the result is dropped rather than overwriting what was typed.
+  const [fillingDayGaps, setFillingDayGaps] = useState(false);
+  const applyDayGapFill = async (opts: { manual?: boolean } = {}) => {
+    const fill = api.aiFillDayGaps;
+    if (!fill || readOnly) return;
+    const base = bodyHtmlRef.current;
+    if (!base.includes('chn-dd')) {
+      if (opts.manual) toast({ title: 'No Day by Day section to fill' });
+      return;
+    }
+    setFillingDayGaps(true);
+    let requestFailed = false;
+    try {
+      const result = await planDayGapFill(base, async (days) => {
+        try {
+          return await fill(itineraryId, { title: data?.itinerary.title ?? '', days });
+        } catch (err) {
+          requestFailed = true;
+          throw err;
+        }
+      });
+      if (bodyHtmlRef.current !== base) {
+        if (opts.manual) toast({ title: 'Page gaps not filled', description: 'The text changed while filling — try again.', variant: 'destructive' });
+        return;
+      }
+      if (result.html !== base) {
+        setBodyHtml(result.html);
+        bodyHtmlRef.current = result.html;
+        setDirty(true);
+      }
+      if (opts.manual) {
+        if (requestFailed) toast({ title: 'Could not write the extra text', description: 'The AI request failed.', variant: 'destructive' });
+        else if (result.filled.length) toast({ title: `Filled ${result.filled.length} page gap${result.filled.length === 1 ? '' : 's'} (Day ${result.filled.join(', ')})` });
+        else if (result.gaps) toast({ title: 'No extra text could be added', description: 'The AI returned nothing usable for the empty space.' });
+        else toast({ title: 'No page gaps to fill' });
+      }
+    } catch {
+      /* the body simply stays as it is */
+    } finally {
+      setFillingDayGaps(false);
+    }
+  };
+
+  /** Everything that tidies the empty space of a freshly built body: the Trip Overview photo frame, then the Day by Day gaps. */
+  const applyPageGaps = async (html: string) => {
+    await applyOverviewGap(html);
+    await applyDayGapFill();
+  };
+
   const replanGallery = async (images: ItineraryPdfImage[], count: number, baseOverride?: string) => {
     const run = ++placeRunRef.current;
     const gallery = images
@@ -840,6 +925,7 @@ export function ItineraryPdfEditor({
       setBodyHtml(result.html);
       bodyHtmlRef.current = result.html;
       setDirty(true);
+      void applyOverviewGap(result.html);
       if (result.unplaced.length) {
         toast({
           title: 'Some extra images could not be placed',
@@ -892,6 +978,11 @@ export function ItineraryPdfEditor({
     );
     setBodyHtml(initialHtml);
     bodyHtmlRef.current = initialHtml;
+    // Saved bodies that still hold the old two built-in photos under the Trip Overview — or never got the upload
+    // frame — are re-planned once on open (only marks the document unsaved when something actually changes).
+    if (hasLegacyOverviewGap(initialHtml) || !hasOverviewGap(initialHtml)) {
+      void applyOverviewGap(initialHtml);
+    }
     // Documents saved with the OLD heading-based placement are re-arranged
     // with the page-aware layout once on open (marks the document unsaved).
     if (hasLegacyGalleryFigures(initialHtml)) {
@@ -1113,8 +1204,11 @@ export function ItineraryPdfEditor({
   const regenerateMutation = useMutation({
     mutationFn: (level: 'full' | 'short' | 'office') => api.regenerateDefaultBody(itineraryId, level),
     onSuccess: (html, level) => {
-      setBodyHtml(applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount));
+      const nextHtml = applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount);
+      setBodyHtml(nextHtml);
+      bodyHtmlRef.current = nextHtml;
       setDirty(true);
+      void applyPageGaps(nextHtml);
       toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Client Itinerary' : level === 'office' ? 'Office Itinerary' : 'Descriptive Itinerary'})` });
     },
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
@@ -1159,8 +1253,11 @@ export function ItineraryPdfEditor({
     },
     onSuccess: (rawHtml, level) => {
       const html = markServicesExcludedTitle(rawHtml);
-      setBodyHtml(applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount));
+      const nextHtml = applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount);
+      setBodyHtml(nextHtml);
+      bodyHtmlRef.current = nextHtml;
       setDirty(true);
+      void applyPageGaps(nextHtml);
       setAiStreamText('');
       const toneLabel = AI_TONE_OPTIONS.find((t) => t.value === aiTone)?.label ?? aiTone;
       toast({ title: `Content rewritten with AI (${level === 'short' ? 'Client Itinerary' : 'Descriptive Itinerary'} · ${toneLabel})` });
@@ -1435,6 +1532,18 @@ export function ItineraryPdfEditor({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          {api.aiFillDayGaps && (
+            <button
+              type="button"
+              onClick={() => void applyDayGapFill({ manual: true })}
+              disabled={fillingDayGaps || aiRephraseMutation.isPending || regenerateMutation.isPending}
+              title="Where a day leaves empty space at the foot of its page, the AI adds text under it to fill it"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-violet-200 text-xs font-medium text-violet-700 hover:bg-violet-50 transition-colors disabled:opacity-50"
+            >
+              {fillingDayGaps ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              Fill page gaps
+            </button>
+          )}
           </>)}
           <button
             type="button"
@@ -1483,6 +1592,11 @@ export function ItineraryPdfEditor({
       {placingGallery && (
         <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Placing extra images…
+        </div>
+      )}
+      {fillingDayGaps && (
+        <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Filling empty space in the day-by-day pages…
         </div>
       )}
       <GalleryImagesPanel

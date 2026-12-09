@@ -9,6 +9,7 @@ import { pendingOverridesForAllLines } from '../utils/booking-amend-lines.util';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
+import { AiDayFillDto } from '../../itinerary/dto/ai-day-fill.dto';
 import { UpdateBookingCountsDto } from '../dto/update-booking-counts.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
@@ -1700,6 +1701,17 @@ export class BookingsService {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing
     await this.assertOperationScope(booking, currentUser);
     return { bodyHtml: await this.itineraryPdf.aiRephrase(bodyHtml, detailLevel, tone, mode) };
+  }
+
+  /** "Fill page gaps" — a pure transform of the posted days; nothing is read from or written to the booking. */
+  async aiFillDayGaps(
+    bookingId: string,
+    dto: AiDayFillDto,
+    currentUser?: RequestUser,
+  ): Promise<{ days: { dayNumber: number; paragraphs: string[] }[] }> {
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing
+    await this.assertOperationScope(booking, currentUser);
+    return { days: await this.itineraryPdf.aiFillDayGaps(dto) };
   }
 
   /** Streaming twin of aiRephraseBody. */

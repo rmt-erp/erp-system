@@ -69,7 +69,7 @@ const BOTTOM_MARGIN_TOP = 26;
 export const SIDE_HEIGHT = 520; // like the Trip Summary tall photo (300 x 560)
 const PAGE_DESIGN_WIDTH = 793; // A4 @ 96dpi, same as PagedPdfPreview
 const PAGED_SCRIPT_SRC = '/pdf-assets/paged.js';
-const PRINT_CSS = '/pdf-assets/pdf-body-print.css?v=20261209';
+const PRINT_CSS = '/pdf-assets/pdf-body-print.css?v=20261211';
 /** Safety margin so a photo that "just fits" in Paged.js can't tip over in Chrome. */
 const FIT_TOLERANCE_PX = 24;
 /** Bottom layout: spare room on the page is taken up in steps of this many px
@@ -192,7 +192,7 @@ async function withImageDimensions(root: HTMLElement): Promise<void> {
   );
 }
 
-interface BlockInfo {
+export interface BlockInfo {
   /** Index of the top-level block in the source HTML. */
   i: number;
   top: number;
@@ -203,20 +203,32 @@ interface BlockInfo {
   splitTo: boolean;
 }
 
-interface PageInfo {
+/** A "Day by Day Itinerary" day block (`.chn-dd`) as laid out on a page — used by dayGapFiller.ts. */
+export interface DayBlockInfo {
+  /** Position among all `.chn-dd` blocks in the body (0-based, document order). */
+  n: number;
+  top: number;
+  bottom: number;
+  splitFrom: boolean;
+  splitTo: boolean;
+}
+
+export interface PageInfo {
   index: number;
   /** Any <img> in the page body (built-in photo, weather graphic, extra image). */
   hasImage: boolean;
   /** Slots of extra images that sit on this page. */
   gallerySlots: number[];
   blocks: BlockInfo[];
+  /** Day-by-day day blocks (`.chn-dd`) on this page, in order. */
+  dds: DayBlockInfo[];
   contentTop: number;
   contentBottom: number;
   /** Bottom of the lowest extra-image figure/float on the page (or -Infinity). */
   figureBottom: number;
 }
 
-interface Snapshot {
+export interface Snapshot {
   pages: PageInfo[];
   /** Top-level source blocks (as inserted into Paged.js), index-aligned with BlockInfo.i. */
   meta: { tag: string; className: string; gridLike: boolean; heading: boolean; gallerySlot: number | null }[];
@@ -225,7 +237,7 @@ interface Snapshot {
 const GRID_LIKE_SELECTOR =
   'table, [class*="chn-ov"], .chn-dayplan, .chn-partners-grid, .chn-highlights-grid, .chn-namaste-cols, .chn-summary-top, .chn-why-row';
 
-async function paginate(html: string): Promise<Snapshot> {
+export async function paginate(html: string): Promise<Snapshot> {
   const { Previewer } = await loadPaged();
 
   // Tag every top-level block so pages can be mapped back to source blocks.
@@ -243,6 +255,8 @@ async function paginate(html: string): Promise<Snapshot> {
       gallerySlot: slotAttr ? Number(slotAttr) : null,
     });
   });
+  // Day-by-day day blocks are nested inside one top-level block, so they get their own tag.
+  root.querySelectorAll('.chn-dd').forEach((el, n) => el.setAttribute('data-gp-dd', String(n)));
   await withImageDimensions(root);
 
   const staging = document.createElement('div');
@@ -268,6 +282,17 @@ async function paginate(html: string): Promise<Snapshot> {
           splitTo: el.hasAttribute('data-split-to'),
         });
       });
+      const dds: DayBlockInfo[] = [];
+      content.querySelectorAll<HTMLElement>('[data-gp-dd]').forEach((el) => {
+        const r = el.getBoundingClientRect();
+        dds.push({
+          n: Number(el.getAttribute('data-gp-dd')),
+          top: r.top - cr.top,
+          bottom: r.bottom - cr.top,
+          splitFrom: el.hasAttribute('data-split-from'),
+          splitTo: el.hasAttribute('data-split-to'),
+        });
+      });
       const gallerySlots: number[] = [];
       let figureBottom = -Infinity;
       content.querySelectorAll<HTMLElement>('figure[data-gallery-photo]').forEach((fig) => {
@@ -281,6 +306,7 @@ async function paginate(html: string): Promise<Snapshot> {
         hasImage: !!content.querySelector('img'),
         gallerySlots,
         blocks,
+        dds,
         contentTop: 0,
         contentBottom: cr.height,
         figureBottom,

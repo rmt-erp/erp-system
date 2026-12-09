@@ -250,9 +250,11 @@ const BHUTAN: [number, number][] = [
 
 const W = ROUTE_MAP_FRAME_W * 2;
 const H = ROUTE_MAP_FRAME_H * 2;
-const RED = '#e05252';
-const PURPLE = '#4b3aa6';
-const INK = '#111';
+// Brochure palette: red routes, black stops + names, light-grey boundaries, white page, blue centre of the START marker.
+const RED = '#E94B4B';
+const PURPLE = '#344C91';
+const INK = '#171717';
+const GREY = '#D9D9D9';
 const FONT = `'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif`;
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -413,19 +415,29 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
   }
 
   // ── Legs ──
-  type Leg = { a: Node; b: Node; mode: RouteMode; bow: number };
+  type Leg = { a: Node; b: Node; mode: RouteMode; bow: number; paired: boolean };
   const legs: Leg[] = [];
   for (let i = 1; i < stops.length; i += 1) {
     const a = nodes.get(norm(stops[i - 1].name))!;
     const b = nodes.get(norm(stops[i].name))!;
     if (a === b) continue;
-    legs.push({ a, b, mode: stops[i].mode ?? 'road', bow: 0 });
+    legs.push({ a, b, mode: stops[i].mode ?? 'road', bow: 0, paired: false });
   }
   const pairCount = new Map<string, number>();
   const pairKey = (l: Leg) => [l.a.key, l.b.key].sort().join('|');
   legs.forEach((l) => pairCount.set(pairKey(l), (pairCount.get(pairKey(l)) ?? 0) + 1));
-  legs.forEach((l) => {
-    if ((pairCount.get(pairKey(l)) ?? 0) > 1) l.bow = 0.17;
+  // Every route line is a smooth curve — never a straight segment. A leg that is travelled more than once (out and
+  // back) bows to its own side; all other legs bow alternately left / right so the route flows like a hand-drawn
+  // line. The bow is 14–34px deep, so even a short leg is visibly curved and a long one never swings wide.
+  const bowFor = (len: number) => Math.min(34, Math.max(14, len * 0.12)) / Math.max(len, 1);
+  legs.forEach((l, idx) => {
+    const len = Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y);
+    if ((pairCount.get(pairKey(l)) ?? 0) > 1) {
+      l.paired = true;
+      l.bow = bowFor(len);
+    } else {
+      l.bow = bowFor(len) * (idx % 2 === 0 ? -1 : 1);
+    }
   });
 
   const ctrl = (l: Leg) => {
@@ -475,20 +487,14 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
   // ── Icons (bus on road legs, hiker on trek legs, plane on flights) ──
   const icons: string[] = [];
   const iconCount = { road: 0, trek: 0, flight: 0 };
-  const seenPairSide = new Map<string, number>();
   for (const l of legs) {
     const c = ctrl(l);
     if (c.len < 80 || iconCount[l.mode] >= 4) continue;
     const mid = at(l, 0.5);
     const nx = c.dy / c.len;
     const ny = -c.dx / c.len;
-    let side = l.bow ? 1 : -1;
-    const k = pairKey(l);
-    if (!l.bow) {
-      const seen = seenPairSide.get(k) ?? 0;
-      side = seen % 2 === 0 ? -1 : 1;
-      seenPairSide.set(k, seen + 1);
-    }
+    // the icon sits on the outer side of the curve, clear of the line itself
+    const side = l.bow < 0 ? -1 : 1;
     const off = l.mode === 'trek' ? 24 : 26;
     const x = mid.x + nx * off * side;
     const y = mid.y + ny * off * side;
@@ -524,14 +530,13 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
   const order = [...list].sort((a, b) => (a.key === startKey ? -1 : b.key === startKey ? 1 : 0));
   for (const n of order) {
     const isStart = n.key === startKey;
-    const isTrans = transition.has(n.key);
-    const fs = isStart ? 27 : isTrans ? 17 : 21;
+    const fs = isStart ? 27 : 21;
     const lines = splitLabel(n.name);
     const sub = isStart ? (isLoop ? 'START • END' : 'START') : n.key === endKey ? 'END' : undefined;
     const subFs = 13;
     const w = Math.max(...lines.map((l) => l.length)) * fs * 0.58 + 4;
     const h = lines.length * fs * 1.12 + (sub ? subFs * 1.3 : 0);
-    const r = isStart ? 20 : isTrans ? 11 : 10;
+    const r = isStart ? 20 : 10;
     const gap = 9;
     const cands: { box: Box; anchor: Label['anchor'] }[] = [
       { box: { x: n.x + r + gap, y: n.y - h / 2, w, h }, anchor: 'start' },
@@ -564,7 +569,7 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
       }
     });
     placed.push(best.box);
-    labels.push({ lines, fs, italic: isTrans, box: best.box, anchor: best.anchor, sub });
+    labels.push({ lines, fs, italic: false, box: best.box, anchor: best.anchor, sub });
     n.name = n.name; // (kept for clarity — label text uses `lines`)
   }
 
@@ -596,7 +601,7 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
   );
   const border = (poly: [number, number][]) => smoothClosed(poly.map(([lon, lat]) => proj(lon, lat)));
   out.push(
-    `<g fill="none" stroke="#d3d3d3" stroke-width="3" stroke-linejoin="round"><path d="${border(NEPAL)}"/><path d="${border(BHUTAN)}"/></g>`,
+    `<g fill="none" stroke="${GREY}" stroke-width="2" stroke-linejoin="round"><path d="${border(NEPAL)}"/><path d="${border(BHUTAN)}"/></g>`,
     ...countryLabels,
   );
 
@@ -610,19 +615,19 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
   const cLat = (Math.min(...lats) + Math.max(...lats)) / 2;
   const cLon = (Math.min(...lons) + Math.max(...lons)) / 2;
   out.push(
-    `<rect x="${f(inset.x)}" y="${f(inset.y)}" width="${INS}" height="${INS}" fill="#f4f4f4" stroke="#a9a9a9" stroke-width="2"/>`,
-    `<g fill="#ffffff" stroke="#c4c4c4" stroke-width="1.6" stroke-linejoin="round"><path d="${insPath(NEPAL)}"/><path d="${insPath(BHUTAN)}"/></g>`,
-    `<circle cx="${f(ix(cLon))}" cy="${f(iy(cLat))}" r="9" fill="#fff" stroke="${RED}" stroke-width="3.5"/>`,
+    `<rect x="${f(inset.x)}" y="${f(inset.y)}" width="${INS}" height="${INS}" rx="8" fill="#f7f7f7" stroke="#bdbdbd" stroke-width="2"/>`,
+    `<g fill="#ffffff" stroke="${GREY}" stroke-width="1.8" stroke-linejoin="round"><path d="${insPath(NEPAL)}"/><path d="${insPath(BHUTAN)}"/></g>`,
+    `<circle cx="${f(ix(cLon))}" cy="${f(iy(cLat))}" r="9" fill="none" stroke="${RED}" stroke-width="3.5"/>`,
   );
 
   // legs: roads/flights first, treks on top
   const legPath = (l: Leg) => {
     const c = ctrl(l);
-    return l.bow ? `M${f(l.a.x)} ${f(l.a.y)} Q${f(c.x)} ${f(c.y)} ${f(l.b.x)} ${f(l.b.y)}` : `M${f(l.a.x)} ${f(l.a.y)} L${f(l.b.x)} ${f(l.b.y)}`;
+    return `M${f(l.a.x)} ${f(l.a.y)} Q${f(c.x)} ${f(c.y)} ${f(l.b.x)} ${f(l.b.y)}`;
   };
   for (const l of legs.filter((x) => x.mode === 'road')) {
-    out.push(`<path d="${legPath(l)}" fill="none" stroke="${RED}" stroke-width="5" stroke-linecap="round"/>`);
-    if (l.bow) {
+    out.push(`<path d="${legPath(l)}" fill="none" stroke="${RED}" stroke-width="4" stroke-linecap="round"/>`);
+    if (l.paired) {
       const m = at(l, 0.62);
       const px = -m.ty;
       const py = m.tx;
@@ -635,7 +640,7 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
     out.push(`<path d="${legPath(l)}" fill="none" stroke="${RED}" stroke-width="3.5" stroke-dasharray="14 10" stroke-linecap="round"/>`);
   }
   for (const l of legs.filter((x) => x.mode === 'trek')) {
-    out.push(`<path d="${legPath(l)}" fill="none" stroke="${RED}" stroke-width="6" stroke-dasharray="0.1 12" stroke-linecap="round"/>`);
+    out.push(`<path d="${legPath(l)}" fill="none" stroke="${RED}" stroke-width="4.5" stroke-dasharray="0.1 10" stroke-linecap="round"/>`);
   }
   out.push(...icons);
 
@@ -643,11 +648,9 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
   for (const n of list) {
     if (n.key === startKey) {
       out.push(
-        `<circle cx="${f(n.x)}" cy="${f(n.y)}" r="20" fill="${RED}"/>`,
+        `<circle cx="${f(n.x)}" cy="${f(n.y)}" r="21" fill="#fff" stroke="${RED}" stroke-width="6"/>`,
         `<circle cx="${f(n.x)}" cy="${f(n.y)}" r="14" fill="${PURPLE}"/>`,
       );
-    } else if (transition.has(n.key)) {
-      out.push(`<circle cx="${f(n.x)}" cy="${f(n.y)}" r="9" fill="#fff" stroke="${RED}" stroke-width="4"/>`);
     } else {
       out.push(`<circle cx="${f(n.x)}" cy="${f(n.y)}" r="10" fill="${INK}"/>`);
     }
@@ -658,7 +661,7 @@ export function buildRouteMapSvg(input: RouteStop[]): string | null {
     const x = lb.anchor === 'start' ? lb.box.x : lb.anchor === 'end' ? lb.box.x + lb.box.w : lb.box.x + lb.box.w / 2;
     lb.lines.forEach((line, i) => {
       out.push(
-        `<text x="${f(x)}" y="${f(lb.box.y + lb.fs * (0.9 + i * 1.12))}" text-anchor="${lb.anchor}" font-family="${FONT}" font-size="${lb.fs}" font-weight="${lb.italic ? 400 : 700}" font-style="${lb.italic ? 'italic' : 'normal'}" fill="${INK}">${esc(line)}</text>`,
+        `<text x="${f(x)}" y="${f(lb.box.y + lb.fs * (0.9 + i * 1.12))}" text-anchor="${lb.anchor}" font-family="${FONT}" font-size="${lb.fs}" font-weight="${lb.italic ? 400 : 600}" font-style="${lb.italic ? 'italic' : 'normal'}" fill="${INK}">${esc(line)}</text>`,
       );
     });
     if (lb.sub) {

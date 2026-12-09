@@ -13,6 +13,7 @@ import { ItineraryService, RequestUser } from '../services/itinerary.service';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto, MergeItinerariesDto, DuplicateItineraryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { AiRephraseDto } from '../dto/ai-rephrase.dto';
+import { AiDayFillDto } from '../dto/ai-day-fill.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
 
 // ── Upload storage for itinerary PDF images ──────────────────────────────────
@@ -307,6 +308,21 @@ export class ItineraryController {
       dto.mode ?? 'rephrase',
       user ?? undefined,
     );
+  }
+
+  /**
+   * "Fill page gaps" — writes extra text for days of the Day by Day Itinerary that leave empty space at the foot
+   * of their page. The editor measures the space and sends each such day with a target word count; the text
+   * comes back and the editor places it (trimming until it fits). Nothing is persisted by this call.
+   */
+  @Post(':id/pdf-document/ai-day-fill')
+  @RequirePermission('itinerary.edit')
+  aiDayFill(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AiDayFillDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.aiFillDayGaps(id, dto, user ?? undefined);
   }
 
   /**

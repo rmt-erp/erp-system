@@ -33,6 +33,7 @@ import { UpdateBookingNumberDto } from '../dto/update-booking-number.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { AiRephraseDto } from '../../itinerary/dto/ai-rephrase.dto';
+import { AiDayFillDto } from '../../itinerary/dto/ai-day-fill.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { RequirePermission } from '@app/auth';
 import { CurrentUser } from '@app/auth';
@@ -300,6 +301,18 @@ export class BookingsController {
       dto.mode,
       user ?? undefined,
     );
+  }
+
+  /** "Fill page gaps" — extra text for Day by Day days that leave empty space on their page. Returns it; nothing is persisted. */
+  @Post(':id/pdf-document/ai-day-fill')
+  @ApiOperation({ summary: 'Write extra Day by Day text for days with empty space under them (returns it, does not save)' })
+  @RequirePermission('bookings.edit')
+  aiDayFill(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AiDayFillDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.bookingsService.aiFillDayGaps(id, dto, user ?? undefined);
   }
 
   /**
