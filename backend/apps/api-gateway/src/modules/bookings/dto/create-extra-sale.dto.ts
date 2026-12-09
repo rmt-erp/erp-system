@@ -15,7 +15,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -79,6 +79,7 @@ export class CreateExtraSaleDto {
   @ArrayMinSize(1)
   @ArrayMaxSize(50)
   @IsObject({ each: true })
+  @Type(() => Object)
   serviceItems: Record<string, unknown>[];
 
   @ApiPropertyOptional({ type: 'array', description: 'The itinerary day(s) built with the \"Add item\" modal (full selections with pricing)' })
@@ -86,6 +87,7 @@ export class CreateExtraSaleDto {
   @IsArray()
   @ArrayMaxSize(60)
   @IsObject({ each: true })
+  @Type(() => Object)
   serviceDays?: Record<string, unknown>[];
 
   @ApiProperty({ enum: ['per_person', 'total'] })
@@ -121,5 +123,6 @@ export class CreateExtraSaleDto {
   @IsArray()
   @ArrayMaxSize(500)
   @IsObject({ each: true })
+  @Type(() => Object)
   paxList?: Record<string, unknown>[];
 }

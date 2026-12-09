@@ -237,7 +237,7 @@ export function StepOneForm({
             agentLocked
               ? "Taken from the booking."
               : booking
-                ? "The booking has no agent — choose RMT or FIT."
+                ? "The booking has no agent — choose RMT FIT."
                 : undefined
           }
         >

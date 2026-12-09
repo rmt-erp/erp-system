@@ -21,7 +21,7 @@ export interface ExtraSaleFormState {
   serviceDate: string;
   paxGroupName: string;
   fileNumber: string;
-  /** The booking's agent, or RMT / FIT when there is no booking. */
+  /** The booking's agent, or "RMT FIT" when there is no booking. */
   agentName: string;
   /** "None", the booking's tour leader, or a guide picked from the list. */
   tourLeader: string;
@@ -48,7 +48,7 @@ export interface ExtraSaleFormState {
 }
 
 export const NO_TOUR_LEADER = "None";
-export const AGENT_CHOICES = ["RMT", "FIT"] as const;
+export const AGENT_CHOICES = ["RMT FIT"] as const;
 export const CURRENCIES = ["USD", "NPR"] as const;
 
 export function emptyFormState(): ExtraSaleFormState {
