@@ -1167,6 +1167,10 @@ function stripRemovedSectionPhotos(html: string): string {
   if (out.includes('chn-highlights-photos')) {
     out = out.replace(/<div\b[^>]*\bchn-highlights-photos\b[^>]*>[\s\S]*?<\/div>/gi, '');
   }
+  // Older Trip Overview gap block: two built-in photos side by side (replaced by one upload frame).
+  if (out.includes('chn-ov-gap-photo-left')) {
+    out = out.replace(/<div\b[^>]*\bchn-ov-gap\b[^>]*>[\s\S]*?<\/figure>\s*<figure\b[\s\S]*?<\/figure>\s*<\/div>/gi, '');
+  }
   return out;
 }
 
@@ -1677,15 +1681,16 @@ export class ItineraryPdfService {
             <h2 class="chn-summary-title">Trip <em>Summary</em></h2>
             ${summaryBodyHtml}
           </div>
-          ${
-            routeMapSrc
-              ? `<figure class="chn-summary-photo-tall"><img class="chn-summary-img" src="${routeMapSrc}" alt="Trip route map"></figure>`
-              : `<figure class="chn-summary-photo-tall chn-photo-off"><img class="chn-summary-img" src="${PHOTO_OFF_SRC}" alt="Trip route map"></figure>`
-          }
+          <div class="chn-summary-side">
+            ${
+              routeMapSrc
+                ? `<figure class="chn-summary-photo-tall"><img class="chn-summary-img" src="${routeMapSrc}" alt="Trip route map"></figure>`
+                : `<figure class="chn-summary-photo-tall chn-photo-off"><img class="chn-summary-img" src="${PHOTO_OFF_SRC}" alt="Trip route map"></figure>`
+            }
+            ${highlightsHtml}
+          </div>
         </div>
       </div>
-
-      ${highlightsHtml}
     `;
   }
 
@@ -3072,6 +3077,79 @@ export class ItineraryPdfService {
     /* Trip Summary: route map / photo off -> the text runs the full width. */
     .chn-summary .chn-summary-top:has(figure.chn-summary-photo-tall.chn-photo-off) .chn-summary-text {
       flex: 1 1 100%;
+    }
+
+    /* The Trip Summary page now carries the Trip Highlights too, so the page ends right after it (the Highlights used to
+       end the page themselves). Only for the new structure — bodies saved earlier keep their own flow. */
+    .chn-summary:has(.chn-summary-side) {
+      break-after: page;
+      page-break-after: always;
+    }
+
+    /* Descriptive itinerary: Trip Highlights sits in the right-hand column, BELOW the route map (see buildOpeningSectionsHtml). */
+    .chn-summary .chn-summary-side {
+      flex: 0 0 340px;
+      width: 340px;
+      min-width: 0;
+    }
+    .chn-summary .chn-summary-side figure.chn-summary-photo-tall {
+      flex: none;
+      width: 340px;
+      height: 300px;
+    }
+    .chn-summary .chn-summary-side .chn-highlights {
+      break-before: auto;
+      break-after: auto;
+      page-break-before: auto;
+      page-break-after: auto;
+      margin-top: 22px;
+    }
+    .chn-summary .chn-summary-side .chn-highlights h2.chn-highlights-title {
+      font-size: 24px;
+      margin: 0 0 14px;
+    }
+    .chn-summary .chn-summary-side .chn-highlights .chn-highlight {
+      padding-left: 16px;
+      margin: 0 0 10px;
+    }
+    .chn-summary .chn-summary-side .chn-highlights .chn-highlight::before {
+      top: 5px;
+      width: 6px;
+      height: 6px;
+    }
+    .chn-summary .chn-summary-side .chn-highlights h3.chn-highlight-title {
+      font-size: 11.5pt;
+      line-height: 1.3;
+      margin: 0 0 4px;
+    }
+    .chn-summary .chn-summary-side .chn-highlights .chn-highlight p {
+      font-size: 9pt;
+    }
+
+    /* Trip Overview: when the table ends on a page that is at least half empty, one photo frame (an upload slot like the
+       other section photos) fills the foot of that page (placed by overviewGapPlanner.ts). No picture uploaded -> the
+       frame is hidden in the PDF (chn-photo-off) and nothing is left behind. */
+    .chn-ov-gap {
+      width: 100%;
+      margin: 26px 0 0;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .chn-ov-gap:has(> figure.chn-photo-off) { display: none; }
+    .chn-ov-gap figure.chn-ov-gap-photo {
+      margin: 0;
+      width: 100%;
+      height: 320px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .chn-ov-gap img.chn-ov-gap-img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      object-fit: cover;
+      object-position: center;
     }
 
     /* Older saved bodies may still hold the removed Trip Summary wide photo / Trip Highlights photo band — never show them. */

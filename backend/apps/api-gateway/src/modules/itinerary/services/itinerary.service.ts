@@ -8,6 +8,7 @@ import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { Agent, SalesPerson } from '../../inventory/entities/inventory.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
+import { AiDayFillDto } from '../dto/ai-day-fill.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
 import {
   ItineraryPdfService,
@@ -1703,6 +1704,20 @@ export class ItineraryService {
     await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
     const rephrased = await this.aiService.rephraseBodyHtml(bodyHtml, detailLevel, tone, mode);
     return { bodyHtml: rephrased };
+  }
+
+  /**
+   * "Fill page gaps" — new text for days of the Day by Day Itinerary that have empty space under them on their page
+   * (see dayGapFiller.ts in the frontend, which measures the space and places the text). A pure transform of what
+   * is posted: nothing is read from or written to the itinerary. Days the AI could not write are left out.
+   */
+  async aiFillDayGaps(
+    id: string,
+    dto: AiDayFillDto,
+    currentUser?: RequestUser,
+  ): Promise<{ days: { dayNumber: number; paragraphs: string[] }[] }> {
+    await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
+    return { days: await this.aiService.generateDayGapTextList(dto) };
   }
 
   /** Streaming twin of aiRephraseBody — see ItineraryAiService#rephraseBodyHtmlStream. */

@@ -27,6 +27,19 @@ export const AI_TONE_OPTIONS = [
 
 export type AiTone = (typeof AI_TONE_OPTIONS)[number]['value'];
 
+export interface AiDayFillRequest {
+  title?: string;
+  days: {
+    dayNumber: number;
+    title: string;
+    activities: string[];
+    accommodation: string[];
+    existing: string[];
+    targetWords: number;
+  }[];
+}
+
+
 export const DEFAULT_AI_TONE: AiTone = 'professional';
 
 // ── Sub-types ─────────────────────────────────────────────────────────────────
@@ -673,6 +686,19 @@ export const itineraryApi = {
         { timeout: itineraryApi.AI_REPHRASE_TIMEOUT_MS },
       )
       .then(r => r.data.bodyHtml),
+
+  /**
+   * "Fill page gaps" — extra text for Day by Day days that leave empty space at the foot of their page (see
+   * dayGapFiller.ts). Pure transform of what is posted; days the AI could not write are missing from the result.
+   */
+  aiFillDayGaps: (id: string, request: AiDayFillRequest) =>
+    apiClient
+      .post<{ days: { dayNumber: number; paragraphs: string[] }[] }>(
+        `/itineraries/${id}/pdf-document/ai-day-fill`,
+        request,
+        { timeout: itineraryApi.AI_REPHRASE_TIMEOUT_MS },
+      )
+      .then(r => r.data.days ?? []),
 
   /**
    * Streaming twin of aiRephraseBody, over Server-Sent Events — lets the
