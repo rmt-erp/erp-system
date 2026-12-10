@@ -47,6 +47,14 @@ export interface ExtraSale {
   totalAmount: number;
   paxList: ExtraSalePax[];
   review: string | null;
+  paymentCollectionBy?: string | null;
+  allowancePayable?: number | null;
+  /** yyyy-MM-dd */
+  allowancePaidDate?: string | null;
+  commissionPayable?: number | null;
+  /** yyyy-MM-dd */
+  commissionPayableDate?: string | null;
+  commissionTourLeader?: string | null;
   status: string;
   createdBy: string | null;
   createdByName: string | null;
@@ -99,6 +107,8 @@ export interface ExtraSaleBrandOption {
 export interface ExtraSaleFormLookups {
   brands: ExtraSaleBrandOption[];
   guides: string[];
+  /** Guides from Inventory with a tour leader role. */
+  tourLeaders: string[];
 }
 
 /** What the Create Extra Sale form sends. The EX number and the total are worked out by the server. */
@@ -121,6 +131,12 @@ export interface CreateExtraSalePayload {
   selectedPaxIds?: string[];
   paxList?: Record<string, unknown>[];
   review?: string;
+  paymentCollectionBy?: string;
+  allowancePayable?: number;
+  allowancePaidDate?: string;
+  commissionPayable?: number;
+  commissionPayableDate?: string;
+  commissionTourLeader?: string;
 }
 
 /** Where an extra sale opens. */

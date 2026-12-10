@@ -138,6 +138,41 @@ export class ExtraSale {
   @Column({ type: 'text', nullable: true })
   review: string | null;
 
+  // ── Payment (step 2 of the Create form). All optional. Amounts are in the sale's currency. ──
+
+  @Column({ name: 'payment_collection_by', type: 'varchar', length: 255, nullable: true })
+  paymentCollectionBy: string | null;
+
+  @Column({
+    name: 'allowance_payable',
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: { to: (v: number | null) => v, from: (v: string | null) => (v == null ? null : Number(v)) },
+  })
+  allowancePayable: number | null;
+
+  @Column({ name: 'allowance_paid_date', type: 'date', nullable: true })
+  allowancePaidDate: string | null;
+
+  @Column({
+    name: 'commission_payable',
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: { to: (v: number | null) => v, from: (v: string | null) => (v == null ? null : Number(v)) },
+  })
+  commissionPayable: number | null;
+
+  @Column({ name: 'commission_payable_date', type: 'date', nullable: true })
+  commissionPayableDate: string | null;
+
+  /** The tour leader (from Inventory) the commission is payable to. */
+  @Column({ name: 'commission_tour_leader', type: 'varchar', length: 255, nullable: true })
+  commissionTourLeader: string | null;
+
   @Column({ type: 'varchar', length: 20, default: 'booked' })
   status: string;
 

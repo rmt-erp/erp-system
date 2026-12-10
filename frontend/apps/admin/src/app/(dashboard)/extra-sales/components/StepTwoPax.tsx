@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Plus } from "lucide-react";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { PaxDetailsForm } from "../../bookings/new/[itineraryId]/components/PaxDetailsForm";
 import {
   computeTotal,
@@ -32,9 +33,99 @@ function PriceSummary({ form }: { form: ExtraSaleFormState }) {
   );
 }
 
+const controlClass =
+  "h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400";
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="mb-1 block text-xs font-semibold text-slate-600">{label}</label>
+      {children}
+    </div>
+  );
+}
+
+/** Payment details of the sale. Every field is optional. */
+function PaymentSection({
+  form,
+  setForm,
+  tourLeaders,
+  tourLeadersLoading,
+}: {
+  form: ExtraSaleFormState;
+  setForm: React.Dispatch<React.SetStateAction<ExtraSaleFormState>>;
+  tourLeaders: string[];
+  tourLeadersLoading: boolean;
+}) {
+  const set = (key: keyof ExtraSaleFormState, value: string) => setForm((f) => ({ ...f, [key]: value }));
+
+  const amount = (key: "allowancePayable" | "commissionPayable") => (
+    <input
+      type="number"
+      min={0}
+      step="0.01"
+      inputMode="decimal"
+      value={form[key]}
+      onChange={(e) => set(key, e.target.value)}
+      className={controlClass}
+    />
+  );
+
+  return (
+    <section className="mt-6 border-t border-slate-100 pt-5">
+      <h2 className="mb-3 text-sm font-bold text-slate-900">Payment</h2>
+      <div className="grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2">
+        <Field label="Payment collection by">
+          <input
+            value={form.paymentCollectionBy}
+            onChange={(e) => set("paymentCollectionBy", e.target.value)}
+            maxLength={255}
+            className={controlClass}
+          />
+        </Field>
+        <div className="hidden md:block" />
+        <Field label={`Allowance payable (${form.currency})`}>{amount("allowancePayable")}</Field>
+        <Field label="Allowance date paid">
+          <DatePickerInput
+            value={form.allowancePaidDate}
+            onChange={(v) => set("allowancePaidDate", v)}
+            className="h-9 text-sm"
+          />
+        </Field>
+        <Field label={`Commission payable (${form.currency})`}>{amount("commissionPayable")}</Field>
+        <Field label="Commission payable date">
+          <DatePickerInput
+            value={form.commissionPayableDate}
+            onChange={(v) => set("commissionPayableDate", v)}
+            className="h-9 text-sm"
+          />
+        </Field>
+        <Field label="Commission payable TL">
+          <select
+            value={form.commissionTourLeader}
+            onChange={(e) => set("commissionTourLeader", e.target.value)}
+            disabled={tourLeadersLoading}
+            className={controlClass}
+          >
+            <option value="">{tourLeadersLoading ? "Loading…" : "Select a tour leader"}</option>
+            {tourLeaders.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+          {!tourLeadersLoading && tourLeaders.length === 0 && (
+            <p className="mt-1 text-[11px] text-slate-500">No tour leaders found in Inventory.</p>
+          )}
+        </Field>
+      </div>
+    </section>
+  );
+}
+
 /**
  * Step 2 of Create Extra Sale.
- *  - Booking chosen: the booking's pax names, tick the pax who get this service (not everyone needs it).
+ *  - Booking chosen: one card per booking pax; assign the pax who get this service (nobody is assigned up front).
  *  - No booking: one pax detail form per pax (the same form the booking screen uses), each with its price at the bottom.
  */
 export function StepTwoPax({
@@ -42,11 +133,15 @@ export function StepTwoPax({
   setForm,
   onBack,
   onProceed,
+  tourLeaders,
+  tourLeadersLoading,
 }: {
   form: ExtraSaleFormState;
   setForm: React.Dispatch<React.SetStateAction<ExtraSaleFormState>>;
   onBack: () => void;
   onProceed: () => void;
+  tourLeaders: string[];
+  tourLeadersLoading: boolean;
 }) {
   const [attempted, setAttempted] = useState(false);
   const missing = useMemo(() => validateStepTwo(form), [form]);
@@ -73,7 +168,10 @@ export function StepTwoPax({
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Pax of {booking.bookingNumber}</h2>
-              <p className="text-xs text-slate-500">Tick the pax who get this service.</p>
+              <p className="text-xs text-slate-500">
+                Assign the pax who get this service.
+                {booking.pax.length > 0 && ` ${form.selectedPaxIds.length} of ${booking.pax.length} assigned.`}
+              </p>
             </div>
             {booking.pax.length > 0 && (
               <div className="flex gap-3 text-xs">
@@ -82,14 +180,14 @@ export function StepTwoPax({
                   className="text-orange-600 hover:underline"
                   onClick={() => setForm((f) => ({ ...f, selectedPaxIds: booking.pax.map((p) => p.id) }))}
                 >
-                  Select all
+                  Assign all
                 </button>
                 <button
                   type="button"
                   className="text-slate-500 hover:underline"
                   onClick={() => setForm((f) => ({ ...f, selectedPaxIds: [] }))}
                 >
-                  Clear
+                  Clear all
                 </button>
               </div>
             )}
@@ -101,32 +199,42 @@ export function StepTwoPax({
               ({Math.max(1, booking.paxSize || 1)} pax).
             </p>
           ) : (
-            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {booking.pax.map((p) => {
                 const on = form.selectedPaxIds.includes(p.id);
                 return (
-                  <li key={p.id}>
-                    <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-orange-50/50">
-                      <input
-                        type="checkbox"
-                        checked={on}
-                        onChange={() => toggle(p.id)}
-                        className="h-4 w-4 accent-orange-500"
-                      />
-                      <span className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-50 text-[11px] font-bold text-blue-700">
+                  <div
+                    key={p.id}
+                    className={`rounded-lg border p-3 ${on ? "border-orange-400 bg-orange-50/60" : "border-slate-200 bg-white"}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-50 text-[11px] font-bold text-blue-700">
                         {p.label}
                       </span>
-                      <span className="flex-1 text-sm text-slate-800">{p.name}</span>
+                      <span className="min-w-0 flex-1 break-words text-sm text-slate-800">{p.name}</span>
                       {perPerson && on && (
                         <span className="text-xs font-semibold text-slate-600">
                           {money(Number(form.price) || 0, form.currency)}
                         </span>
                       )}
-                    </label>
-                  </li>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggle(p.id)}
+                      aria-pressed={on}
+                      className={`mt-3 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border text-xs font-semibold ${
+                        on
+                          ? "border-orange-500 bg-orange-500 text-white hover:bg-orange-600"
+                          : "border-orange-300 text-orange-600 hover:bg-orange-50"
+                      }`}
+                    >
+                      {on ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                      {on ? "Assigned (click to remove)" : "Assign to this pax"}
+                    </button>
+                  </div>
                 );
               })}
-            </ul>
+            </div>
           )}
           <div className="mt-4">
             <PriceSummary form={form} />
@@ -162,6 +270,13 @@ export function StepTwoPax({
           </div>
         </>
       )}
+
+      <PaymentSection
+        form={form}
+        setForm={setForm}
+        tourLeaders={tourLeaders}
+        tourLeadersLoading={tourLeadersLoading}
+      />
 
       {attempted && missing.length > 0 && (
         <div role="alert" className="mt-5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">

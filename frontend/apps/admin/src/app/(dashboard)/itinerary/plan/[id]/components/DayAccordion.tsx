@@ -130,6 +130,14 @@ interface DayAccordionProps {
    * scroll to (e.g. a Partner Inbound margin request). Only set on the matching day.
    */
   focusItemKey?: string | null;
+  /**
+   * Shows only the items and the "Add item" button: no day header, card border
+   * or collapse. Used by Create Extra Sale, where "Day 1" confused users.
+   * Off by default so every other screen is unchanged.
+   */
+  bare?: boolean;
+  /** With `bare`, hides "Add item" (the follow-on days of a hotel package). */
+  hideAddItem?: boolean;
 }
 
 export function DayAccordion({
@@ -156,6 +164,8 @@ export function DayAccordion({
   hideAddImages = false,
   enableItemSearch = false,
   focusItemKey = null,
+  bare = false,
+  hideAddItem = false,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -1118,7 +1128,7 @@ export function DayAccordion({
           dragDayRef.current = null;
           if (internalWrapRef.current) internalWrapRef.current.draggable = false;
         }}
-        style={{
+        style={bare ? undefined : {
           border: isDayDragOver
             ? `2px dashed ${accent}`
             : isActive
@@ -1132,6 +1142,7 @@ export function DayAccordion({
         }}
       >
         {/* Header */}
+        {!bare && (
         <div
           style={{
             display: "flex",
@@ -1254,12 +1265,13 @@ export function DayAccordion({
             <ChevronDown size={16} />
           </div>
         </div>
+        )}
 
         {/* Items */}
-        {isOpen && (
+        {(bare || isOpen) && (
           <div
             style={{
-              padding: "12px 16px 16px",
+              padding: bare ? 0 : "12px 16px 16px",
               display: "flex",
               flexDirection: "column",
               gap: 8,
@@ -1268,7 +1280,7 @@ export function DayAccordion({
             {/* Hotel-package day: what the package covers on this day. */}
             <PackageDayInfoBlock infos={(day as any)._packageDays} />
 
-            {localItems.length === 0 && !((day as any)._packageDays ?? []).length && (
+            {localItems.length === 0 && !((day as any)._packageDays ?? []).length && !(bare && hideAddItem) && (
               <div
                 style={{
                   textAlign: "center",
@@ -1277,7 +1289,7 @@ export function DayAccordion({
                   fontSize: 13,
                 }}
               >
-                No items yet. Add one below.
+                {bare ? "No services added yet." : "No items yet. Add one below."}
               </div>
             )}
 
@@ -1361,7 +1373,9 @@ export function DayAccordion({
             )}
 
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {!(bare && hideAddItem) && (
               <button
+                type="button"
                 onClick={() => setShowTypePicker(true)}
                 style={{
                   display: "flex",
@@ -1387,6 +1401,7 @@ export function DayAccordion({
               >
                 <Plus size={14} /> Add item
               </button>
+              )}
 
               {onAddPackage && (
                 <button

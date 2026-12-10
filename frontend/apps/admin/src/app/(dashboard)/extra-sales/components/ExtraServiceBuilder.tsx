@@ -5,11 +5,12 @@
 //
 // It renders the REAL itinerary <DayAccordion/> (the same "Add item" button, type picker, per-type search, global
 // search, vehicle / room auto-selection and pricing the itinerary and the New Booking service builder use) against a
-// client-only "synthetic" itinerary and ONE day. What comes out is a genuine ItineraryDay — hotel / transport /
+// client-only "synthetic" itinerary and ONE day (`bare` mode: no day header, just the items and "Add item").
+// What comes out is a genuine ItineraryDay — hotel / transport /
 // airline / guide / permit / activity selections with their pricing — so the extra sale can be shown in the booking
 // Itinerary table exactly like the main itinerary (see bookings/components/ExtraSalesItinerary.tsx).
 //
-// Several services can be added to the day and each can be removed. A multi-day hotel package (e.g. 2N/3D) adds the
+// Several services can be added and each can be removed. A multi-day hotel package (e.g. 2N/3D) adds the
 // rest of its days right after, the same way it does on the New Booking page.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -59,8 +60,6 @@ export function ExtraServiceBuilder({
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
   const [loading, setLoading] = useState(true);
 
-  const [openDays, setOpenDays] = useState<Record<number, boolean>>({ 1: true });
-  const [activeDay, setActiveDay] = useState(1);
   const dragDayRef = useRef<number | null>(null);
   const dayRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
@@ -90,7 +89,7 @@ export function ExtraServiceBuilder({
     };
   }, []);
 
-  // There is always one day to add services to.
+  // There is always one (hidden) day to add services to.
   useEffect(() => {
     if (days.length === 0) onChange([emptyDay(1)]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,25 +120,6 @@ export function ExtraServiceBuilder({
       return;
     }
     onChange(r.days as ItineraryDay[]);
-    if (r.added > 0) {
-      const at = updated.dayNumber;
-      setOpenDays((prev) => {
-        const next: Record<number, boolean> = { ...prev };
-        for (let i = 1; i <= r.added; i++) next[at + i] = true;
-        return next;
-      });
-    }
-  }
-
-  function reorderDay(from: number, to: number) {
-    if (from === to) return;
-    const list = [...days];
-    const fi = list.findIndex((d) => d.dayNumber === from);
-    const ti = list.findIndex((d) => d.dayNumber === to);
-    if (fi < 0 || ti < 0) return;
-    const [moved] = list.splice(fi, 1);
-    list.splice(ti, 0, moved);
-    onChange(list.map((d, i) => ({ ...d, dayNumber: i + 1 })));
   }
 
   if (loading) {
@@ -148,17 +128,20 @@ export function ExtraServiceBuilder({
 
   return (
     <div className="space-y-2">
-      {days.map((day) => (
+      {days.map((day, index) => (
         <div key={day.dayNumber} style={{ position: "relative" }}>
           <DayAccordion
             day={day}
             itinerary={syntheticItinerary}
-            isOpen={!!openDays[day.dayNumber]}
-            isActive={activeDay === day.dayNumber}
-            onToggle={() => setOpenDays((prev) => ({ ...prev, [day.dayNumber]: !prev[day.dayNumber] }))}
-            onActivate={() => setActiveDay(day.dayNumber)}
+            bare
+            // One "Add item" button for the whole sale, even when a hotel package spans more days.
+            hideAddItem={index > 0}
+            isOpen
+            isActive={false}
+            onToggle={() => {}}
+            onActivate={() => {}}
             onUpdateDay={updateDay}
-            onReorderDay={reorderDay}
+            onReorderDay={() => {}}
             vehicleTypes={vehicleTypes}
             guideRoles={guideRoles}
             gitFitType={gitFitType}
