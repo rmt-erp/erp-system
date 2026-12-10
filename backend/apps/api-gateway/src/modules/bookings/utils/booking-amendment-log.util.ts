@@ -57,7 +57,7 @@ export interface RevisionLike {
   snapshot: any;
 }
 
-const AREA_LABEL: Record<AmendmentLogArea, string> = {
+export const AREA_LABEL: Record<AmendmentLogArea, string> = {
   itinerary: 'Itinerary',
   dates: 'Travel dates',
   pax: 'Pax details',
@@ -65,7 +65,7 @@ const AREA_LABEL: Record<AmendmentLogArea, string> = {
   other: 'Booking details',
 };
 
-const AREA_ORDER: AmendmentLogArea[] = ['itinerary', 'dates', 'pax', 'pricing', 'other'];
+export const AREA_ORDER: AmendmentLogArea[] = ['itinerary', 'dates', 'pax', 'pricing', 'other'];
 
 const KEY_LABEL: Record<string, string> = {
   hotelSelections: 'Hotel',
@@ -86,13 +86,13 @@ const MAX_CHANGES_PER_ITEM = 12;
 
 // ── Small helpers ───────────────────────────────────────────────────────────
 
-const clip = (s: unknown, n = 160): string => {
+export const clip = (s: unknown, n = 160): string => {
   const t = String(s ?? '').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
 /** Primitive → display string, or null for "empty". */
-function fmt(v: unknown): string | null {
+export function fmt(v: unknown): string | null {
   if (v === null || v === undefined) return null;
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';
   const s = clip(v);
@@ -139,7 +139,7 @@ function flatten(value: any, path: string[], out: Map<string, string | null>, de
 }
 
 /** Field-by-field before → after of two versions of the same object. Only fields that really differ. */
-function objectChanges(before: any, after: any, prefix = ''): AmendmentLogChange[] {
+export function objectChanges(before: any, after: any, prefix = ''): AmendmentLogChange[] {
   const b = new Map<string, string | null>();
   const a = new Map<string, string | null>();
   flatten(before ?? {}, [], b);
@@ -166,7 +166,7 @@ function objectChanges(before: any, after: any, prefix = ''): AmendmentLogChange
 // ── Itinerary ───────────────────────────────────────────────────────────────
 
 /** Pairs the items of two lists by name (in order for duplicates): matched pairs, plus what was added / removed. */
-function pairByLabel(before: any[], after: any[], labeler: (x: any) => string) {
+export function pairByLabel(before: any[], after: any[], labeler: (x: any) => string) {
   const pool = new Map<string, any[]>();
   for (const b of before) {
     const l = labeler(b);
@@ -185,7 +185,7 @@ function pairByLabel(before: any[], after: any[], labeler: (x: any) => string) {
   return { pairs, added, removed };
 }
 
-function dayChanges(before: any, after: any): AmendmentLogChange[] {
+export function dayChanges(before: any, after: any): AmendmentLogChange[] {
   const rows: AmendmentLogChange[] = [];
 
   if ((before?.title ?? '') !== (after?.title ?? '')) {
@@ -272,7 +272,7 @@ const nightText = (n: any): string | null =>
 
 const paxTitle = (p: any) => (typeof p?.paxName === 'string' && p.paxName.trim() ? p.paxName.trim() : `Pax ${p?.label ?? ''}`.trim());
 
-function travellerGroups(prev: any, cur: any): AmendmentLogGroup[] {
+export function travellerGroups(prev: any, cur: any): AmendmentLogGroup[] {
   const before: any[] = Array.isArray(prev?.paxDetails) ? prev.paxDetails : [];
   const after: any[] = Array.isArray(cur?.paxDetails) ? cur.paxDetails : [];
   const byId = new Map(before.map((p) => [p?.id, p]));
@@ -344,7 +344,7 @@ function tripSections(prev: any, cur: any, trip: TripLine[]): AmendmentLogSectio
 
 // ── Pricing ─────────────────────────────────────────────────────────────────
 
-const money = (n: unknown, currency?: string) => {
+export const money = (n: unknown, currency?: string) => {
   const v = Number(n);
   if (!Number.isFinite(v)) return null;
   return `${currency ? `${currency} ` : ''}${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
@@ -433,7 +433,7 @@ function datesSection(prev: any, cur: any): AmendmentLogSection | null {
 
 // ── Public entry point ──────────────────────────────────────────────────────
 
-function headlineFor(areas: AmendmentLogArea[]): string {
+export function headlineFor(areas: AmendmentLogArea[]): string {
   const names = AREA_ORDER.filter((a) => areas.includes(a)).map((a) => AREA_LABEL[a]);
   if (names.length === 0) return 'Booking updated';
   if (names.length === 1) return `${names[0]} updated`;

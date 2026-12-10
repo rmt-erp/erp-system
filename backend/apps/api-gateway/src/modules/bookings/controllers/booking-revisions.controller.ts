@@ -41,6 +41,15 @@ export class BookingRevisionsController {
     return this.revisionService.amendmentLogs(bookingId);
   }
 
+  // Declared BEFORE ':revisionNumber' so 'edit-logs' is never read as a version number.
+  @Get('edit-logs')
+  @ApiOperation({ summary: 'Edit logs: every save of the booking Edit page, newest first, with what it changed as before → after rows' })
+  @RequirePermission('bookings.view')
+  async editLogs(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.bookingsService.editLogs(bookingId);
+  }
+
   // Declared BEFORE ':revisionNumber' so 'additional-access' is never read as a version number.
   @Get('additional-access')
   @ApiOperation({ summary: 'May the signed-in user make an additional booking on this booking? (shows / hides the button)' })

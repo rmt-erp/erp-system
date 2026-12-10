@@ -1,13 +1,15 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, Not, Repository } from 'typeorm';
 import { User, hasSuperAdminRole } from '@app/auth';
 import { Brand, Company } from '@app/settings';
+import { NotificationService } from '@app/notification';
 import { ExtraSale, ExtraSalePax } from '../entities/extra-sales.entity';
 import { CreateExtraSaleDto } from '../dto/create-extra-sale.dto';
 import { Booking, BookingPaxDetail, BookingStatus } from '../entities/booking.entity';
+import { BookingTask, BookingTaskPriority, BookingTaskStatus, isOpenTaskStatus } from '../entities/booking-task.entity';
 import { Itinerary } from '../../itinerary/entities/itinerary.entity';
-import { GuideStaffMember } from '../../inventory/entities/inventory.entity';
+import { Agent, GuideStaffMember } from '../../inventory/entities/inventory.entity';
 import { BookingSupplierStatusService } from './booking-supplier-status.service';
 import { SupplierType, SupplierBookingStatusValue } from '../entities/booking-supplier-status.entity';
 import { paxNameFields } from '../utils/pax-name.util';
@@ -15,6 +17,8 @@ import { paxNameFields } from '../utils/pax-name.util';
 export interface ExtraSaleListQuery {
   search?: string;
   year?: number;
+  /** 'approved' | 'pending' | 'declined' | 'all'. Anything else (or nothing) = 'all', which hides declined extra sales. */
+  status?: string;
   page?: number;
   limit?: number;
 }
@@ -38,6 +42,15 @@ export interface ExtraSaleBookingDetail extends ExtraSaleBookingHit {
   hasTourLeader: boolean;
   /** The person assigned as tour leader ('' when the booking has a leader but nobody is assigned yet). */
   tourLeaderName: string;
+  /** Every person assigned as a tour leader on the booking (the form lets the user pick one). Empty when nobody is assigned. */
+  tourLeaderNames: string[];
+  /** The company the booking's agent belongs to (the agent's "Invoicing Company"), or null. */
+  agentCompanyId: string | null;
+  agentCompanyName: string | null;
+  /** Active brands of that company (the form's Company dropdown is a list of brands). */
+  agentBrandIds: string[];
+  /** The brand the form selects for that company: its only brand, else the one named like the company, else the first. */
+  agentBrandId: string | null;
 }
 
 /** "2026-01-03" from a `date` column, whether the driver hands back a string or a Date. */
@@ -67,6 +80,19 @@ export interface ExtraSaleOpenTarget {
   extraBookingId: string;
 }
 
+/**
+ * The task sent to the Super Admin(s) for every new extra sale starts with this text. The front end recognises the task by it
+ * (frontend/src/lib/extra-sale-verification.ts) and shows its "Proceed to verify" button — keep the two in step.
+ */
+export const EXTRA_SALE_VERIFY_TASK_PREFIX = 'Verification approval required';
+const VERIFY_NOTIFICATION_TYPE = 'booking_task_extra_sale_verify';
+const VERIFIED_NOTIFICATION_TYPE = 'booking_task_extra_sale_verified';
+const DECLINED_NOTIFICATION_TYPE = 'booking_task_extra_sale_declined';
+
+/** "USD 1,250.00" */
+const fmtMoney = (n: number | string | null | undefined, currency: string): string =>
+  `${currency} ${Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 /** Same loose match as `isSalesDepartment` in the front end (hooks/use-is-sales.ts) — keep the two in step. */
 const isSalesDepartment = (dept: { code?: string | null; name?: string | null } | null | undefined): boolean =>
   [dept?.code, dept?.name]
@@ -81,6 +107,8 @@ const isSalesDepartment = (dept: { code?: string | null; name?: string | null } 
  */
 @Injectable()
 export class ExtraSalesService {
+  private readonly logger = new Logger(ExtraSalesService.name);
+
   constructor(
     @InjectRepository(ExtraSale)
     private readonly repo: Repository<ExtraSale>,
@@ -97,6 +125,7 @@ export class ExtraSalesService {
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly supplierStatus: BookingSupplierStatusService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   async list(query: ExtraSaleListQuery) {
@@ -115,6 +144,14 @@ export class ExtraSalesService {
     }
     const year = Math.floor(Number(query.year));
     if (Number.isFinite(year) && year > 0) qb.andWhere('x.year = :year', { year });
+
+    // Status filter. Declined extra sales never show in the main list: they only appear under the "Declined" filter.
+    const status = (query.status ?? '').trim().toLowerCase();
+    if (status === 'approved' || status === 'pending' || status === 'declined') {
+      qb.andWhere('x.approvalStatus = :status', { status });
+    } else {
+      qb.andWhere(`x.approvalStatus <> 'declined'`);
+    }
 
     qb.orderBy('x.createdAt', 'DESC').addOrderBy('x.exNumber', 'DESC').skip((page - 1) * limit).take(limit);
 
@@ -171,7 +208,16 @@ export class ExtraSalesService {
       qtNumber = booking.bookingNumber;
       fileNumber = booking.fileName ?? fileNumber;
       agentName = booking.agentName ?? agentName;
-      tourLeader = booking.hasTourLeader ? booking.tourLeaderName || 'Tour Leader' : 'None';
+      // The tour leader is pre-filled from the booking but stays editable: whatever the user chose is kept. Only when
+      // nothing was sent does it fall back to the booking's first tour leader (or None).
+      if (!(dto.tourLeader ?? '').trim()) {
+        if (!booking.hasTourLeader) {
+          tourLeader = 'None';
+        } else {
+          const allowed = booking.tourLeaderNames.length ? booking.tourLeaderNames : ['Tour Leader'];
+          tourLeader = allowed[0];
+        }
+      }
       paxCount = booking.paxSize > 0 ? booking.paxSize : null;
       if (booking.pax.length > 0) {
         const wanted = new Set(dto.selectedPaxIds ?? []);
@@ -206,7 +252,7 @@ export class ExtraSalesService {
 
     // The EX number is "highest used + 1" for the year. The year's advisory lock makes two people saving at the same
     // moment queue up instead of both reading the same highest number; the UNIQUE constraint is the safety net.
-    return this.repo.manager.transaction(async (em) => {
+    const created = await this.repo.manager.transaction(async (em) => {
       await em.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`extra_sales_ex_${dto.year}`]);
       const prefix = `${yearPrefix}EX`;
       const row = await em
@@ -242,12 +288,15 @@ export class ExtraSalesService {
         paxList,
         review: (dto.review ?? '').trim() || null,
         paymentCollectionBy: (dto.paymentCollectionBy ?? '').trim() || null,
-        allowancePayable: dto.allowancePayable ?? null,
+        allowancePayable: (dto.allowancePayable ?? '').trim() || null,
         allowancePaidDate: dto.allowancePaidDate ?? null,
         commissionPayable: dto.commissionPayable ?? null,
         commissionPayableDate: dto.commissionPayableDate ?? null,
         commissionTourLeader: (dto.commissionTourLeader ?? '').trim() || null,
         status: 'booked',
+        // Every new extra sale waits for the Super Admin's approval (see requestVerification / verify / decline).
+        approvalStatus: 'pending',
+        isVerified: false,
         createdBy: user?.id ?? null,
         createdByName,
       });
@@ -258,6 +307,256 @@ export class ExtraSalesService {
       saved.extraBookingId = companion.id;
       return em.getRepository(ExtraSale).save(saved);
     });
+
+    // The extra sale is saved. Asking the Super Admin to verify it is best-effort: a problem here is logged and never
+    // fails (or rolls back) the save the user just made.
+    await this.requestVerification(created, user);
+    return created;
+  }
+
+  // ── Verification (Super Admin) ─────────────────────────────────────────────
+
+  /** Every active user holding the Super Admin role (role name matched the same loose way as `isSuperAdminRole`). */
+  private async findSuperAdmins(): Promise<User[]> {
+    return this.userRepo
+      .createQueryBuilder('u')
+      .innerJoin('u.userRoles', 'ur')
+      .innerJoin('ur.role', 'r')
+      .where('u.isActive = :active', { active: true })
+      .andWhere(`LOWER(REGEXP_REPLACE(r.name, '[^a-zA-Z0-9]', '', 'g')) = :key`, { key: 'superadmin' })
+      .getMany();
+  }
+
+  /** The text of the verification task: what the Super Admin is asked to check, with the details of the sale. */
+  private verificationDescription(sale: ExtraSale): string {
+    const services = (sale.serviceItems ?? []).map((i) => i?.name).filter(Boolean).join(', ');
+    const lines: [string, string | null | undefined][] = [
+      ['QT No', sale.qtNumber],
+      ['Company', sale.companyName],
+      ['Service date', sale.serviceDate ? String(sale.serviceDate).slice(0, 10) : null],
+      ['Pax / group', sale.paxGroupName],
+      ['File', sale.fileNumber],
+      ['Agent', sale.agentName],
+      ['Group / tour leader', sale.tourLeader],
+      ['Pax', sale.paxList?.length ? String(sale.paxList.length) : sale.paxCount != null ? String(sale.paxCount) : null],
+      ['Services', services],
+      [
+        'Price',
+        `${fmtMoney(sale.unitPrice, sale.currency)} ${sale.priceBasis === 'per_person' ? 'per person' : 'total'} — total ${fmtMoney(sale.totalAmount, sale.currency)}`,
+      ],
+      ['Payment collection by', sale.paymentCollectionBy],
+      ['Commission payable', sale.commissionPayable != null ? fmtMoney(sale.commissionPayable, sale.currency) : null],
+      ['Commission payable TL', sale.commissionTourLeader],
+      ['Review note', sale.review],
+      ['Created by', sale.createdByName],
+    ];
+    const body = lines.filter(([, v]) => v && String(v).trim()).map(([k, v]) => `${k}: ${String(v).trim()}`);
+    return [
+      `Verification approval required for extra sale ${sale.exNumber} and its details.`,
+      '',
+      ...body,
+      '',
+      'Use “Proceed to verify” to open the extra sale with all its details, check them, and press “Approve” or “Decline” on the last step.',
+    ].join('\n');
+  }
+
+  /**
+   * Sends the Super Admin(s) a TASK (“Verification approval required …”) and an in-app notification for a new extra
+   * sale. The task is kept on the extra sale's own companion booking; the notification opens the verification form
+   * straight away. Never throws.
+   */
+  private async requestVerification(
+    sale: ExtraSale,
+    user: { id?: string; firstName?: string; lastName?: string; email?: string } | null | undefined,
+  ): Promise<void> {
+    try {
+      const admins = await this.findSuperAdmins();
+      if (admins.length === 0) {
+        this.logger.warn(`No active Super Admin found — extra sale ${sale.exNumber} was not sent for verification.`);
+        return;
+      }
+      if (!sale.extraBookingId) {
+        this.logger.warn(`Extra sale ${sale.exNumber} has no companion booking — verification task not created.`);
+        return;
+      }
+
+      const name = (u: { firstName?: string | null; lastName?: string | null; email?: string | null }) =>
+        [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.email || 'Super Admin';
+      const assignees = admins.map((a) => ({ id: a.id, name: name(a), email: a.email ?? null }));
+      const description = this.verificationDescription(sale);
+
+      const taskRepo = this.repo.manager.getRepository(BookingTask);
+      const task = await taskRepo.save(
+        taskRepo.create({
+          bookingId: sale.extraBookingId,
+          title: `${EXTRA_SALE_VERIFY_TASK_PREFIX}: extra sale ${sale.exNumber}`,
+          description,
+          status: BookingTaskStatus.TODO,
+          priority: BookingTaskPriority.HIGH,
+          dueDate: null,
+          departmentIds: [],
+          departmentNames: [],
+          assignees,
+          assigneeId: assignees[0].id,
+          assigneeName: assignees[0].name,
+          assigneeEmail: assignees[0].email,
+          authorId: user?.id ?? null,
+          authorName: sale.createdByName,
+          authorEmail: user?.email ?? null,
+        }),
+      );
+      await this.repo.update(sale.id, { verificationTaskId: task.id });
+      sale.verificationTaskId = task.id;
+
+      const link = `/extra-sales/new?verifyBooking=${sale.extraBookingId}`;
+      const message = [sale.createdByName, sale.paxGroupName, fmtMoney(sale.totalAmount, sale.currency)].filter(Boolean).join(' · ');
+      await Promise.allSettled(
+        admins.map((a) =>
+          this.notificationService.notifyUser({
+            userId: a.id,
+            type: VERIFY_NOTIFICATION_TYPE,
+            title: `Verification approval required for extra sale ${sale.exNumber}`,
+            message,
+            link,
+          }),
+        ),
+      );
+    } catch (err) {
+      this.logger.warn(`requestVerification failed for ${sale.exNumber}: ${(err as Error)?.message}`);
+    }
+  }
+
+  /**
+   * “Approve”: marks the extra sale approved (the red row and lock disappear from the list and its EX number becomes
+   * clickable), closes the verification task and tells whoever created the extra sale. Super Admin only. Approving
+   * twice does nothing; a declined extra sale cannot be approved.
+   */
+  async verify(
+    id: string,
+    user: { id?: string; roles?: string[]; firstName?: string; lastName?: string; email?: string } | null | undefined,
+  ): Promise<ExtraSale> {
+    if (!hasSuperAdminRole(user?.roles)) {
+      throw new ForbiddenException('Only the Super Admin can verify extra sales');
+    }
+    const sale = await this.repo.findOne({ where: { id } });
+    if (!sale) throw new NotFoundException('Extra sale not found');
+    if (sale.approvalStatus === 'approved' || (sale.approvalStatus !== 'declined' && sale.isVerified)) return sale;
+    if (sale.approvalStatus === 'declined') throw new BadRequestException('This extra sale was declined and can no longer be approved');
+
+    const byName = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || user?.email || null;
+    sale.approvalStatus = 'approved';
+    sale.isVerified = true;
+    sale.verifiedAt = new Date();
+    sale.verifiedBy = user?.id ?? null;
+    sale.verifiedByName = byName;
+    const saved = await this.repo.save(sale);
+
+    // Close the verification task(s) of this extra sale. Best-effort — the verification itself is already saved.
+    try {
+      const taskRepo = this.repo.manager.getRepository(BookingTask);
+      const candidates = sale.extraBookingId
+        ? await taskRepo.find({ where: { bookingId: sale.extraBookingId } })
+        : [];
+      const open = candidates.filter(
+        (t) =>
+          isOpenTaskStatus(t.status) &&
+          (t.id === sale.verificationTaskId || (t.title ?? '').startsWith(`${EXTRA_SALE_VERIFY_TASK_PREFIX}: extra sale ${sale.exNumber}`)),
+      );
+      for (const t of open) {
+        t.status = BookingTaskStatus.DONE;
+        t.completedAt = new Date();
+        t.resolvedById = user?.id ?? null;
+        t.resolvedByName = byName;
+        await taskRepo.save(t);
+      }
+    } catch (err) {
+      this.logger.warn(`closing the verification task of ${sale.exNumber} failed: ${(err as Error)?.message}`);
+    }
+
+    // Tell whoever created the extra sale (unless they verified it themselves).
+    try {
+      if (sale.createdBy && sale.createdBy !== user?.id) {
+        await this.notificationService.notifyUser({
+          userId: sale.createdBy,
+          type: VERIFIED_NOTIFICATION_TYPE,
+          title: `Extra sale ${sale.exNumber} was verified`,
+          message: byName ? `Verified by ${byName}` : undefined,
+          link: '/extra-sales',
+        });
+      }
+    } catch (err) {
+      this.logger.warn(`verified-notification of ${sale.exNumber} failed: ${(err as Error)?.message}`);
+    }
+    return saved;
+  }
+
+  /**
+   * “Decline”: marks the extra sale declined (it leaves the main list and shows only under the "Declined" filter, and it can
+   * no longer be opened), closes the verification task and tells whoever created it. Super Admin only. Declining twice
+   * does nothing; an approved extra sale cannot be declined.
+   */
+  async decline(
+    id: string,
+    reason: string | null | undefined,
+    user: { id?: string; roles?: string[]; firstName?: string; lastName?: string; email?: string } | null | undefined,
+  ): Promise<ExtraSale> {
+    if (!hasSuperAdminRole(user?.roles)) {
+      throw new ForbiddenException('Only the Super Admin can decline extra sales');
+    }
+    const sale = await this.repo.findOne({ where: { id } });
+    if (!sale) throw new NotFoundException('Extra sale not found');
+    if (sale.approvalStatus === 'declined') return sale;
+    if (sale.approvalStatus === 'approved' || sale.isVerified) {
+      throw new BadRequestException('This extra sale is already approved and can no longer be declined');
+    }
+
+    const byName = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || user?.email || null;
+    const note = (reason ?? '').trim().slice(0, 2000) || null;
+    sale.approvalStatus = 'declined';
+    sale.isVerified = false;
+    sale.declinedAt = new Date();
+    sale.declinedBy = user?.id ?? null;
+    sale.declinedByName = byName;
+    sale.declineReason = note;
+    const saved = await this.repo.save(sale);
+
+    // Close the verification task(s) of this extra sale. Best-effort — the decision itself is already saved.
+    try {
+      const taskRepo = this.repo.manager.getRepository(BookingTask);
+      const candidates = sale.extraBookingId
+        ? await taskRepo.find({ where: { bookingId: sale.extraBookingId } })
+        : [];
+      const open = candidates.filter(
+        (t) =>
+          isOpenTaskStatus(t.status) &&
+          (t.id === sale.verificationTaskId || (t.title ?? '').startsWith(`${EXTRA_SALE_VERIFY_TASK_PREFIX}: extra sale ${sale.exNumber}`)),
+      );
+      for (const t of open) {
+        t.status = BookingTaskStatus.DONE;
+        t.completedAt = new Date();
+        t.resolvedById = user?.id ?? null;
+        t.resolvedByName = byName;
+        await taskRepo.save(t);
+      }
+    } catch (err) {
+      this.logger.warn(`closing the verification task of ${sale.exNumber} failed: ${(err as Error)?.message}`);
+    }
+
+    // Tell whoever created the extra sale (unless they declined it themselves).
+    try {
+      if (sale.createdBy && sale.createdBy !== user?.id) {
+        await this.notificationService.notifyUser({
+          userId: sale.createdBy,
+          type: DECLINED_NOTIFICATION_TYPE,
+          title: `Extra sale ${sale.exNumber} was declined`,
+          message: [byName ? `Declined by ${byName}` : null, note].filter(Boolean).join(' — ') || undefined,
+          link: '/extra-sales',
+        });
+      }
+    } catch (err) {
+      this.logger.warn(`declined-notification of ${sale.exNumber} failed: ${(err as Error)?.message}`);
+    }
+    return saved;
   }
 
   // ── Itinerary page of an extra sale (companion booking) ───────────────────
@@ -411,7 +710,11 @@ export class ExtraSalesService {
 
   /** Every extra sale linked to this QT booking, oldest first (the booking's "Extra itinerary" tab). */
   async byBooking(bookingId: string): Promise<ExtraSale[]> {
-    const rows = await this.repo.find({ where: { bookingId }, order: { createdAt: 'ASC', exNumber: 'ASC' } });
+    // Declined extra sales are not part of the booking any more.
+    const rows = await this.repo.find({
+      where: { bookingId, approvalStatus: Not('declined') },
+      order: { createdAt: 'ASC', exNumber: 'ASC' },
+    });
     const out: ExtraSale[] = [];
     for (const r of rows) out.push(r.extraBookingId ? r : await this.ensureCompanion(r.id));
     return out;
@@ -423,7 +726,19 @@ export class ExtraSalesService {
   }
 
   /** Where an extra sale opens: the linked QT booking (Extra itinerary tab), or its own booking-style page. */
-  async open(id: string): Promise<ExtraSaleOpenTarget> {
+  async open(
+    id: string,
+    user?: { roles?: string[] } | null,
+  ): Promise<ExtraSaleOpenTarget> {
+    // Only an approved extra sale can be opened (the list does not make the others clickable; this is the server-side rule).
+    const current = await this.repo.findOne({ where: { id }, select: ['id', 'approvalStatus', 'isVerified'] });
+    if (!current) throw new NotFoundException('Extra sale not found');
+    const approved = current.approvalStatus === 'approved' || (current.approvalStatus !== 'declined' && current.isVerified);
+    if (!approved && !(current.approvalStatus !== 'declined' && hasSuperAdminRole(user?.roles))) {
+      throw new ForbiddenException(
+        current.approvalStatus === 'declined' ? 'This extra sale was declined' : 'This extra sale is waiting for the Super Admin\'s approval',
+      );
+    }
     const sale = await this.ensureCompanion(id);
     return {
       bookingId: sale.bookingId ?? (sale.extraBookingId as string),
@@ -492,14 +807,58 @@ export class ExtraSalesService {
         name: (p?.paxName ?? '').toString().trim(),
       }))
       .filter((p) => p.name);
-    const leader = await this.tourLeaderFor(b);
+    const [leader, agentCompany] = await Promise.all([this.tourLeaderFor(b), this.agentCompanyFor(b)]);
     return {
       ...this.toHit(b),
       paxSize: Number(b.paxSize) || pax.length || 0,
       pax,
       hasTourLeader: leader.has,
       tourLeaderName: leader.name,
+      tourLeaderNames: leader.names,
+      ...agentCompany,
     };
+  }
+
+  /**
+   * The company of the booking's agent: agent → its "Invoicing Company" (stored as the company's legal name, same as
+   * the invoice letterhead) → that company's active brands. Everything is null / empty when the booking has no agent,
+   * the agent has no company, or the company is not found. Never throws.
+   */
+  private async agentCompanyFor(booking: Booking): Promise<{
+    agentCompanyId: string | null;
+    agentCompanyName: string | null;
+    agentBrandIds: string[];
+    agentBrandId: string | null;
+  }> {
+    const none = { agentCompanyId: null, agentCompanyName: null, agentBrandIds: [] as string[], agentBrandId: null };
+    try {
+      const agentRepo = this.bookingRepo.manager.getRepository(Agent);
+      let agent: Agent | null = booking.agentId ? await agentRepo.findOne({ where: { id: booking.agentId } }) : null;
+      // Older bookings may only have the agent's name.
+      if (!agent && booking.agentName?.trim()) {
+        agent = await agentRepo
+          .createQueryBuilder('a')
+          .where('LOWER(TRIM(a.name)) = LOWER(TRIM(:n))', { n: booking.agentName })
+          .getOne();
+      }
+      const wanted = agent?.invoicingCompany?.trim().toLowerCase();
+      if (!wanted) return none;
+
+      const companies = await this.companyRepo.find();
+      const company = companies.find((c) => (c.legalName ?? '').trim().toLowerCase() === wanted) ?? null;
+      if (!company) return none;
+
+      const brands = await this.brandRepo.find({ where: { companyId: company.id, isActive: true }, order: { name: 'ASC' } });
+      const byName = brands.find((b) => (b.name ?? '').trim().toLowerCase() === wanted);
+      return {
+        agentCompanyId: company.id,
+        agentCompanyName: company.legalName ?? null,
+        agentBrandIds: brands.map((b) => b.id),
+        agentBrandId: brands.length === 1 ? brands[0].id : (byName ?? brands[0])?.id ?? null,
+      };
+    } catch {
+      return none;
+    }
   }
 
   private toHit(b: Booking): ExtraSaleBookingHit {
@@ -519,12 +878,12 @@ export class ExtraSalesService {
    * itinerary says whether a leader is included, and the person is the guide assigned to a leader / CEO / escort
    * guide line (Itinerary table → Guide). Never throws — a lookup problem simply reads as "no leader".
    */
-  private async tourLeaderFor(booking: Booking): Promise<{ has: boolean; name: string }> {
+  private async tourLeaderFor(booking: Booking): Promise<{ has: boolean; name: string; names: string[] }> {
     try {
       const ids = [...new Set([...(booking.itineraryIds ?? []), ...(booking.itineraryId ? [booking.itineraryId] : [])])];
-      if (ids.length === 0) return { has: false, name: '' };
+      if (ids.length === 0) return { has: false, name: '', names: [] };
       const itineraries = await this.itineraryRepo.find({ where: { id: In(ids) }, select: ['id', 'hasTourLeader'] });
-      if (!itineraries.some((i) => i.hasTourLeader)) return { has: false, name: '' };
+      if (!itineraries.some((i) => i.hasTourLeader)) return { has: false, name: '', names: [] };
 
       const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
       const rows = (await this.supplierStatus.list(booking.id)).filter((r) => r.supplierType === SupplierType.GUIDE);
@@ -541,10 +900,20 @@ export class ExtraSalesService {
         });
       });
       const isLeaderRole = (p: { roleName: string }) => /leader|ceo|escort/i.test(p.roleName);
-      const pick = picks.find((p) => isLeaderRole(p) && p.assigned) ?? picks.find((p) => p.assigned) ?? null;
-      return { has: true, name: pick?.assigned ?? '' };
+      // Every distinct person assigned to a leader / CEO / escort line (a booking can have several tour leaders).
+      const seen = new Set<string>();
+      const leaders: string[] = [];
+      for (const p of picks) {
+        if (!isLeaderRole(p) || !p.assigned || seen.has(norm(p.assigned))) continue;
+        seen.add(norm(p.assigned));
+        leaders.push(p.assigned);
+      }
+      // No leader line assigned yet: same fallback as before — the first assigned guide of any role.
+      const fallback = picks.find((p) => p.assigned)?.assigned ?? '';
+      const names = leaders.length ? leaders : fallback ? [fallback] : [];
+      return { has: true, name: names[0] ?? '', names };
     } catch {
-      return { has: false, name: '' };
+      return { has: false, name: '', names: [] };
     }
   }
 }

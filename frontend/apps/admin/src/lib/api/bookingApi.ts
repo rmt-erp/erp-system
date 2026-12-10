@@ -632,6 +632,16 @@ export interface AmendmentLogEntry {
   sections: AmendmentLogSection[];
 }
 
+/** One save of the booking Edit page, with what it changed (see GET /bookings/:id/revisions/edit-logs). */
+export interface EditLogEntry {
+  id: string;
+  createdAt: string;
+  createdByName: string | null;
+  /** "Itinerary updated", "Pax details and pricing updated" … */
+  headline: string;
+  sections: AmendmentLogSection[];
+}
+
 /** A revision as shown in the history list (no snapshot). */
 export interface BookingRevisionSummary {
   id: string;
@@ -1319,6 +1329,9 @@ export const bookingApi = {
 
   listAmendmentLogs: (bookingId: string) =>
     apiClient.get<AmendmentLogEntry[]>(`/bookings/${bookingId}/revisions/logs`).then((r) => r.data),
+
+  listEditLogs: (bookingId: string) =>
+    apiClient.get<EditLogEntry[]>(`/bookings/${bookingId}/revisions/edit-logs`).then((r) => r.data),
 
   getRevision: (bookingId: string, revisionNumber: number) =>
     apiClient.get<BookingRevision>(`/bookings/${bookingId}/revisions/${revisionNumber}`).then((r) => r.data),

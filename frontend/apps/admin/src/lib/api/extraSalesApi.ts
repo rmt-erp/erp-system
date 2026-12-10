@@ -20,6 +20,21 @@ export interface ExtraSalePax {
 
 export type ExtraSalePriceBasis = 'per_person' | 'total';
 
+/** Where an extra sale stands with the Super Admin. */
+export type ExtraSaleApprovalStatus = 'pending' | 'approved' | 'declined';
+
+/** The list's status filter. 'all' = approved + pending (declined ones only show under 'declined'). */
+export type ExtraSaleStatusFilter = 'all' | ExtraSaleApprovalStatus;
+
+/**
+ * The approval status of an extra sale. Falls back to the old `isVerified` flag when talking to a backend that
+ * pre-dates approval statuses (not verified = pending, verified = approved).
+ */
+export function approvalStatusOf(x: Pick<ExtraSale, 'approvalStatus' | 'isVerified'>): ExtraSaleApprovalStatus {
+  if (x.approvalStatus) return x.approvalStatus;
+  return x.isVerified === false ? 'pending' : 'approved';
+}
+
 export interface ExtraSale {
   id: string;
   /** e.g. 027EX0001 */
@@ -48,7 +63,8 @@ export interface ExtraSale {
   paxList: ExtraSalePax[];
   review: string | null;
   paymentCollectionBy?: string | null;
-  allowancePayable?: number | null;
+  /** The PERSON the allowance is payable to (a name, not an amount). */
+  allowancePayable?: string | null;
   /** yyyy-MM-dd */
   allowancePaidDate?: string | null;
   commissionPayable?: number | null;
@@ -56,6 +72,21 @@ export interface ExtraSale {
   commissionPayableDate?: string | null;
   commissionTourLeader?: string | null;
   status: string;
+  /** pending → approved | declined, decided by the Super Admin. */
+  approvalStatus?: ExtraSaleApprovalStatus;
+  declinedAt?: string | null;
+  declinedBy?: string | null;
+  declinedByName?: string | null;
+  declineReason?: string | null;
+  /**
+   * False until the Super Admin approves (the list shows the row in red with a red lock).
+   * Undefined only when talking to a backend that pre-dates verification — treat that as verified.
+   */
+  isVerified?: boolean;
+  verifiedAt?: string | null;
+  verifiedBy?: string | null;
+  verifiedByName?: string | null;
+  verificationTaskId?: string | null;
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -65,6 +96,8 @@ export interface ExtraSale {
 export interface ExtraSaleListParams {
   search?: string;
   year?: number;
+  /** Omitted / 'all' = approved + pending. Declined extra sales only come back with status 'declined'. */
+  status?: ExtraSaleStatusFilter;
   page?: number;
   limit?: number;
 }
@@ -95,6 +128,14 @@ export interface ExtraSaleBookingDetail extends ExtraSaleBookingHit {
   hasTourLeader: boolean;
   /** '' when the booking has a tour leader but nobody is assigned yet. */
   tourLeaderName: string;
+  /** Every person assigned as a tour leader on the booking (empty when nobody is assigned yet). */
+  tourLeaderNames?: string[];
+  /** The company the booking's agent belongs to, and that company's active brands. */
+  agentCompanyId?: string | null;
+  agentCompanyName?: string | null;
+  agentBrandIds?: string[];
+  /** The brand to select for the agent's company. */
+  agentBrandId?: string | null;
 }
 
 export interface ExtraSaleBrandOption {
@@ -132,7 +173,8 @@ export interface CreateExtraSalePayload {
   paxList?: Record<string, unknown>[];
   review?: string;
   paymentCollectionBy?: string;
-  allowancePayable?: number;
+  /** The person the allowance is payable to (a name). */
+  allowancePayable?: string;
   allowancePaidDate?: string;
   commissionPayable?: number;
   commissionPayableDate?: string;
@@ -167,6 +209,11 @@ export const extraSalesApi = {
   /** The extra sale a companion booking belongs to — null for every other booking. */
   byExtraBooking: (bookingId: string) =>
     apiClient.get<ExtraSale | null>(`/extra-sales/by-extra-booking/${bookingId}`).then((r) => r.data || null),
+  /** "Approve" — Super Admin only. Marks the extra sale approved and closes its verification task. */
+  verify: (id: string) => apiClient.post<ExtraSale>(`/extra-sales/${id}/verify`).then((r) => r.data),
+  /** "Decline" — Super Admin only. Hides the extra sale from the main list and closes its verification task. */
+  decline: (id: string, reason?: string) =>
+    apiClient.post<ExtraSale>(`/extra-sales/${id}/decline`, { reason: reason?.trim() || undefined }).then((r) => r.data),
   /** Where to open an extra sale (creates the booking page of an older extra sale the first time). */
   open: (id: string) => apiClient.post<ExtraSaleOpenTarget>(`/extra-sales/${id}/open`).then((r) => r.data),
 };

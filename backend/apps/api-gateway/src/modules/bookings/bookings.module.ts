@@ -48,6 +48,7 @@ import { BookingMemoService } from './services/booking-memo.service';
 import { GuidePlanningService } from './services/guide-planning.service';
 import { TransportPlanningService } from './services/transport-planning.service';
 import { ExtraSalesService } from './services/extra-sales.service';
+import { BookingTourLeaderService } from './services/booking-tour-leader.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -58,6 +59,7 @@ import { BookingSupplierStatus } from './entities/booking-supplier-status.entity
 import { BookingVoucher } from './entities/booking-voucher.entity';
 import { BookingAmendment } from './entities/booking-amendment.entity';
 import { BookingRevision } from './entities/booking-revision.entity';
+import { BookingEditLog } from './entities/booking-edit-log.entity';
 import { BookingVendorEmail } from './entities/booking-vendor-email.entity';
 import { BookingVendorEmailReminder } from './entities/booking-vendor-email-reminder.entity';
 import { BookingVendorInvoice } from './entities/booking-vendor-invoice.entity';
@@ -94,6 +96,7 @@ import { NotificationsModule } from '@app/notification';
             BookingVoucher,
             BookingAmendment,
             BookingRevision,
+            BookingEditLog,
             BookingMemo,
             BookingTask,
             BookingTaskReply,
@@ -184,6 +187,8 @@ import { NotificationsModule } from '@app/notification';
         TransportPlanningService,
         // Extra Sales (nav → Extra Sales): extra services sold with their own EX reference number.
         ExtraSalesService,
+        // Tour leader names typed into the Itinerary table's Guide column (one field per tour leader, per day).
+        BookingTourLeaderService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingAutoConfirmService, BookingSectionTaskAccessService],
 })

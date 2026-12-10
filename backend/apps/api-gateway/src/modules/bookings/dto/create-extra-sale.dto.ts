@@ -61,7 +61,7 @@ export class CreateExtraSaleDto {
   @MaxLength(255)
   agentName?: string;
 
-  @ApiPropertyOptional({ description: '"None" or a guide — ignored when a booking is chosen (taken from the booking)' })
+  @ApiPropertyOptional({ description: '"None" or any tour leader name. Pre-filled from the booking when one is chosen, but always editable' })
   @IsOptional()
   @Transform(trim)
   @IsString()
@@ -134,12 +134,12 @@ export class CreateExtraSaleDto {
   @MaxLength(255)
   paymentCollectionBy?: string;
 
-  @ApiPropertyOptional({ description: "In the sale's currency" })
+  @ApiPropertyOptional({ description: 'The person the allowance is payable to (a name)' })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  @Max(1_000_000_000)
-  allowancePayable?: number;
+  @Transform(trim)
+  @IsString()
+  @MaxLength(255)
+  allowancePayable?: string;
 
   @ApiPropertyOptional({ example: '2027-03-15' })
   @IsOptional()

@@ -21,17 +21,19 @@ export class ExtraSalesController {
   constructor(private readonly service: ExtraSalesService) {}
 
   @Get()
-  @ApiOperation({ summary: 'All extra sales, newest first (search + year filter, paged)' })
+  @ApiOperation({ summary: 'Extra sales, newest first (search + year + status filter, paged). Declined ones are hidden unless status=declined' })
   @RequirePermission('bookings.view')
   list(
     @Query('search') search?: string,
     @Query('year') year?: string,
+    @Query('status') status?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
     return this.service.list({
       search,
       year: year ? Number(year) : undefined,
+      status,
       page: page ? Number(page) : undefined,
       limit: limit ? Number(limit) : undefined,
     });
@@ -82,8 +84,26 @@ export class ExtraSalesController {
   @Post(':id/open')
   @ApiOperation({ summary: 'Where an extra sale opens: its own booking-style page, or the linked booking\'s Extra itinerary tab' })
   @RequirePermission('bookings.view')
-  open(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.open(id);
+  open(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.service.open(id, user);
+  }
+
+  @Post(':id/verify')
+  @ApiOperation({ summary: 'Approve — marks the extra sale approved/verified and closes its verification task (Super Admin only)' })
+  @RequirePermission('bookings.view')
+  verify(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.service.verify(id, user);
+  }
+
+  @Post(':id/decline')
+  @ApiOperation({ summary: 'Decline an extra sale — hides it from the main list and closes its verification task (Super Admin only)' })
+  @RequirePermission('bookings.view')
+  decline(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { reason?: string } | undefined,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.service.decline(id, body?.reason, user);
   }
 
   @Get('bookings/:id')

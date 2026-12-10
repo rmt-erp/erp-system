@@ -746,6 +746,37 @@ export const itineraryPdfEditorApi: PdfEditorApi = {
 
 const NOOP = () => {};
 
+// ── Cover photo upload ──────────────────────────────────────────────────────
+// The upload endpoints reject files over their size cap. A cover photo is usually a full-resolution camera photo,
+// so it is the image most likely to exceed it — and the failure used to show only a bare "Upload failed". Big
+// photos are therefore shrunk in the browser first (the cover is printed at A4 size, 3000px on the long side is
+// more than enough). Small files, non-photos (SVG/GIF) and anything the browser can't decode are sent untouched.
+const COVER_SHRINK_ABOVE_BYTES = 3 * 1024 * 1024;
+const COVER_MAX_EDGE_PX = 3000;
+
+async function prepareCoverFile(file: File): Promise<File> {
+  try {
+    if (file.size <= COVER_SHRINK_ABOVE_BYTES) return file;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) return file;
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, COVER_MAX_EDGE_PX / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } catch {
+    return file;
+  }
+}
+
 /**
  * Same authoring experience as the booking "Edit PDF" page (cover editor +
  * rich-text body + live paginated preview), but wired to the itinerary
@@ -1040,9 +1071,15 @@ export function ItineraryPdfEditor({
   const invalidate = () => queryClient.invalidateQueries({ queryKey: api.documentQueryKey(itineraryId) });
 
   const uploadCoverMutation = useMutation({
-    mutationFn: (file: File) => api.uploadImage(itineraryId, file, null),
+    mutationFn: async (file: File) => api.uploadImage(itineraryId, await prepareCoverFile(file), null),
     onSuccess: invalidate,
-    onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
+    // Show the server's reason (e.g. "File too large") instead of a bare "Upload failed".
+    onError: (err: unknown) =>
+      toast({
+        title: 'Upload failed',
+        description: err instanceof Error && err.message ? err.message : undefined,
+        variant: 'destructive',
+      }),
   });
 
   const removeCoverMutation = useMutation({
