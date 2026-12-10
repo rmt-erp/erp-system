@@ -241,6 +241,12 @@ export class ExtraSalesService {
         totalAmount: total,
         paxList,
         review: (dto.review ?? '').trim() || null,
+        paymentCollectionBy: (dto.paymentCollectionBy ?? '').trim() || null,
+        allowancePayable: dto.allowancePayable ?? null,
+        allowancePaidDate: dto.allowancePaidDate ?? null,
+        commissionPayable: dto.commissionPayable ?? null,
+        commissionPayableDate: dto.commissionPayableDate ?? null,
+        commissionTourLeader: (dto.commissionTourLeader ?? '').trim() || null,
         status: 'booked',
         createdBy: user?.id ?? null,
         createdByName,
@@ -449,6 +455,15 @@ export class ExtraSalesService {
         companyName: companyName.get(b.companyId) ?? null,
       })),
       guides: guideNames,
+      // For "Commission payable TL": only the guides whose role is a leader role (same rule as tourLeaderFor).
+      tourLeaders: [
+        ...new Set(
+          guides
+            .filter((g) => /leader|ceo|escort/i.test(g.roleName ?? ''))
+            .map((g) => (g.guideName ?? '').trim())
+            .filter(Boolean),
+        ),
+      ],
     };
   }
 
