@@ -11,6 +11,7 @@ import {
   validateStepTwo,
   type ExtraSaleFormState,
 } from "./form-types";
+import { SHOW_HIDDEN_PAYMENT_FIELDS } from "./payment-fields";
 
 /** The price block: per person → price × pax = total; per total → just the total. */
 function PriceSummary({ form }: { form: ExtraSaleFormState }) {
@@ -59,17 +60,12 @@ function PaymentSection({
 }) {
   const set = (key: keyof ExtraSaleFormState, value: string) => setForm((f) => ({ ...f, [key]: value }));
 
-  const amount = (key: "allowancePayable" | "commissionPayable") => (
-    <input
-      type="number"
-      min={0}
-      step="0.01"
-      inputMode="decimal"
-      value={form[key]}
-      onChange={(e) => set(key, e.target.value)}
-      className={controlClass}
-    />
-  );
+  // "Commission payable TL" starts as the tour leader picked in step 1. Choosing one by hand (even the empty choice) is kept.
+  const setCommissionTourLeader = (value: string) =>
+    setForm((f) => ({ ...f, commissionTourLeader: value, commissionTourLeaderTouched: true }));
+
+  // The selected tour leader must always be one of the options, even when Inventory does not list that person as a leader.
+  const tlOptions = [...new Set([...tourLeaders, form.commissionTourLeader].map((n) => (n ?? "").trim()).filter(Boolean))];
 
   return (
     <section className="mt-6 border-t border-slate-100 pt-5">
@@ -84,37 +80,64 @@ function PaymentSection({
           />
         </Field>
         <div className="hidden md:block" />
-        <Field label={`Allowance payable (${form.currency})`}>{amount("allowancePayable")}</Field>
-        <Field label="Allowance date paid">
-          <DatePickerInput
-            value={form.allowancePaidDate}
-            onChange={(v) => set("allowancePaidDate", v)}
-            className="h-9 text-sm"
+
+        {/* Hidden for now (see SHOW_HIDDEN_PAYMENT_FIELDS): allowance payable is a person's NAME, not an amount. */}
+        {SHOW_HIDDEN_PAYMENT_FIELDS && (
+          <>
+            <Field label="Allowance payable">
+              <input
+                value={form.allowancePayable}
+                onChange={(e) => set("allowancePayable", e.target.value)}
+                maxLength={255}
+                placeholder="Person name"
+                className={controlClass}
+              />
+            </Field>
+            <Field label="Allowance date paid">
+              <DatePickerInput
+                value={form.allowancePaidDate}
+                onChange={(v) => set("allowancePaidDate", v)}
+                className="h-9 text-sm"
+              />
+            </Field>
+          </>
+        )}
+
+        <Field label={`Commission payable (${form.currency})`}>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            inputMode="decimal"
+            value={form.commissionPayable}
+            onChange={(e) => set("commissionPayable", e.target.value)}
+            className={controlClass}
           />
         </Field>
-        <Field label={`Commission payable (${form.currency})`}>{amount("commissionPayable")}</Field>
-        <Field label="Commission payable date">
-          <DatePickerInput
-            value={form.commissionPayableDate}
-            onChange={(v) => set("commissionPayableDate", v)}
-            className="h-9 text-sm"
-          />
-        </Field>
+        {SHOW_HIDDEN_PAYMENT_FIELDS && (
+          <Field label="Commission payable date">
+            <DatePickerInput
+              value={form.commissionPayableDate}
+              onChange={(v) => set("commissionPayableDate", v)}
+              className="h-9 text-sm"
+            />
+          </Field>
+        )}
         <Field label="Commission payable TL">
           <select
             value={form.commissionTourLeader}
-            onChange={(e) => set("commissionTourLeader", e.target.value)}
-            disabled={tourLeadersLoading}
+            onChange={(e) => setCommissionTourLeader(e.target.value)}
+            disabled={tourLeadersLoading && tlOptions.length === 0}
             className={controlClass}
           >
-            <option value="">{tourLeadersLoading ? "Loading…" : "Select a tour leader"}</option>
-            {tourLeaders.map((n) => (
+            <option value="">{tourLeadersLoading && tlOptions.length === 0 ? "Loading…" : "Select a tour leader"}</option>
+            {tlOptions.map((n) => (
               <option key={n} value={n}>
                 {n}
               </option>
             ))}
           </select>
-          {!tourLeadersLoading && tourLeaders.length === 0 && (
+          {!tourLeadersLoading && tlOptions.length === 0 && (
             <p className="mt-1 text-[11px] text-slate-500">No tour leaders found in Inventory.</p>
           )}
         </Field>
@@ -127,6 +150,9 @@ function PaymentSection({
  * Step 2 of Create Extra Sale.
  *  - Booking chosen: one card per booking pax; assign the pax who get this service (nobody is assigned up front).
  *  - No booking: one pax detail form per pax (the same form the booking screen uses), each with its price at the bottom.
+ *
+ * `readOnly` is the Super Admin's verification view: everything is shown as saved and cannot be changed, and Proceed
+ * is never blocked by the "complete these" checks.
  */
 export function StepTwoPax({
   form,
@@ -135,6 +161,7 @@ export function StepTwoPax({
   onProceed,
   tourLeaders,
   tourLeadersLoading,
+  readOnly = false,
 }: {
   form: ExtraSaleFormState;
   setForm: React.Dispatch<React.SetStateAction<ExtraSaleFormState>>;
@@ -142,6 +169,7 @@ export function StepTwoPax({
   onProceed: () => void;
   tourLeaders: string[];
   tourLeadersLoading: boolean;
+  readOnly?: boolean;
 }) {
   const [attempted, setAttempted] = useState(false);
   const missing = useMemo(() => validateStepTwo(form), [form]);
@@ -158,11 +186,13 @@ export function StepTwoPax({
 
   const proceed = () => {
     setAttempted(true);
-    if (missing.length === 0) onProceed();
+    if (readOnly || missing.length === 0) onProceed();
   };
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 md:p-6">
+      {/* A disabled fieldset switches off every input and button inside it — the read-only (verification) view. */}
+      <fieldset disabled={readOnly} className="m-0 min-w-0 border-0 p-0">
       {booking ? (
         <>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -277,8 +307,9 @@ export function StepTwoPax({
         tourLeaders={tourLeaders}
         tourLeadersLoading={tourLeadersLoading}
       />
+      </fieldset>
 
-      {attempted && missing.length > 0 && (
+      {!readOnly && attempted && missing.length > 0 && (
         <div role="alert" className="mt-5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           <p className="font-semibold">Complete these before you proceed:</p>
           <ul className="mt-1 list-disc pl-5">

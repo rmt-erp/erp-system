@@ -8,6 +8,9 @@ import {
   Index,
 } from 'typeorm';
 
+/** Where an extra sale stands with the Super Admin. */
+export type ExtraSaleApprovalStatus = 'pending' | 'approved' | 'declined';
+
 /** One service picked in the Extra Sales form (same shape as an item added through the itinerary's "Add item" modal). */
 export interface ExtraSaleServiceItem {
   id?: string | null;
@@ -143,15 +146,12 @@ export class ExtraSale {
   @Column({ name: 'payment_collection_by', type: 'varchar', length: 255, nullable: true })
   paymentCollectionBy: string | null;
 
-  @Column({
-    name: 'allowance_payable',
-    type: 'numeric',
-    precision: 14,
-    scale: 2,
-    nullable: true,
-    transformer: { to: (v: number | null) => v, from: (v: string | null) => (v == null ? null : Number(v)) },
-  })
-  allowancePayable: number | null;
+  /**
+   * The PERSON the allowance is payable to (a name, not an amount). Stored in `allowance_payable_name`; the old numeric
+   * `allowance_payable` column is no longer mapped.
+   */
+  @Column({ name: 'allowance_payable_name', type: 'varchar', length: 255, nullable: true })
+  allowancePayable: string | null;
 
   @Column({ name: 'allowance_paid_date', type: 'date', nullable: true })
   allowancePaidDate: string | null;
@@ -175,6 +175,45 @@ export class ExtraSale {
 
   @Column({ type: 'varchar', length: 20, default: 'booked' })
   status: string;
+
+  // ── Verification (the Super Admin checks every new extra sale) ──
+
+  /**
+   * 'pending' (new, waiting for the Super Admin) → 'approved' or 'declined'. A declined extra sale is hidden from the main
+   * list (it only shows under the "Declined" filter) and can no longer be opened.
+   */
+  @Column({ name: 'approval_status', type: 'varchar', length: 20, default: 'pending' })
+  approvalStatus: ExtraSaleApprovalStatus;
+
+  /** True only while approved (kept in step with `approvalStatus`; older code and data read this flag). */
+  @Column({ name: 'is_verified', type: 'boolean', default: false })
+  isVerified: boolean;
+
+  @Column({ name: 'verified_at', type: 'timestamptz', nullable: true })
+  verifiedAt: Date | null;
+
+  @Column({ name: 'verified_by', type: 'uuid', nullable: true })
+  verifiedBy: string | null;
+
+  @Column({ name: 'verified_by_name', type: 'varchar', length: 255, nullable: true })
+  verifiedByName: string | null;
+
+  @Column({ name: 'declined_at', type: 'timestamptz', nullable: true })
+  declinedAt: Date | null;
+
+  @Column({ name: 'declined_by', type: 'uuid', nullable: true })
+  declinedBy: string | null;
+
+  @Column({ name: 'declined_by_name', type: 'varchar', length: 255, nullable: true })
+  declinedByName: string | null;
+
+  /** Optional note the Super Admin typed when declining. */
+  @Column({ name: 'decline_reason', type: 'text', nullable: true })
+  declineReason: string | null;
+
+  /** The task sent to the Super Admin(s) asking for the verification (closed when the sale is verified). */
+  @Column({ name: 'verification_task_id', type: 'uuid', nullable: true })
+  verificationTaskId: string | null;
 
   @Column({ name: 'created_by', type: 'uuid', nullable: true })
   createdBy: string | null;

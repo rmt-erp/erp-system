@@ -4,6 +4,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { RequirePermission, CurrentUser } from '@app/auth';
 import { BookingsService } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
+import { BookingTourLeaderService } from '../services/booking-tour-leader.service';
 import { BookingVoucherService } from '../services/booking-voucher.service';
 import { BookingAmendmentService } from '../services/booking-amendment.service';
 import { BookingTaskService, prettyStatus } from '../services/booking-task.service';
@@ -14,6 +15,7 @@ import { BookingVendorInvoiceService } from '../services/booking-vendor-invoice.
 import { BookingAutoConfirmService } from '../services/booking-auto-confirm.service';
 import { CreateSupplierStatusDto, FinalizeStayNightDto, UpdateItineraryTableLineDto, UpdateSupplierStatusDto, UpdateTransportPickupTimeDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
+import { SetTourLeaderDto } from '../dto/tour-leader.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
 import {
   SendBookingVendorEmailDto,
@@ -45,6 +47,7 @@ export class BookingFulfillmentController {
     private readonly guideEmailService: BookingGuideEmailService,
     private readonly invoices: BookingVendorInvoiceService,
     private readonly autoConfirm: BookingAutoConfirmService,
+    private readonly tourLeaders: BookingTourLeaderService,
   ) {}
 
   // ── Supplier booking status tracking ────────────────────────────────────
@@ -160,6 +163,33 @@ export class BookingFulfillmentController {
     await this.supplierStatusService.assertRowUnlocked(bookingId, id, user);
     await this.supplierStatusService.assertMayWorkTableLine(bookingId, id, dto, user);
     return this.saveSupplierUpdate(bookingId, id, dto, user);
+  }
+
+  // ── Tour leaders (Itinerary table → Guide column) ───────────────────────
+
+  @Get('tour-leaders')
+  @ApiOperation({
+    summary:
+      'How many tour leaders the booking\'s itinerary has (0 = none) and the names typed in so far, per day',
+  })
+  @RequirePermission('bookings.view')
+  async getTourLeaders(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.tourLeaders.get(booking);
+  }
+
+  @Patch('itinerary-table/tour-leaders')
+  @ApiOperation({ summary: 'Itinerary table → Guide: save the typed name of ONE tour leader slot on ONE day (Sales department + admin tier)' })
+  @RequirePermission('bookings.edit', 'bookings.itinerary_update')
+  async setTourLeader(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: SetTourLeaderDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    this.bookingsService.assertNotLocked(booking);
+    await this.tourLeaders.assertMayEdit(user);
+    return this.tourLeaders.set(booking, dto);
   }
 
   @Patch('itinerary-table/stay-finalize')

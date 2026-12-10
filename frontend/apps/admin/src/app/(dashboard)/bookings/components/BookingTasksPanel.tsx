@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Ban, BadgeCheck, Check, CheckCircle2, CheckSquare, ChevronDown, Circle, CircleDot, Hourglass, MessageSquare,
-  Plus, RotateCcw, Search, Send, Trash2, X, XCircle,
+  Plus, RotateCcw, Search, Send, ShieldCheck, Trash2, X, XCircle,
 } from 'lucide-react';
 import type { BookingTaskPriority, BookingTaskStatus } from '@/lib/api/bookingApi';
 import {
@@ -15,6 +16,8 @@ import {
 } from '@/lib/api/bookingTasksApi';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
+import { useIsSuperAdmin } from '@/hooks/use-is-super-admin';
+import { extraSaleVerifyHref, isExtraSaleVerifyTask } from '@/lib/extra-sales-verification';
 import { Can } from '@/components/can';
 import { isTaskSection, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from '@/lib/task-sections';
 import {
@@ -410,6 +413,7 @@ export function TaskThread({
 export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: string; readOnly?: boolean }) {
   const { toast } = useToast();
   const { user } = useAuth();
+  const isSuperAdmin = useIsSuperAdmin();
   const qc = useQueryClient();
   const searchParams = useSearchParams();
   const linkedTaskId = searchParams?.get('task') ?? null;
@@ -654,6 +658,17 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
 
             {task.description && (
               <p className={`mt-1.5 whitespace-pre-wrap text-sm text-slate-700 ${isClosed(task.status) ? 'opacity-60' : ''}`}>{task.description}</p>
+            )}
+
+            {/* "Verification approval required" task of an extra sale: the Super Admin opens the extra sale from here. */}
+            {isExtraSaleVerifyTask(task) && isSuperAdmin && !isClosed(task.status) && (
+              <Link
+                href={extraSaleVerifyHref(bookingId)}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-600"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Proceed to verify
+              </Link>
             )}
 
             {/* The department the request was sent to records the vendor's answer (Reservation → hotels). */}

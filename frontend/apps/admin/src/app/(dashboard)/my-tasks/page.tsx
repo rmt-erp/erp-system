@@ -2,14 +2,21 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRightLeft, Ban, BadgeCheck, CalendarDays, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, XCircle,
+  ArrowRightLeft, Ban, BadgeCheck, CalendarDays, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, Loader2, MessageSquare, Search, ShieldCheck, Trash2, XCircle,
 } from "lucide-react";
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { myTasksApi, taskHref, taskItinerary, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
+import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
+import { useCanDeleteTasks } from "@/hooks/use-can-delete-tasks";
+import { useAuthStore } from "@/store/auth.store";
+import { toast } from "@/hooks/use-toast";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { extraSaleVerifyHref, isExtraSaleVerifyTask } from "@/lib/extra-sales-verification";
 import { MarginRequestsPanel } from "./MarginRequestsPanel";
 import {
   DEFAULT_TASK_DATE_FILTER, HISTORY_TAB_STATUS_OPTIONS, TASKS_TAB_STATUS_OPTIONS, TASK_DATE_PRESETS,
@@ -55,6 +62,10 @@ const RELATION_LABEL: Record<MyTask["relation"], string> = {
   assigned_by_me: "Assigned by you",
   both: "Yours",
 };
+
+/** A task the signed-in user is personally on — created by them or assigned to them by name (department-shared tasks don't count). */
+const isMyOwnTask = (t: MyTask, userId?: string | null) =>
+  !!userId && (t.authorId === userId || t.assignees.some((a) => a.id === userId));
 
 const isOpen = (t: MyTask) => t.status !== "done" && t.status !== "cancelled";
 
@@ -174,6 +185,7 @@ function useMarkSeen() {
 
 function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: boolean }) {
   const markSeen = useMarkSeen();
+  const isSuperAdmin = useIsSuperAdmin();
   const status = STATUS_META[task.status];
   const priority = PRIORITY_META[task.priority];
   const StatusIcon = status.icon;
@@ -281,7 +293,7 @@ function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: bo
       </div>
     </Link>
     {/* The booking's own task view (Itinerary section / task chat) is still one click away. */}
-    <div className="-mt-1.5 px-4 pb-3 pl-12">
+    <div className="-mt-1.5 flex flex-wrap items-center gap-3 px-4 pb-3 pl-12">
       <Link
         href={taskHref(task)}
         prefetch={false}
@@ -289,6 +301,18 @@ function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: bo
       >
         Open task &rsaquo;
       </Link>
+      {/* "Verification approval required" task of an extra sale (Super Admin): opens the extra sale to verify it. */}
+      {isExtraSaleVerifyTask(task) && isSuperAdmin && isOpen(task) && (
+        <Link
+          href={extraSaleVerifyHref(task.bookingId)}
+          prefetch={false}
+          onClick={() => markSeen([task])}
+          className="inline-flex items-center gap-1.5 rounded-md bg-orange-500 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-orange-600"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          Proceed to verify
+        </Link>
+      )}
     </div>
     </div>
   );
@@ -438,6 +462,14 @@ export default function MyTasksPage() {
   const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
   const [dateFilter, setDateFilter] = useState<TaskDateFilter>(DEFAULT_TASK_DATE_FILTER);
 
+  // Delete controls — only for the one person allowed to delete tasks (the API checks this too).
+  const canDelete = useCanDeleteTasks();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const qc = useQueryClient();
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
   const { data: tasks = [], isLoading, isError } = useQuery({
     queryKey: ["my-tasks", "list"],
     queryFn: () => myTasksApi.list(),
@@ -533,6 +565,53 @@ export default function MyTasksPage() {
       }),
     );
   }, [filteredEntries, query]);
+
+  // ── Delete (single / multi) ──────────────────────────────────────────────
+  const ownIdsOf = (e: Entry) => e.tasks.filter((t) => isMyOwnTask(t, userId)).map((t) => t.id);
+  const selectableIds = useMemo(
+    () => visible.flatMap((e) => e.tasks.filter((t) => isMyOwnTask(t, userId)).map((t) => t.id)),
+    [visible, userId],
+  );
+  // Only ids that still exist (a refresh may have dropped some).
+  const selectedIds = useMemo(() => {
+    const live = new Set(tasks.map((t) => t.id));
+    return [...selected].filter((id) => live.has(id));
+  }, [selected, tasks]);
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selected.has(id));
+
+  const toggleIds = (ids: string[]) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const every = ids.length > 0 && ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (every) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+
+  const deleteMutation = useMutation({
+    mutationFn: (ids: string[]) => myTasksApi.deleteMany(ids),
+    onSuccess: ({ deleted, skipped }) => {
+      toast({
+        title: deleted === 1 ? "Task deleted" : `${deleted} tasks deleted`,
+        description: skipped > 0 ? `${skipped} could not be deleted (not your task).` : undefined,
+      });
+      setConfirmOpen(false);
+      stopSelecting();
+      qc.invalidateQueries({ queryKey: ["my-tasks"] });
+    },
+    onError: (err: unknown) =>
+      toast({
+        title: "Couldn't delete the tasks",
+        description: err instanceof Error && err.message ? err.message : undefined,
+        variant: "destructive",
+      }),
+  });
 
   const FILTERS: { key: FilterKey; label: string }[] = [
     { key: "all", label: "All" },
@@ -664,6 +743,48 @@ export default function MyTasksPage() {
         )}
       </div>
 
+      {/* Delete controls — shown only to the user who is allowed to delete tasks. */}
+      {canDelete && (
+        <div className="flex flex-wrap items-center gap-2">
+          {!selecting ? (
+            <button
+              type="button"
+              onClick={() => setSelecting(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground hover:border-red-300 hover:text-red-600"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Select tasks to delete
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setSelected(allSelected ? new Set() : new Set(selectableIds))}
+                disabled={selectableIds.length === 0}
+                className="inline-flex h-9 items-center rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground hover:border-orange-300 disabled:opacity-50"
+              >
+                {allSelected ? "Clear selection" : `Select all (${selectableIds.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(true)}
+                disabled={selectedIds.length === 0 || deleteMutation.isPending}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-3 text-[12.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete{selectedIds.length > 0 ? ` (${selectedIds.length})` : ""}
+              </button>
+              <button type="button" onClick={stopSelecting} className="text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
+                Cancel
+              </button>
+              <span className="text-[12px] text-muted-foreground">
+                Only tasks you created or that are assigned to you can be selected.
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       {isLoading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
@@ -698,13 +819,59 @@ export default function MyTasksPage() {
               arrived, and bookings with no date last.
             </p>
           )}
-          {visible.map((e) =>
-            e.tasks.length > 1
-              ? <TaskGroupCard key={e.key} tasks={e.tasks} showArrival={showArrival} />
-              : <TaskRow key={e.key} task={e.tasks[0]} showArrival={showArrival} />,
-          )}
+          {visible.map((e) => {
+            const card =
+              e.tasks.length > 1
+                ? <TaskGroupCard key={e.key} tasks={e.tasks} showArrival={showArrival} />
+                : <TaskRow key={e.key} task={e.tasks[0]} showArrival={showArrival} />;
+            if (!(canDelete && selecting)) return card;
+            const ownIds = ownIdsOf(e);
+            return (
+              <div key={e.key} className="flex items-start gap-2.5">
+                <Checkbox
+                  className="mt-5"
+                  aria-label="Select task"
+                  disabled={ownIds.length === 0}
+                  checked={ownIds.length > 0 && ownIds.every((id) => selected.has(id))}
+                  onCheckedChange={() => toggleIds(ownIds)}
+                />
+                <div className="min-w-0 flex-1">{card}</div>
+              </div>
+            );
+          })}
         </div>
       )}
+
+      <Dialog open={confirmOpen} onOpenChange={(o) => { if (!deleteMutation.isPending) setConfirmOpen(o); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {selectedIds.length === 1 ? "this task" : `${selectedIds.length} tasks`}?</DialogTitle>
+            <DialogDescription>
+              {selectedIds.length === 1 ? "The task and its conversation" : "The selected tasks and their conversations"} will be
+              permanently removed for everyone on {selectedIds.length === 1 ? "it" : "them"}. This can&apos;t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setConfirmOpen(false)}
+              disabled={deleteMutation.isPending}
+              className="inline-flex h-9 items-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteMutation.mutate(selectedIds)}
+              disabled={deleteMutation.isPending || selectedIds.length === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {deleteMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Delete
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

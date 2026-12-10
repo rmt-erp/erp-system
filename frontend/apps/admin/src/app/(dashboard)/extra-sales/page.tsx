@@ -4,16 +4,34 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Loader2, Plus, RefreshCw, Search, ShoppingBag } from "lucide-react";
-import { extraSalesApi, type ExtraSale } from "@/lib/api/extraSalesApi";
+import { Ban, ChevronLeft, ChevronRight, Loader2, Lock, Plus, RefreshCw, Search, ShoppingBag } from "lucide-react";
+import {
+  approvalStatusOf,
+  extraSalesApi,
+  type ExtraSale,
+  type ExtraSaleStatusFilter,
+} from "@/lib/api/extraSalesApi";
 import { useCanCreateExtraSale } from "@/hooks/use-can-create-extra-sale";
+import { SHOW_HIDDEN_PAYMENT_FIELDS } from "./components/payment-fields";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Extra Sales — every extra sale in one table (like All Bookings).
 // "Create Extra Sale" is only shown to the Sales department and the Super Admin.
+// Approval flow (Super Admin):
+//   • pending  — red row with a red lock; the EX number is NOT clickable until the Super Admin approves it;
+//   • approved — normal row; the EX number opens the extra sale's itinerary;
+//   • declined — hidden from the main table; only shown under the "Declined" filter (grey row, not clickable).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PAGE_SIZE = 25;
+
+/** The status filter. "All" = approved + pending — declined extra sales only show under "Declined". */
+const STATUS_FILTERS: { value: ExtraSaleStatusFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "approved", label: "Approved" },
+  { value: "pending", label: "Pending" },
+  { value: "declined", label: "Declined" },
+];
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "2027-01-03" → "03 Jan 2027" (parsed by hand so the time zone can never shift the day). */
@@ -96,20 +114,71 @@ function ExNumberLink({ x }: { x: ExtraSale }) {
 
 function ExtraSaleRow({ x }: { x: ExtraSale }) {
   const services = x.serviceItems ?? [];
+  const status = approvalStatusOf(x);
+  // Pending: the whole row is red and the EX number carries a red lock. Declined: grey. Neither can be opened.
+  const unverified = status === "pending";
+  const declined = status === "declined";
+  const tdc = unverified
+    ? tdClass.replace("border-slate-100", "border-red-200").replace("text-slate-700", "text-red-700")
+    : declined
+      ? tdClass.replace("text-slate-700", "text-slate-400")
+      : tdClass;
   return (
-    <tr className="hover:bg-orange-50/50">
-      <td className={`${tdClass} whitespace-nowrap`}>
-        <ExNumberLink x={x} />
+    <tr
+      className={unverified ? "bg-red-50" : declined ? "bg-slate-50" : "hover:bg-orange-50/50"}
+      title={
+        unverified
+          ? "Pending — waiting for the Super Admin's approval"
+          : declined
+            ? "Declined by the Super Admin"
+            : undefined
+      }
+    >
+      <td className={`${tdc} whitespace-nowrap`}>
+        <div className="flex items-center gap-1.5">
+          {unverified && (
+            <span title="Pending approval" className="inline-flex shrink-0">
+              <Lock className="h-3.5 w-3.5 text-red-600" aria-label="Pending approval" />
+            </span>
+          )}
+          {declined && (
+            <span title="Declined" className="inline-flex shrink-0">
+              <Ban className="h-3.5 w-3.5 text-slate-400" aria-label="Declined" />
+            </span>
+          )}
+          {status === "approved" ? (
+            <ExNumberLink x={x} />
+          ) : (
+            // Not approved → not clickable.
+            <span
+              className={`font-semibold ${unverified ? "text-red-700" : "text-slate-400 line-through"} cursor-not-allowed`}
+              title={unverified ? "Available once the Super Admin approves" : "Declined — cannot be opened"}
+            >
+              {x.exNumber}
+            </span>
+          )}
+        </div>
+        {unverified && (
+          <div className="mt-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-red-600">Pending approval</div>
+        )}
+        {declined && (
+          <div
+            className="mt-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500"
+            title={x.declineReason ? `Reason: ${x.declineReason}` : undefined}
+          >
+            Declined
+          </div>
+        )}
       </td>
-      <td className={`${tdClass} whitespace-nowrap`}>{x.qtNumber || <Dash />}</td>
-      <td className={tdClass}>{x.companyName || <Dash />}</td>
-      <td className={`${tdClass} whitespace-nowrap`}>{fmtDate(x.serviceDate)}</td>
-      <td className={tdClass}>{x.paxGroupName || <Dash />}</td>
-      <td className={`${tdClass} whitespace-nowrap`}>{x.fileNumber || <Dash />}</td>
-      <td className={tdClass}>{x.agentName || <Dash />}</td>
-      <td className={tdClass}>{x.tourLeader || <Dash />}</td>
-      <td className={`${tdClass} text-center`}>{x.paxCount ?? <Dash />}</td>
-      <td className={tdClass}>
+      <td className={`${tdc} whitespace-nowrap`}>{x.qtNumber || <Dash />}</td>
+      <td className={tdc}>{x.companyName || <Dash />}</td>
+      <td className={`${tdc} whitespace-nowrap`}>{fmtDate(x.serviceDate)}</td>
+      <td className={tdc}>{x.paxGroupName || <Dash />}</td>
+      <td className={`${tdc} whitespace-nowrap`}>{x.fileNumber || <Dash />}</td>
+      <td className={tdc}>{x.agentName || <Dash />}</td>
+      <td className={tdc}>{x.tourLeader || <Dash />}</td>
+      <td className={`${tdc} text-center`}>{x.paxCount ?? <Dash />}</td>
+      <td className={tdc}>
         {services.length === 0 ? (
           <Dash />
         ) : (
@@ -120,14 +189,30 @@ function ExtraSaleRow({ x }: { x: ExtraSale }) {
           </div>
         )}
       </td>
-      <td className={`${tdClass} whitespace-nowrap`}>
+      <td className={`${tdc} whitespace-nowrap`}>
         {money(x.unitPrice, x.currency)}
-        <span className="ml-1 text-[11px] text-slate-400">{x.priceBasis === "per_person" ? "/ person" : "total"}</span>
+        <span className={`ml-1 text-[11px] ${unverified ? "text-red-400" : "text-slate-400"}`}>{x.priceBasis === "per_person" ? "/ person" : "total"}</span>
       </td>
-      <td className={`${tdClass} whitespace-nowrap font-semibold text-slate-900`}>{money(x.totalAmount, x.currency)}</td>
-      <td className={tdClass}>
+      <td className={`${tdc} whitespace-nowrap font-semibold ${unverified || declined ? "" : "text-slate-900"}`}>{money(x.totalAmount, x.currency)}</td>
+      <td className={tdc}>{x.paymentCollectionBy || <Dash />}</td>
+      {SHOW_HIDDEN_PAYMENT_FIELDS && <td className={tdc}>{x.allowancePayable || <Dash />}</td>}
+      {SHOW_HIDDEN_PAYMENT_FIELDS && (
+        <td className={`${tdc} whitespace-nowrap`}>
+          {x.allowancePaidDate ? fmtDate(x.allowancePaidDate) : <Dash />}
+        </td>
+      )}
+      <td className={`${tdc} whitespace-nowrap`}>
+        {x.commissionPayable != null ? money(x.commissionPayable, x.currency) : <Dash />}
+      </td>
+      {SHOW_HIDDEN_PAYMENT_FIELDS && (
+        <td className={`${tdc} whitespace-nowrap`}>
+          {x.commissionPayableDate ? fmtDate(x.commissionPayableDate) : <Dash />}
+        </td>
+      )}
+      <td className={tdc}>{x.commissionTourLeader || <Dash />}</td>
+      <td className={tdc}>
         <div>{x.createdByName || <Dash />}</div>
-        <div className="text-[11px] text-slate-400">{fmtCreated(x.createdAt)}</div>
+        <div className={`text-[11px] ${unverified ? "text-red-400" : "text-slate-400"}`}>{fmtCreated(x.createdAt)}</div>
       </td>
     </tr>
   );
@@ -139,6 +224,7 @@ export default function ExtraSalesPage() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [year, setYear] = useState("all");
+  const [status, setStatus] = useState<ExtraSaleStatusFilter>("all");
   const [page, setPage] = useState(1);
 
   // Search as the user types, without firing a request for every keystroke.
@@ -157,11 +243,12 @@ export default function ExtraSalesPage() {
   });
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ["extra-sales", "list", { search, year, page }],
+    queryKey: ["extra-sales", "list", { search, year, status, page }],
     queryFn: () =>
       extraSalesApi.list({
         search: search || undefined,
         year: year === "all" ? undefined : Number(year),
+        status,
         page,
         limit: PAGE_SIZE,
       }),
@@ -171,7 +258,7 @@ export default function ExtraSalesPage() {
 
   const rows = data?.data ?? [];
   const meta = data?.meta;
-  const filtersActive = !!search || year !== "all";
+  const filtersActive = !!search || year !== "all" || status !== "all";
 
   return (
     <div className="p-4 md:p-6">
@@ -234,6 +321,32 @@ export default function ExtraSalesPage() {
         </div>
       </div>
 
+      {/* Status filter — declined extra sales are hidden from "All" and only show under "Declined". */}
+      <div className="mb-3 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter by status">
+        {STATUS_FILTERS.map((f) => {
+          const active = status === f.value;
+          return (
+            <button
+              key={f.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                setStatus(f.value);
+                setPage(1);
+              }}
+              className={`h-8 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                active
+                  ? "border-orange-500 bg-orange-500 text-white"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {f.label}
+            </button>
+          );
+        })}
+      </div>
+
       {isLoading ? (
         <div className="flex items-center justify-center gap-2 py-24 text-sm text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading extra sales…
@@ -249,7 +362,7 @@ export default function ExtraSalesPage() {
       ) : (
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1500px] border-collapse">
+            <table className={`w-full border-collapse ${SHOW_HIDDEN_PAYMENT_FIELDS ? "min-w-[2400px]" : "min-w-[2000px]"}`}>
               <thead>
                 <tr>
                   <th className={thClass}>EX No</th>
@@ -264,6 +377,12 @@ export default function ExtraSalesPage() {
                   <th className={thClass}>Service</th>
                   <th className={thClass}>Price</th>
                   <th className={thClass}>Total</th>
+                  <th className={thClass}>Payment Collection By</th>
+                  {SHOW_HIDDEN_PAYMENT_FIELDS && <th className={thClass}>Allowance Payable</th>}
+                  {SHOW_HIDDEN_PAYMENT_FIELDS && <th className={thClass}>Allowance Date Paid</th>}
+                  <th className={thClass}>Commission Payable</th>
+                  {SHOW_HIDDEN_PAYMENT_FIELDS && <th className={thClass}>Commission Payable Date</th>}
+                  <th className={thClass}>Commission Payable TL</th>
                   <th className={thClass}>Created By</th>
                 </tr>
               </thead>

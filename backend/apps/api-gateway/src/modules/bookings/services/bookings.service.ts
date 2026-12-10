@@ -19,6 +19,8 @@ import { combineBookingItineraryDays, applyDeletedDayNumbers } from '../utils/bo
 import { canonicalizeLegacyNights } from '../utils/booking-legacy-nights.util';
 import { remapPackageOffsets } from '../utils/booking-additional.util';
 import { paxNameFields } from '../utils/pax-name.util';
+import { BookingEditLog } from '../entities/booking-edit-log.entity';
+import { BookingEditSnapshot, EditLogEntry, buildEditLogSections, editLogHeadline, editSnapshotOf } from '../utils/booking-edit-log.util';
 import { BookingPdfService } from './booking-pdf.service';
 import { BookingItineraryPdfService, BookingPdfOverrides, BookingBodyDetailLevel } from './booking-itinerary-pdf.service';
 import type { BodyDetailLevel } from '../../itinerary/services/itinerary-pdf.service';
@@ -1194,6 +1196,9 @@ export class BookingsService {
     await this.assertCanEdit(booking, currentUser);
     this.assertNotLocked(booking);
 
+    // Edit Logs: the booking exactly as it was before this save (a detached copy), compared after the save.
+    const editLogBefore = editSnapshotOf(booking);
+
     // Capture the pre-edit costing as `originalCosting` the FIRST time this
     // booking is ever updated with a new costing snapshot — never again
     // after that. This is what makes the Edit page's "Original vs Updated"
@@ -1370,10 +1375,68 @@ export class BookingsService {
     Object.assign(booking, restDto);
     const saved = await this.bookingRepository.save(booking);
 
+    // Best effort: a failure to write the log never fails or undoes the save.
+    await this.recordEditLog(saved.id, editLogBefore, editSnapshotOf(saved), currentUser);
+
     if (BookingsService.paxRoomChanged(paxRoomBefore, BookingsService.paxRoomSnapshot(saved))) {
       await this.resetConfirmedStatusesAfterPaxChange(saved, currentUser?.id ?? null);
     }
     return arrangementRebuilt ? this.regeneratePdfHtml(saved.id, currentUser) : saved;
+  }
+
+  // ── Edit Logs ───────────────────────────────────────────────────────────────
+
+  /**
+   * Stores what one save of the Edit page changed (before → after). Nothing is stored when the save changed
+   * nothing readable. Never throws: the booking is already saved at this point.
+   */
+  private async recordEditLog(
+    bookingId: string,
+    before: BookingEditSnapshot,
+    after: BookingEditSnapshot,
+    currentUser?: RequestUser,
+  ): Promise<void> {
+    try {
+      const sections = buildEditLogSections(before, after);
+      if (!sections.length) return;
+      const manager = this.bookingRepository.manager;
+      await manager.getRepository(BookingEditLog).insert({
+        bookingId,
+        headline: editLogHeadline(sections),
+        sections,
+        createdBy: currentUser?.id ?? null,
+        createdByName: await this.editLogUserName(manager, currentUser),
+      });
+    } catch (e: any) {
+      this.logger.warn(`Edit log for booking ${bookingId} could not be saved: ${e?.message ?? e}`);
+    }
+  }
+
+  private async editLogUserName(manager: EntityManager, user?: RequestUser): Promise<string | null> {
+    if (!user) return null;
+    const direct = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+    if (direct) return direct;
+    try {
+      const u = await manager.findOne(User, { where: { id: user.id } });
+      const name = [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim();
+      if (name) return name;
+    } catch { /* fall through to email */ }
+    return user.email ?? null;
+  }
+
+  /** Edit Logs of a booking, newest first. Read-only; empty until the booking is first edited on the Edit page. */
+  async editLogs(bookingId: string): Promise<EditLogEntry[]> {
+    const rows = await this.bookingRepository.manager.getRepository(BookingEditLog).find({
+      where: { bookingId },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
+      createdByName: r.createdByName ?? null,
+      headline: r.headline,
+      sections: Array.isArray(r.sections) ? r.sections : [],
+    }));
   }
 
   // ── Pax / room changes → every confirmed service goes back to Pending ───────

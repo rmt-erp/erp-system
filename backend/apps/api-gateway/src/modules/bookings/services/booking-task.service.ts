@@ -173,6 +173,10 @@ const excerpt = (text: string, max = 140) => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
+/** The only person who may delete tasks from "My Tasks" (compared case-insensitively — see removeMine). */
+const TASK_DELETE_ALLOWED_NAME = 'suraj devkota';
+const normalizePersonName = (v: string) => v.toLowerCase().replace(/\s+/g, ' ').trim();
+
 const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
   (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || u?.email || null;
 
@@ -1013,6 +1017,25 @@ export class BookingTaskService {
     this.assertCanManage(task, user);
     await this.repo.remove(task);
     return { success: true };
+  }
+
+  /**
+   * "My Tasks" delete (single or many). Only the one person named in TASK_DELETE_ALLOWED_NAME may use it
+   * (matched on first + last name, case-insensitive, extra spaces ignored), and only on tasks he is on himself —
+   * created by him or assigned to him by name. Anything else in `ids` (someone else's task, a department-shared
+   * task, an unknown id) is skipped, never deleted. Chat thread + seen-marks go with the task (FK cascade).
+   */
+  async removeMine(ids: string[], user?: RequestUser | null): Promise<{ deleted: number; skipped: number }> {
+    if (!user?.id) throw new ForbiddenException('You are not allowed to delete tasks');
+    const row = await this.userRepo.findOne({ where: { id: user.id }, select: ['id', 'firstName', 'lastName'] });
+    const name = normalizePersonName(`${row?.firstName ?? ''} ${row?.lastName ?? ''}`);
+    if (name !== TASK_DELETE_ALLOWED_NAME) throw new ForbiddenException('You are not allowed to delete tasks');
+
+    const unique = [...new Set(ids)];
+    const tasks = await this.repo.find({ where: { id: In(unique) } });
+    const mine = tasks.filter((t) => this.participantIds(t).has(user.id));
+    if (mine.length) await this.repo.remove(mine);
+    return { deleted: mine.length, skipped: unique.length - mine.length };
   }
 
   /** Roll-up used by the booking detail header/tab badge — e.g. "3/7 tasks done". */
