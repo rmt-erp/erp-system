@@ -31,7 +31,7 @@ import { AmendBookingButton } from '../components/AmendBookingButton';
 import { AdditionalBookingButton } from '../components/AdditionalBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
 import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
-import { BookingAmendmentLogs } from '../components/BookingAmendmentLogs';
+import { BookingLogsPanel } from '../components/BookingEditLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { hasBookingRef } from '@/lib/booking-ref';
@@ -78,7 +78,8 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
 // booking was made from) and 'Invoice' (costing + payment history) are new.
 // 'Memo' sits right after Communication: titled, dated notes kept against the booking.
 const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communication', 'Memo'] as const;
-// Only shown once the booking has been amended (see the revisions query below).
+// Version history of the booking. Visible to everyone who can open the booking, on every booking
+// (it shows an empty state until the booking is first amended).
 const AMENDMENTS_TAB = 'Amendments' as const;
 // Amendment Logs: what every amendment changed, before → after. Visible to everyone, on every booking.
 const AMENDMENT_LOGS_TAB = 'Amendment Logs' as const;
@@ -123,6 +124,8 @@ export default function BookingDetailPage() {
       : linkedTab === 'ticketing' ? TICKETING_TAB
       : linkedTab === 'finance' ? FINANCE_TAB
       : linkedTab === 'amendment-logs' ? AMENDMENT_LOGS_TAB
+      : linkedTab === 'edit-logs' ? AMENDMENT_LOGS_TAB
+      : linkedTab === 'amendments' ? AMENDMENTS_TAB
       : null;
   const [activeTab, setActiveTab] = useState<Tab>(linkedTabName ?? 'Pax Detail');
   useEffect(() => {
@@ -270,7 +273,7 @@ export default function BookingDetailPage() {
     ...(canWorkTicketing ? [TICKETING_TAB] : []),
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
     ...(canViewFinance && !isBlock ? [FINANCE_TAB] : []),
-    ...(revisions.length > 0 ? [AMENDMENTS_TAB] : []),
+    AMENDMENTS_TAB,
     AMENDMENT_LOGS_TAB,
   ];
 
@@ -690,8 +693,8 @@ export default function BookingDetailPage() {
         {currentTab === AMENDMENT_LOGS_TAB && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Amendment Logs</h1>
-            <p className="text-slate-500 text-sm mb-6">Every amendment of this booking, latest first: what was changed — itinerary, pax details, travel dates or pricing — what it was before and what it is now.</p>
-            <BookingAmendmentLogs bookingId={booking.id} />
+            <p className="text-slate-500 text-sm mb-6">Every amendment and every edit of this booking, latest first: what was changed — itinerary, pax details, travel dates, pricing or booking details — what it was before and what it is now.</p>
+            <BookingLogsPanel bookingId={booking.id} initialView={linkedTab === 'edit-logs' ? 'edits' : 'amendments'} />
           </div>
         )}
 

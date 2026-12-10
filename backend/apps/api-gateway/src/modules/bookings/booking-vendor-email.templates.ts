@@ -193,7 +193,7 @@ const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
   subject: 'Preliminary Booking {{fileAndReference}}',
   bodyHtml: `<p>Dear Team,</p>
 <p>Namaste and Warm Greeting from {{agentCompany}}!</p>
-<p>Please kindly herewith find the Preliminary booking for the captioned group as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
+<p>Please kindly herewith find the Preliminary booking for the captioned group at {{vendorName}} as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
 {{groupDetails}}
 {{packageServices}}
 <p>Please do not hesitate to contact us or write to us should you require more information. You may call us in our office numbers during office hours or in case of emergency, please do not hesitate to contact us at mobile numbers given below:</p>
@@ -227,7 +227,7 @@ const STAY_FINAL_TEMPLATE: BuiltInVendorTemplate = {
   subject: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].subject,
   bodyHtml: `<p>Dear Team,</p>
 <p>Namaste and Warm Greeting from {{agentCompany}}!</p>
-<p>Please kindly herewith find the final booking for the captioned group as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
+<p>Please kindly herewith find the final booking for the captioned group at {{vendorName}} as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
 {{groupDetails}}
 {{packageServices}}
 <p><strong>Mode of Payment: Bill to Company Name {{agentCompany}}.</strong></p>

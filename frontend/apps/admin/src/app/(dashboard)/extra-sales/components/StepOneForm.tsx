@@ -13,6 +13,7 @@ import {
   serviceDateWarning,
   summarizeServiceDays,
   tourLeaderFromBooking,
+  tourLeaderOptionsFromBooking,
   validateStepOne,
   yearChoices,
   type ExtraSaleFormState,
@@ -49,6 +50,9 @@ function Field({
 /**
  * Step 1 of Create Extra Sale: year, QT booking (optional), company, service date, pax / group name, file,
  * agent, tour leader, pax count, service type and the price. "Proceed" is handed to the parent (step 2).
+ *
+ * `readOnly` is the Super Admin's verification view: the saved extra sale is shown exactly as saved and nothing can be
+ * changed, and Proceed is never blocked by the "complete these" checks.
  */
 export function StepOneForm({
   form,
@@ -57,6 +61,7 @@ export function StepOneForm({
   lookupsLoading,
   lookupsError,
   onProceed,
+  readOnly = false,
 }: {
   form: ExtraSaleFormState;
   setForm: React.Dispatch<React.SetStateAction<ExtraSaleFormState>>;
@@ -64,6 +69,7 @@ export function StepOneForm({
   lookupsLoading: boolean;
   lookupsError: boolean;
   onProceed: () => void;
+  readOnly?: boolean;
 }) {
   const [attempted, setAttempted] = useState(false);
   const set = <K extends keyof ExtraSaleFormState>(key: K, value: ExtraSaleFormState[K]) =>
@@ -73,16 +79,24 @@ export function StepOneForm({
   const missing = useMemo(() => validateStepOne(form), [form]);
   const dateWarning = serviceDateWarning(form.serviceDate, booking);
 
+  // When the booking's agent belongs to a company, the Company dropdown only offers that company's brands.
+  const agentBrandIds = booking?.agentBrandIds ?? [];
+  const companyFromAgent = agentBrandIds.length > 0;
+  const companyLocked = agentBrandIds.length === 1;
+
   // Brands grouped under their legal company, like Settings → Company / Brands.
   const brandGroups = useMemo(() => {
     const groups = new Map<string, { label: string; brands: { id: string; name: string }[] }>();
+    // Read-only: list every brand, so the company the extra sale was saved with is always shown.
+    const allowed = !readOnly && booking?.agentBrandIds?.length ? new Set(booking.agentBrandIds) : null;
     for (const b of lookups?.brands ?? []) {
+      if (allowed && !allowed.has(b.id)) continue;
       const g = groups.get(b.companyId) ?? { label: b.companyName ?? "Other", brands: [] };
       g.brands.push({ id: b.id, name: b.name });
       groups.set(b.companyId, g);
     }
     return [...groups.values()];
-  }, [lookups]);
+  }, [lookups, booking, readOnly]);
 
   const pickBooking = (b: ExtraSaleBookingDetail) =>
     setForm((f) => ({
@@ -93,6 +107,10 @@ export function StepOneForm({
       agentName: b.agentName ?? "",
       tourLeader: tourLeaderFromBooking(b),
       paxCount: b.paxSize > 0 ? String(b.paxSize) : "",
+      // Company: the brand of the company the booking's agent belongs to (left as it was when the agent has none).
+      brandId: b.agentBrandId ?? f.brandId,
+      // Pax / group member name: the booking's file name (left as typed when the booking has no file name).
+      paxGroupName: b.fileName ?? f.paxGroupName,
     }));
 
   const clearBooking = () =>
@@ -104,17 +122,23 @@ export function StepOneForm({
       agentName: "",
       tourLeader: NO_TOUR_LEADER,
       paxCount: "",
+      // Only undo what was pulled from the booking; anything the user changed afterwards stays.
+      brandId: f.booking?.agentBrandId && f.brandId === f.booking.agentBrandId ? "" : f.brandId,
+      paxGroupName: f.booking?.fileName && f.paxGroupName === f.booking.fileName ? "" : f.paxGroupName,
     }));
 
   const agentLocked = !!booking?.agentName;
   const fileLocked = !!booking?.fileName;
-  const tourLeaderOptions = booking
-    ? [...new Set([NO_TOUR_LEADER, tourLeaderFromBooking(booking)])]
-    : [NO_TOUR_LEADER, ...(lookups?.guides ?? [])];
+  // The tour leader is ALWAYS editable. A booking only pre-fills it (and its own leaders are listed first); the user can
+  // still pick anyone from Inventory, "None", or type a name that is not in the list.
+  const tourLeaderOptions = useMemo(() => {
+    const fromBooking = booking ? tourLeaderOptionsFromBooking(booking) : [];
+    return [...new Set([...fromBooking, NO_TOUR_LEADER, ...(lookups?.guides ?? [])].filter(Boolean))];
+  }, [booking, lookups]);
 
   const proceed = () => {
     setAttempted(true);
-    if (missing.length === 0) onProceed();
+    if (readOnly || missing.length === 0) onProceed();
   };
 
   return (
@@ -125,6 +149,8 @@ export function StepOneForm({
         </p>
       )}
 
+      {/* A disabled fieldset switches off every input and button inside it — the read-only (verification) view. */}
+      <fieldset disabled={readOnly} className="m-0 min-w-0 border-0 p-0">
       <div className="grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2">
         <Field label="Year">
           <select
@@ -145,7 +171,7 @@ export function StepOneForm({
           optional
           hint={
             booking
-              ? "Company, file, agent, tour leader and pax are pulled from this booking."
+              ? "Company (from the agent), pax / group name, file, agent, tour leader and pax are pulled from this booking."
               : "Pick a booking to pull its details, or leave empty to fill them in yourself."
           }
         >
@@ -159,12 +185,23 @@ export function StepOneForm({
           />
         </Field>
 
-        <Field label="Company">
+        <Field
+          label="Company"
+          hint={
+            companyFromAgent
+              ? companyLocked
+                ? `Taken from the agent's company${booking?.agentCompanyName ? ` (${booking.agentCompanyName})` : ""}.`
+                : `From the agent's company${booking?.agentCompanyName ? ` (${booking.agentCompanyName})` : ""} — choose the brand.`
+              : booking
+                ? "The booking's agent has no company set — choose one."
+                : undefined
+          }
+        >
           <select
             value={form.brandId}
             onChange={(e) => set("brandId", e.target.value)}
             className={controlClass}
-            disabled={lookupsLoading}
+            disabled={lookupsLoading || companyLocked}
           >
             <option value="">{lookupsLoading ? "Loading…" : "Select a company"}</option>
             {brandGroups.map((g) => (
@@ -200,7 +237,17 @@ export function StepOneForm({
         <Field
           label="Pax / group member name"
           hint={
-            booking?.customerName && form.paxGroupName.trim() !== booking.customerName ? (
+            booking?.fileName && form.paxGroupName.trim() === booking.fileName ? (
+              "Taken from the file name."
+            ) : booking?.fileName ? (
+              <button
+                type="button"
+                onClick={() => set("paxGroupName", booking.fileName ?? "")}
+                className="text-orange-600 hover:underline"
+              >
+                Use the file name “{booking.fileName}”
+              </button>
+            ) : booking?.customerName && form.paxGroupName.trim() !== booking.customerName ? (
               <button
                 type="button"
                 onClick={() => set("paxGroupName", booking.customerName ?? "")}
@@ -261,20 +308,32 @@ export function StepOneForm({
 
         <Field
           label="Group / tour leader"
-          hint={booking ? "Taken from the booking." : undefined}
+          hint={
+            booking
+              ? "Pre-filled from the booking — you can change it: pick from the list or type a name."
+              : "Pick from the list or type a name."
+          }
         >
-          <select
+          {/* A text box with suggestions: always editable, even when the booking already has a tour leader. */}
+          <input
+            list="extra-sale-tour-leaders"
             value={form.tourLeader}
             onChange={(e) => set("tourLeader", e.target.value)}
-            disabled={!!booking}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={() => {
+              // Never leave it empty — an empty tour leader means None.
+              if (!form.tourLeader.trim()) set("tourLeader", NO_TOUR_LEADER);
+            }}
             className={controlClass}
-          >
+            maxLength={255}
+            autoComplete="off"
+            placeholder="None"
+          />
+          <datalist id="extra-sale-tour-leaders">
             {tourLeaderOptions.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
+              <option key={n} value={n} />
             ))}
-          </select>
+          </datalist>
         </Field>
 
         <Field label="Pax count" optional hint={booking ? "Taken from the booking." : undefined}>
@@ -349,8 +408,9 @@ export function StepOneForm({
           />
         </Field>
       </div>
+      </fieldset>
 
-      {attempted && missing.length > 0 && (
+      {!readOnly && attempted && missing.length > 0 && (
         <div role="alert" className="mt-5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           <p className="font-semibold">Complete these before you proceed:</p>
           <ul className="mt-1 list-disc pl-5">

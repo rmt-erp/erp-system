@@ -65,6 +65,7 @@ import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
 import { AmendTaskForm } from "./AmendTaskModal";
 import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
 import { SectionGuideEmailButton } from "./SectionGuideEmailButton";
+import { TourLeaderDatalist, TourLeaderInput, TourLeaderRoleLabel, useBookingTourLeaders } from "./TourLeaderFields";
 import type { VendorEmailSection } from "@/lib/api/BookingVendorEmailApi";
 import { SectionTaskCallout } from "./SectionTaskCallout";
 
@@ -2429,6 +2430,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
 
+  // Tour leaders typed into the Guide column: when the booking's itinerary includes a tour leader, every day of the MAIN
+  // itinerary gets one typeable field per tour leader (see TourLeaderFields). 0 = none → nothing is added to the column.
+  const tourLeaders = useBookingTourLeaders(bookingId, sections.guide && itineraryScope === "main");
+  const tourLeaderCount = sections.guide && itineraryScope === "main" ? tourLeaders.count : 0;
+
   // Every active road captain in the inventory (Transport → Road Captain dropdown).
   const {
     data: roadCaptains = [],
@@ -4088,18 +4094,21 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     <>
                   {/* Guide: Guide Role · Guide · Guide Status */}
                   <td className={tdc("guide", odd, "min-w-[150px]", true)}>
-                    {row.guide.length === 0 ? (
+                    {row.guide.length === 0 && tourLeaderCount === 0 ? (
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
                         {row.guide.map((item, i) => (
                           <div key={i} className={SLOT}><GuideRoleCell item={item} /></div>
                         ))}
+                        {Array.from({ length: tourLeaderCount }).map((_, t) => (
+                          <div key={`tl-${t}`} className={SLOT}><TourLeaderRoleLabel slot={t} count={tourLeaderCount} /></div>
+                        ))}
                       </div>
                     )}
                   </td>
                   <td className={tdc("guide", odd, "min-w-[200px]")}>
-                    {row.guide.length === 0 ? (
+                    {row.guide.length === 0 && tourLeaderCount === 0 ? (
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
@@ -4129,6 +4138,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             </div>
                           );
                         })}
+                        {Array.from({ length: tourLeaderCount }).map((_, t) => (
+                          <div key={`tl-${t}`} className={SLOT}>
+                            <TourLeaderInput
+                              bookingId={bookingId}
+                              dayNumber={row.dayNumber}
+                              slot={t}
+                              savedName={tourLeaders.assignments[String(row.dayNumber)]?.[t] ?? ""}
+                              canEdit={canEditGuide}
+                            />
+                          </div>
+                        ))}
                       </div>
                     )}
                   </td>
@@ -4389,6 +4409,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
           </tbody>
         </table>
       </DualScrollbar>
+
+      {tourLeaderCount > 0 && <TourLeaderDatalist bookingId={bookingId} guides={guides} />}
 
       {guidesError && (
         <div className="text-center text-xs text-rose-500 py-1">

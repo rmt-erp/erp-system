@@ -361,6 +361,15 @@ export class Booking {
     @Column({ name: 'deleted_day_numbers', type: 'jsonb', default: [] })
     deletedDayNumbers: number[];
 
+    /**
+     * The tour leader(s) the office typed in on the Itinerary table's Guide column — only for a booking whose itinerary
+     * includes a tour leader (Itinerary → "Tour leader", with its count). Keyed by the itinerary day number; each value is
+     * one name per tour leader slot, in order ('' = nobody typed yet): `{ "1": ["Ram Thapa", ""], "2": ["Ram Thapa", ""] }`.
+     * Free text on purpose: a name picked from the Inventory guides and a name that is not in the Inventory are stored alike.
+     */
+    @Column({ name: 'tour_leader_assignments', type: 'jsonb', default: {} })
+    tourLeaderAssignments: Record<string, string[]>;
+
     @Column({ name: 'total_amount', type: 'decimal', precision: 12, scale: 2, default: 0 })
     totalAmount: number;
 

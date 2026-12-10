@@ -486,7 +486,7 @@ export class ItineraryController {
 
   @Post(':id/images')
   @RequirePermission('itinerary.edit')
-  @UseInterceptors(FileInterceptor('file', { storage, fileFilter: imageFilter, limits: { fileSize: 5 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { storage, fileFilter: imageFilter, limits: { fileSize: 15 * 1024 * 1024 } }))
   async uploadImage(
     @Param('id', ParseUUIDPipe) id: string,
     @UploadedFile() file: Express.Multer.File,

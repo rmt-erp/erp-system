@@ -417,7 +417,7 @@ export class BookingsController {
   @Post(':id/images')
   @ApiOperation({ summary: 'Upload an image for the itinerary PDF (cover image if dayNumber omitted)' })
   @RequirePermission('bookings.edit')
-  @UseInterceptors(FileInterceptor('file', { storage, fileFilter: imageFilter, limits: { fileSize: 5 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { storage, fileFilter: imageFilter, limits: { fileSize: 15 * 1024 * 1024 } }))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {

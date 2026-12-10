@@ -5,7 +5,7 @@ import { ArrowRight, CalendarDays, FileText, Receipt, Users, Wrench } from 'luci
 import { bookingApi, type AmendmentLogChange, type AmendmentLogEntry, type AmendmentLogSection } from '@/lib/api/bookingApi';
 import { formatWhen } from '@/lib/booking-revision-view';
 
-const AREA_ICON: Record<AmendmentLogSection['area'], typeof FileText> = {
+export const AREA_ICON: Record<AmendmentLogSection['area'], typeof FileText> = {
   itinerary: FileText,
   dates: CalendarDays,
   pax: Users,
@@ -13,7 +13,7 @@ const AREA_ICON: Record<AmendmentLogSection['area'], typeof FileText> = {
   other: Wrench,
 };
 
-const AREA_TONE: Record<AmendmentLogSection['area'], string> = {
+export const AREA_TONE: Record<AmendmentLogSection['area'], string> = {
   itinerary: 'bg-violet-50 text-violet-700 border-violet-200',
   dates: 'bg-sky-50 text-sky-700 border-sky-200',
   pax: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -22,7 +22,7 @@ const AREA_TONE: Record<AmendmentLogSection['area'], string> = {
 };
 
 /** One before → after row. A row with neither side is a plain note (older versions only stored text lines). */
-function ChangeRow({ change }: { change: AmendmentLogChange }) {
+export function ChangeRow({ change }: { change: AmendmentLogChange }) {
   const { label, before, after } = change;
   if (before === null && after === null) {
     return <li className="text-xs text-slate-600">{label}</li>;

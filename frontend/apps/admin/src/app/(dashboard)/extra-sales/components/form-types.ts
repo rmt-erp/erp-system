@@ -1,5 +1,6 @@
 import type {
   CreateExtraSalePayload,
+  ExtraSale,
   ExtraSaleBookingDetail,
   ExtraSalePriceBasis,
   ExtraSaleServiceItem,
@@ -48,11 +49,15 @@ export interface ExtraSaleFormState {
 
   // ── Step 2 (payment) — all optional. Amounts are text so the boxes can be empty; dates are yyyy-MM-dd. ──
   paymentCollectionBy: string;
+  /** The PERSON the allowance is payable to (a name, not an amount). Hidden for now — see SHOW_HIDDEN_PAYMENT_FIELDS. */
   allowancePayable: string;
   allowancePaidDate: string;
   commissionPayable: string;
   commissionPayableDate: string;
+  /** Starts as the tour leader picked in step 1 (see prepareStepTwo); the user may still choose another. */
   commissionTourLeader: string;
+  /** True once the user has chosen "Commission payable TL" by hand — from then on step 1 no longer changes it. */
+  commissionTourLeaderTouched: boolean;
 }
 
 export const NO_TOUR_LEADER = "None";
@@ -86,6 +91,7 @@ export function emptyFormState(): ExtraSaleFormState {
     commissionPayable: "",
     commissionPayableDate: "",
     commissionTourLeader: "",
+    commissionTourLeaderTouched: false,
   };
 }
 
@@ -131,10 +137,20 @@ export function yearChoices(): number[] {
   return [y - 1, y, y + 1, y + 2, y + 3];
 }
 
-/** The tour leader the form shows for a booking: its assigned leader, "Tour Leader" when none is assigned yet, else None. */
+/**
+ * The tour leaders a booking offers in the Group / tour leader dropdown: every assigned leader, "Tour Leader" when
+ * the booking has a leader but nobody is assigned yet, else just None.
+ */
+export function tourLeaderOptionsFromBooking(b: ExtraSaleBookingDetail): string[] {
+  if (!b.hasTourLeader) return [NO_TOUR_LEADER];
+  const names = [...new Set((b.tourLeaderNames ?? []).map((n) => n.trim()).filter(Boolean))];
+  if (names.length) return names;
+  return [b.tourLeaderName?.trim() || "Tour Leader"];
+}
+
+/** The tour leader the form selects first for a booking (the first of its tour leaders). */
 export function tourLeaderFromBooking(b: ExtraSaleBookingDetail): string {
-  if (!b.hasTourLeader) return NO_TOUR_LEADER;
-  return b.tourLeaderName?.trim() || "Tour Leader";
+  return tourLeaderOptionsFromBooking(b)[0];
 }
 
 /** Returns a warning text when the service date is outside the booking's trip dates, else null. Only warns — never blocks. */
@@ -180,21 +196,31 @@ export function validateStepOne(f: ExtraSaleFormState): string[] {
 // Step 2 (pax)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * "Commission payable TL" is pre-selected with the tour leader chosen in step 1 (nothing when step 1 says "None").
+ * It follows step 1 until the user picks someone by hand; after that their choice is kept.
+ */
+function withAutoCommissionTourLeader(f: ExtraSaleFormState): ExtraSaleFormState {
+  if (f.commissionTourLeaderTouched) return f;
+  const tl = f.tourLeader && f.tourLeader !== NO_TOUR_LEADER ? f.tourLeader : "";
+  return f.commissionTourLeader === tl ? f : { ...f, commissionTourLeader: tl };
+}
+
 /** Gets the pax data ready when step 2 opens: no booking pax assigned the first time, or one form per pax count. */
 export function prepareStepTwo(f: ExtraSaleFormState): ExtraSaleFormState {
   const key = f.booking?.id ?? "manual";
   const sameSource = key === f.paxSourceKey;
   if (f.booking) {
     const ids = f.booking.pax.map((p) => p.id);
-    return {
+    return withAutoCommissionTourLeader({
       ...f,
       paxSourceKey: key,
       selectedPaxIds: sameSource ? f.selectedPaxIds.filter((id) => ids.includes(id)) : [],
-    };
+    });
   }
   // No booking: as many forms as the pax count (1 when it was left empty). Typed details survive a change of count.
   const n = Math.max(1, Math.min(500, Math.floor(Number(f.paxCount)) || 1));
-  return { ...f, paxSourceKey: key, paxForms: resizePaxList(sameSource ? f.paxForms : [], n) };
+  return withAutoCommissionTourLeader({ ...f, paxSourceKey: key, paxForms: resizePaxList(sameSource ? f.paxForms : [], n) });
 }
 
 /** How many pax this extra sale is for. */
@@ -226,12 +252,10 @@ export function validateStepTwo(f: ExtraSaleFormState): string[] {
       if (!(p.paxName ?? "").trim()) missing.push(`Pax ${p.label || i + 1}: first name`);
     });
   }
-  for (const [label, value] of [
-    ["Allowance payable", f.allowancePayable],
-    ["Commission payable", f.commissionPayable],
-  ]) {
-    const n = Number(value);
-    if (value.trim() && !(n >= 0 && n <= 1_000_000_000)) missing.push(`${label} (a number, 0 or more)`);
+  // Allowance payable is a person's name (free text) — only the commission amount has to be a number.
+  const commission = Number(f.commissionPayable);
+  if (f.commissionPayable.trim() && !(commission >= 0 && commission <= 1_000_000_000)) {
+    missing.push("Commission payable (a number, 0 or more)");
   }
   return missing;
 }
@@ -263,7 +287,7 @@ export function buildCreatePayload(f: ExtraSaleFormState): CreateExtraSalePayloa
     price: Math.round(Number(f.price) * 100) / 100,
     review: f.review.trim() || undefined,
     paymentCollectionBy: f.paymentCollectionBy.trim() || undefined,
-    allowancePayable: optionalAmount(f.allowancePayable),
+    allowancePayable: f.allowancePayable.trim() || undefined,
     allowancePaidDate: f.allowancePaidDate || undefined,
     commissionPayable: optionalAmount(f.commissionPayable),
     commissionPayableDate: f.commissionPayableDate || undefined,
@@ -284,4 +308,57 @@ export function servedPaxNames(f: ExtraSaleFormState): string[] {
     return f.booking.pax.filter((p) => f.selectedPaxIds.includes(p.id)).map((p) => p.name);
   }
   return f.paxForms.map((p) => (p.paxName ?? "").trim()).filter(Boolean);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Verification (Super Admin): open a saved extra sale in the same form
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Turns a SAVED extra sale back into the form's state, so the Super Admin can look at it step by step in the very form it was
+ * created in. `booking` is the QT booking it is linked to (null when it has none, or when that booking can no longer be read).
+ */
+export function formFromExtraSale(sale: ExtraSale, booking: ExtraSaleBookingDetail | null): ExtraSaleFormState {
+  const base = emptyFormState();
+  const saved = (Array.isArray(sale.paxList) ? sale.paxList : []) as Record<string, unknown>[];
+  const date = (v: string | null | undefined) => (v ? String(v).slice(0, 10) : "");
+
+  // Booking-linked: the saved pax carry the booking pax ids. Otherwise they are the pax forms typed in step 2
+  // (a pax of a booking that can no longer be read is shown as a form too, using the name it was saved with).
+  const selectedPaxIds = booking ? saved.map((p) => String(p.id ?? "")).filter(Boolean) : [];
+  const paxForms = booking
+    ? []
+    : (saved.map((p) => ({ ...p, paxName: String(p.paxName ?? p.name ?? "") })) as unknown as BookingPaxDetail[]);
+
+  return {
+    ...base,
+    year: sale.year,
+    qtQuery: sale.qtNumber ?? "",
+    booking,
+    brandId: sale.brandId ?? "",
+    serviceDate: date(sale.serviceDate),
+    paxGroupName: sale.paxGroupName ?? "",
+    fileNumber: sale.fileNumber ?? "",
+    agentName: sale.agentName ?? "",
+    tourLeader: sale.tourLeader?.trim() || NO_TOUR_LEADER,
+    // Without a booking the number of forms follows the pax count, so it has to be the number of saved pax.
+    paxCount: booking ? (sale.paxCount != null ? String(sale.paxCount) : "") : String(Math.max(1, saved.length)),
+    serviceItems: Array.isArray(sale.serviceItems) ? sale.serviceItems : [],
+    serviceDays: (Array.isArray(sale.serviceDays) ? sale.serviceDays : []) as ItineraryDay[],
+    priceBasis: sale.priceBasis,
+    currency: sale.currency === "NPR" ? "NPR" : "USD",
+    price: sale.unitPrice != null ? String(sale.unitPrice) : "",
+    review: sale.review ?? "",
+    paxSourceKey: booking?.id ?? "manual",
+    selectedPaxIds,
+    paxForms,
+    paymentCollectionBy: sale.paymentCollectionBy ?? "",
+    allowancePayable: sale.allowancePayable ?? "",
+    allowancePaidDate: date(sale.allowancePaidDate),
+    commissionPayable: sale.commissionPayable != null ? String(sale.commissionPayable) : "",
+    commissionPayableDate: date(sale.commissionPayableDate),
+    commissionTourLeader: sale.commissionTourLeader ?? "",
+    // What was saved is shown as saved — step 1 must not overwrite it.
+    commissionTourLeaderTouched: true,
+  };
 }

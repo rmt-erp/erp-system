@@ -75,6 +75,9 @@ export interface MyTasksSummary {
 export const myTasksApi = {
   list: () => apiClient.get<MyTask[]>('/my-tasks').then((r) => r.data),
   summary: () => apiClient.get<MyTasksSummary>('/my-tasks/summary').then((r) => r.data),
+  /** Delete one or more of the signed-in user's own tasks (the API only allows this for one named user). */
+  deleteMany: (ids: string[]) =>
+    apiClient.post<{ deleted: number; skipped: number }>('/my-tasks/delete', { ids }).then((r) => r.data),
 };
 
 /**
