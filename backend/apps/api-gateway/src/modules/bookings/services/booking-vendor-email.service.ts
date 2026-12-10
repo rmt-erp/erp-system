@@ -49,6 +49,7 @@ import {
   buildStayDetailsHtml,
   buildStayPackageServicesHtml,
   buildStayGroupDetailsHtml,
+  buildStayServiceVoucherPrefill,
   escapeHtml,
   formatEmailDate,
   leftoverPlaceholders,
@@ -58,6 +59,7 @@ import {
   roomCodeOf,
   styleBareTables,
   type SalesContact,
+  type StayServiceVoucherPrefill,
   type TourLeaderInfo,
   type VendorEmailMergeFields,
 } from '../booking-vendor-email.templates';
@@ -136,6 +138,8 @@ export interface VendorEmailCompose {
   itineraryTitles: string[];
   /** Final booking only. `supported` = this section produces vouchers (hotels / transport). */
   vouchers: { supported: boolean; existing: { id: string; voucherNumber: string; dayNumber: number | null }[] };
+  /** Stay (hotel) emails only: what the Service Order Voucher of the final booking email is pre-filled with. null for other sections. */
+  voucherPrefill: StayServiceVoucherPrefill | null;
   /** The latest email already sent to this vendor on this booking — this one joins its thread (null = first email, starts a new thread). */
   replyTo: { sentAt: string; subject: string } | null;
   /** Earlier sends of any kind to this vendor on this booking, newest first. */
@@ -382,6 +386,29 @@ export class BookingVendorEmailService {
     // No room picked for the leader(s): one Single each.
     if (roomsByCode.size === 0) roomsByCode.set('SGL', count);
 
+    const person = await this.tourLeaderPersonFor(booking);
+    return {
+      count,
+      title: person?.title || 'Tour Leader',
+      name: person?.name ?? '',
+      contact: person?.contact ?? '',
+
+      rooms: [...roomsByCode.entries()].map(([code, qty]) => ({ code, count: qty })),
+    };
+  }
+
+  /**
+   * The booking's tour leader as a PERSON — the guide selected on the booking's Itinerary table for a leader role
+   * (CEO / Tour Leader / Escort …), with the phone number from Inventory → Guides. Unlike tourLeaderFor() this does not
+   * depend on the itinerary's "Tour leader" switch, so the Service Order Voucher and the Rooming List show the leader
+   * whenever one is chosen on the booking. null when the booking has no guide lines at all.
+   * `leaderRoleOnly` = only a guide line whose role is a leader (CEO / Tour Leader / Escort) counts — no fallback to
+   * another guide (a City Guide is not a tour leader).
+   */
+  private async tourLeaderPersonFor(
+    booking: Booking,
+    opts: { leaderRoleOnly?: boolean } = {},
+  ): Promise<{ title: string; name: string; contact: string } | null> {
     // The guide that was selected — same pairing the Itinerary table uses: the Nth guide line of a day goes with the
     // Nth guide status row of that day, and the row's supplier name is the person chosen (it starts out as the guide
     // SERVICE name, which does not count as a choice).
@@ -400,26 +427,41 @@ export class BookingVendorEmailService {
       });
     });
     const isLeaderRole = (p: { roleName: string }) => /leader|ceo|escort/i.test(p.roleName);
-    const pick =
-      picks.find((p) => isLeaderRole(p) && p.assigned) ??
-      picks.find(isLeaderRole) ??
-      picks.find((p) => p.assigned) ??
-      picks[0] ??
-      null;
+    const pick = opts.leaderRoleOnly
+      ? picks.find((p) => isLeaderRole(p) && p.assigned) ?? picks.find(isLeaderRole) ?? null
+      : picks.find((p) => isLeaderRole(p) && p.assigned) ??
+        picks.find(isLeaderRole) ??
+        picks.find((p) => p.assigned) ??
+        picks[0] ??
+        null;
 
     // The chosen person's record (Inventory → Guides): its role is the title when the guide line has none, and its
     // phone number follows the name on the Final email.
     const staff = pick?.assigned ? await this.guideStaffRepo.find().catch(() => [] as GuideStaffMember[]) : [];
     const member = pick?.assigned ? staff.find((s) => norm(s.guideName) === norm(pick.assigned)) : undefined;
-    const title = pick?.roleName || member?.roleName?.trim() || '';
+    if (!pick) return null;
+    const title = pick.roleName || member?.roleName?.trim() || '';
     return {
-      count,
-      title: title || 'Tour Leader',
-      name: pick?.assigned ?? '',
+      title,
+      name: pick.assigned ?? '',
       contact: member?.contactNumber?.trim() ?? '',
-
-      rooms: [...roomsByCode.entries()].map(([code, qty]) => ({ code, count: qty })),
     };
+  }
+
+  /**
+   * The booking's tour leader (name + phone) for the Service Order Voucher and the Rooming List.
+   *   - an itinerary of the booking has the "Tour leader" switch on → the same person the stay email names;
+   *   - otherwise → the guide chosen for a leader role (CEO / Tour Leader / Escort) on the Itinerary table, if any.
+   * { name: '', contact: '' } when nobody is chosen yet.
+   */
+  async bookingTourLeader(booking: Booking): Promise<{ name: string; contact: string }> {
+    const ids = [...new Set([...(booking.itineraryIds ?? []), ...(booking.itineraryId ? [booking.itineraryId] : [])])];
+    const itineraries = ids.length
+      ? await this.itineraryRepo.find({ where: { id: In(ids) }, select: ['id', 'hasTourLeader'] }).catch(() => [] as Itinerary[])
+      : [];
+    const hasLeader = itineraries.some((i) => i.hasTourLeader);
+    const person = await this.tourLeaderPersonFor(booking, { leaderRoleOnly: !hasLeader }).catch(() => null);
+    return { name: person?.name?.trim() ?? '', contact: person?.contact?.trim() ?? '' };
   }
 
   /** The sales members assigned to the booking's agent (Inventory → Agent → Sales Persons): name and phone. */
@@ -680,6 +722,8 @@ export class BookingVendorEmailService {
     ]);
     const agentCompanyPan = await this.agentCompanyPanFor(agentCompany, q.section);
     const stayExtras = await this.stayExtrasFor(booking, q.section, q.kind);
+    // Service Order Voucher (stay only): the booking's tour leader, whether or not the itinerary's "Tour leader" switch is on.
+    const voucherLeader = q.section === 'stay' ? await this.bookingTourLeader(booking).catch(() => null) : null;
     const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo, agentCompany, hasSignatureImage, {
       pnr,
       agentCompanyPan,
@@ -738,6 +782,18 @@ export class BookingVendorEmailService {
         supported: q.section === 'stay' || q.section === 'transport',
         existing: existingVouchers,
       },
+      voucherPrefill:
+        q.section === 'stay'
+          ? buildStayServiceVoucherPrefill(lines, {
+              bookingReference: qtRefNo || booking.bookingNumber || '',
+              tripCode: booking.bookingFileName?.trim() || booking.bookingNumber || '',
+              // Name of the Service Provider = the hotel this email goes to (not the agent).
+              serviceProvider: vendorInfo.name?.trim() || lines[0]?.vendorName?.trim() || '',
+              tourLeaderName: voucherLeader?.name || stayExtras.tourLeader?.name?.trim() || '',
+              paxCount: Math.max(0, Number(booking.paxSize) || 0),
+              agentCompany,
+            })
+          : null,
       replyTo: thread ? { sentAt: new Date(thread.last.sentAt).toISOString(), subject: thread.last.subject } : null,
       previous: previous.map((p) => ({ kind: p.kind, sentAt: new Date(p.sentAt).toISOString(), sentByName: p.sentByName })),
     };
@@ -788,12 +844,20 @@ export class BookingVendorEmailService {
     }
     const voucherNumbers = vouchers.map((v) => v.voucherNumber);
 
-    // Final booking of a HOTEL: the Rooming List (Excel) that the booking page's "Guest Lists" menu produces. It is built in the
-    // browser (same file as the download) and sent along with this request; only an .xlsx file is accepted here.
+    // Final booking of a HOTEL: files built in the browser and sent along with this request — the Rooming List (Excel) that the
+    // booking page's "Guest Lists" menu produces, and PDFs (the Service Order Voucher, invoices). Only a real .xlsx or .pdf is accepted.
     if (dto.kind === VendorEmailKind.FINAL && dto.section === 'stay') {
       for (const f of dto.extraAttachments ?? []) {
         const filename = (f.filename ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 120);
         const content = Buffer.from(f.contentBase64 ?? '', 'base64');
+        if (/\.pdf$/i.test(filename)) {
+          // A PDF starts with "%PDF".
+          if (content.length < 5 || content.length > 5 * 1024 * 1024 || content.subarray(0, 4).toString('latin1') !== '%PDF') {
+            throw new BadRequestException(`The attachment ${filename} is not a valid PDF file — nothing was sent.`);
+          }
+          attachments.push({ filename, content, contentType: 'application/pdf' });
+          continue;
+        }
         // An .xlsx is a zip file: it starts with "PK".
         if (!/\.xlsx$/i.test(filename) || content.length < 4 || content.length > 5 * 1024 * 1024 || content[0] !== 0x50 || content[1] !== 0x4b) {
           throw new BadRequestException('The rooming list attachment is not a valid Excel (.xlsx) file — nothing was sent.');

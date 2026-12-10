@@ -70,7 +70,7 @@ export interface VendorPackageService {
   /** Raw duration text from the vendor, e.g. "2N/3D"; '' when unknown. */
   duration: string;
   /** Day-by-day titles of the package (1-based `dayIndex`); `title` is '' when the day has no title of its own. */
-  days: { dayIndex: number; title: string }[];
+  days: { dayIndex: number; title: string; activities: string[] }[];
 }
 
 /** What one hotel stay needs for the "Booking details" table of the stay email. */
@@ -352,7 +352,20 @@ function packageServicesOf(h: any): VendorPackageService[] {
       return t && !isGenericDayTitle(t) ? t : '';
     });
     // Days are listed only when the package actually describes them; a package with no day list is just its name.
-    const days = listed.length === 0 ? [] : Array.from({ length: Math.max(packageSpanDays(pkg), listed.length) }, (_, i) => ({ dayIndex: i + 1, title: titles[i] ?? '' }));
+    // Each day also carries its content (the activity names inside that package day), shown on one line in the email.
+    const activitiesOf = (d: any): string[] =>
+      (Array.isArray(d?.activities) ? d.activities : [])
+        .map((s: any) => (typeof s === 'string' ? s : (s?.title ?? s?.name ?? '')))
+        .map((s: any) => String(s ?? '').trim())
+        .filter(Boolean);
+    const days =
+      listed.length === 0
+        ? []
+        : Array.from({ length: Math.max(packageSpanDays(pkg), listed.length) }, (_, i) => ({
+            dayIndex: i + 1,
+            title: titles[i] ?? '',
+            activities: activitiesOf(listed[i]),
+          }));
     out.push({ packageId: id, name, duration, days });
   }
   return out;

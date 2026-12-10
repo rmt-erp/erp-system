@@ -41,12 +41,36 @@ const ctx: any = {
 
 const preLine = (b: any) => collectVendorLines(b, 'stay').find((l) => l.nightKind === 'pre')!;
 
-describe('Pre night table + Finalize Booking', () => {
-  it('not finalized: the pre night table does not list the night at all', () => {
+// "Finalize Booking" is switched off for now: whether a night was finalized no longer decides if its table is listed, and
+// every row of the Pre / Post night tables carries the name of a group member.
+describe('Pre / Post night tables (Finalize Booking switched off)', () => {
+  it('not finalized: the night is listed, with only the rows that have a group member name', () => {
     const b = booking(hotel());
     expect(preLine(b).nightRooms).toHaveLength(2);
     const html = buildStayGroupDetailsHtml(collectVendorLines(b, 'stay'), ctx);
-    expect(html).not.toContain('Asha Rai');
+    expect(html).toContain('PRE NIGHT');
+    expect(html).toContain('Asha Rai');
+    expect(html).toContain('Binod Rai');
+    // The empty Single room has nobody in it → no row, no block.
+    expect(html).not.toContain('SINGLE');
+    expect(html).not.toContain('&nbsp;');
+    // Pax 3 is not staying this night.
+    expect(html).not.toContain('Chitra Rai');
+  });
+
+  it('a pax without a name (or an unknown pax id) gets no row', () => {
+    const b = booking(hotel({ _nightRooms: [{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['p1', 'p-unnamed', 'p-gone'] }] }));
+    const named: any = { ...ctx, paxNameById: new Map([['p1', 'Asha Rai'], ['p-unnamed', '   ']]) };
+    const html = buildStayGroupDetailsHtml(collectVendorLines(b, 'stay'), named);
+    expect(html).toContain('Asha Rai');
+    expect(html.match(/<tr>/g)).toHaveLength(3); // 2 header rows + 1 member row
+    expect(html).not.toContain('>Pax<');
+    expect(html).not.toContain('&nbsp;');
+  });
+
+  it('a room with no named member at all leaves out the whole table', () => {
+    const b = booking(hotel({ _nightRooms: [{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['p-gone'] }] }));
+    const html = buildStayGroupDetailsHtml(collectVendorLines(b, 'stay'), ctx);
     expect(html).not.toContain('PRE NIGHT');
   });
 
@@ -56,19 +80,30 @@ describe('Pre night table + Finalize Booking', () => {
     expect(html).not.toContain('PRE NIGHT');
   });
 
-  it('an older night without any room list keeps the old table', () => {
+  it('an older night without any room list keeps the old table (when the rooming list has named members)', () => {
     const { _nightRooms, ...old } = hotel() as any;
-    const html = buildStayGroupDetailsHtml(collectVendorLines(booking(old), 'stay'), ctx);
+    const withMembers: any = { ...ctx, membersByRoomType: new Map([['Twin', ['Asha Rai', 'Binod Rai']], ['Single', []]]) };
+    const html = buildStayGroupDetailsHtml(collectVendorLines(booking(old), 'stay'), withMembers);
     expect(html).toContain('PRE NIGHT');
+    expect(html).toContain('Asha Rai');
+    // The Single room type has no named member in the rooming list → no blank row for it.
+    expect(html).not.toContain('SINGLE');
+    expect(html).not.toContain('&nbsp;');
   });
 
-  it('finalized night shows, unfinalized post night next to it does not', () => {
+  it('an older night without any room list and without named members has no table', () => {
+    const { _nightRooms, ...old } = hotel() as any;
+    const html = buildStayGroupDetailsHtml(collectVendorLines(booking(old), 'stay'), ctx);
+    expect(html).not.toContain('PRE NIGHT');
+  });
+
+  it('pre and post nights are both listed, finalized or not', () => {
     const b = booking(withStayFinalized(hotel(), { id: 'u' }));
     b.itinerarySnapshot.push({ dayNumber: 4, _nightExtension: 'post', hotelSelections: [hotel({ _nightRooms: [{ roomNo: 1, roomTypeName: 'Twin', paxIds: ['p3'] }] })] });
     const html = buildStayGroupDetailsHtml(collectVendorLines(b, 'stay'), ctx);
     expect(html).toContain('PRE NIGHT');
-    expect(html).not.toContain('POST NIGHT');
-    expect(html).not.toContain('Chitra Rai');
+    expect(html).toContain('POST NIGHT');
+    expect(html).toContain('Chitra Rai');
   });
 
   it('finalized: only rooms with pax; pax 3 (not staying) has no row, empty room is gone', () => {

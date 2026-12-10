@@ -261,6 +261,14 @@ export class BookingFulfillmentController {
     return this.vendorEmailService.listVendors(booking, q.section, user ?? undefined);
   }
 
+  @Get('vendor-emails/tour-leader')
+  @ApiOperation({ summary: "The booking's tour leader (name + phone) — shown on the Rooming List / Guest Activity List" })
+  @RequirePermission('bookings.view')
+  async vendorEmailTourLeader(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.vendorEmailService.bookingTourLeader(booking);
+  }
+
   @Get('vendor-emails/compose')
   @ApiOperation({ summary: 'Pre-filled draft (To, CC, subject, body) of a preliminary / amendment / final email to one vendor' })
   @RequirePermission('bookings.view')

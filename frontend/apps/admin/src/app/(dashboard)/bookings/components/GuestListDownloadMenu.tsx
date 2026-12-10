@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BedDouble, ChevronDown, ClipboardList, Download, Loader2 } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { downloadGuestListExcel, type GuestListKind } from '@/lib/export/RoomingListExcel';
+import { bookingVendorEmailApi } from '@/lib/api/BookingVendorEmailApi';
 import { useToast } from '@/hooks/use-toast';
 
 /**
@@ -30,7 +31,9 @@ export function GuestListDownloadMenu({ booking }: { booking: Booking }) {
   const run = async (kind: GuestListKind) => {
     setBusy(kind);
     try {
-      await downloadGuestListExcel(kind, booking);
+      // Name of the TL / TL Contact Detail — the booking's tour leader. A failed lookup only leaves those two cells blank.
+      const tourLeader = await bookingVendorEmailApi.tourLeader(booking.id).catch(() => null);
+      await downloadGuestListExcel(kind, booking, tourLeader);
       setOpen(false);
     } catch (err) {
       console.error(err);
