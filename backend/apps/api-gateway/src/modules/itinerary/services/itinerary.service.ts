@@ -8,6 +8,7 @@ import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { Agent, SalesPerson } from '../../inventory/entities/inventory.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
+import { AiDayFillDto } from '../dto/ai-day-fill.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
 import {
   ItineraryPdfService,
@@ -246,7 +247,7 @@ export class ItineraryService {
       let cond = `(CAST(t.assignee_id AS text) = $1 OR t.assignees @> CAST($2 AS jsonb)`;
       if (departmentId) {
         params.push(JSON.stringify([departmentId]));
-        cond += ` OR (t.department_ids @> CAST($3 AS jsonb) AND (t.section IS NOT NULL OR (t.assignee_id IS NULL AND (t.assignees IS NULL OR t.assignees = CAST('[]' AS jsonb)))))`;
+        cond += ` OR (t.department_ids @> CAST($3 AS jsonb) AND (t.assignee_id IS NULL AND (t.assignees IS NULL OR t.assignees = CAST('[]' AS jsonb))))`;
       }
       cond += `)`;
       const rows: { id: string | null }[] = await this.repo.manager.query(
@@ -1703,6 +1704,20 @@ export class ItineraryService {
     await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
     const rephrased = await this.aiService.rephraseBodyHtml(bodyHtml, detailLevel, tone, mode);
     return { bodyHtml: rephrased };
+  }
+
+  /**
+   * "Fill page gaps" — new text for days of the Day by Day Itinerary that have empty space under them on their page
+   * (see dayGapFiller.ts in the frontend, which measures the space and places the text). A pure transform of what
+   * is posted: nothing is read from or written to the itinerary. Days the AI could not write are left out.
+   */
+  async aiFillDayGaps(
+    id: string,
+    dto: AiDayFillDto,
+    currentUser?: RequestUser,
+  ): Promise<{ days: { dayNumber: number; paragraphs: string[] }[] }> {
+    await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
+    return { days: await this.aiService.generateDayGapTextList(dto) };
   }
 
   /** Streaming twin of aiRephraseBody — see ItineraryAiService#rephraseBodyHtmlStream. */

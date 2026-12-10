@@ -9,6 +9,7 @@ import { pendingOverridesForAllLines } from '../utils/booking-amend-lines.util';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
+import { AiDayFillDto } from '../../itinerary/dto/ai-day-fill.dto';
 import { UpdateBookingCountsDto } from '../dto/update-booking-counts.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
@@ -187,7 +188,7 @@ export class BookingsService {
     }
 
     const deptClause = departmentId
-      ? ' OR (bt.department_ids @> CAST(:myDeptJson AS jsonb) AND (bt.section IS NOT NULL OR (bt.assignee_id IS NULL AND (bt.assignees IS NULL OR bt.assignees = CAST(\'[]\' AS jsonb)))))'
+      ? ' OR (bt.department_ids @> CAST(:myDeptJson AS jsonb) AND (bt.assignee_id IS NULL AND (bt.assignees IS NULL OR bt.assignees = CAST(\'[]\' AS jsonb))))'
       : '';
     // Shared agents: if I have created a booking for an agent (e.g. agent Ram), I also see every other
     // sales user's bookings for that same agent. Only agents I have myself booked for count, so users
@@ -381,6 +382,13 @@ export class BookingsService {
     // rep's bookings for that agent). This only narrows the list; opening a
     // booking by id (e.g. from a task link) is unchanged.
     if (!agentId) await this.scopeListToMine(qb, currentUser);
+
+    // The itinerary of an extra sale that is linked to a QT booking is shown on THAT booking's Itinerary tab ("Extra
+    // itinerary"), so its own companion booking is kept out of the list. A stand-alone extra sale stays listed under
+    // its EX number.
+    qb.andWhere(
+      `NOT EXISTS (SELECT 1 FROM booking_schema.extra_sales xs WHERE xs.extra_booking_id = booking.id AND xs.booking_id IS NOT NULL)`,
+    );
 
     if (status) qb.andWhere('booking.status = :status', { status });
     if (customerId) qb.andWhere('booking.customerId = :customerId', { customerId });
@@ -1700,6 +1708,17 @@ export class BookingsService {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing
     await this.assertOperationScope(booking, currentUser);
     return { bodyHtml: await this.itineraryPdf.aiRephrase(bodyHtml, detailLevel, tone, mode) };
+  }
+
+  /** "Fill page gaps" — a pure transform of the posted days; nothing is read from or written to the booking. */
+  async aiFillDayGaps(
+    bookingId: string,
+    dto: AiDayFillDto,
+    currentUser?: RequestUser,
+  ): Promise<{ days: { dayNumber: number; paragraphs: string[] }[] }> {
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing
+    await this.assertOperationScope(booking, currentUser);
+    return { days: await this.itineraryPdf.aiFillDayGaps(dto) };
   }
 
   /** Streaming twin of aiRephraseBody. */

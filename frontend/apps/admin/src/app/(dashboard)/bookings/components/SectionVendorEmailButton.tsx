@@ -8,12 +8,13 @@ import {
   AlertTriangle,
   BedDouble,
   CheckCircle2,
-  FileSpreadsheet,
+  Eye,
   Layers,
   Loader2,
   Lock,
   Mail,
   Paperclip,
+  Pencil,
   Send,
   X,
 } from "lucide-react";
@@ -35,7 +36,18 @@ import { useToast } from "@/hooks/use-toast";
 import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
 import { bookingApi, type BookingPackageInfo } from "@/lib/api/bookingApi";
 import { useVendorInvoiceAttachments, VendorInvoiceAttachmentsCard } from "./VendorEmailInvoiceAttachments";
-import { buildGuestListModel, buildGuestListWorkbook, guestListFileName } from "@/lib/export/RoomingListExcel";
+import { buildRoomingListPdfForBooking } from "@/lib/export/RoomingListPdf";
+import {
+  VOUCHER_COMPANY_LABEL,
+  buildServiceOrderVoucherPdf,
+  bytesToBase64,
+  voucherDataFromPrefill,
+  voucherFileName,
+  withCurrentSignature,
+  type ServiceOrderVoucherData,
+} from "@/lib/pdf/serviceOrderVoucher";
+import { useAuthStore } from "@/store/auth.store";
+import { ServiceOrderVoucherDialog } from "./ServiceOrderVoucherDialog";
 import {
   bookingVendorEmailApi,
   FINAL_EMAIL_LEAD_DAYS,
@@ -164,14 +176,6 @@ interface SectionVendorEmailButtonProps {
   packages?: BookingPackageInfo[];
 }
 
-/** Bytes → base64 (in chunks, so a larger file does not overflow the call stack). */
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
-
 /**
  * "Email vendor" on the Stay / Transport / Flight / Activity-suppliers bands of the booking's
  * Itinerary table. It opens a compose screen for ONE vendor of ONE booking: pick the email
@@ -201,6 +205,11 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const [bodyHtml, setBodyHtml] = useState("");
   const [attachVouchers, setAttachVouchers] = useState(true);
   const [attachRooming, setAttachRooming] = useState(true);
+  const [roomingPreviewBusy, setRoomingPreviewBusy] = useState(false);
+  // Final hotel email: the Service Order Voucher (PDF). `voucherSaved` = what the sender saved in the Preview / Edit dialog
+  // (null until then → the booking's pre-filled voucher is attached as it is).
+  const [voucherOpen, setVoucherOpen] = useState(false);
+  const [voucherSaved, setVoucherSaved] = useState<ServiceOrderVoucherData | null>(null);
   const signature = useEmailSignatureChoice(open);
 
   const vendorsQuery = useQuery({
@@ -240,7 +249,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   });
   const compose = composeQuery.data;
 
-  // Final hotel email: the booking's pax decide whether there is a Rooming List (Excel) to attach.
+  // Final hotel email: the booking's pax decide whether there is a Rooming List (PDF) to attach.
   const bookingQuery = useQuery({
     queryKey: ["booking-rooming-list", bookingId, nonce],
     queryFn: () => bookingApi.getOne(bookingId),
@@ -251,7 +260,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   });
   const roomingPaxCount = bookingQuery.data?.paxDetails?.length ?? 0;
 
-  // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default on) and/or
+  // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default off) and/or
   // the booking's Total Invoice (default off). Built from the booking's latest pricing sheet, previewable before sending.
   const invoice = useVendorInvoiceAttachments({
     bookingId,
@@ -271,22 +280,68 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     setBodyHtml(compose.bodyHtml);
     setAttachVouchers(true);
     setAttachRooming(true);
-    invoice.setAttachHotel(true);
+    setVoucherSaved(null);
+    setVoucherOpen(false);
+    invoice.setAttachHotel(false);
     invoice.setAttachTotal(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compose]);
 
+  // Final hotel email: the Service Order Voucher replaces the auto-generated hotel voucher (the server sends the pre-fill with the draft).
+  const voucherPrefill = compose?.voucherPrefill ?? null;
+  const voucherBase = useMemo(() => (voucherPrefill ? voucherDataFromPrefill(voucherPrefill) : null), [voucherPrefill]);
+  const serviceOrderVoucher = kind === "final" && section === "stay" && !!voucherBase;
+  // Service Order Voucher: the on/off toggle only exists once the sender has saved the voucher in the Edit dialog.
+  // Until then nothing is attached. For any other voucher type the toggle behaves as before.
+  const voucherToggleVisible = serviceOrderVoucher ? !!voucherSaved : !!compose?.vouchers.supported;
+  const voucherWillAttach = serviceOrderVoucher ? !!voucherSaved && attachVouchers : attachVouchers;
+
+  /**
+   * Final hotel email: opens the Rooming List PDF in a new tab — exactly what is attached on send (same latest booking
+   * data, same tour leader), so the sender can check it first.
+   */
+  async function previewRoomingList() {
+    // Opened first (still inside the click) so the browser's pop-up blocker lets it through.
+    const win = window.open("", "_blank");
+    setRoomingPreviewBusy(true);
+    try {
+      const latest = await bookingApi.getOne(bookingId);
+      if ((latest.paxDetails ?? []).length === 0) throw new Error("This booking has no pax details yet.");
+      const tourLeader = await bookingVendorEmailApi.tourLeader(bookingId).catch(() => null);
+      const { bytes } = buildRoomingListPdfForBooking(latest, tourLeader);
+      const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }));
+      if (win) win.location.href = url;
+      else window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+    } catch (e: any) {
+      win?.close();
+      toast({ title: "Could not build the rooming list PDF", description: e?.message, variant: "destructive" });
+    } finally {
+      setRoomingPreviewBusy(false);
+    }
+  }
+
   const sendMutation = useMutation({
     mutationFn: async () => {
-      // Final hotel email: the same Rooming List (Excel) as Guest Lists → Rooming List on the booking page, built from the
-      // latest pax / room-sharing data.
+      // Final hotel email: the Rooming List as a PDF — same content as Guest Lists → Rooming List on the booking page
+      // (same pax / room-sharing model), built from the latest data and laid out as the Excel table.
       let extraAttachments: { filename: string; contentBase64: string }[] | undefined;
       if (kind === "final" && section === "stay" && attachRooming) {
         const latest = await bookingApi.getOne(bookingId);
         if ((latest.paxDetails ?? []).length > 0) {
-          const model = buildGuestListModel(latest);
-          const buffer = await buildGuestListWorkbook("rooming", model);
-          extraAttachments = [{ filename: guestListFileName("rooming", model), contentBase64: arrayBufferToBase64(buffer) }];
+          // Name of the TL / TL Contact Detail — the booking's tour leader (blank if the lookup fails).
+          const tourLeader = await bookingVendorEmailApi.tourLeader(bookingId).catch(() => null);
+          const { filename, bytes } = buildRoomingListPdfForBooking(latest, tourLeader);
+          extraAttachments = [{ filename, contentBase64: bytesToBase64(bytes) }];
+        }
+      }
+      // Final hotel email: the Service Order Voucher (PDF) — only the one the sender saved in the Edit dialog, and only while its toggle is on.
+      if (serviceOrderVoucher && voucherSaved && attachVouchers) {
+        // The signature block is dated the day the email is SENT, signed by whoever sends it.
+        const voucher = withCurrentSignature(voucherSaved, useAuthStore.getState().user);
+        if (voucher) {
+          const bytes = await buildServiceOrderVoucherPdf(voucher);
+          extraAttachments = [{ filename: voucherFileName(voucher), contentBase64: bytesToBase64(bytes) }, ...(extraAttachments ?? [])];
         }
       }
       // Final hotel email: the ticked invoice PDF(s) — this hotel's Product Wise Invoice and/or the Total Invoice.
@@ -305,7 +360,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
         subject: subject.trim(),
         bodyHtml,
         templateId: compose?.templateId ?? undefined,
-        attachVouchers: kind === "final" && compose?.vouchers.supported ? attachVouchers : undefined,
+        // The Service Order Voucher goes as a file (extraAttachments), so the server's own hotel voucher is not added on top of it.
+        attachVouchers: kind === "final" && compose?.vouchers.supported ? (serviceOrderVoucher ? false : attachVouchers) : undefined,
         includeSignature: signature.include,
         extraAttachments,
       });
@@ -313,8 +369,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     onSuccess: (res) => {
       const bits: string[] = [];
       if (res.voucherNumbers.length) bits.push(`Voucher${res.voucherNumbers.length > 1 ? "s" : ""} attached: ${res.voucherNumbers.join(", ")}.`);
-      if (res.attachments?.some((f) => /^Room-Details.*\.xlsx$/i.test(f))) bits.push("Room details Excel attached.");
-      if (res.attachments?.some((f) => /rooming-list\.xlsx$/i.test(f))) bits.push("Rooming list attached.");
+      if (res.attachments?.some((f) => /^Service-Order-Voucher.*\.pdf$/i.test(f))) bits.push("Service order voucher attached.");
+      if (res.attachments?.some((f) => /rooming-list\.pdf$/i.test(f))) bits.push("Rooming list attached.");
       const invoicePdfs = res.attachments?.filter((f) => /^Invoice-.*\.pdf$/i.test(f)) ?? [];
       if (invoicePdfs.length) bits.push(`Invoice${invoicePdfs.length > 1 ? "s" : ""} attached: ${invoicePdfs.join(", ")}.`);
       if (res.requestsMovedToOngoing > 0)
@@ -717,48 +773,49 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
 
                   {kind === "final" && section === "stay" && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                      <div className="flex items-start gap-2">
-                        <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                        <div>
-                          <p className="text-xs font-semibold text-slate-800">Room details (Excel)</p>
-                          <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
-                            Attached automatically when you send: pax, room selected for each pax, passport no. and marital status.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {kind === "final" && section === "stay" && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-2">
                           <BedDouble className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                           <div>
-                            <p className="text-xs font-semibold text-slate-800">Rooming list (Excel)</p>
+                            <p className="text-xs font-semibold text-slate-800">Rooming list (PDF)</p>
                             <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
                               {bookingQuery.isLoading
                                 ? "Checking the booking's pax details…"
                                 : roomingPaxCount === 0
                                   ? "This booking has no pax details yet, so there is no rooming list to attach. The email says \"Attached Rooming List\" — add the pax first."
                                   : attachRooming
-                                    ? "The same Rooming List as Guest Lists → Rooming List (Excel) on the booking page is attached when you send."
+                                    ? "The Rooming List — same content as Guest Lists → Rooming List on the booking page — is attached as a PDF when you send."
                                     : "No rooming list will be attached."}
                             </p>
                           </div>
                         </div>
-                        <Switch
-                          checked={attachRooming && roomingPaxCount > 0}
-                          onCheckedChange={setAttachRooming}
-                          disabled={bookingQuery.isLoading || roomingPaxCount === 0 || sendMutation.isPending}
-                        />
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1.5 px-2.5 text-xs"
+                            disabled={bookingQuery.isLoading || roomingPaxCount === 0 || roomingPreviewBusy || sendMutation.isPending}
+                            onClick={() => void previewRoomingList()}
+                          >
+                            {roomingPreviewBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
+                            Preview
+                          </Button>
+                          <Switch
+                            checked={attachRooming && roomingPaxCount > 0}
+                            onCheckedChange={setAttachRooming}
+                            disabled={bookingQuery.isLoading || roomingPaxCount === 0 || sendMutation.isPending}
+                          />
+                        </div>
                       </div>
                     </div>
                   )}
 
+                  {/* Invoice (PDF) section hidden for now — uncomment to bring it back.
                   {kind === "final" && section === "stay" && (
                     <VendorInvoiceAttachmentsCard invoice={invoice} vendorName={compose.vendor.name} disabled={sendMutation.isPending} />
                   )}
+                  */}
 
                   {kind === "final" && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -767,7 +824,15 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                           <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
                           <div>
                             <p className="text-xs font-semibold text-slate-800">Service voucher</p>
-                            {compose.vouchers.supported ? (
+                            {serviceOrderVoucher ? (
+                              <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                                {!voucherSaved
+                                  ? "No voucher will be attached. Press Edit to preview and save the Service Order Voucher — it is attached only after you save it."
+                                  : !attachVouchers
+                                    ? "No voucher will be attached."
+                                    : `Service Order Voucher saved (${VOUCHER_COMPANY_LABEL[voucherSaved.company]}) — attached as a PDF when you send.`}
+                              </p>
+                            ) : compose.vouchers.supported ? (
                               <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
                                 {attachVouchers
                                   ? "The voucher PDF(s) for this vendor are generated from the itinerary and attached when you send. Vouchers that haven't changed are reused; changed ones are re-issued under a new number."
@@ -786,9 +851,41 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                             )}
                           </div>
                         </div>
-                        {compose.vouchers.supported && <Switch checked={attachVouchers} onCheckedChange={setAttachVouchers} />}
+                        {compose.vouchers.supported && (
+                          <div className="flex shrink-0 items-center gap-2">
+                            {serviceOrderVoucher && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 gap-1.5 px-2.5 text-xs"
+                                disabled={(!!voucherSaved && !attachVouchers) || sendMutation.isPending}
+                                onClick={() => setVoucherOpen(true)}
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Edit
+                              </Button>
+                            )}
+                            {voucherToggleVisible && (
+                              <Switch checked={attachVouchers} onCheckedChange={setAttachVouchers} />
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
+                  )}
+
+                  {serviceOrderVoucher && voucherBase && (
+                    <ServiceOrderVoucherDialog
+                      open={voucherOpen}
+                      onOpenChange={setVoucherOpen}
+                      initial={voucherSaved ?? voucherBase}
+                      onSave={(data) => {
+                        setVoucherSaved(data);
+                        setAttachVouchers(true);
+                        setVoucherOpen(false);
+                      }}
+                    />
                   )}
 
                   {kind === "preliminary" && (
@@ -846,7 +943,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
             <Button size="sm" onClick={() => sendMutation.mutate()} disabled={!canSend} className="gap-1.5">
               {sendMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
               {sendMutation.isPending
-                ? kind === "final" && compose?.vouchers.supported && attachVouchers
+                ? kind === "final" && compose?.vouchers.supported && voucherWillAttach
                   ? "Creating vouchers & sending…"
                   : "Sending…"
                 : `Send ${VENDOR_EMAIL_KIND_LABEL[kind].toLowerCase()} email`}

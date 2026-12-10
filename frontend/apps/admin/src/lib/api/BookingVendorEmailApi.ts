@@ -17,7 +17,7 @@ export const VENDOR_EMAIL_KIND_LABEL: Record<VendorEmailKind, string> = {
 export const VENDOR_EMAIL_KIND_HINT: Record<VendorEmailKind, string> = {
   preliminary: 'Ask the vendor to hold / confirm the services. Sets Sales’ request to On going.',
   amendment: 'Tell the vendor something changed after the preliminary email.',
-  final: 'Confirm the booking (about 15 days before arrival). Hotel and transport vouchers are attached automatically; hotels also get the room-details Excel.',
+  final: 'Confirm the booking (about 15 days before arrival). Hotel and transport vouchers are attached automatically.',
 };
 
 export const VENDOR_EMAIL_SECTION_LABEL: Record<VendorEmailSection, string> = {
@@ -100,6 +100,30 @@ export interface VendorEmailComposeParams {
   templateId?: string;
 }
 
+/** Stay (hotel) final email: what the Service Order Voucher is pre-filled with — every value is plain text the sender can edit. */
+export interface VendorEmailVoucherPrefill {
+  /** Our Reference Number — the QT reference. */
+  referenceNumber: string;
+  /** Trip Code / Group Name. */
+  tripCode: string;
+  /** Name of the Service Provider — the booking's agent. */
+  serviceProvider: string;
+  /** Name of the TL — '' when the booking has none. */
+  tourLeader: string;
+  totalPax: string;
+  /** Total rooms of this hotel. */
+  roomRequired: string;
+  roomType: string;
+  /** Room category / room inventory the rooms come from. */
+  roomPlan: string;
+  /** Up to two visits (dd Mon yyyy) — '' when unknown. */
+  visits: { checkIn: string; checkOut: string }[];
+  /** The hotel package(s), exactly like the email's "Services:" block. */
+  remarks: string;
+  /** The agent's invoicing company — used to pre-select the voucher design. */
+  agentCompany: string;
+}
+
 export interface VendorEmailCompose {
   kind: VendorEmailKind;
   section: VendorEmailSection;
@@ -122,6 +146,8 @@ export interface VendorEmailCompose {
     supported: boolean;
     existing: { id: string; voucherNumber: string; dayNumber: number | null }[];
   };
+  /** Stay (hotel) emails only — pre-fill of the Service Order Voucher; null for other sections. */
+  voucherPrefill?: VendorEmailVoucherPrefill | null;
   /** The latest email already sent to this vendor on this booking — this one joins its thread (null = first email). */
   replyTo: { sentAt: string; subject: string } | null;
   previous: { kind: VendorEmailKind; sentAt: string; sentByName: string | null }[];
@@ -180,6 +206,12 @@ export const FINAL_EMAIL_LEAD_DAYS = 15;
 /** Sending can take well over the apiClient's 30s default (voucher PDF rendering + SMTP) — see `send` below. */
 export const VENDOR_EMAIL_SEND_TIMEOUT_MS = 180_000;
 
+/** The booking's tour leader: the guide chosen for the leader role on the Itinerary table, and their phone number. */
+export interface BookingTourLeader {
+  name: string;
+  contact: string;
+}
+
 export const bookingVendorEmailApi = {
   /** Vendors across all bookings that are due their final booking email (for the signed-in user's department). */
   finalDue: () => apiClient.get<FinalEmailDueItem[]>('/vendor-email-reminders/due').then((r) => r.data),
@@ -191,6 +223,10 @@ export const bookingVendorEmailApi = {
     apiClient
       .get<VendorEmailVendorsResponse>(`${base(bookingId)}/vendors`, { params: { section } })
       .then((r) => r.data),
+
+  /** The booking's tour leader — name and phone ('' while nobody is chosen). Used on the Rooming List / Guest Activity List. */
+  tourLeader: (bookingId: string) =>
+    apiClient.get<BookingTourLeader>(`${base(bookingId)}/tour-leader`).then((r) => r.data),
 
   compose: (bookingId: string, params: VendorEmailComposeParams) =>
     apiClient.get<VendorEmailCompose>(`${base(bookingId)}/compose`, { params }).then((r) => r.data),

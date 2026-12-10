@@ -417,6 +417,7 @@ export class DepartmentDashboardService {
         targetDepartment.id,
         requestSections,
         DepartmentDashboardService.normalizeRequestStatus(query.requestStatus),
+        currentUser,
       );
       bookingIdFilter = Array.from(requestsByBooking.keys());
       if (bookingIdFilter.length === 0) {
@@ -1179,7 +1180,7 @@ export class DepartmentDashboardService {
   }
 
   /**
-   * The requests Sales sent to this department, grouped by booking. A request is an
+   * The requests Sales sent to this department, grouped by booking (only the ones this user may see — see below). A request is an
    * "Assign Task" / "Send request" task (`section` set) routed to the department; cancelled
    * ones never show. By default only open ones (to do, on going, and the vendor's answer) do.
    */
@@ -1187,6 +1188,7 @@ export class DepartmentDashboardService {
     departmentId: string,
     sections: string[],
     wanted: 'open' | 'resolved' | 'all',
+    currentUser?: RequestUser | null,
   ): Promise<Map<string, BookingTask[]>> {
     const qb = this.taskRepo
       .createQueryBuilder('t')
@@ -1198,7 +1200,18 @@ export class DepartmentDashboardService {
     } else if (wanted === 'resolved') {
       qb.andWhere('t.status = :done', { done: BookingTaskStatus.DONE });
     }
-    const tasks = await qb.orderBy('t.createdAt', 'DESC').getMany();
+    let tasks = await qb.orderBy('t.createdAt', 'DESC').getMany();
+
+    // A request sent to NAMED people is private to them (and to whoever sent it): the rest of the department
+    // must not see it on its dashboard. A request sent to the whole department (nobody named) shows for everyone.
+    // Admin-tier users and system calls (no user) keep the full view.
+    if (currentUser?.id && !hasAdminTierRole(currentUser.roles)) {
+      const me = currentUser.id;
+      tasks = tasks.filter((t) => {
+        const named = [...(t.assignees ?? []).map((a) => a.id), ...(t.assigneeId ? [t.assigneeId] : [])];
+        return named.length === 0 || named.includes(me) || t.authorId === me;
+      });
+    }
 
     const byBooking = new Map<string, BookingTask[]>();
     for (const t of tasks) {

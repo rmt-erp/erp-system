@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { bookingApi, Booking } from '@/lib/api/bookingApi';
 import { Button } from '@/components/ui/button';
@@ -55,12 +55,23 @@ function SendAgentEmailDialog({
   const { toast } = useToast();
   const signature = useEmailSignatureChoice();
 
+  // Always the latest agent details (email / contact person can be edited on the agent's profile) …
   const { data: contact, isLoading } = useQuery({
     queryKey: ['booking-agent-contact', booking.id],
     queryFn: () => bookingApi.getAgentContact(booking.id),
-    staleTime: 60 * 1000,
+    staleTime: 0,
+    gcTime: 0,
     retry: false,
   });
+  // … and the latest booking: the row this dialog was opened from can be older than the booking itself.
+  const { data: fresh, isLoading: freshLoading } = useQuery({
+    queryKey: ['booking-agent-email-booking', booking.id],
+    queryFn: () => bookingApi.getOne(booking.id),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const current: Booking = fresh ?? booking;
 
   const [to, setTo] = useState('');
   const [cc, setCc] = useState('');
@@ -69,15 +80,20 @@ function SendAgentEmailDialog({
   );
   const [message, setMessage] = useState('');
 
-  // Fill the recipient and greeting once the agent's contact details arrive.
+  // Fill the subject, recipient and greeting once the latest booking and the agent's contact details have arrived
+  // (once — whatever the sender types afterwards is never overwritten).
+  const filled = useRef(false);
   useEffect(() => {
-    if (!contact) return;
+    if (filled.current || !contact || freshLoading) return;
+    filled.current = true;
+    setSubject(`Itinerary & price: ${current.itineraryTitle ?? current.destination ?? 'Trip'} (${current.bookingNumber})`);
     setTo(contact.email ?? '');
-    const name = contact.contactPerson || contact.agentName || booking.agentName || 'Partner';
+    const name = contact.contactPerson || contact.agentName || current.agentName || 'Partner';
     setMessage(
-      `Dear ${name},\n\nPlease find attached the itinerary and price for ${booking.customerName ?? 'your client'}'s trip. Let us know if you have any questions.`,
+      `Dear ${name},\n\nPlease find attached the itinerary and price for ${current.customerName ?? 'your client'}'s trip. Let us know if you have any questions.`,
     );
-  }, [contact, booking.agentName, booking.customerName]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contact, freshLoading, current]);
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -108,12 +124,12 @@ function SendAgentEmailDialog({
         <DialogHeader>
           <DialogTitle>Email the agent</DialogTitle>
           <DialogDescription>
-            {booking.bookingNumber} · {contact?.agentName ?? booking.agentName ?? 'Agent'} — the itinerary is attached as a PDF
+            {current.bookingNumber} · {contact?.agentName ?? current.agentName ?? 'Agent'} — the itinerary is attached as a PDF
             {priceLabel ? <> and the total price <span className="font-semibold text-slate-700">{priceLabel}</span> is included</> : null}.
           </DialogDescription>
         </DialogHeader>
 
-        {isLoading ? (
+        {isLoading || freshLoading ? (
           <div className="py-10 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
         ) : (
           <div className="space-y-3">
@@ -146,7 +162,7 @@ function SendAgentEmailDialog({
           <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
           <Button
             onClick={() => mutation.mutate()}
-            disabled={mutation.isPending || isLoading || !to.trim() || !message.trim()}
+            disabled={mutation.isPending || isLoading || freshLoading || !to.trim() || !message.trim()}
             className="gap-1.5"
           >
             {mutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}

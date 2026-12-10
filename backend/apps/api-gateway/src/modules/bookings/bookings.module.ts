@@ -16,6 +16,8 @@ import { BookingBlockWorkflowController } from './controllers/booking-block-work
 import { BookingMemosController } from './controllers/booking-memos.controller';
 import { BookingLegacyNightsController } from './controllers/booking-legacy-nights.controller';
 import { GuidePlanningController } from './controllers/guide-planning.controller';
+import { TransportPlanningController } from './controllers/transport-planning.controller';
+import { ExtraSalesController } from './controllers/extra-sales.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -44,6 +46,8 @@ import { BookingSectionTaskAccessService } from './services/booking-section-task
 import { BookingTablePermissionService } from './services/booking-table-permission.service';
 import { BookingMemoService } from './services/booking-memo.service';
 import { GuidePlanningService } from './services/guide-planning.service';
+import { TransportPlanningService } from './services/transport-planning.service';
+import { ExtraSalesService } from './services/extra-sales.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -60,15 +64,16 @@ import { BookingVendorInvoice } from './entities/booking-vendor-invoice.entity';
 import { BookingVendorInvoiceChange } from './entities/booking-vendor-invoice-change.entity';
 import { BookingTicketing } from './entities/booking-ticketing.entity';
 import { BookingMemo } from './entities/booking-memo.entity';
+import { ExtraSale } from './entities/extra-sales.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
 import { Department } from '../departments/entities/department.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
-import { GuideStaffMember, Agent, SalesPerson } from '../inventory/entities/inventory.entity';
+import { GuideStaffMember, Agent, SalesPerson, RoadCaptain } from '../inventory/entities/inventory.entity';
 import { Itinerary } from '../itinerary/entities/itinerary.entity';
 import { Quotation } from '../crm/entities/quotation.entity';
-import { Company } from '@app/settings';
+import { Company, Brand } from '@app/settings';
 
 // Cross-module dependencies
 import { ItineraryModule } from '../itinerary/itinerary.module';
@@ -101,11 +106,14 @@ import { NotificationsModule } from '@app/notification';
             Department,
             Vendor,
             GuideStaffMember,
+            RoadCaptain,
+            ExtraSale,
             Agent,
             SalesPerson,
             Itinerary,
             Quotation,
             Company,
+            Brand,
             User,
             Role,
             UserRole,
@@ -137,7 +145,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController, TransportPlanningController, ExtraSalesController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -172,6 +180,10 @@ import { NotificationsModule } from '@app/notification';
         BookingMemoService,
         // Guide Planning sheet (Bookings → Guide Planning): read-only, one row per booking with its planned guides.
         GuidePlanningService,
+        // Transport Planning sheet (Resource Planning → Transport Planning): read-only, road captain / vehicle / vehicle number per booking.
+        TransportPlanningService,
+        // Extra Sales (nav → Extra Sales): extra services sold with their own EX reference number.
+        ExtraSalesService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService, BookingAutoConfirmService, BookingSectionTaskAccessService],
 })

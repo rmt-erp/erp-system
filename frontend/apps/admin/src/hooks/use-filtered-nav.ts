@@ -39,18 +39,26 @@ export function useFilteredNav() {
   return useMemo(() => {
     if (!mounted) return navLinks;
 
-    return navLinks
-      .filter((nav) => {
-        if (!nav.requiredPermission) return true;
-        return hasPermission(nav.requiredPermission);
-      })
-      .map((nav) => ({
-        ...nav,
-        subLinks: nav.subLinks?.filter((sub) => {
-          if (isReservation && HIDDEN_FOR_RESERVATION_SUBLINKS.has(sub.id)) return false;
-          if (!sub.requiredPermission) return true;
-          return hasPermission(sub.requiredPermission);
-        }),
-      }));
+    const canSee = (nav: NavLink) =>
+      !nav.requiredPermission || hasPermission(nav.requiredPermission);
+
+    // Applies the permission / role filters to one item (and its sub-links).
+    const filterItem = (nav: NavLink): NavLink => ({
+      ...nav,
+      subLinks: nav.subLinks?.filter((sub) => {
+        if (isReservation && HIDDEN_FOR_RESERVATION_SUBLINKS.has(sub.id)) return false;
+        return canSee(sub);
+      }),
+    });
+
+    return navLinks.flatMap((nav): NavLink[] => {
+      // Dropdown group (Partner / Resource Planning / Others): keep only the
+      // children the user may see, and hide the whole group if none remain.
+      if (nav.children) {
+        const children = nav.children.filter(canSee).map(filterItem);
+        return children.length > 0 ? [{ ...nav, children }] : [];
+      }
+      return canSee(nav) ? [filterItem(nav)] : [];
+    });
   }, [mounted, user, hasPermission, isReservation]);
 }

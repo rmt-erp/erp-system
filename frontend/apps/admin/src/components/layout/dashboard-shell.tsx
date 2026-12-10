@@ -5,19 +5,16 @@ import { usePathname } from "next/navigation";
 import { Header } from "@/components/layout/header/header";
 import { SectionSidebar } from "@/components/layout/section-sidebar";
 import { useFilteredNav } from "@/hooks/use-filtered-nav";
+import { getActiveItem } from "@/lib/nav-utils";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const filteredLinks = useFilteredNav();
 
+  // Works for plain links and for children of dropdown groups; the most
+  // specific matching href wins (e.g. /bookings/guide-planning beats /bookings).
   const activeNav = useMemo(
-    () =>
-      filteredLinks.find((nav) => {
-        if (pathname === nav.href) return true;
-        if (nav.subLinks?.some((sub) => pathname.startsWith(sub.href)))
-          return true;
-        return pathname.startsWith(nav.href + "/");
-      }),
+    () => getActiveItem(filteredLinks, pathname),
     [pathname, filteredLinks],
   );
 

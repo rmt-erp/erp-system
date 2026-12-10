@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsString, IsInt, IsDateString, IsArray, Matches, ValidateIf, ValidateNested } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString, IsInt, IsDateString, IsArray, Matches, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 import { SupplierType, SupplierBookingStatusValue } from '../entities/booking-supplier-status.entity';
@@ -164,4 +164,25 @@ export class UpdateTransportPickupTimeDto {
   @IsOptional()
   @IsString()
   serviceId?: string | null;
+}
+
+/**
+ * PATCH bookings/:bookingId/itinerary-table/stay-finalize — "Finalize Booking" on the Stay → View more window of ONE
+ * Pre / Post night hotel line. The line is found by its day and its place among that day's hotel lines (the same way
+ * the table pairs a hotel line with its supplier line).
+ */
+export class FinalizeStayNightDto {
+  @ApiProperty({ example: 1, description: 'Day number of the Pre / Post night in the booking itinerary.' })
+  @IsInt()
+  @Min(1)
+  dayNumber: number;
+
+  @ApiProperty({ example: 0, description: 'Position of the hotel line among the hotel lines of that day (0 = first).' })
+  @IsInt()
+  @Min(0)
+  hotelIndex: number;
+
+  @ApiProperty({ description: 'true = finalize, false = take the finalization back.' })
+  @IsBoolean()
+  finalized: boolean;
 }

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { bookingApi, Booking } from '@/lib/api/bookingApi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,16 +14,55 @@ import { useToast } from '@/hooks/use-toast';
 import { Can } from '@/components/can';
 import { EmailSignatureOption, useEmailSignatureChoice } from '@/components/email-signature-option';
 
+/** The default greeting — always worked out from the booking as it is NOW (name / destination can be edited or amended). */
+const defaultMessage = (b: Pick<Booking, 'customerName' | 'destination'>) =>
+  `Dear ${b.customerName ?? 'Guest'},\n\nPlease find attached your itinerary for ${b.destination}. Let us know if you have any questions.`;
+
 export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
   const [open, setOpen] = useState(false);
   const [toEmails, setToEmails] = useState(booking.customerEmail ?? '');
   const [ccEmails, setCcEmails] = useState('');
-  const [message, setMessage] = useState(
-    `Dear ${booking.customerName ?? 'Guest'},\n\nPlease find attached your itinerary for ${booking.destination}. Let us know if you have any questions.`,
-  );
+  const [message, setMessage] = useState(defaultMessage(booking));
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const signature = useEmailSignatureChoice(open);
+
+  // The dialog stays mounted on the booking page, so its fields would otherwise keep the booking's details from when
+  // the page first loaded (customer name / email, destination …). Every time it opens, the latest booking is fetched
+  // and the draft is rebuilt from it — once, so nothing the sender types afterwards is overwritten.
+  const draftKey = ['booking-email-draft', booking.id];
+  const { data: latest, isFetching } = useQuery({
+    queryKey: draftKey,
+    queryFn: () => bookingApi.getOne(booking.id),
+    enabled: open,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const seededFrom = useRef<'none' | 'page' | 'fresh'>('none');
+  useEffect(() => {
+    if (!open) {
+      seededFrom.current = 'none';
+      queryClient.removeQueries({ queryKey: draftKey });
+      return;
+    }
+    const seed = (b: Booking) => {
+      setToEmails(b.customerEmail ?? '');
+      setCcEmails('');
+      setMessage(defaultMessage(b));
+    };
+    if (latest && !isFetching) {
+      if (seededFrom.current !== 'fresh') {
+        seed(latest);
+        seededFrom.current = 'fresh';
+      }
+    } else if (seededFrom.current === 'none') {
+      // Fetch still running: show what the page has meanwhile.
+      seed(booking);
+      seededFrom.current = 'page';
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, latest, isFetching]);
 
   const sendMutation = useMutation({
     mutationFn: () =>

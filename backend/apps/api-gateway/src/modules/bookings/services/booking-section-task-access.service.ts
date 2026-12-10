@@ -46,7 +46,8 @@ export class BookingSectionTaskAccessService {
     const params: Record<string, string> = { meText: user.id, meJson: JSON.stringify([{ id: user.id }]) };
     let mine = `CAST(bt.assigneeId AS text) = :meText OR bt.assignees @> CAST(:meJson AS jsonb)`;
     if (departmentId) {
-      mine += ` OR bt.departmentIds @> CAST(:deptJson AS jsonb)`;
+      // Whole-department requests only: a request sent to named people is theirs alone.
+      mine += ` OR (bt.departmentIds @> CAST(:deptJson AS jsonb) AND bt.assigneeId IS NULL AND (bt.assignees IS NULL OR bt.assignees = CAST('[]' AS jsonb)))`;
       params.deptJson = JSON.stringify([departmentId]);
     }
     qb.andWhere(`(${mine})`, params);

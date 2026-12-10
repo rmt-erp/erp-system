@@ -198,12 +198,12 @@ const fullName = (u?: { firstName?: string; lastName?: string; email?: string } 
  * SECOND EXCEPTION — a task routed to one or more departments with NOBODY named is shared with every
  * member of those departments (isDepartmentShared). Naming even one person makes it private again.
  *
- * ONE EXCEPTION — "Assign Task" (see assignSection): a task created from a
- * header band of the booking's Itinerary table carries a `section` and is
- * ALSO visible to every member of the department that owns that section, so
- * the whole team sees it in its dashboard and My Tasks. Department members
- * may reply and reopen it (resolving stays with the creator); only the assigner and the named
- * assignees may edit or delete it.
+ * "Assign Task" (see assignSection): a task created from a header band of the
+ * booking's Itinerary table carries a `section`. Sent to the WHOLE department (nobody
+ * named) it is visible to every member of the department that owns that section. Sent to
+ * NAMED people it is private to them (and its creator) — exactly like any other task.
+ * Department members may reply and reopen a department-shared task (resolving stays with the
+ * creator); only the assigner and the named assignees may edit or delete it.
  */
 @Injectable()
 export class BookingTaskService {
@@ -322,10 +322,10 @@ export class BookingTaskService {
       .where('t.authorId = :uid', { uid })
       .orWhere('t.assigneeId = :uid', { uid })
       .orWhere('t.assignees @> CAST(:me AS jsonb)', { me: JSON.stringify([{ id: uid }]) });
-    // "Assign Task" tasks — and tasks routed to a department with nobody named — are shared with the whole department.
+    // Tasks routed to a department with nobody named ("Whole department") are shared with all of it; naming people keeps it private.
     if (viewer?.departmentId) {
       query.orWhere(
-        "(t.departmentIds @> CAST(:myDept AS jsonb) AND (t.section IS NOT NULL OR (t.assigneeId IS NULL AND (t.assignees IS NULL OR t.assignees = CAST('[]' AS jsonb)))))",
+        "(t.departmentIds @> CAST(:myDept AS jsonb) AND (t.assigneeId IS NULL AND (t.assignees IS NULL OR t.assignees = CAST('[]' AS jsonb))))",
         { myDept: JSON.stringify([viewer.departmentId]) },
       );
     }
@@ -510,12 +510,13 @@ export class BookingTaskService {
   }
 
   /**
-   * Is the task shared with the whole department(s) it was routed to? True for an "Assign Task" (section)
-   * task, and for an ordinary task that was routed to a department with NOBODY named. Naming even one
-   * person makes an ordinary task private to its participants again.
+   * Is the task shared with the whole department(s) it was routed to? True only when it was routed to a
+   * department with NOBODY named (an "Assign Task" section task or an ordinary task). Naming even one
+   * person makes the task private to its participants again.
    */
   private isDepartmentShared(task: BookingTask): boolean {
-    return (task.departmentIds ?? []).length > 0 && (!!task.section || this.hasNoNamedAssignees(task));
+    // Only when NOBODY is named. Naming even one person (Assign Task included) keeps the task private to them.
+    return (task.departmentIds ?? []).length > 0 && this.hasNoNamedAssignees(task);
   }
 
   /** Is the viewer in a department this task is shared with? */
@@ -1295,9 +1296,11 @@ export class BookingTaskService {
       for (const task of tasks) {
         await this.addSystemLine(task, `${actor} updated the transport pickup time — ${summary}`, user);
 
-        const audience = new Set<string>([...(task.assignees ?? []).map((a) => a.id), ...(task.assigneeId ? [task.assigneeId] : [])]);
+        const named = [...(task.assignees ?? []).map((a) => a.id), ...(task.assigneeId ? [task.assigneeId] : [])];
+        const audience = new Set<string>(named);
         if (task.authorId) audience.add(task.authorId);
-        for (const id of await this.departmentMemberIds(task.departmentIds ?? [])) audience.add(id);
+        // Only a request sent to the whole department is announced to all of it; a request sent to named people stays with them.
+        if (named.length === 0) for (const id of await this.departmentMemberIds(task.departmentIds ?? [])) audience.add(id);
 
         const ids = await this.notify(task, 'pickup_changed', user ?? undefined, {
           recipients: [...audience],

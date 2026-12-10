@@ -8,6 +8,7 @@ import { BookingsService } from './bookings.service';
 import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
+import { GuideStaffMember } from '../../inventory/entities/inventory.entity';
 
 /** One guide / staff member planned on a booking, and the itinerary days they cover. */
 export interface GuidePlanningPerson {
@@ -51,17 +52,32 @@ export interface GuidePlanningRow {
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
 
-/** Porters are stored as guide selections too (same rule as the costing sheet's isPorterSelection). */
-const isPorter = (g: any): boolean => norm(`${g?.serviceName ?? ''} ${g?.roleName ?? ''}`).includes('porter');
+/**
+ * Every name that says what KIND of slot a guide selection is: its role, the service it was picked from, and — only
+ * when the selection carries no role of its own — the roles on its rate rows.
+ */
+const slotText = (g: any): string => {
+  const role = String(g?.roleName ?? g?._guideRole?.name ?? '').trim();
+  const rateRoles = role
+    ? []
+    : (Array.isArray(g?.guideStaffRates) ? g.guideStaffRates : []).map((r: any) => String(r?.roleName ?? '').trim());
+  return norm([role, g?.serviceName, ...rateRoles].join(' '));
+};
+
+const hasPorter = (text: string): boolean => text.includes('porter');
+const hasAssistant = (text: string): boolean => /\bassistants?\b|\basst\b|\basst\./.test(text);
+
+/** Porters are stored as guide selections too (same rule as the costing sheet's isPorterSelection, widened to roles). */
+const isPorter = (g: any): boolean => hasPorter(slotText(g));
 
 /** A "guide transport" selection is a vehicle charge, not a person (flag lives on the selection's rate rows). */
 const isGuideTransport = (g: any): boolean =>
   Array.isArray(g?.guideStaffRates) && g.guideStaffRates.some((r: any) => !!r?.isGuideTransport);
 
-const isAssistant = (g: any): boolean => {
-  const text = norm(`${g?.roleName ?? g?._guideRole?.name ?? ''} ${g?.serviceName ?? ''}`);
-  return /\bassistant\b|\basst\b/.test(text);
-};
+const isAssistant = (g: any): boolean => hasAssistant(slotText(g));
+
+/** A booking whose status says "cancelled" (any spelling / case) is not planned at all. */
+const isCancelledBooking = (b: any): boolean => /^cancel+ed$/.test(norm(b?.status));
 
 const emptyCell = (): GuidePlanningCell => ({ slots: 0, people: [], unassigned: 0 });
 
@@ -82,6 +98,8 @@ export class GuidePlanningService {
     private readonly bookingsService: BookingsService,
     @InjectRepository(BookingSupplierStatus)
     private readonly statusRepo: Repository<BookingSupplierStatus>,
+    @InjectRepository(GuideStaffMember)
+    private readonly guideStaffRepo: Repository<GuideStaffMember>,
   ) {}
 
   async list(currentUser?: RequestUser): Promise<GuidePlanningRow[]> {
@@ -97,8 +115,21 @@ export class GuidePlanningService {
       bookings.push(...res.data);
       if (page >= res.meta.totalPages) break;
     }
-    const live = bookings.filter((b) => b.status !== BookingStatus.CANCELLED);
+    // Cancelled trips are not part of the plan.
+    const live = bookings.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
     if (!live.length) return [];
+
+    // The role of every guide in the inventory (Guide Staff → Role), by lower-cased name: a person registered as an
+    // "Assistant Guide" / "Porter" is classified by that, whatever the itinerary slot they were picked for is called.
+    const staffRoleByName = new Map<string, string>();
+    try {
+      for (const m of await this.guideStaffRepo.find()) {
+        const key = norm(m.guideName);
+        if (key && m.roleName && !staffRoleByName.has(key)) staffRoleByName.set(key, norm(m.roleName));
+      }
+    } catch {
+      /* no inventory lookup → fall back to the slot's own role / service name */
+    }
 
     // 2. Guide supplier-status rows of those bookings, in the same order BookingSupplierStatusService#list uses.
     const rowsByBooking = new Map<string, BookingSupplierStatus[]>();
@@ -116,9 +147,20 @@ export class GuidePlanningService {
       }
     }
 
-    // 3. One row per booking.
-    return live.map((b) => {
-      const { guide, assistantGuide } = this.guidesOf(b, rowsByBooking.get(b.id) ?? []);
+    // 3. One row per booking — never merged: two agencies using the same guide on the same date are two bookings,
+    //    so they are two rows. Same-date rows are ordered by agency, then file name, so the order never jumps around.
+    const ordered = [...live].sort((a, b) => {
+      const da = toIsoDate(a.departureDate) ?? '9999-12-31';
+      const db = toIsoDate(b.departureDate) ?? '9999-12-31';
+      if (da !== db) return da < db ? -1 : 1;
+      return (
+        String(a.agentName ?? '').localeCompare(String(b.agentName ?? '')) ||
+        String(a.bookingFileName ?? '').localeCompare(String(b.bookingFileName ?? '')) ||
+        String(a.id).localeCompare(String(b.id))
+      );
+    });
+    return ordered.map((b) => {
+      const { guide, assistantGuide } = this.guidesOf(b, rowsByBooking.get(b.id) ?? [], staffRoleByName);
       return {
         bookingId: b.id,
         bookingNumber: b.bookingNumber || null,
@@ -139,6 +181,7 @@ export class GuidePlanningService {
   private guidesOf(
     booking: any,
     guideRows: BookingSupplierStatus[],
+    staffRoleByName: Map<string, string>,
   ): { guide: GuidePlanningCell; assistantGuide: GuidePlanningCell } {
     const guide = emptyCell();
     const assistantGuide = emptyCell();
@@ -160,15 +203,23 @@ export class GuidePlanningService {
       (day?.guideSelections ?? []).forEach((g: any, i: number) => {
         // Pairing is positional, so every selection (porters included) must be counted before it is skipped.
         const row = rowsForDay[i];
-        if (isPorter(g) || isGuideTransport(g)) return;
+        if (isGuideTransport(g)) return;
         if (String(row?.status) === 'cancelled') return;
 
-        const assistant = isAssistant(g);
+        // The person picked for the slot (the row is seeded with the SERVICE name, which is not a choice).
+        const saved = (row?.supplierName ?? '').trim();
+        const picked = !!saved && norm(saved) !== norm(g?.serviceName);
+        const personRole = picked ? staffRoleByName.get(norm(saved)) ?? '' : '';
+
+        // Porters never appear on this sheet — by the slot's role/service or by the picked person's own role.
+        if (isPorter(g) || hasPorter(personRole)) return;
+
+        // Assistant column = assistant slots / assistant guides only; the other column never shows them.
+        const assistant = isAssistant(g) || hasAssistant(personRole);
         const cell = assistant ? assistantGuide : guide;
         cell.slots += 1;
 
-        const saved = (row?.supplierName ?? '').trim();
-        if (!saved || norm(saved) === norm(g?.serviceName)) {
+        if (!picked) {
           cell.unassigned += 1;
           return;
         }

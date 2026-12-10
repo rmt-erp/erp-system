@@ -104,7 +104,7 @@ export class BookingOperationAccessService {
     const departmentId = row?.departmentId ?? null;
 
     const deptClause = departmentId
-      ? ` OR (bt.departmentIds @> CAST(:deptJson AS jsonb) AND (bt.section IS NOT NULL OR (bt.assigneeId IS NULL AND (bt.assignees IS NULL OR bt.assignees = CAST('[]' AS jsonb)))))`
+      ? ` OR (bt.departmentIds @> CAST(:deptJson AS jsonb) AND (bt.assigneeId IS NULL AND (bt.assignees IS NULL OR bt.assignees = CAST('[]' AS jsonb))))`
       : '';
     const open = await this.taskRepo
       .createQueryBuilder('bt')

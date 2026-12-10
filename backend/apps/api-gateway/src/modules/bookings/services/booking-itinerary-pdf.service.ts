@@ -250,6 +250,14 @@ export class BookingItineraryPdfService {
     return this.aiService.rephraseBodyHtml(bodyHtml, detailLevel, tone, mode);
   }
 
+  /** "Fill page gaps" — extra Day by Day text for the posted days (see ItineraryAiService#generateDayGapText). */
+  aiFillDayGaps(dto: {
+    title?: string;
+    days: { dayNumber: number; title?: string; activities: string[]; accommodation: string[]; existing: string[]; targetWords: number }[];
+  }): Promise<{ dayNumber: number; paragraphs: string[] }[]> {
+    return this.aiService.generateDayGapTextList(dto);
+  }
+
   aiRephraseStream(
     bodyHtml: string,
     detailLevel: BodyDetailLevel = 'full',

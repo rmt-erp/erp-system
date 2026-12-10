@@ -52,8 +52,12 @@ export class RevisionValidationError extends Error {}
 
 // ── Stable comparison ───────────────────────────────────────────────────────
 
-/** Keys that are UI bookkeeping, not booking content — never count as a change. */
-const IGNORED_KEYS = new Set(['_uid']);
+/**
+ * Keys that are UI bookkeeping, not booking content — never count as a change.
+ * `_stayFinalized` is the "Finalize Booking" marker of a Pre / Post night (see stay-finalize.util.ts): finalizing a night
+ * is not a change to the booking, so it must not show up as one in a revision / amendment.
+ */
+const IGNORED_KEYS = new Set(['_uid', '_stayFinalized']);
 
 function stableStringify(value: any): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
