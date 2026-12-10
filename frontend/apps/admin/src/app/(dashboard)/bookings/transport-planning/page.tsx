@@ -67,6 +67,30 @@ function daysLabel(days: number[]): string {
   return contiguous ? `Days ${d[0]}–${d[d.length - 1]}` : `Days ${d.join(", ")}`;
 }
 
+/** Last day of the month of a yyyy-MM-dd date, e.g. "2027-02-10" → "2027-02-28". */
+function endOfMonth(ymd: string): string {
+  const [y, m] = ymd.split("-").map(Number);
+  const last = new Date(y, m, 0).getDate(); // day 0 of next month = last day of this month
+  return `${ymd.slice(0, 7)}-${String(last).padStart(2, "0")}`;
+}
+
+/** yyyy-MM-01 of the month of a yyyy-MM-dd date. */
+const startOfMonth = (ymd: string): string => `${ymd.slice(0, 7)}-01`;
+
+/**
+ * True when the trip runs on at least one day inside the range (both ends inclusive, either end optional).
+ * So a trip from 28 Dec to 5 Jan shows when you filter for January as well as for December.
+ */
+function tripOverlapsRange(departure: string | null, ret: string | null, from: string, to: string): boolean {
+  const start = departure ? departure.slice(0, 10) : null;
+  if (!start) return false; // no travel date → can't be placed in a range
+  let end = ret ? ret.slice(0, 10) : start;
+  if (end < start) end = start;
+  if (from && end < from) return false;
+  if (to && start > to) return false;
+  return true;
+}
+
 // ── Colours lifted from the planning sheet ───────────────────────────────────
 const ORANGE = "#FF9900";
 const BLUE = "#CFE2F3";
@@ -148,21 +172,43 @@ function PlanCellView({ cell, emptyLabel }: { cell: TransportPlanningCell; empty
   );
 }
 
+/** Lower-case, trimmed and with repeated spaces collapsed, so "Ram  Bahadur " matches "ram bahadur". */
+const norm = (v: string | null | undefined): string => (v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** True when any of the values contains the (already normalised) query. */
+const anyIncludes = (values: (string | null | undefined)[], q: string): boolean =>
+  values.some((v) => norm(v).includes(q));
+
+/** Every name shown in a column (road captain / vehicle / vehicle number). */
+const namesOf = (cell: TransportPlanningCell): string[] => cell.items.map((p) => p.name);
+
+/** Sorted, de-duplicated, non-empty names — for the filter suggestions. */
+function uniqueSorted(values: (string | null | undefined)[]): string[] {
+  const seen = new Map<string, string>();
+  for (const v of values) {
+    const t = (v ?? "").trim();
+    if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Free-text search over the trip code, QT ref, agency, road captain, sales team, vehicle and vehicle number.
+ * Each word typed must be found in at least one of those fields, so "ram kathmandu" finds a booking whose
+ * road captain is Ram and whose sales team is someone from Kathmandu, and word order does not matter.
+ */
 function matchesSearch(r: TransportPlanningRow, q: string): boolean {
   if (!q) return true;
-  const hay = [
+  const fields = [
     r.bookingFileName,
     r.bookingNumber,
     r.agencyName,
     r.salesTeam,
-    ...r.roadCaptain.items.map((p) => p.name),
-    ...r.vehicle.items.map((p) => p.name),
-    ...r.vehicleNumber.items.map((p) => p.name),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  return hay.includes(q);
+    ...namesOf(r.roadCaptain),
+    ...namesOf(r.vehicle),
+    ...namesOf(r.vehicleNumber),
+  ];
+  return q.split(" ").every((word) => anyIncludes(fields, word));
 }
 
 /** The booking's detail page, opened on the Itinerary tab and scrolled to (and highlighting) the Transport columns. */
@@ -187,11 +233,14 @@ export default function TransportPlanningPage() {
   const [search, setSearch] = useState("");
   const [year, setYear] = useState("all");
   const [month, setMonth] = useState("all");
-  // Trip start date range (yyyy-MM-dd, both ends inclusive), trip code and QT ref filters.
+  // Trip date range (yyyy-MM-dd, both ends inclusive), trip code and QT ref filters.
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [tripFilter, setTripFilter] = useState("");
   const [qtFilter, setQtFilter] = useState("");
+  // Road captain and sales team filters (partial, case-insensitive match).
+  const [captainFilter, setCaptainFilter] = useState("");
+  const [salesFilter, setSalesFilter] = useState("");
   // "all" = everything, upcoming trips first · "upcoming" = this month onward · "past" = earlier months only
   const [scope, setScope] = useState<"all" | "upcoming" | "past">("all");
 
@@ -216,33 +265,74 @@ export default function TransportPlanningPage() {
     () => Array.from(new Set(rows.map((r) => r.bookingNumber).filter((v): v is string => !!v))).sort(),
     [rows],
   );
+  // Suggestions for the road captain / sales team boxes.
+  const captainOptions = useMemo(() => uniqueSorted(rows.flatMap((r) => namesOf(r.roadCaptain))), [rows]);
+  const salesOptions = useMemo(() => uniqueSorted(rows.map((r) => r.salesTeam)), [rows]);
 
-  const hasExtraFilters = !!(dateFrom || dateTo || tripFilter.trim() || qtFilter.trim());
+  // The date range, the Year / Month dropdowns and the Upcoming / Past dropdown all narrow the same thing (when the
+  // trip runs), so using one resets the other — otherwise e.g. Month = February plus a January date range shows nothing.
+  const changeDateFrom = (v: string) => {
+    setDateFrom(v);
+    // A start after the current end would make an empty range → move the end to the end of that month.
+    if (v && dateTo && v > dateTo) setDateTo(endOfMonth(v));
+    setYear("all");
+    setMonth("all");
+    setScope("all");
+  };
+  const changeDateTo = (v: string) => {
+    setDateTo(v);
+    // An end before the current start would make an empty range → move the start to the start of that month.
+    if (v && dateFrom && v < dateFrom) setDateFrom(startOfMonth(v));
+    setYear("all");
+    setMonth("all");
+    setScope("all");
+  };
+  const changeYear = (v: string) => {
+    setYear(v);
+    setDateFrom("");
+    setDateTo("");
+  };
+  const changeMonth = (v: string) => {
+    setMonth(v);
+    setDateFrom("");
+    setDateTo("");
+  };
+
+  const hasExtraFilters = !!(
+    dateFrom ||
+    dateTo ||
+    tripFilter.trim() ||
+    qtFilter.trim() ||
+    captainFilter.trim() ||
+    salesFilter.trim()
+  );
   const clearExtraFilters = () => {
     setDateFrom("");
     setDateTo("");
     setTripFilter("");
     setQtFilter("");
+    setCaptainFilter("");
+    setSalesFilter("");
   };
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const tripFilterQ = tripFilter.trim().toLowerCase();
-    const qtFilterQ = qtFilter.trim().toLowerCase();
+    const q = norm(search);
+    const tripFilterQ = norm(tripFilter);
+    const qtFilterQ = norm(qtFilter);
+    const captainQ = norm(captainFilter);
+    const salesQ = norm(salesFilter);
     return rows.filter((r) => {
       if (!matchesSearch(r, q)) return false;
       const key = monthKeyOf(r);
       if (year !== "all" && key.slice(0, 4) !== year) return false;
       if (month !== "all" && key.slice(5, 7) !== month) return false;
-      // Trip start date range. A booking with no travel date can't be placed in a range, so it is hidden while one is set.
-      if (dateFrom || dateTo) {
-        const start = r.departureDate ? r.departureDate.slice(0, 10) : null;
-        if (!start) return false;
-        if (dateFrom && start < dateFrom) return false;
-        if (dateTo && start > dateTo) return false;
-      }
+      // Date range: any trip that runs on a day inside it (start to end), not only trips that START inside it.
+      // A booking with no travel date can't be placed in a range, so it is hidden while one is set.
+      if ((dateFrom || dateTo) && !tripOverlapsRange(r.departureDate, r.returnDate, dateFrom, dateTo)) return false;
       if (tripFilterQ && !(r.bookingFileName ?? "").toLowerCase().includes(tripFilterQ)) return false;
       if (qtFilterQ && !(r.bookingNumber ?? "").toLowerCase().includes(qtFilterQ)) return false;
+      if (captainQ && !anyIncludes(namesOf(r.roadCaptain), captainQ)) return false;
+      if (salesQ && !anyIncludes([r.salesTeam], salesQ)) return false;
       if (scope !== "all") {
         // Bookings with no travel date can't be placed, so they only show under "All".
         if (key === NO_DATE) return false;
@@ -251,7 +341,7 @@ export default function TransportPlanningPage() {
       }
       return true;
     });
-  }, [rows, search, year, month, scope, nowKey, dateFrom, dateTo, tripFilter, qtFilter]);
+  }, [rows, search, year, month, scope, nowKey, dateFrom, dateTo, tripFilter, qtFilter, captainFilter, salesFilter]);
 
   // Month blocks. Upcoming months (this month onward) come first, soonest first; months already gone follow,
   // most recent first; bookings with no travel date are last. Rows inside a month stay in trip-start order
@@ -300,22 +390,26 @@ export default function TransportPlanningPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search file, QT, agency, captain, vehicle…"
-              className={`${controlClass} pl-8 w-64`}
+              placeholder="Search file, QT, agency, road captain, sales team, vehicle…"
+              className={`${controlClass} pl-8 w-80`}
             />
           </div>
-          <select value={scope} onChange={(e) => setScope(e.target.value as "all" | "upcoming" | "past")} className={controlClass} aria-label="Trips">
+          <select value={scope} onChange={(e) => {
+              setScope(e.target.value as "all" | "upcoming" | "past");
+              setDateFrom("");
+              setDateTo("");
+            }} className={controlClass} aria-label="Trips">
             <option value="all">Upcoming first</option>
             <option value="upcoming">Upcoming only</option>
             <option value="past">Past only</option>
           </select>
-          <select value={year} onChange={(e) => setYear(e.target.value)} className={controlClass} aria-label="Year">
+          <select value={year} onChange={(e) => changeYear(e.target.value)} className={controlClass} aria-label="Year">
             <option value="all">All years</option>
             {years.map((y) => (
               <option key={y} value={y}>{y}</option>
             ))}
           </select>
-          <select value={month} onChange={(e) => setMonth(e.target.value)} className={controlClass} aria-label="Month">
+          <select value={month} onChange={(e) => changeMonth(e.target.value)} className={controlClass} aria-label="Month">
             <option value="all">All months</option>
             {MONTHS.map((m, i) => (
               <option key={m} value={String(i + 1).padStart(2, "0")}>{m}</option>
@@ -336,22 +430,20 @@ export default function TransportPlanningPage() {
       {/* Date range / trip / QT filters */}
       <div className="flex flex-wrap items-end gap-3 mb-4">
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
-          Trip start — from
+          Trip dates — from
           <input
             type="date"
             value={dateFrom}
-            max={dateTo || undefined}
-            onChange={(e) => setDateFrom(e.target.value)}
+            onChange={(e) => changeDateFrom(e.target.value)}
             className={controlClass}
           />
         </label>
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
-          Trip start — to
+          Trip dates — to
           <input
             type="date"
             value={dateTo}
-            min={dateFrom || undefined}
-            onChange={(e) => setDateTo(e.target.value)}
+            onChange={(e) => changeDateTo(e.target.value)}
             className={controlClass}
           />
         </label>
@@ -382,6 +474,36 @@ export default function TransportPlanningPage() {
           <datalist id="planning-qt-options">
             {qtOptions.map((q) => (
               <option key={q} value={q} />
+            ))}
+          </datalist>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
+          Road captain
+          <input
+            list="planning-captain-options"
+            value={captainFilter}
+            onChange={(e) => setCaptainFilter(e.target.value)}
+            placeholder="Road captain name"
+            className={`${controlClass} w-48`}
+          />
+          <datalist id="planning-captain-options">
+            {captainOptions.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
+          Sales team
+          <input
+            list="planning-sales-options"
+            value={salesFilter}
+            onChange={(e) => setSalesFilter(e.target.value)}
+            placeholder="Sales team name"
+            className={`${controlClass} w-48`}
+          />
+          <datalist id="planning-sales-options">
+            {salesOptions.map((n) => (
+              <option key={n} value={n} />
             ))}
           </datalist>
         </label>

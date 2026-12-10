@@ -217,6 +217,7 @@ const STAY_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
  * Stay (hotel) variant of the FINAL booking email — the same group format as the preliminary one, with:
  *   - "final booking" in the opening sentence
  *   - QT REF NO and CLIENT NAME ("Attached Rooming List") in the trip block, and the tour leader's phone after the name
+ *   - the same "Services:" block as the preliminary email (the selected hotel package(s), day by day; nothing when none)
  *   - the "Mode of Payment" line (billed to the agent's invoicing company) after the visits / extra-night tables
  *   - "Thank You," after the sales contacts
  * The service voucher(s) and the Rooming List (Excel) go along as attachments on send.
@@ -228,6 +229,7 @@ const STAY_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 <p>Namaste and Warm Greeting from {{agentCompany}}!</p>
 <p>Please kindly herewith find the final booking for the captioned group as per the details mentioned below. Your confirmation on the same for the above booking at your earliest convenience would be highly appreciated.</p>
 {{groupDetails}}
+{{packageServices}}
 <p><strong>Mode of Payment: Bill to Company Name {{agentCompany}}.</strong></p>
 <p>Please do not hesitate to contact us or write to us should you require more information. You may call us in our office numbers during office hours or in case of emergency, please do not hesitate to contact us at mobile numbers given below:</p>
 {{salesContacts}}
@@ -825,12 +827,17 @@ const EXTRA_CELL_STYLE =
 /** The extra-night table is recognised by its title cell — the editor drops classes / data attributes. */
 const EXTRA_TABLE_MARKER = /<t[hd](?:\s[^>]*)?>\s*(?:<[^>]+>\s*)*EXTRA NIGHT BOOKINGS\b/i;
 
-/** One block of the extra-night table: the group members of ONE room, its room type and its dates. */
+/**
+ * One block of the extra-night table: the group members of ONE room, its room type and its dates. Only members that have a
+ * name get a row — a room nobody (named) sleeps in has no block at all ('' is returned).
+ */
 function extraNightBlockHtml(members: string[], roomType: string, dateText: string): string {
-  const rowCount = Math.max(1, members.length);
+  const names = members.map((m) => (m ?? '').trim()).filter(Boolean);
+  if (names.length === 0) return '';
+  const rowCount = names.length;
   const span = rowCount > 1 ? ` rowspan="${rowCount}"` : '';
   return Array.from({ length: rowCount }, (_, i) => {
-    const member = `<td style="${EXTRA_CELL_STYLE}">${members[i] ? escapeHtml(members[i]) : '&nbsp;'}</td>`;
+    const member = `<td style="${EXTRA_CELL_STYLE}">${escapeHtml(names[i])}</td>`;
     const merged =
       i === 0
         ? `<td${span} style="${EXTRA_CELL_STYLE}">${roomType ? escapeHtml(roomType.toUpperCase()) : '—'}</td><td${span} style="${EXTRA_CELL_STYLE}">${escapeHtml(dateText)}</td>`
@@ -883,26 +890,30 @@ function extraNightRoomBlocks(nightLines: VendorEmailLine[], ctx: StayGroupConte
     }
   }
   blocks.sort((a, b) => a.start.localeCompare(b.start) || a.roomNo - b.roomNo);
-  return blocks.map((b) =>
-    extraNightBlockHtml(
-      b.paxIds.map((id) => ctx.paxNameById?.get(id)?.trim() || 'Pax'),
-      b.roomType,
-      b.dateText,
-    ),
-  );
+  return blocks
+    .map((b) =>
+      extraNightBlockHtml(
+        // A pax without a name (or an id that no longer exists) gets no row.
+        b.paxIds.map((id) => ctx.paxNameById?.get(id)?.trim() ?? ''),
+        b.roomType,
+        b.dateText,
+      ),
+    )
+    .filter(Boolean);
 }
 
 /**
- * "EXTRA NIGHT BOOKINGS - PRE NIGHT" (or POST NIGHT): the group members sleeping in each room (one row per member),
- * the room type and the dates ("2026-01-08 to 2026-01-09": first night's check-in to last night's check-out).
+ * "EXTRA NIGHT BOOKINGS - PRE NIGHT" (or POST NIGHT): the group members sleeping in each room (one row per named member —
+ * rows without a name are left out), the room type and the dates ("2026-01-08 to 2026-01-09": first night's check-in to last night's check-out).
  * Nights that carry no room-by-room pax list (older bookings) keep the old layout: one block per room type listing the
  * booking's rooming list.
  */
 function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[], ctx: StayGroupContext): string {
   if (nightLines.length === 0) return '';
-  // A night with its own room list is listed only once it is finalized (Stay → View more → Finalize Booking). Older nights
-  // without such a list (they cannot be finalized) keep the old layout below.
-  const withRooms = nightLines.filter((l) => (l.nightRooms ?? []).length > 0 && l.nightFinalized === true);
+  // A night with its own room list is listed with the group members sleeping in its rooms. The "Finalize Booking" step
+  // (`nightFinalized`) is switched off for now, so it no longer decides whether a night is listed — to bring it back, add
+  // `&& l.nightFinalized === true` to this filter. Older nights without a room list keep the old layout below.
+  const withRooms = nightLines.filter((l) => (l.nightRooms ?? []).length > 0);
   const legacyLines = nightLines.filter((l) => l.nightRooms == null);
 
   const blocks: string[] = withRooms.length ? extraNightRoomBlocks(withRooms, ctx) : [];
@@ -912,11 +923,12 @@ function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[]
     const dateText = dates.length ? `${dates[0]} to ${addDaysIso(dates[dates.length - 1], 1)}` : '—';
     const roomTypes = [...new Set(legacyLines.flatMap((l) => (l.stay?.rooms ?? []).map((r) => r.name)))];
     for (const name of roomTypes.length ? roomTypes : ['']) {
-      blocks.push(extraNightBlockHtml(name ? ctx.membersByRoomType.get(name) ?? [] : [], name, dateText));
+      const block = extraNightBlockHtml(name ? ctx.membersByRoomType.get(name) ?? [] : [], name, dateText);
+      if (block) blocks.push(block);
     }
   }
 
-  // Nothing finalized (and nothing older) to list → no table.
+  // No group member with a name to list → no table.
   if (blocks.length === 0) return '';
 
   const title = `EXTRA NIGHT BOOKINGS - ${kind === 'pre' ? 'PRE' : 'POST'} NIGHT`;
@@ -1015,11 +1027,11 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
  *
  *   Services:
  *   Heritage Escape (2N/3D)
- *   Day 1: Arrival & welcome
- *   Day 2: Valley walk
+ *   Day 1: Airport pickup, Welcome drink, Check-in
+ *   Day 2: Valley walk, Cultural show
  *
- * Only the package itself is listed — never the activities inside it. '' when the stay has no package (the placeholder then
- * leaves nothing behind). The same package picked on several nights is listed once.
+ * Each day is one line: the day's title (when it has one) followed by its content (the activities inside that day), comma-separated.
+ * '' when the stay has no package (the placeholder then leaves nothing behind). The same package picked on several nights is listed once.
  */
 export function buildStayPackageServicesHtml(lines: VendorEmailLine[]): string {
   const seen = new Set<string>();
@@ -1034,10 +1046,102 @@ export function buildStayPackageServicesHtml(lines: VendorEmailLine[]): string {
   if (packages.length === 0) return '';
   const blocks = packages.map((p) => {
     const head = `<strong>${escapeHtml(p.duration ? `${p.name} (${p.duration})` : p.name)}</strong>`;
-    const days = p.days.map((d) => `Day ${d.dayIndex}${d.title ? `: ${escapeHtml(d.title)}` : ''}`);
+    const days = p.days.map((d) => {
+      const content = [d.title, ...(d.activities ?? [])].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
+      return `Day ${d.dayIndex}${content ? `: ${escapeHtml(content)}` : ''}`;
+    });
     return [head, ...days].join('<br/>');
   });
   return `<p><strong>Services:</strong><br/>${blocks.join('<br/><br/>')}</p>`;
+}
+
+/**
+ * Plain-text twin of buildStayPackageServicesHtml — the same "Services:" block (package name, then one line per day), used as
+ * the Remarks of the Service Order Voucher. '' when the stay has no package.
+ */
+export function buildStayPackageServicesText(lines: VendorEmailLine[]): string {
+  const seen = new Set<string>();
+  const packages: VendorPackageService[] = [];
+  for (const l of lines) {
+    for (const p of l.packageServices ?? []) {
+      if (seen.has(p.packageId)) continue;
+      seen.add(p.packageId);
+      packages.push(p);
+    }
+  }
+  if (packages.length === 0) return '';
+  const blocks = packages.map((p) => {
+    const head = p.duration ? `${p.name} (${p.duration})` : p.name;
+    const days = p.days.map((d) => {
+      const content = [d.title, ...(d.activities ?? [])].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
+      return `Day ${d.dayIndex}${content ? `: ${content}` : ''}`;
+    });
+    return [head, ...days].join('\n');
+  });
+  return `Services:\n${blocks.join('\n\n')}`;
+}
+
+/** What the Service Order Voucher (final hotel email) is pre-filled with. Every value is plain text the sender can still edit. */
+export interface StayServiceVoucherPrefill {
+  /** Our Reference Number — the QT reference (the booking's own number when there is no quotation). */
+  referenceNumber: string;
+  /** Trip Code / Group Name — the booking's file name, the same trip code the email shows. */
+  tripCode: string;
+  /** Name of the Service Provider — the booking's agent. */
+  serviceProvider: string;
+  /** Name of the TL — empty when the booking has no tour leader / none is chosen yet. */
+  tourLeader: string;
+  /** Total Number of Pax — the booking's pax. */
+  totalPax: string;
+  /** Room Required — total rooms of this hotel. */
+  roomRequired: string;
+  /** Room Type — the room types selected on this hotel. */
+  roomType: string;
+  /** Room Plan — the room category (the hotel's room inventory) the rooms come from. */
+  roomPlan: string;
+  /** Visits of this hotel (dd Mon yyyy, '' when unknown), in date order — the voucher has room for two. */
+  visits: { checkIn: string; checkOut: string }[];
+  /** Remarks — the hotel package(s), exactly like the email's "Services:" block ('' when none). */
+  remarks: string;
+  /** The booking agent's invoicing company — used to pre-select which company's voucher design is used. */
+  agentCompany: string;
+}
+
+export function buildStayServiceVoucherPrefill(
+  lines: VendorEmailLine[],
+  ctx: {
+    bookingReference: string;
+    tripCode: string;
+    serviceProvider: string;
+    tourLeaderName: string;
+    paxCount: number;
+    agentCompany: string;
+  },
+): StayServiceVoucherPrefill {
+  const { visits } = groupStayVisits(lines);
+  // Whole-trip room list: the most rooms of a type any visit needs (the same room type on two visits is the same rooms).
+  const roomsByName = new Map<string, number>();
+  const categories: string[] = [];
+  for (const v of visits) {
+    for (const [name, count] of v.rooms) roomsByName.set(name, Math.max(roomsByName.get(name) ?? 0, count));
+    for (const c of v.categories) if (!categories.includes(c)) categories.push(c);
+  }
+  const totalRooms = [...roomsByName.values()].reduce((sum, n) => sum + n, 0);
+  const dmy = (iso: string | null): string => (iso ? formatEmailDateDmy(iso).replace('—', '') : '');
+  return {
+    referenceNumber: ctx.bookingReference || '',
+    tripCode: ctx.tripCode || '',
+    serviceProvider: ctx.serviceProvider || '',
+    tourLeader: ctx.tourLeaderName || '',
+    totalPax: ctx.paxCount > 0 ? String(ctx.paxCount) : '',
+    roomRequired: totalRooms > 0 ? String(totalRooms) : '',
+    roomType: [...roomsByName.keys()].join(', '),
+    roomPlan: categories.join(' + '),
+    // A hotel with no room selected has no check-out: its visit is just the service date.
+    visits: visits.map((v) => ({ checkIn: dmy(v.checkIn), checkOut: roomsByName.size > 0 ? dmy(v.checkOut) : '' })),
+    remarks: buildStayPackageServicesText(lines),
+    agentCompany: ctx.agentCompany || '',
+  };
 }
 
 /** The sales members of the booking's agent — bold, "Name: phone", one per line. '' when the agent has none. */

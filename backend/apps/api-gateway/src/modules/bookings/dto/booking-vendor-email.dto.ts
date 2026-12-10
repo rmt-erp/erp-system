@@ -131,11 +131,12 @@ export class SendBookingVendorEmailDto {
 
   @ApiPropertyOptional({
     type: [VendorEmailExtraAttachmentDto],
-    description: 'Final booking of a hotel (stay) only: the Rooming List (.xlsx) the dialog built from the booking page\'s Guest Lists.',
+    description:
+      'Final booking of a hotel (stay) only: files the dialog built in the browser — the Rooming List (.xlsx) from the booking page\'s Guest Lists, the Service Order Voucher (.pdf) and invoice PDFs.',
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(2)
+  @ArrayMaxSize(5)
   @ValidateNested({ each: true })
   @Type(() => VendorEmailExtraAttachmentDto)
   extraAttachments?: VendorEmailExtraAttachmentDto[];

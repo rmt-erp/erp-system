@@ -31,7 +31,17 @@ export interface GuestListRoomGroup {
 
 export interface GuestListModel {
   tripCode: string;
+  /** "Name of the TL (If Applicable)" — the booking's tour leader ('' when none). */
+  tourLeaderName: string;
+  /** "TL Contact Detail" — the tour leader's phone number ('' when unknown). */
+  tourLeaderContact: string;
   groups: GuestListRoomGroup[];
+}
+
+/** The booking's tour leader, as the Rooming List shows it (both optional). */
+export interface GuestListTourLeader {
+  name?: string | null;
+  contact?: string | null;
 }
 
 // ── Model ────────────────────────────────────────────────────────────────────
@@ -57,7 +67,7 @@ const isoDay = (v?: string | null): string | null => {
  * Builds the sheet model from a booking. Rooms come first, in the booking's room-sharing order with their pax
  * side by side; pax who are not in any room follow, one group each, so nobody is dropped from the list.
  */
-export function buildGuestListModel(booking: Booking): GuestListModel {
+export function buildGuestListModel(booking: Booking, tourLeader?: GuestListTourLeader | null): GuestListModel {
   const pax = booking.paxDetails ?? [];
   const byId = new Map(pax.map((p) => [p.id, p]));
   const placed = new Set<string>();
@@ -94,6 +104,8 @@ export function buildGuestListModel(booking: Booking): GuestListModel {
 
   return {
     tripCode: booking.bookingFileName?.trim() || booking.bookingNumber?.trim() || '',
+    tourLeaderName: (tourLeader?.name ?? '').trim(),
+    tourLeaderContact: (tourLeader?.contact ?? '').trim(),
     groups,
   };
 }
@@ -162,8 +174,8 @@ export async function buildGuestListWorkbook(kind: GuestListKind, model: GuestLi
   const tlEnd = n - third; // last column of the "Name of the TL" block
   const blocks: [string, number, number, string][] = [
     ['Trip Code / Group Name', 1, first, model.tripCode],
-    ['Name of the TL (If Applicable)', first + 1, tlEnd, ''],
-    ['TL Contact Detail', tlEnd + 1, n, ''],
+    ['Name of the TL (If Applicable)', first + 1, tlEnd, model.tourLeaderName ?? ''],
+    ['TL Contact Detail', tlEnd + 1, n, model.tourLeaderContact ?? ''],
   ];
   for (const [label, from, to, value] of blocks) {
     if (to > from) {
@@ -245,8 +257,12 @@ export async function buildGuestListWorkbook(kind: GuestListKind, model: GuestLi
 }
 
 /** Builds the workbook for a booking and hands it to the browser as a download. */
-export async function downloadGuestListExcel(kind: GuestListKind, booking: Booking): Promise<void> {
-  const model = buildGuestListModel(booking);
+export async function downloadGuestListExcel(
+  kind: GuestListKind,
+  booking: Booking,
+  tourLeader?: GuestListTourLeader | null,
+): Promise<void> {
+  const model = buildGuestListModel(booking, tourLeader);
   const buffer = await buildGuestListWorkbook(kind, model);
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob);

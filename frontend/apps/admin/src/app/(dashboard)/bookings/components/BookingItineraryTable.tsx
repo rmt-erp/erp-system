@@ -1668,6 +1668,12 @@ function ItemCell({ items, heldRooms = 0 }: { items: RowItem[]; heldRooms?: numb
 }
 
 /**
+ * "Finalize Booking" / "Re-open" of a Pre / Post night (Stay → View more) is switched OFF for now: the block is hidden and the
+ * vendor email no longer waits for it. Set this to `true` to bring the button back (the server side is untouched).
+ */
+const SHOW_NIGHT_FINALIZE = false;
+
+/**
  * Stay → "View more": which room each pax sleeps in, and which rooms are shared. One modal per hotel of the day.
  * Read-only — worked out from the room list the itinerary / booking already carries, nothing is fetched or saved.
  */
@@ -1687,7 +1693,7 @@ function StayRoomPaxViewMore({
   const [open, setOpen] = useState(false);
   const { toast } = useToast();
   const qc = useQueryClient();
-  const nf = item.nightFinalize;
+  const nf = SHOW_NIGHT_FINALIZE ? item.nightFinalize : undefined;
   // Finalize Booking / Re-open: saves a marker on this night's hotel line; the vendor email then lists only the finalized pax.
   const finalizeMutation = useMutation({
     mutationFn: (finalized: boolean) =>
