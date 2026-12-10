@@ -4,6 +4,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsISO8601,
   IsNumber,
   IsObject,
   IsOptional,
@@ -125,4 +126,44 @@ export class CreateExtraSaleDto {
   @IsObject({ each: true })
   @Type(() => Object)
   paxList?: Record<string, unknown>[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(255)
+  paymentCollectionBy?: string;
+
+  @ApiPropertyOptional({ description: "In the sale's currency" })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000_000)
+  allowancePayable?: number;
+
+  @ApiPropertyOptional({ example: '2027-03-15' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'allowancePaidDate must be yyyy-MM-dd' })
+  @IsISO8601({ strict: true })
+  allowancePaidDate?: string;
+
+  @ApiPropertyOptional({ description: "In the sale's currency" })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000_000)
+  commissionPayable?: number;
+
+  @ApiPropertyOptional({ example: '2027-03-15' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'commissionPayableDate must be yyyy-MM-dd' })
+  @IsISO8601({ strict: true })
+  commissionPayableDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(255)
+  commissionTourLeader?: string;
 }

@@ -116,6 +116,8 @@ export default function NewExtraSalePage() {
         <StepTwoPax
           form={form}
           setForm={setForm}
+          tourLeaders={lookups.data?.tourLeaders ?? []}
+          tourLeadersLoading={lookups.isLoading}
           onBack={() => setStep(0)}
           onProceed={() => {
             window.scrollTo({ top: 0 });

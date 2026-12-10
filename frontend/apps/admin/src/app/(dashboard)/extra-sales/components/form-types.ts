@@ -45,6 +45,14 @@ export interface ExtraSaleFormState {
   selectedPaxIds: string[];
   /** No booking chosen: one pax detail form per pax. */
   paxForms: BookingPaxDetail[];
+
+  // ── Step 2 (payment) — all optional. Amounts are text so the boxes can be empty; dates are yyyy-MM-dd. ──
+  paymentCollectionBy: string;
+  allowancePayable: string;
+  allowancePaidDate: string;
+  commissionPayable: string;
+  commissionPayableDate: string;
+  commissionTourLeader: string;
 }
 
 export const NO_TOUR_LEADER = "None";
@@ -72,6 +80,12 @@ export function emptyFormState(): ExtraSaleFormState {
     paxSourceKey: "",
     selectedPaxIds: [],
     paxForms: [],
+    paymentCollectionBy: "",
+    allowancePayable: "",
+    allowancePaidDate: "",
+    commissionPayable: "",
+    commissionPayableDate: "",
+    commissionTourLeader: "",
   };
 }
 
@@ -166,7 +180,7 @@ export function validateStepOne(f: ExtraSaleFormState): string[] {
 // Step 2 (pax)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Gets the pax data ready when step 2 opens: all booking pax ticked the first time, or one form per pax count. */
+/** Gets the pax data ready when step 2 opens: no booking pax assigned the first time, or one form per pax count. */
 export function prepareStepTwo(f: ExtraSaleFormState): ExtraSaleFormState {
   const key = f.booking?.id ?? "manual";
   const sameSource = key === f.paxSourceKey;
@@ -175,7 +189,7 @@ export function prepareStepTwo(f: ExtraSaleFormState): ExtraSaleFormState {
     return {
       ...f,
       paxSourceKey: key,
-      selectedPaxIds: sameSource ? f.selectedPaxIds.filter((id) => ids.includes(id)) : ids,
+      selectedPaxIds: sameSource ? f.selectedPaxIds.filter((id) => ids.includes(id)) : [],
     };
   }
   // No booking: as many forms as the pax count (1 when it was left empty). Typed details survive a change of count.
@@ -206,11 +220,18 @@ export function money(n: number, currency: string): string {
 export function validateStepTwo(f: ExtraSaleFormState): string[] {
   const missing: string[] = [];
   if (f.booking) {
-    if (f.booking.pax.length > 0 && f.selectedPaxIds.length === 0) missing.push("Select at least one pax for this service");
+    if (f.booking.pax.length > 0 && f.selectedPaxIds.length === 0) missing.push("Assign this service to at least one pax");
   } else {
     f.paxForms.forEach((p, i) => {
       if (!(p.paxName ?? "").trim()) missing.push(`Pax ${p.label || i + 1}: first name`);
     });
+  }
+  for (const [label, value] of [
+    ["Allowance payable", f.allowancePayable],
+    ["Commission payable", f.commissionPayable],
+  ]) {
+    const n = Number(value);
+    if (value.trim() && !(n >= 0 && n <= 1_000_000_000)) missing.push(`${label} (a number, 0 or more)`);
   }
   return missing;
 }
@@ -218,6 +239,11 @@ export function validateStepTwo(f: ExtraSaleFormState): string[] {
 // ─────────────────────────────────────────────────────────────────────────────
 // Step 3 (review & book)
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** An optional amount box → a number with 2 decimals, or nothing when it was left empty. */
+function optionalAmount(text: string): number | undefined {
+  return text.trim() ? Math.round(Number(text) * 100) / 100 : undefined;
+}
 
 /** The request body for POST /extra-sales. Booking details are re-read by the server; only the choices are sent. */
 export function buildCreatePayload(f: ExtraSaleFormState): CreateExtraSalePayload {
@@ -236,6 +262,12 @@ export function buildCreatePayload(f: ExtraSaleFormState): CreateExtraSalePayloa
     currency: f.currency,
     price: Math.round(Number(f.price) * 100) / 100,
     review: f.review.trim() || undefined,
+    paymentCollectionBy: f.paymentCollectionBy.trim() || undefined,
+    allowancePayable: optionalAmount(f.allowancePayable),
+    allowancePaidDate: f.allowancePaidDate || undefined,
+    commissionPayable: optionalAmount(f.commissionPayable),
+    commissionPayableDate: f.commissionPayableDate || undefined,
+    commissionTourLeader: f.commissionTourLeader || undefined,
   };
   if (f.booking) {
     payload.bookingId = f.booking.id;

@@ -155,6 +155,26 @@ export function StepThreeReview({
         </dl>
       </Section>
 
+      <Section title="Payment" onEdit={() => onEditStep(1)}>
+        <dl>
+          <Row label="Payment collection by" value={form.paymentCollectionBy.trim()} />
+          <Row
+            label="Allowance payable"
+            value={form.allowancePayable.trim() ? money(Number(form.allowancePayable), form.currency) : null}
+          />
+          <Row label="Allowance date paid" value={form.allowancePaidDate ? fmtDate(form.allowancePaidDate) : null} />
+          <Row
+            label="Commission payable"
+            value={form.commissionPayable.trim() ? money(Number(form.commissionPayable), form.currency) : null}
+          />
+          <Row
+            label="Commission payable date"
+            value={form.commissionPayableDate ? fmtDate(form.commissionPayableDate) : null}
+          />
+          <Row label="Commission payable TL" value={form.commissionTourLeader} />
+        </dl>
+      </Section>
+
       {save.isError && (
         <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {errorText(save.error)}
