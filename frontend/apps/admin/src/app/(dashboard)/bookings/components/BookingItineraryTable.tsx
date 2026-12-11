@@ -452,6 +452,24 @@ function selectedRoomLines(h: any): string[] {
 }
 
 /**
+ * How many rooms of each type the itinerary's own hotel stay holds (`_quantity` per assigned room type) — the number
+ * the plan page's room picker writes when a stay's room quantity is edited (Edit / Amend → day → hotel → room quantity).
+ * Only rooms that were explicitly assigned count; it is empty for a stay with no assigned rooms.
+ */
+function stayRoomCounts(h: any): Map<string, number> {
+  const explicit = h?._assignedRoomTypes ?? h?._assignedRooms;
+  const counts = new Map<string, number>();
+  if (!Array.isArray(explicit)) return counts;
+  for (const r of explicit) {
+    const name = typeof r?.roomTypeName === "string" ? r.roomTypeName.trim() : "";
+    if (!name) continue;
+    const q = Number(r?._quantity);
+    counts.set(name, (counts.get(name) ?? 0) + (Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1));
+  }
+  return counts;
+}
+
+/**
  * Room category = the room inventory the vendor set up (Vendor → Room inventory → its room types) that this
  * stay's rooms were picked from. Resolved like the plan page's room picker does: the inventory chosen on the
  * stay, else the hotel's first one. Only shown when rooms were actually selected.
@@ -576,6 +594,14 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
   const booked = roomTypeCounts(bookedRooms);
   const bookedLines = booked.map((c) => `${c.count} × ${c.name}`);
   const bookedLabel = booked.map((c) => c.name).join(", ") || undefined;
+  // The room sharing is what the pax were put in, but the stay's own quantity can be higher: raising a hotel's room
+  // quantity on the itinerary (Edit / Amend → day → hotel → rooms) rewrites the stay only, never the room sharing.
+  // So for a room type the room sharing and the stay both have, the larger count wins — the same rule the vendor
+  // emails use. Room types and their order still come from the room sharing, so nothing else about this cell changes.
+  const bookedLinesFor = (h: any): string[] => {
+    const own = stayRoomCounts(h);
+    return booked.map((c) => `${Math.max(c.count, own.get(c.name) ?? 0)} × ${c.name}`);
+  };
   // The same rooms, room by room with their pax (the booking's room sharing), numbered in list order.
   const bookedRoomPax: StayRoomPax[] = (bookedRooms ?? []).map((r, idx) => ({
     roomNo: idx + 1,
@@ -641,7 +667,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
           detail: useBooked ? bookedLabel : selectedRoomLabel(h),
           matchKey: `hotel:${day.dayNumber}:${i}`,
           listedRooms: listedRoomsOf(h),
-          roomLines: useBooked ? bookedLines : selectedRoomLines(h),
+          roomLines: useBooked ? bookedLinesFor(h) : selectedRoomLines(h),
           roomCategory: roomCategoryOf(h),
           roomPax: roomPax.length > 0 ? roomPax : undefined,
           roomPaxScope: ownList || hasOwnRooms ? "night" : "trip",
@@ -3579,11 +3605,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("flight")}>TTL Date</th>
               <th className={thc("flight")}>Booking Status</th>
               <th className={thc("flight")}>
-                Arrival
+                Departure
                 <span className="block text-[9px] font-medium normal-case tracking-normal text-amber-700/70">Flight no. · Time</span>
               </th>
               <th className={thc("flight")}>
-                Departure
+                Arrival
                 <span className="block text-[9px] font-medium normal-case tracking-normal text-amber-700/70">Flight no. · Time</span>
               </th>
                 </>
@@ -4041,16 +4067,16 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         {row.airline.map((_, i) => (
                           <div key={i} className={SLOT}>
                             <SalesFlightInfoCell
-                              savedFlightNumber={flightLine(row.dayNumber, i)?.arrivalFlightNumber ?? ""}
-                              savedTime={flightLine(row.dayNumber, i)?.arrivalTime ?? ""}
+                              savedFlightNumber={flightLine(row.dayNumber, i)?.departureFlightNumber ?? ""}
+                              savedTime={flightLine(row.dayNumber, i)?.departureTime ?? ""}
                               canEdit={canEditSalesFlightInfo}
-                              flightPlaceholder="Arrival flight"
+                              flightPlaceholder="Departure flight"
                               onSave={({ flightNumber, time }) =>
                                 salesFlightInfoSave.mutateAsync({
                                   lineKey: `${row.dayNumber}:${i}`,
                                   payload: {
-                                    ...(flightNumber !== undefined ? { arrivalFlightNumber: flightNumber } : {}),
-                                    ...(time !== undefined ? { arrivalTime: time } : {}),
+                                    ...(flightNumber !== undefined ? { departureFlightNumber: flightNumber } : {}),
+                                    ...(time !== undefined ? { departureTime: time } : {}),
                                   },
                                 })
                               }
@@ -4068,16 +4094,16 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         {row.airline.map((_, i) => (
                           <div key={i} className={SLOT}>
                             <SalesFlightInfoCell
-                              savedFlightNumber={flightLine(row.dayNumber, i)?.departureFlightNumber ?? ""}
-                              savedTime={flightLine(row.dayNumber, i)?.departureTime ?? ""}
+                              savedFlightNumber={flightLine(row.dayNumber, i)?.arrivalFlightNumber ?? ""}
+                              savedTime={flightLine(row.dayNumber, i)?.arrivalTime ?? ""}
                               canEdit={canEditSalesFlightInfo}
-                              flightPlaceholder="Departure flight"
+                              flightPlaceholder="Arrival flight"
                               onSave={({ flightNumber, time }) =>
                                 salesFlightInfoSave.mutateAsync({
                                   lineKey: `${row.dayNumber}:${i}`,
                                   payload: {
-                                    ...(flightNumber !== undefined ? { departureFlightNumber: flightNumber } : {}),
-                                    ...(time !== undefined ? { departureTime: time } : {}),
+                                    ...(flightNumber !== undefined ? { arrivalFlightNumber: flightNumber } : {}),
+                                    ...(time !== undefined ? { arrivalTime: time } : {}),
                                   },
                                 })
                               }

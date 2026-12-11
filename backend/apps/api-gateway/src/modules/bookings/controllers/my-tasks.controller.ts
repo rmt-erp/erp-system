@@ -1,8 +1,7 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { RequirePermission, CurrentUser } from '@app/auth';
 import { BookingTaskService } from '../services/booking-task.service';
-import { DeleteMyTasksDto } from '../dto/task.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -28,13 +27,5 @@ export class MyTasksController {
   @RequirePermission('bookings.view')
   summary(@CurrentUser() user: RequestUser | null) {
     return this.taskService.mineSummary(user ?? undefined);
-  }
-
-  @Post('delete')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Delete one or more of my own tasks (restricted to one named user)' })
-  @RequirePermission('bookings.view')
-  removeMany(@Body() dto: DeleteMyTasksDto, @CurrentUser() user: RequestUser | null) {
-    return this.taskService.removeMine(dto.ids, user ?? undefined);
   }
 }
