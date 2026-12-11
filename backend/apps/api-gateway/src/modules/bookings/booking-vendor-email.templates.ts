@@ -941,6 +941,32 @@ function extraNightTableHtml(kind: 'pre' | 'post', nightLines: VendorEmailLine[]
 }
 
 /**
+ * The "ROOMS REQUIRED" value of the stay email — "03 TWN + 01 SGL (CEO ON FOC)": rooms by short code (TWN / DBL / SGL / TRPL),
+ * with the tour leader's room added (and "ON FOC") only when the stay email has a tour leader. '—' when there are no rooms.
+ * Shared by the email body and the Service Order Voucher, so both always say the same thing.
+ */
+function stayRoomsRequiredText(
+  roomsByName: Map<string, number>,
+  occupancyByRoomType: Map<string, number>,
+  tl: TourLeaderInfo | null,
+): string {
+  const countByCode = new Map<string, number>();
+  for (const [name, count] of roomsByName) {
+    const code = roomCodeOf(name, occupancyByRoomType.get(name));
+    countByCode.set(code, (countByCode.get(code) ?? 0) + count);
+  }
+  const codes = [...countByCode.keys()].sort((a, b) => {
+    const ia = ROOM_CODE_ORDER.indexOf(a);
+    const ib = ROOM_CODE_ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  const roomParts = codes.map((c) => `${pad2(countByCode.get(c)!)} ${c}`);
+  if (tl) for (const r of tl.rooms) roomParts.push(`${pad2(r.count)} ${r.code}`);
+  const title = tl ? tl.title.trim().toUpperCase() || 'TOUR LEADER' : '';
+  return roomParts.length ? `${roomParts.join(' + ')}${tl ? ` (${title} ON FOC)` : ''}` : '—';
+}
+
+/**
  * The middle of the stay preliminary email, from "TRIP CODE" down to the extra-night tables:
  *
  *   TRIP CODE: <file name>
@@ -974,28 +1000,16 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
     for (const m of v.meals) if (!meals.includes(m)) meals.push(m);
     for (const c of v.categories) if (!categories.includes(c)) categories.push(c);
   }
-  const countByCode = new Map<string, number>();
-  for (const [name, count] of roomsByName) {
-    const code = roomCodeOf(name, ctx.occupancyByRoomType.get(name));
-    countByCode.set(code, (countByCode.get(code) ?? 0) + count);
-  }
-  const codes = [...countByCode.keys()].sort((a, b) => {
-    const ia = ROOM_CODE_ORDER.indexOf(a);
-    const ib = ROOM_CODE_ORDER.indexOf(b);
-    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-  });
-  const roomParts = codes.map((c) => `${pad2(countByCode.get(c)!)} ${c}`);
   // No room selected on this hotel (on any visit, pre / post nights included): no room lines, and the dates read
   // "Date of Service" / "Time of Service" instead of Arrival / Departure.
   const hasRooms = roomsByName.size > 0;
 
   const tl = ctx.tourLeader;
   const title = tl ? tl.title.trim().toUpperCase() || 'TOUR LEADER' : '';
-  if (tl) for (const r of tl.rooms) roomParts.push(`${pad2(r.count)} ${r.code}`);
   // Final email only: the selected tour leader's phone follows the name ("Tirtha Bahadur Thapa Maski +977 980-1039001").
   const isFinal = ctx.variant === 'final';
   const leaderContact = isFinal && tl?.name.trim() ? tl.contact?.trim() ?? '' : '';
-  const roomsText = roomParts.length ? `${roomParts.join(' + ')}${tl ? ` (${title} ON FOC)` : ''}` : '—';
+  const roomsText = stayRoomsRequiredText(roomsByName, ctx.occupancyByRoomType, tl);
   const paxText = `${pad2(ctx.paxCount)}${tl ? ` + ${pad2(tl.count)} (${title})` : ''}`;
 
   const details = [
@@ -1093,11 +1107,11 @@ export interface StayServiceVoucherPrefill {
   tourLeader: string;
   /** Total Number of Pax — the booking's pax. */
   totalPax: string;
-  /** Room Required — total rooms of this hotel. */
+  /** Room Required — the email's "ROOMS REQUIRED" value, e.g. "03 TWN + 01 SGL (CEO ON FOC)". '' when the hotel has no rooms. */
   roomRequired: string;
-  /** Room Type — the room types selected on this hotel. */
+  /** Room Type — the email's "ROOM CATEGORY" value (the hotel's room inventory the rooms come from). */
   roomType: string;
-  /** Room Plan — the room category (the hotel's room inventory) the rooms come from. */
+  /** Room Plan — the room type(s) selected on this hotel (what Room Type used to show). */
   roomPlan: string;
   /** Visits of this hotel (dd Mon yyyy, '' when unknown), in date order — the voucher has room for two. */
   visits: { checkIn: string; checkOut: string }[];
@@ -1116,6 +1130,10 @@ export function buildStayServiceVoucherPrefill(
     tourLeaderName: string;
     paxCount: number;
     agentCompany: string;
+    /** The tour leader the stay email names (adds the leader's room to "Room Required"). */
+    tourLeader?: TourLeaderInfo | null;
+    /** Room type name → most pax sharing one such room — lets "Room Required" tell Single / Twin like the email does. */
+    occupancyByRoomType?: Map<string, number>;
   },
 ): StayServiceVoucherPrefill {
   const { visits } = groupStayVisits(lines);
@@ -1126,7 +1144,7 @@ export function buildStayServiceVoucherPrefill(
     for (const [name, count] of v.rooms) roomsByName.set(name, Math.max(roomsByName.get(name) ?? 0, count));
     for (const c of v.categories) if (!categories.includes(c)) categories.push(c);
   }
-  const totalRooms = [...roomsByName.values()].reduce((sum, n) => sum + n, 0);
+  const hasRooms = roomsByName.size > 0;
   const dmy = (iso: string | null): string => (iso ? formatEmailDateDmy(iso).replace('—', '') : '');
   return {
     referenceNumber: ctx.bookingReference || '',
@@ -1134,11 +1152,11 @@ export function buildStayServiceVoucherPrefill(
     serviceProvider: ctx.serviceProvider || '',
     tourLeader: ctx.tourLeaderName || '',
     totalPax: ctx.paxCount > 0 ? String(ctx.paxCount) : '',
-    roomRequired: totalRooms > 0 ? String(totalRooms) : '',
-    roomType: [...roomsByName.keys()].join(', '),
-    roomPlan: categories.join(' + '),
+    roomRequired: hasRooms ? stayRoomsRequiredText(roomsByName, ctx.occupancyByRoomType ?? new Map(), ctx.tourLeader ?? null) : '',
+    roomType: hasRooms ? categories.join(' + ') : '',
+    roomPlan: [...roomsByName.keys()].join(', '),
     // A hotel with no room selected has no check-out: its visit is just the service date.
-    visits: visits.map((v) => ({ checkIn: dmy(v.checkIn), checkOut: roomsByName.size > 0 ? dmy(v.checkOut) : '' })),
+    visits: visits.map((v) => ({ checkIn: dmy(v.checkIn), checkOut: hasRooms ? dmy(v.checkOut) : '' })),
     remarks: buildStayPackageServicesText(lines),
     agentCompany: ctx.agentCompany || '',
   };

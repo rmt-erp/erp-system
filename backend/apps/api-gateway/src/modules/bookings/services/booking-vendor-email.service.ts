@@ -792,6 +792,9 @@ export class BookingVendorEmailService {
               tourLeaderName: voucherLeader?.name || stayExtras.tourLeader?.name?.trim() || '',
               paxCount: Math.max(0, Number(booking.paxSize) || 0),
               agentCompany,
+              // Same tour leader / rooming list the email body uses, so "Room Required" matches its "ROOMS REQUIRED" line.
+              tourLeader: stayExtras.tourLeader ?? null,
+              occupancyByRoomType: this.roomingOf(booking).occupancy,
             })
           : null,
       replyTo: thread ? { sentAt: new Date(thread.last.sentAt).toISOString(), subject: thread.last.subject } : null,

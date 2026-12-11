@@ -1393,6 +1393,7 @@ export function AdditionalBookingModal({
     <Modal
       isOpen={open && !onDetails}
       onClose={handleOpenChange}
+      closeOnOutsideClick={false}
       size="lg"
       className="max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 sm:p-6 [&>*]:min-w-0"
       title={STEP_TITLE[step]}
@@ -1588,6 +1589,7 @@ export function AdditionalBookingModal({
     <Modal
       isOpen={open && onDetails}
       onClose={handleOpenChange}
+      closeOnOutsideClick={false}
       size="xl"
       className="max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 sm:p-6 sm:max-w-6xl [&>*]:min-w-0"
       title="Additional booking — pax details"
