@@ -37,6 +37,7 @@ import { isBookingLocked } from "@/lib/booking-lock";
 import { bookingRef } from "@/lib/booking-ref";
 import type { AmendChangeGroup } from "@/lib/booking-amend-changes";
 import { roomTypeCounts } from "@/lib/booking-pax";
+import { isPorterGuideSelection } from "./booking-confirm-readiness";
 import { finalizeStayNight, stayFinalizationOf, type FinalizeStayNightResult } from "@/lib/booking-stay-finalize";
 import {
   bookingTicketingApi,
@@ -83,6 +84,8 @@ interface RowItem {
   serviceId?: string | null;
   roleIds?: string[];
   roleNames?: string[];
+  /** Guide items only — a porter line: never shown (no role, guide or status cell), but it keeps its position in the list. */
+  isPorter?: boolean;
   /** Airline items only — the route and flight number. */
   sector?: string | null;
   flightNumber?: string | null;
@@ -704,6 +707,8 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         serviceId: g.serviceId ?? null,
         roleIds: uniqStrings([g.roleId, g._guideRole?.id, ...(g.guideStaffRates ?? []).map((r: any) => r?.roleId)]),
         roleNames: uniqStrings([g.roleName, g._guideRole?.name, ...(g.guideStaffRates ?? []).map((r: any) => r?.roleName)]),
+        // Porters are not shown (no row, no guide, no status). They stay in the list so every line keeps its position.
+        isPorter: isPorterGuideSelection(g),
       })),
       permit: (day?.permitSelections ?? []).map((p: any) => ({
         name: p.serviceName,
@@ -2209,8 +2214,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
-  // What this user may see (admin tier: everything · Sales: everything, view-only · work departments:
-  // only the columns of an open task assigned to them · otherwise: nothing).
+  // What this user may WORK on (admin tier: everything · Sales: everything, view-only · work departments:
+  // only the columns of an open task assigned to them · otherwise: nothing). Every user may VIEW every column —
+  // see `sections` / `viewAllColumns` below.
   const access = useItineraryAccess(bookingId, itineraryScope);
   const salesView = access.mode === "sales";
   // Operation Team (Sales' assistants): while an Operation task for this booking is open they may fill in the
@@ -2232,7 +2238,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const [flashSection, setFlashSection] = useState<TaskSection | null>(null);
   const flashedForRef = useRef<string | null>(null);
 
-  // Which table sections this user may see.
+  // Which table sections this user may WORK (edit / assign / email from). Viewing is open to everyone (see `sections`).
   //   • Admin-tier / Sales Admin / Travel Consultant / Sales → everything, in the original column order
   //     (Sales is view-only — see `salesView` — except the Flight band's Arrival / Departure columns).
   //   • A user whose department is Hotel / Transport / Ticketing (Airline) / Guide / Activities /
@@ -2241,8 +2247,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   //     Accommodation columns, a Suppliers or Activities task the Activities + Suppliers columns, etc.
   //   • Anyone else (no department, unrecognised department) keeps the full table.
   // `ready` is false until the auth store has hydrated (and, for a work-department user, until their
-  // tasks have loaded), so a restricted user never gets a flash of the full table.
-  const { sections, ready, stayLast } = useMemo<{ sections: SectionAccess; ready: boolean; stayLast: boolean }>(() => {
+  // tasks have loaded), so a restricted user never gets a flash of editable cells.
+  const { sections: workSections, ready, stayLast } = useMemo<{ sections: SectionAccess; ready: boolean; stayLast: boolean }>(() => {
     if (!hasHydrated || access.mode === "loading") return { sections: NO_SECTIONS, ready: false, stayLast: false };
     if (access.mode === "none") return { sections: NO_SECTIONS, ready: true, stayLast: false };
     if (access.mode === "task") {
@@ -2252,6 +2258,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     }
     return { sections: ALL_SECTIONS, ready: true, stayLast: false };
   }, [hasHydrated, access]);
+
+  // Every user SEES every column. A work-department user (an open task assigned to them, or none at all) gets the
+  // full table too — but only the bands in `workSections` stay editable for them; every edit / assign / email
+  // control below is still checked against `workSections`, exactly as before.
+  const viewAllColumns = ready && (access.mode === "task" || access.mode === "none");
+  const sections: SectionAccess = viewAllColumns ? ALL_SECTIONS : workSections;
+  // The Stay band moves to the END only while a work-department user sees just their own columns. With the whole
+  // table visible it keeps its normal place, like for everyone else.
+  const stayAtEnd = stayLast && !viewAllColumns;
 
   // A department user (restricted view) never gets "Assign Task" on their OWN department's band —
   // that band is theirs to work, not to hand out. Everyone else sees it on every band.
@@ -2268,6 +2283,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const showAssign = !readOnly && canAssignTasks && ready && !isReservationView && operationMayAssign;
   const assignFor = (section: Exclude<TaskSection, "operation">): ReactNode => {
     if (readOnly || !ready) return null;
+    // A band this user can only VIEW (not one of their own / assigned bands) gets no task buttons.
+    if (viewAllColumns && !workSections[accessKeyForTaskSection(section)]) return null;
     const bandAllowed = !operationAccess.isOperation || OPERATION_HANDOFF_SECTIONS.includes(section);
     if (showAssign && bandAllowed && ownSection !== accessKeyForTaskSection(section)) {
       // The dialog behind this button has a "New task" tab and an "Assigned tasks" tab (the tasks already
@@ -2305,6 +2322,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // API enforces it too. Not blocked on confirmed bookings: vendor communication starts after confirmation.
   const canEmailVendors = (section: VendorEmailSection): boolean => {
     if (readOnly || !ready || !hasHydrated || !user) return false;
+    // A band this user can only VIEW has no email button.
+    if (viewAllColumns && !workSections[section === "suppliers" ? "activities" : section]) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
     // Operations works with every vendor, like Reservation (mirrors the API).
@@ -2329,6 +2348,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // department. Mirrors BookingGuideEmailService#canEmail (the API enforces it too).
   const canEmailGuides = (): boolean => {
     if (readOnly || !ready || !hasHydrated || !user) return false;
+    if (viewAllColumns && !workSections.guide) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
     if (departmentHandlesAllVendors(user.department)) return true;
@@ -2451,7 +2471,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   } = useQuery({
     queryKey: ["booking-itinerary-guide-staff"],
     queryFn: fetchGuideStaff,
-    enabled: sections.guide,
+    enabled: workSections.guide,
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -2469,7 +2489,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   } = useQuery({
     queryKey: ["booking-itinerary-road-captains"],
     queryFn: fetchRoadCaptains,
-    enabled: sections.transport,
+    enabled: workSections.transport,
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -2479,17 +2499,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { data: tourOfficers = [], isLoading: tourOfficersQueryLoading } = useQuery({
     queryKey: ["booking-itinerary-tour-officers"],
     queryFn: fetchTourOfficers,
-    enabled: sections.transport,
+    enabled: workSections.transport,
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const tourOfficersLoading = sections.transport && tourOfficersQueryLoading;
+  const tourOfficersLoading = workSections.transport && tourOfficersQueryLoading;
 
   // Every active in-house vehicle (Transport → Vehicle Number dropdown). Failures are swallowed in the fetcher.
   const { data: inhouseVehicles = [], isLoading: inhouseQueryLoading } = useQuery({
     queryKey: ["booking-itinerary-inhouse-vehicles"],
     queryFn: fetchInhouseVehicles,
-    enabled: sections.transport,
+    enabled: workSections.transport,
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -2498,15 +2518,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { data: vehicleTypes = [], isLoading: vehicleTypesQueryLoading } = useQuery({
     queryKey: ["booking-itinerary-vehicle-types"],
     queryFn: fetchVehicleTypes,
-    enabled: sections.transport,
+    enabled: workSections.transport,
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const vehicleTypesLoading = sections.transport && vehicleTypesQueryLoading;
+  const vehicleTypesLoading = workSections.transport && vehicleTypesQueryLoading;
 
   // A disabled query can still report "loading" on some react-query versions — only count it while it's actually wanted.
-  const guidesLoading = sections.guide && guidesQueryLoading;
-  const roadCaptainsLoading = sections.transport && roadCaptainsQueryLoading;
+  const guidesLoading = workSections.guide && guidesQueryLoading;
+  const roadCaptainsLoading = workSections.transport && roadCaptainsQueryLoading;
 
   // Status changes: booking creator, any sales member of the booking's agent, Super Admin or Admin only. Stays false
   // until the auth store has hydrated so it never flashes editable → read-only.
@@ -2546,6 +2566,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     if (type === ("guide" as SupplierType)) return isSalesDeptUser;
     const owned = sectionForDepartment(user.department);
     const sectionOfType: Record<string, SectionKey> = { hotel: "stay", transport: "transport", flight: "flight", guide: "guide" };
+    // Every column is visible, but a band outside the user's work (own band / assigned task) stays view-only.
+    if (!workSections[sectionOfType[type as string]]) return false;
     // Assigned a task from this band → may change its lines' status while the task is open.
     if (taskGrants(sectionOfType[type as string])) return true;
     return !!owned && owned === sectionOfType[type as string];
@@ -2554,6 +2576,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // PICK-UP TIME of a transport line: the Sales department and the admin tier only — everyone else (Transport
   // included) just sees it. It stays editable after the booking is confirmed — a pickup often moves late.
   // The API enforces the same rule (BookingSupplierStatusService#assertMayWorkPickupTime).
+  // Vehicle Number / Road Captain / Tour Officer: view-only for Sales / Operation (unless assigned a Transport task) and
+  // for anyone whose own work does not include the Transport band.
+  const transportViewOnly = (salesView && !taskGrants("transport")) || !workSections.transport;
   const canEditPickupTime = !readOnly && hasHydrated && !!user && (isAdminTierUser || isSalesDeptUser);
 
   const invalidate = () => {
@@ -2648,11 +2673,13 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // bands — they are not switched off by the confirmed-booking lock. Old (read-only) versions stay read-only.
   const canWorkFlights = useMemo(() => {
     if (!hasHydrated || !user || readOnly) return false;
+    // Every column is visible, but the Flight band is only workable by someone whose work includes it.
+    if (!workSections.flight) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
     if (taskGrantedSections.has("flight")) return true; // assigned a Flight task on this booking
     return sectionForDepartment(user.department) === "flight";
-  }, [hasHydrated, user, isSuperAdmin, readOnly, taskGrantedSections]);
+  }, [hasHydrated, user, isSuperAdmin, readOnly, taskGrantedSections, workSections]);
 
   // PNR / TTL live on the Ticketing record of each flight (same data as the Ticketing tab).
   const { data: ticketingData } = useQuery({
@@ -2695,6 +2722,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // admins who are not in the Sales department included.
   const canEditSalesFlightInfo = useMemo(() => {
     if (!hasHydrated || !user || readOnly) return false;
+    if (!workSections.flight) return false;
     // Ticketing staff whose role holds "bookings.itinerary_update" work the whole Flight band, Arrival / Departure included.
     const ticketingWithTablePermission = hasItineraryTablePermission && sectionForDepartment(user.department) === "flight";
     return (
@@ -2703,7 +2731,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       taskGrantedSections.has("flight") ||
       ticketingWithTablePermission
     );
-  }, [hasHydrated, user, readOnly, operationAccess.canWork, taskGrantedSections, hasItineraryTablePermission]);
+  }, [hasHydrated, user, readOnly, operationAccess.canWork, taskGrantedSections, hasItineraryTablePermission, workSections]);
 
   const salesFlightInfoSave = useMutation({
     mutationFn: ({ lineKey, payload }: { lineKey: string; payload: SaveSalesFlightInfoPayload }) =>
@@ -2826,7 +2854,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { data: vehiclesByVendorData, isLoading: vehiclesQueryLoading } = useQuery({
     queryKey: ["booking-itinerary-transport-vehicles", transportVendors.map((v) => `${v.id}:${v.name}`).join("|")],
     queryFn: () => fetchTransportVehicles(transportVendors),
-    enabled: sections.transport && transportVendorIds.length > 0,
+    enabled: workSections.transport && transportVendorIds.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -2856,7 +2884,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
   const vehiclesLoading =
-    sections.transport && ((transportVendorIds.length > 0 && vehiclesQueryLoading) || inhouseQueryLoading);
+    workSections.transport && ((transportVendorIds.length > 0 && vehiclesQueryLoading) || inhouseQueryLoading);
 
   // A supplier-status row has to exist for a hotel / transport / flight / guide
   // selection before its status, vehicle, PNR, TTL date or guide can be saved.
@@ -3017,6 +3045,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       const dk = dateKeyForDay(row.dayNumber);
       if (!byDate.has(dk)) byDate.set(dk, new Map());
       row.guide.forEach((item, i) => {
+        if (item.isPorter) return;
         const { name, staff } = assignedGuide(row.dayNumber, i, item.name);
         if (name) byDate.get(dk)!.set(`${row.dayNumber}:${i}`, staff?.id ?? `name:${normName(name)}`);
       });
@@ -3383,15 +3412,25 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       (sections.stay && r.accommodation.length) ||
       (sections.transport && r.transport.length) ||
       (sections.flight && r.airline.length) ||
-      (sections.guide && r.guide.length),
+      (sections.guide && r.guide.some((g) => !g.isPorter)),
   );
+  // Porter lines are not shown and have no status to work, so their (still existing) status rows are not counted.
+  const porterStatusIds = new Set<string>();
+  for (const r of rows) {
+    r.guide.forEach((g, i) => {
+      if (!g.isPorter) return;
+      const id = suppliersByTypeDay.get(`guide:${r.dayNumber}`)?.[i]?.id;
+      if (id) porterStatusIds.add(id);
+    });
+  }
   // Only count the supplier-status rows belonging to the sections this user can see.
   const shownSuppliers = suppliers.filter(
     (s) =>
-      (s.supplierType === "hotel" && sections.stay) ||
+      !porterStatusIds.has(s.id) &&
+      ((s.supplierType === "hotel" && sections.stay) ||
       (s.supplierType === "transport" && sections.transport) ||
       (s.supplierType === "flight" && sections.flight) ||
-      (s.supplierType === "guide" && sections.guide),
+      (s.supplierType === "guide" && sections.guide)),
   );
   const confirmedCount = shownSuppliers.filter((s) => s.status === "confirmed").length;
   const visibleColumnCount =
@@ -3434,27 +3473,27 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return <div className="py-10 text-center text-sm text-slate-400">Loading…</div>;
   }
 
-  if (access.mode === "none") {
-    return (
-      <div className="py-10 text-center text-sm text-slate-400">
-        You don’t have access to this itinerary. It appears here once a task for your department is assigned to you.
-      </div>
-    );
-  }
-
   if (rows.length === 0) {
     return (
       <div className="py-10 text-center text-sm text-slate-400">No days found on this itinerary.</div>
     );
   }
 
-  function renderStatusCells(type: SupplierType, dayNumber: number, count: number, aligned = false) {
+  // The guide lines of a day that are shown — porters are left out. `i` is the line's ORIGINAL position in the day's
+  // guide list (its status row, guide pick and slot key all use it), so hiding a porter never moves the others.
+  const shownGuides = (row: DayRow) =>
+    row.guide.map((item, i) => ({ item, i })).filter((g) => !g.item.isPorter);
+
+  // `indexes` = only these line positions get a cell (guide lines: everything but the porters). Positions never shift,
+  // because the status rows are paired with the itinerary's lines by position.
+  function renderStatusCells(type: SupplierType, dayNumber: number, count: number, aligned = false, indexes?: number[]) {
+    const slots = indexes ?? Array.from({ length: count }, (_, i) => i);
     return (
       <div className="flex flex-col gap-2">
-        {count === 0 ? (
+        {slots.length === 0 ? (
           <span className="text-slate-300">—</span>
         ) : (
-          Array.from({ length: count }).map((_, i) => {
+          slots.map((i) => {
             const cell = (
               <StatusCell
                 key={i}
@@ -3520,7 +3559,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             </div>
           )}
 
-          {hasAnyTrackableItems && !readOnly && !salesView && (
+          {hasAnyTrackableItems && !readOnly && !salesView && access.mode !== "none" && (
             <Button
               size="sm"
               variant="outline"
@@ -3550,7 +3589,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
           <thead>
             <tr>
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
-              {sections.stay && !stayLast && stayBannerTh}
+              {sections.stay && !stayAtEnd && stayBannerTh}
               {sections.transport && (
                 <th colSpan={5} data-task-section="transport" className={`sec-transport px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>
                   <BannerContent label="Transport" action={bandActions("transport", "transport")} />
@@ -3581,12 +3620,12 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 </th>
                 </>
               )}
-              {sections.stay && stayLast && stayBannerTh}
+              {sections.stay && stayAtEnd && stayBannerTh}
             </tr>
             <tr>
               <th className={thc("day")}>Date</th>
               <th className={thc("day")}>Program / Activity of the Day</th>
-              {sections.stay && !stayLast && stayHeadThs}
+              {sections.stay && !stayAtEnd && stayHeadThs}
               {sections.transport && (
                 <>
               <th className={thc("transport", true)}>Transport</th>
@@ -3632,7 +3671,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("suppliers", true)}>Activity Suppliers</th>
                 </>
               )}
-              {sections.stay && stayLast && stayHeadThs}
+              {sections.stay && stayAtEnd && stayHeadThs}
             </tr>
           </thead>
           <tbody>
@@ -3677,7 +3716,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     )}
                   </td>
 
-                  {sections.stay && !stayLast && stayCells}
+                  {sections.stay && !stayAtEnd && stayCells}
 
                   {sections.transport && (
                     <>
@@ -3850,7 +3889,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
                                       onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
                                       loading={vehiclesLoading}
-                                      disabled={isLocked || (salesView && !taskGrants("transport"))}
+                                      disabled={isLocked || transportViewOnly}
                                       allowCustom
                                       loadingText="Loading vehicles…"
                                     />
@@ -3896,7 +3935,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })
                                       }
                                       loading={roadCaptainsLoading}
-                                      disabled={isLocked || (salesView && !taskGrants("transport"))}
+                                      disabled={isLocked || transportViewOnly}
                                       loadingText="Loading captains…"
                                     />
                                   </div>
@@ -4120,11 +4159,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     <>
                   {/* Guide: Guide Role · Guide · Guide Status */}
                   <td className={tdc("guide", odd, "min-w-[150px]", true)}>
-                    {row.guide.length === 0 && tourLeaderCount === 0 ? (
+                    {shownGuides(row).length === 0 && tourLeaderCount === 0 ? (
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.guide.map((item, i) => (
+                        {shownGuides(row).map(({ item, i }) => (
                           <div key={i} className={SLOT}><GuideRoleCell item={item} /></div>
                         ))}
                         {Array.from({ length: tourLeaderCount }).map((_, t) => (
@@ -4134,11 +4173,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     )}
                   </td>
                   <td className={tdc("guide", odd, "min-w-[200px]")}>
-                    {row.guide.length === 0 && tourLeaderCount === 0 ? (
+                    {shownGuides(row).length === 0 && tourLeaderCount === 0 ? (
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.guide.map((item, i) => {
+                        {shownGuides(row).map(({ item, i }) => {
                           const { name, staff } = assignedGuide(row.dayNumber, i, item.name);
                           const opts = guideOptionsFor(row.dayNumber, i, item);
                           return (
@@ -4178,7 +4217,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       </div>
                     )}
                   </td>
-                  <td className={tdc("guide", odd)}>{renderStatusCells("guide" as SupplierType, row.dayNumber, row.guide.length, true)}</td>
+                  <td className={tdc("guide", odd)}>{renderStatusCells("guide" as SupplierType, row.dayNumber, row.guide.length, true, shownGuides(row).map((g) => g.i))}</td>
                     </>
                   )}
 
@@ -4193,7 +4232,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   <td className={tdc("suppliers", odd, "min-w-[160px]", true)}><ItemCell items={row.activitySuppliers} /></td>
                     </>
                   )}
-                  {sections.stay && stayLast && stayCells}
+                  {sections.stay && stayAtEnd && stayCells}
                 </tr>
                 {detailItems.map(({ item, i }) => (
                   <Dialog
@@ -4227,7 +4266,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                               ? "This booking is confirmed, so it is locked and vehicle details can’t be changed."
                               : salesView && !taskGrants("transport")
                                 ? "Sales / Operation have view-only access here. Vehicle details are filled in by the Transport team (or an Admin)."
-                                : null;
+                                : !workSections.transport
+                                  ? "You have view-only access to the Transport columns. Vehicle details are filled in by the Transport team (or an Admin)."
+                                  : null;
                           const cannotEdit = !!lockReason || !synced;
                           const typeOptions: PickerOption[] = vehicleTypes.map((t) => ({ id: t.id, label: t.name }));
                           const dayDate = dateForDay(row.dayNumber);

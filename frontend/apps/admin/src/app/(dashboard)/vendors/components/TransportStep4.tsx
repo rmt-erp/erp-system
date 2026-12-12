@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, Truck, Info, X, EyeOff, Eye, Users, Calendar, AlertCircle, Clock } from 'lucide-react';
+import { Plus, Trash2, Truck, Info, X, EyeOff, Eye, Users, Calendar, AlertCircle, Clock, CopyPlus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Sec, Field, inputCls } from './vendorShared';
 
@@ -89,6 +89,77 @@ export function getValidityStatus(validUntil: string | null | undefined): Validi
   if (end < now) return 'expired';
   if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
   return 'valid';
+}
+
+// ── Validity periods ──────────────────────────────────────────────────────────
+// A service can carry several validity periods. Rows that share a service name AND the same
+// valid-from / valid-until belong to one "period" (= one row of the matrix).
+type PeriodRow = { serviceName: string; validFrom?: string | null; validUntil?: string | null };
+
+const periodKeyOf = (r: PeriodRow) =>
+  `${r.serviceName}\u0001${r.validFrom ?? ''}\u0001${r.validUntil ?? ''}`;
+
+interface RatePeriod {
+  key:         string;
+  serviceName: string;
+  validFrom:   string | null;
+  validUntil:  string | null;
+}
+
+/**
+ * Periods for either the Local-Vehicle rows or the standard rows. Services keep the order in
+ * which they first appear; inside a service the newest validity (latest valid-from) is first.
+ */
+function buildPeriods(rates: TransportRateRow[], local: boolean): RatePeriod[] {
+  const byName = new Map<string, RatePeriod[]>();
+  const seen = new Set<string>();
+  for (const r of rates) {
+    if ((r.partnerType === 'LOCAL_VEHICLE') !== local) continue;
+    const key = periodKeyOf(r);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const p: RatePeriod = {
+      key, serviceName: r.serviceName,
+      validFrom: r.validFrom ?? null, validUntil: r.validUntil ?? null,
+    };
+    const list = byName.get(r.serviceName);
+    if (list) list.push(p); else byName.set(r.serviceName, [p]);
+  }
+  const out: RatePeriod[] = [];
+  byName.forEach(list => {
+    list.sort((a, b) =>
+      (b.validFrom ?? '').localeCompare(a.validFrom ?? '')
+      || (b.validUntil ?? '').localeCompare(a.validUntil ?? ''));
+    out.push(...list);
+  });
+  return out;
+}
+
+function todayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Tag for a period when its service has more than one validity period. */
+function periodTag(p: RatePeriod, all: RatePeriod[]): 'current' | 'upcoming' | 'previous' | null {
+  if (all.filter(o => o.serviceName === p.serviceName).length < 2) return null;
+  const t = todayISO();
+  if (p.validFrom && p.validFrom > t) return 'upcoming';
+  if (p.validUntil && p.validUntil < t) return 'previous';
+  return 'current';
+}
+
+function PeriodTag({ tag }: { tag: 'current' | 'upcoming' | 'previous' }) {
+  const cls = tag === 'current'
+    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : tag === 'upcoming'
+      ? 'bg-sky-50 text-sky-700 border-sky-200'
+      : 'bg-stone-100 text-stone-500 border-stone-200';
+  return (
+    <span className={cn('inline-block text-[9px] font-semibold px-1.5 py-0.5 rounded border uppercase tracking-wide', cls)}>
+      {tag}
+    </span>
+  );
 }
 
 function calcTotal(
@@ -485,8 +556,14 @@ export function Step4Transport({
     return true;
   };
 
-  const updateServicePricing = (name: string, local: boolean, patch: { partnerMargin?: number; km?: number | null }) =>
-    onChange({ rates: data.rates.map(r => inGroup(r, name, local) ? recalc({ ...r, ...patch }) : r) });
+  // Scoped to one validity period (key from periodKeyOf), so other periods are never touched.
+  const updateServicePricing = (periodKey: string, local: boolean, patch: { partnerMargin?: number; km?: number | null }) =>
+    onChange({
+      rates: data.rates.map(r =>
+        (r.partnerType === 'LOCAL_VEHICLE') === local && periodKeyOf(r) === periodKey
+          ? recalc({ ...r, ...patch })
+          : r),
+    });
 
   const updateVehicleMarkup = (vehicleTypeId: string, vehicleMarkup: number) =>
     onChange({
@@ -502,13 +579,55 @@ export function Step4Transport({
       })],
     });
 
-  // Update all rows for a service name (validFrom/validUntil)
-  const updateServiceDateRows = (serviceName: string, patch: { validFrom?: string | null; validUntil?: string | null }) => {
+  // Change the validity dates of ONE period. Returns false (and changes nothing) when another
+  // period of the same service already has exactly those dates.
+  const updateServiceDateRows = (
+    periodKey: string,
+    patch: { validFrom?: string | null; validUntil?: string | null },
+  ): boolean => {
+    const sample = data.rates.find(r => periodKeyOf(r) === periodKey);
+    if (!sample) return false;
+    const nextKey = periodKeyOf({ ...sample, ...patch });
+    if (nextKey !== periodKey && data.rates.some(r => periodKeyOf(r) === nextKey)) return false;
     onChange({
-      rates: data.rates.map(r =>
-        r.serviceName === serviceName ? { ...r, ...patch } : r
-      ),
+      rates: data.rates.map(r => periodKeyOf(r) === periodKey ? { ...r, ...patch } : r),
     });
+    return true;
+  };
+
+  // ── New validity period (edit mode) ────────────────────────────────────────
+  // Copies every row of an existing period into a new period with new dates, optionally with a
+  // new base rate / km. New rows are appended, so the stored order of existing rows never moves.
+  const addValidityPeriod = (
+    sourceKey: string,
+    local: boolean,
+    v: {
+      validFrom: string; validUntil: string;
+      baseRate: number | null; km: number | null;
+      perPersonBaseRate: number | null; reservationBaseRate: number | null;
+    },
+  ) => {
+    const sources = data.rates.filter(r =>
+      (r.partnerType === 'LOCAL_VEHICLE') === local && periodKeyOf(r) === sourceKey);
+    if (!sources.length) return;
+    const newRows = sources.map(src => {
+      const next: TransportRateRow = {
+        ...src,
+        id: uid(),
+        serviceId: `custom_${suid()}`,
+        validFrom: v.validFrom,
+        validUntil: v.validUntil,
+      };
+      if (local) {
+        if (v.perPersonBaseRate != null)   next.perPersonBaseRate   = v.perPersonBaseRate;
+        if (v.reservationBaseRate != null) next.reservationBaseRate = v.reservationBaseRate;
+      } else {
+        if (v.baseRate != null) next.baseRate = v.baseRate;
+        if (v.km != null && src.partnerType === 'RATE_WITH_KM') next.km = v.km;
+      }
+      return recalc(next);
+    });
+    onChange({ rates: [...data.rates, ...newRows] });
   };
 
   // ── Matrix grouping ────────────────────────────────────────────────────────
@@ -525,25 +644,15 @@ export function Step4Transport({
 
   const visibleVehicleColumns = vehicleColumns.filter(vc => !disabledVehicleIds.has(vc.id));
 
-  const getCell = (serviceName: string, vehicleTypeId: string) =>
-    data.rates.find(r => r.serviceName === serviceName && r.vehicleTypeId === vehicleTypeId);
+  const getCell = (periodKey: string, vehicleTypeId: string) =>
+    data.rates.find(r => periodKeyOf(r) === periodKey && r.vehicleTypeId === vehicleTypeId);
 
-  const getLocalRow = (serviceName: string) =>
-    data.rates.find(r => r.serviceName === serviceName && r.partnerType === 'LOCAL_VEHICLE');
+  const getLocalRow = (periodKey: string) =>
+    data.rates.find(r => periodKeyOf(r) === periodKey && r.partnerType === 'LOCAL_VEHICLE');
 
-  const localRateServiceNames = useMemo(
-    () => Array.from(new Set(
-      data.rates.filter(r => r.partnerType === 'LOCAL_VEHICLE').map(r => r.serviceName)
-    )),
-    [data.rates],
-  );
-
-  const standardServiceNames = useMemo(
-    () => Array.from(new Set(
-      data.rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE').map(r => r.serviceName)
-    )),
-    [data.rates],
-  );
+  // One matrix row per validity period — newest validity first inside each service
+  const localPeriods = useMemo(() => buildPeriods(data.rates, true), [data.rates]);
+  const standardPeriods = useMemo(() => buildPeriods(data.rates, false), [data.rates]);
 
   const previewSvc = validServices[0];
   const previewVehicleTypes = !isLocalVehicle
@@ -988,6 +1097,16 @@ export function Step4Transport({
         </Sec>
       )}
 
+      {/* ── Edit mode: add a new validity period for an existing service ───── */}
+      {editable && (
+        <NewValidityForm
+          rates={data.rates}
+          isLocal={isLocalVehicle}
+          usdRate={usdRate}
+          onAdd={(sourceKey, v) => addValidityPeriod(sourceKey, isLocalVehicle, v)}
+        />
+      )}
+
       {/* ── LOCAL VEHICLE: Pricing Matrix ───────────────────────────────────── */}
       {isLocalVehicle && (
         <Sec
@@ -995,7 +1114,7 @@ export function Step4Transport({
           subtitle="Rows = services · Per Person and Vehicle Reservation rates shown separately"
           icon={<Users className="w-4 h-4" />}
         >
-          {localRateServiceNames.length === 0 ? (
+          {localPeriods.length === 0 ? (
             <div className="text-center py-10 border-2 border-dashed border-stone-200 rounded-xl">
               <Users className="w-6 h-6 text-stone-300 mx-auto mb-2" />
               <p className="text-xs text-stone-400">No pricing entries yet. Add services above.</p>
@@ -1042,9 +1161,11 @@ export function Step4Transport({
                     </tr>
                   </thead>
                   <tbody>
-                    {localRateServiceNames.map((serviceName, idx) => {
-                      const row = getLocalRow(serviceName);
+                    {localPeriods.map((period, idx) => {
+                      const serviceName = period.serviceName;
+                      const row = getLocalRow(period.key);
                       if (!row) return null;
+                      const tag = periodTag(period, localPeriods);
                       const vs = getValidityStatus(row.validUntil);
                       const isExpired = vs === 'expired';
                       const isExpiringSoon = vs === 'expiring-soon';
@@ -1067,8 +1188,11 @@ export function Step4Transport({
                             </div>
                             {editable && (
                               <div className="mt-1.5 pl-3.5 flex gap-2">
-                                <NumberEdit label="Margin %" value={row?.partnerMargin ?? 0} onChange={v => updateServicePricing(serviceName, true, { partnerMargin: v })} />
+                                <NumberEdit label="Margin %" value={row?.partnerMargin ?? 0} onChange={v => updateServicePricing(period.key, true, { partnerMargin: v })} />
                               </div>
+                            )}
+                            {tag && (
+                              <div className="mt-1.5 pl-3.5"><PeriodTag tag={tag} /></div>
                             )}
                             {/* Validity badge */}
                             {(row.validFrom || row.validUntil) && (
@@ -1079,19 +1203,15 @@ export function Step4Transport({
                             {/* Inline validity date edit */}
                             <div className="mt-2 pl-3.5 space-y-1">
                               <div className="grid grid-cols-2 gap-1">
-                                <input
-                                  type="date"
+                                <DateCommitInput
                                   value={row.validFrom ?? ''}
-                                  onChange={e => updateServiceDateRows(serviceName, { validFrom: e.target.value || null })}
-                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
                                   title="Valid from"
+                                  onCommit={v => updateServiceDateRows(period.key, { validFrom: v || null })}
                                 />
-                                <input
-                                  type="date"
+                                <DateCommitInput
                                   value={row.validUntil ?? ''}
-                                  onChange={e => updateServiceDateRows(serviceName, { validUntil: e.target.value || null })}
-                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
                                   title="Valid until"
+                                  onCommit={v => updateServiceDateRows(period.key, { validUntil: v || null })}
                                 />
                               </div>
                             </div>
@@ -1137,7 +1257,10 @@ export function Step4Transport({
                             <button
                               type="button"
                               onClick={() =>
-                                onChange({ rates: data.rates.filter(r => r.serviceName !== serviceName) })
+                                onChange({
+                                  rates: data.rates.filter(r =>
+                                    !(r.partnerType === 'LOCAL_VEHICLE' && periodKeyOf(r) === period.key)),
+                                })
                               }
                               className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
                             >
@@ -1169,7 +1292,7 @@ export function Step4Transport({
           subtitle="Rows = services · Columns = vehicle types · Cells = Total (USD)"
           icon={<Truck className="w-4 h-4" />}
         >
-          {standardServiceNames.length === 0 ? (
+          {standardPeriods.length === 0 ? (
             <div className="text-center py-10 border-2 border-dashed border-stone-200 rounded-xl">
               <Truck className="w-6 h-6 text-stone-300 mx-auto mb-2" />
               <p className="text-xs text-stone-400">No pricing entries yet. Add services above.</p>
@@ -1228,8 +1351,10 @@ export function Step4Transport({
                     </tr>
                   </thead>
                   <tbody>
-                    {standardServiceNames.map((serviceName, idx) => {
-                      const anyRow = data.rates.find(r => r.serviceName === serviceName);
+                    {standardPeriods.map((period, idx) => {
+                      const serviceName = period.serviceName;
+                      const anyRow = data.rates.find(r => r.partnerType !== 'LOCAL_VEHICLE' && periodKeyOf(r) === period.key);
+                      const tag = periodTag(period, standardPeriods);
                       const vs = getValidityStatus(anyRow?.validUntil);
                       const isExpired = vs === 'expired';
                       const isExpiringSoon = vs === 'expiring-soon';
@@ -1265,11 +1390,14 @@ export function Step4Transport({
                             )}
                             {editable && (
                               <div className="mt-1.5 pl-3.5 flex gap-2">
-                                <NumberEdit label="Margin %" value={anyRow?.partnerMargin ?? 0} onChange={v => updateServicePricing(serviceName, false, { partnerMargin: v })} />
+                                <NumberEdit label="Margin %" value={anyRow?.partnerMargin ?? 0} onChange={v => updateServicePricing(period.key, false, { partnerMargin: v })} />
                                 {anyRow?.partnerType === 'RATE_WITH_KM' && (
-                                  <NumberEdit label="KM" value={anyRow.km ?? 0} onChange={v => updateServicePricing(serviceName, false, { km: v })} />
+                                  <NumberEdit label="KM" value={anyRow.km ?? 0} onChange={v => updateServicePricing(period.key, false, { km: v })} />
                                 )}
                               </div>
+                            )}
+                            {tag && (
+                              <div className="mt-1.5 pl-3.5"><PeriodTag tag={tag} /></div>
                             )}
                             {/* Validity badge */}
                             {(anyRow?.validFrom || anyRow?.validUntil) && (
@@ -1280,19 +1408,15 @@ export function Step4Transport({
                             {/* Inline validity date edit */}
                             <div className="mt-2 pl-3.5 space-y-1">
                               <div className="grid grid-cols-2 gap-1">
-                                <input
-                                  type="date"
+                                <DateCommitInput
                                   value={anyRow?.validFrom ?? ''}
-                                  onChange={e => updateServiceDateRows(serviceName, { validFrom: e.target.value || null })}
-                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
                                   title="Valid from"
+                                  onCommit={v => updateServiceDateRows(period.key, { validFrom: v || null })}
                                 />
-                                <input
-                                  type="date"
+                                <DateCommitInput
                                   value={anyRow?.validUntil ?? ''}
-                                  onChange={e => updateServiceDateRows(serviceName, { validUntil: e.target.value || null })}
-                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
                                   title="Valid until"
+                                  onCommit={v => updateServiceDateRows(period.key, { validUntil: v || null })}
                                 />
                               </div>
                             </div>
@@ -1305,7 +1429,7 @@ export function Step4Transport({
                                   const desc = e.target.value || null;
                                   onChange({
                                     rates: data.rates.map(r =>
-                                      r.serviceName === serviceName ? { ...r, description: desc } : r
+                                      periodKeyOf(r) === period.key ? { ...r, description: desc } : r
                                     ),
                                   });
                                 }}
@@ -1316,7 +1440,7 @@ export function Step4Transport({
                           </td>
 
                           {visibleVehicleColumns.map(vc => {
-                            const row = getCell(serviceName, vc.id);
+                            const row = getCell(period.key, vc.id);
                             return (
                               <td key={vc.id} className="px-3 py-2.5">
                                 {row ? (
@@ -1332,7 +1456,7 @@ export function Step4Transport({
 
                           <td className="pr-3 py-2.5 text-center">
                             <button type="button"
-                              onClick={() => onChange({ rates: data.rates.filter(r => r.serviceName !== serviceName) })}
+                              onClick={() => onChange({ rates: data.rates.filter(r => r.partnerType === 'LOCAL_VEHICLE' || periodKeyOf(r) !== period.key) })}
                               className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1418,6 +1542,285 @@ function MatrixShell({ enabled, children }: { enabled: boolean; children: ReactN
 }
 
 // ── Inline editors (edit mode) ─────────────────────────────────────────────────
+/**
+ * Date input that commits on blur / Enter. Rows are grouped (and sorted) by their validity
+ * dates, so committing on every keystroke would make the row jump while the date is typed.
+ * `onCommit` returns false to reject the value (it is reverted).
+ */
+function DateCommitInput({ value, title, onCommit }: { value: string; title: string; onCommit: (v: string) => boolean }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  const commit = () => {
+    if (draft === value) return;
+    if (!onCommit(draft)) setDraft(value);
+  };
+  return (
+    <input
+      type="date"
+      value={draft}
+      title={title}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+      }}
+      className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
+    />
+  );
+}
+
+// ── New validity form (edit mode) ──────────────────────────────────────────────
+function NewValidityForm({ rates, isLocal, usdRate, onAdd }: {
+  rates:   TransportRateRow[];
+  isLocal: boolean;
+  usdRate: number | null;
+  onAdd: (sourceKey: string, v: {
+    validFrom: string; validUntil: string;
+    baseRate: number | null; km: number | null;
+    perPersonBaseRate: number | null; reservationBaseRate: number | null;
+  }) => void;
+}) {
+  const periods = useMemo(() => buildPeriods(rates, isLocal), [rates, isLocal]);
+  const serviceNames = useMemo(() => Array.from(new Set(periods.map(p => p.serviceName))), [periods]);
+
+  const [serviceName, setServiceName] = useState('');
+  const [sourceKey,   setSourceKey]   = useState('');
+  const [baseRate,    setBaseRate]    = useState('');
+  const [km,          setKm]          = useState('');
+  const [ppRate,      setPpRate]      = useState('');
+  const [resRate,     setResRate]     = useState('');
+  const [from,        setFrom]        = useState('');
+  const [until,       setUntil]       = useState('');
+  const [error,       setError]       = useState<string | null>(null);
+  const [done,        setDone]        = useState<string | null>(null);
+
+  const servicePeriods = periods.filter(p => p.serviceName === serviceName);
+  const source = periods.find(p => p.key === sourceKey) ?? null;
+  const sourceRows = useMemo(
+    () => source
+      ? rates.filter(r => (r.partnerType === 'LOCAL_VEHICLE') === isLocal && periodKeyOf(r) === source.key)
+      : [],
+    [rates, source, isLocal],
+  );
+
+  const first       = sourceRows[0];
+  const isKmType    = !isLocal && first?.partnerType === 'RATE_WITH_KM';
+  const baseNumbers = sourceRows.map(r => r.baseRate);
+  const baseDiffers = !isLocal && new Set(baseNumbers).size > 1;
+
+  // Values the source period currently uses — the form is pre-filled with these
+  const fmtNum  = (n: number | null | undefined) => (n ? String(n) : '');
+  const srcBase = fmtNum(first?.baseRate);
+  const srcKm   = fmtNum(first?.km);
+  const srcPp   = fmtNum(first?.perPersonBaseRate ?? first?.baseRate);
+  const srcRes  = fmtNum(first?.reservationBaseRate);
+
+  const loadSource = (key: string) => {
+    setSourceKey(key);
+    const rows = rates.filter(r => (r.partnerType === 'LOCAL_VEHICLE') === isLocal && periodKeyOf(r) === key);
+    const f = rows[0];
+    const fmt = (n: number | null | undefined) => (n ? String(n) : '');
+    setBaseRate(fmt(f?.baseRate));
+    setKm(fmt(f?.km));
+    setPpRate(fmt(f?.perPersonBaseRate ?? f?.baseRate));
+    setResRate(fmt(f?.reservationBaseRate));
+    setError(null);
+    setDone(null);
+  };
+
+  const pickService = (name: string) => {
+    setServiceName(name);
+    setFrom(''); setUntil('');
+    const latest = periods.find(p => p.serviceName === name);   // newest first
+    if (latest) loadSource(latest.key); else setSourceKey('');
+  };
+
+  // A source that was deleted/renamed in the matrix is no longer valid
+  const sourceMissing = !!sourceKey && !source;
+
+  const num = (v: string) => (v.trim() === '' ? null : parseFloat(v));
+
+  // Only override what the user actually changed, so per-vehicle rates stay as they were
+  const changed = (cur: string, orig: string) => cur.trim() !== orig.trim();
+
+  const preview = useMemo(() => {
+    if (isLocal || !sourceRows.length) return [];
+    const kmOverride   = isKmType && changed(km, srcKm) ? num(km) : null;
+    const baseOverride = changed(baseRate, srcBase) ? num(baseRate) : null;
+    return sourceRows.map(r => ({
+      name:  r.vehicleTypeName,
+      total: calcTotal(
+        baseOverride ?? r.baseRate, r.partnerMargin, r.vehicleMarkup,
+        r.partnerType === 'RATE_WITH_KM' ? (kmOverride ?? r.km ?? 1) : null,
+        r.partnerType, usdRate,
+      ),
+    }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceRows, baseRate, km, usdRate, isLocal, isKmType]);
+
+  const submit = () => {
+    setDone(null);
+    if (!source || !first)  { setError('Choose a service first.'); return; }
+    if (!from || !until)    { setError('Enter both the new valid from and valid until dates.'); return; }
+    if (until < from)       { setError('Valid until must be on or after valid from.'); return; }
+    if (periods.some(p => p.serviceName === source.serviceName
+        && (p.validFrom ?? '') === from && (p.validUntil ?? '') === until)) {
+      setError('This service already has a validity period with exactly these dates.');
+      return;
+    }
+    if (isLocal) {
+      const pp  = num(ppRate);
+      const res = num(resRate);
+      if ((pp != null && pp < 0) || (res != null && res < 0)) { setError('Rates cannot be negative.'); return; }
+    } else {
+      const b = num(baseRate);
+      if (b != null && !(b > 0)) { setError('Base rate must be greater than 0.'); return; }
+      if (isKmType) {
+        const k = num(km);
+        if (k != null && !(k > 0)) { setError('Distance (KM) must be greater than 0.'); return; }
+      }
+    }
+    onAdd(source.key, {
+      validFrom: from,
+      validUntil: until,
+      baseRate:            !isLocal && changed(baseRate, srcBase) ? num(baseRate) : null,
+      km:                  isKmType && changed(km, srcKm) ? num(km) : null,
+      perPersonBaseRate:   isLocal && changed(ppRate, srcPp)   ? (num(ppRate)  ?? 0) : null,
+      reservationBaseRate: isLocal && changed(resRate, srcRes) ? (num(resRate) ?? 0) : null,
+    });
+    setError(null);
+    setDone(`Added ${source.serviceName} for ${from} → ${until}.`);
+    setFrom(''); setUntil('');
+  };
+
+  if (serviceNames.length === 0) return null;
+
+  return (
+    <Sec
+      title="Add New Validity Pricing"
+      subtitle="Pick an existing service, review its current rate, then add the same pricing for a new validity period. The new period is copied for every vehicle type and shown first in the matrix."
+      icon={<CopyPlus className="w-4 h-4" />}
+    >
+      <div className="space-y-3">
+        <div className={cn('grid gap-3', servicePeriods.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
+          <Field label="Service">
+            <select
+              value={serviceName}
+              onChange={e => pickService(e.target.value)}
+              className={inputCls}
+            >
+              <option value="">Select a service…</option>
+              {serviceNames.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </Field>
+          {servicePeriods.length > 1 && (
+            <Field label="Copy rates from">
+              <select
+                value={sourceKey}
+                onChange={e => loadSource(e.target.value)}
+                className={inputCls}
+              >
+                {servicePeriods.map(p => (
+                  <option key={p.key} value={p.key}>
+                    {p.validFrom || p.validUntil
+                      ? `${p.validFrom ?? '?'} → ${p.validUntil ?? '?'}`
+                      : 'No validity dates'}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+        </div>
+
+        {source && !sourceMissing && first && (
+          <>
+            {/* Rates in use */}
+            {isLocal ? (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Per person base rate (NPR)">
+                  <input type="number" min={0} className={inputCls} value={ppRate}
+                    onChange={e => setPpRate(e.target.value)} />
+                </Field>
+                <Field label="Vehicle reservation base rate (NPR)">
+                  <input type="number" min={0} className={inputCls} value={resRate}
+                    onChange={e => setResRate(e.target.value)} />
+                </Field>
+              </div>
+            ) : (
+              <div className={cn('grid gap-3', isKmType ? 'grid-cols-2' : 'grid-cols-1')}>
+                <Field label="Base rate (NPR)">
+                  <input type="number" min={0} className={inputCls} value={baseRate}
+                    onChange={e => setBaseRate(e.target.value)} />
+                </Field>
+                {isKmType && (
+                  <Field label="Distance (KM)">
+                    <input type="number" min={1} className={inputCls} value={km}
+                      onChange={e => setKm(e.target.value)} />
+                  </Field>
+                )}
+              </div>
+            )}
+            {baseDiffers && (
+              <p className="text-[10px] text-amber-600">
+                Vehicle types currently have different base rates. Leave the base rate unchanged to copy each one as it is,
+                or type a new value to apply it to every vehicle type.
+              </p>
+            )}
+
+            {/* New validity */}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="New valid from">
+                <input type="date" className={inputCls} value={from}
+                  onChange={e => { setFrom(e.target.value); setError(null); }} />
+              </Field>
+              <Field label="New valid until">
+                <input type="date" className={inputCls} value={until}
+                  onChange={e => { setUntil(e.target.value); setError(null); }} />
+              </Field>
+            </div>
+
+            <p className="text-[10px] text-stone-400 leading-relaxed">
+              Copied as they are: vehicle types, vehicle multipliers, partner margin, description
+              {isLocal ? ', vehicle details' : ''}. Totals are recalculated{usdRate ? ` at 1 USD = NPR ${usdRate.toLocaleString()}` : ''}.
+            </p>
+
+            {/* Preview */}
+            {preview.length > 0 && (
+              <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-xl text-xs">
+                <p className="text-emerald-700 font-medium mb-2">Preview — {source.serviceName}</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {preview.slice(0, 6).map((p, i) => (
+                    <div key={i} className="flex items-center justify-between bg-white border border-emerald-100 rounded-lg px-2.5 py-1.5">
+                      <span className="text-stone-600 font-medium">{p.name}</span>
+                      <span className="font-bold text-emerald-800">
+                        {p.total > 0 ? (usdRate ? `$${p.total.toLocaleString()}` : `NPR ${p.total.toLocaleString()}`) : '—'}
+                      </span>
+                    </div>
+                  ))}
+                  {preview.length > 6 && (
+                    <div className="col-span-2 text-[10px] text-emerald-500 text-center">+{preview.length - 6} more vehicle types</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {error && <p className="text-[11px] text-red-600 font-medium">{error}</p>}
+            {done && !error && <p className="text-[11px] text-emerald-600 font-medium">{done}</p>}
+
+            <button
+              type="button"
+              onClick={submit}
+              className="w-full bg-slate-900 text-white text-sm font-semibold py-2.5 rounded-xl hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+            >
+              <Plus className="w-4 h-4" /> Add to Matrix
+            </button>
+          </>
+        )}
+      </div>
+    </Sec>
+  );
+}
+
 /** Commits on blur / Enter, because rows are grouped by name. Empty or duplicate names are reverted. */
 function NameInput({ value, onCommit }: { value: string; onCommit: (v: string) => boolean }) {
   const [draft, setDraft] = useState(value);

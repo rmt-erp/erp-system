@@ -47,6 +47,13 @@ export interface ServiceActivityRecord {
   description:  string | null;
   /** The group / category label from inventory */
   group:        string;
+  /** Optional rate for this validity period (see validFrom / validUntil). */
+  rate?:        number | null;
+  /** Currency of `rate`. Treated as USD when missing. */
+  currency?:    'USD' | 'NPR' | null;
+  /** Validity period the rate applies to (YYYY-MM-DD). */
+  validFrom?:   string | null;
+  validUntil?:  string | null;
 }
 
 // ── Agent Pricing ─────────────────────────────────────────────────────────────

@@ -148,9 +148,18 @@ export function tourLeaderOptionsFromBooking(b: ExtraSaleBookingDetail): string[
   return [b.tourLeaderName?.trim() || "Tour Leader"];
 }
 
-/** The tour leader the form selects first for a booking (the first of its tour leaders). */
+/**
+ * Everyone assigned on the booking (tour leaders first, then the other guides), no duplicates. Empty when nobody is
+ * assigned yet. These are the choices the Group / tour leader dropdown offers once a QT is selected.
+ */
+export function bookingGuideChoices(b: ExtraSaleBookingDetail): string[] {
+  return [...new Map([...(b.tourLeaderNames ?? []), ...(b.guideNames ?? [])].map((n) => [n.trim().toLowerCase(), n.trim()])).values()].filter(Boolean);
+}
+
+/** The tour leader the form selects first for a booking: its first assigned tour leader, else None (the user then picks). */
 export function tourLeaderFromBooking(b: ExtraSaleBookingDetail): string {
-  return tourLeaderOptionsFromBooking(b)[0];
+  const leaders = [...new Set((b.tourLeaderNames ?? []).map((n) => n.trim()).filter(Boolean))];
+  return leaders[0] ?? NO_TOUR_LEADER;
 }
 
 /** Returns a warning text when the service date is outside the booking's trip dates, else null. Only warns — never blocks. */

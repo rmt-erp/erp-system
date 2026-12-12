@@ -40,13 +40,14 @@ import { parseItineraryScope, taskScopeOf } from '@/lib/task-sections';
  * Day numbers are never changed, so every status / PNR / voucher key keeps pointing at the same day. A booking with no
  * additional day shows no tabs and the table exactly as before.
  *
- * Who sees what (see useItineraryAccess):
+ * Who sees what (see useItineraryAccess) — EVERY user sees all the table's columns; the access mode only decides
+ * what they may change:
  *   • Super Admin / Admin (and Sales Admin) — everything, editable as before.
  *   • Sales — everything, but VIEW-ONLY: nothing in the table or the PDF block can be changed, except the
  *     Flight band's Arrival / Departure columns (flight number + time), which only the Sales department fills in.
- *   • Work departments (Hotel, Transport, Ticketing, Guide, Permit, Activities) — only while a task
- *     from the Itinerary is open for them, and then ONLY the table with Date, Program and the
- *     assigned column group(s); the costing-package cards and the PDF block are not shown.
+ *   • Work departments (Hotel, Transport, Ticketing, Guide, Permit, Activities) — the whole table, but only the
+ *     column group(s) of an open task assigned to them (or their own band, with the itinerary-update permission)
+ *     can be worked; every other column is view-only. The costing-package cards and the PDF block are not shown.
  */
 export function BookingItineraryPanel({ booking, readOnly = false }: { booking: Booking; readOnly?: boolean }) {
   const days = booking.itinerarySnapshot ?? [];
@@ -54,6 +55,11 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
   const access = useItineraryAccess(booking.id);
   const salesView = access.mode === 'sales';
   const taskView = access.mode === 'task';
+  // A work-department user with no open task: they can still view the whole table, but nothing in it is editable.
+  const noTaskView = access.mode === 'none';
+  // Work-department users (with or without an open task, or while their tasks load) only get the table itself —
+  // not the costing-package cards, the PDF block or the Extra itinerary tab.
+  const limitedView = taskView || noTaskView || (access.mode === 'loading' && access.hydrated);
 
   // A task notification / My Tasks card opens the Itinerary tab with ?scope=main|additional&section=…&task=… — show the half
   // (Main itinerary / Additional booking itinerary) the task was assigned from. Links without a scope fall back to the task itself.
@@ -73,8 +79,8 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
 
   // Extra sales linked to this booking by QT number. Work-department users who only see their own part of the itinerary
   // (taskView) and saved versions (readOnly) don't get the tab.
-  const extraSales = useBookingExtraSales(booking.id, !readOnly && !taskView);
-  const hasExtra = !readOnly && !taskView && extraSales.length > 0;
+  const extraSales = useBookingExtraSales(booking.id, !readOnly && !limitedView);
+  const hasExtra = !readOnly && !limitedView && extraSales.length > 0;
   // The Extra Sales list opens a linked extra sale with ?tab=itinerary&scope=extra.
   const wantsExtra = onItineraryLink && searchParams?.get('scope')?.toLowerCase() === 'extra';
 
@@ -118,7 +124,18 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
       {taskView && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
           <Filter className="w-4 h-4 shrink-0" />
-          <span>Showing only the part of the itinerary you work on — your department&apos;s columns and any part a task was assigned to you for.</span>
+          <span>
+            You can view the whole itinerary. You can only update your department&apos;s columns and any part a task was
+            assigned to you for — everything else is view-only.
+          </span>
+        </div>
+      )}
+      {noTaskView && (
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600">
+          <Eye className="w-4 h-4 shrink-0" />
+          <span>
+            You can view the whole itinerary. Its columns become editable for you once a task is assigned to you or your department.
+          </span>
         </div>
       )}
 
@@ -135,7 +152,7 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
         </div>
       )}
 
-      {!taskView && packages.length > 0 && (
+      {!limitedView && packages.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="flex items-center gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
             <Package className="w-4 h-4" />
@@ -168,7 +185,7 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
       )}
 
       {/* The PDF is built from the live itinerary, so it is not shown on a saved version. */}
-      {!readOnly && !taskView && <BookingItineraryPdfSection booking={booking} viewOnly={salesView} />}
+      {!readOnly && !limitedView && <BookingItineraryPdfSection booking={booking} viewOnly={salesView} />}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
         {showTabs && (

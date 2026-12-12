@@ -18,6 +18,7 @@ import { BookingLegacyNightsController } from './controllers/booking-legacy-nigh
 import { GuidePlanningController } from './controllers/guide-planning.controller';
 import { TransportPlanningController } from './controllers/transport-planning.controller';
 import { ExtraSalesController } from './controllers/extra-sales.controller';
+import { ExtraSaleAmendmentsController } from './controllers/extra-sale-amendments.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -48,6 +49,7 @@ import { BookingMemoService } from './services/booking-memo.service';
 import { GuidePlanningService } from './services/guide-planning.service';
 import { TransportPlanningService } from './services/transport-planning.service';
 import { ExtraSalesService } from './services/extra-sales.service';
+import { ExtraSaleAmendmentsService } from './services/extra-sales-amendments.service';
 import { BookingTourLeaderService } from './services/booking-tour-leader.service';
 
 // Entities
@@ -67,6 +69,7 @@ import { BookingVendorInvoiceChange } from './entities/booking-vendor-invoice-ch
 import { BookingTicketing } from './entities/booking-ticketing.entity';
 import { BookingMemo } from './entities/booking-memo.entity';
 import { ExtraSale } from './entities/extra-sales.entity';
+import { ExtraSaleAmendment } from './entities/extra-sale-amendment.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
@@ -111,6 +114,7 @@ import { NotificationsModule } from '@app/notification';
             GuideStaffMember,
             RoadCaptain,
             ExtraSale,
+            ExtraSaleAmendment,
             Agent,
             SalesPerson,
             Itinerary,
@@ -148,7 +152,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController, TransportPlanningController, ExtraSalesController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController, TransportPlanningController, ExtraSalesController, ExtraSaleAmendmentsController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -187,6 +191,7 @@ import { NotificationsModule } from '@app/notification';
         TransportPlanningService,
         // Extra Sales (nav → Extra Sales): extra services sold with their own EX reference number.
         ExtraSalesService,
+        ExtraSaleAmendmentsService,
         // Tour leader names typed into the Itinerary table's Guide column (one field per tour leader, per day).
         BookingTourLeaderService,
     ],

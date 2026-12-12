@@ -5,7 +5,7 @@
 //   Accommodation → status Confirmed
 //   Transport     → vehicle number AND road captain for EVERY booked vehicle, status Confirmed
 //   Flight        → PNR entered, TTL date set, status Confirmed
-//   Guide         → a guide picked (name differs from the guide service name), status Confirmed
+//   Guide         → a guide picked (name differs from the guide service name), status Confirmed (porters are skipped)
 // Lines are paired the same way the itinerary table does: the Nth selection of a type on a day ↔ the Nth
 // supplier-status row of that type and day. No Nest / TypeORM imports, so it is unit-testable.
 // KEEP IN SYNC with the frontend file.
@@ -23,6 +23,19 @@ export interface ReadinessRow {
 }
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
+
+/**
+ * Porters are stored as guide selections too (same rule as the guide planning sheet). They are not shown on the Itinerary
+ * table and have no status to work, so they never hold a booking back. Pairing is positional, so a skipped porter still
+ * counts as a position. KEEP IN SYNC with isPorterGuideSelection in the frontend file.
+ */
+function isPorterGuide(g: any): boolean {
+  const role = String(g?.roleName ?? g?._guideRole?.name ?? '').trim();
+  const rateRoles = role
+    ? []
+    : (Array.isArray(g?.guideStaffRates) ? g.guideStaffRates : []).map((r: any) => String(r?.roleName ?? '').trim());
+  return [role, g?.serviceName, ...rateRoles].join(' ').toLowerCase().includes('porter');
+}
 
 /** True when nothing is left to do before the booking can be confirmed. */
 export function isReadyToConfirm(days: any[] | null | undefined, rows: ReadinessRow[]): boolean {
@@ -61,6 +74,7 @@ export function isReadyToConfirm(days: any[] | null | undefined, rows: Readiness
 
     const guides = arr(day?.guideSelections);
     for (let i = 0; i < guides.length; i++) {
+      if (isPorterGuide(guides[i])) continue;
       const s = byTypeDay.get(`guide:${dn}`)?.[i];
       if (!s || s.status !== 'confirmed') return false;
       const saved = norm(s.supplierName);

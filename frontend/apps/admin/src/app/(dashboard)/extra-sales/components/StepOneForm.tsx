@@ -12,8 +12,8 @@ import {
   NO_TOUR_LEADER,
   serviceDateWarning,
   summarizeServiceDays,
+  bookingGuideChoices,
   tourLeaderFromBooking,
-  tourLeaderOptionsFromBooking,
   validateStepOne,
   yearChoices,
   type ExtraSaleFormState,
@@ -129,12 +129,18 @@ export function StepOneForm({
 
   const agentLocked = !!booking?.agentName;
   const fileLocked = !!booking?.fileName;
-  // The tour leader is ALWAYS editable. A booking only pre-fills it (and its own leaders are listed first); the user can
-  // still pick anyone from Inventory, "None", or type a name that is not in the list.
+  // Group / tour leader dropdown:
+  //  - QT selected and it has guides / tour leaders assigned → only those people;
+  //  - QT selected but nobody is assigned yet → every guide / staff member from Inventory;
+  //  - no QT → every guide / staff member from Inventory.
+  // "None" is always there, and the current value is always kept in the list (e.g. a saved extra sale).
+  const bookingGuides = useMemo(() => (booking ? bookingGuideChoices(booking) : []), [booking]);
+  const leaderFromBookingList = bookingGuides.length > 0;
   const tourLeaderOptions = useMemo(() => {
-    const fromBooking = booking ? tourLeaderOptionsFromBooking(booking) : [];
-    return [...new Set([...fromBooking, NO_TOUR_LEADER, ...(lookups?.guides ?? [])].filter(Boolean))];
-  }, [booking, lookups]);
+    const base = leaderFromBookingList ? bookingGuides : (lookups?.guides ?? []);
+    const current = form.tourLeader.trim();
+    return [...new Set([...base, current].filter((n) => n && n !== NO_TOUR_LEADER))];
+  }, [leaderFromBookingList, bookingGuides, lookups, form.tourLeader]);
 
   const proceed = () => {
     setAttempted(true);
@@ -310,30 +316,24 @@ export function StepOneForm({
           label="Group / tour leader"
           hint={
             booking
-              ? "Pre-filled from the booking — you can change it: pick from the list or type a name."
-              : "Pick from the list or type a name."
+              ? leaderFromBookingList
+                ? "Guides / tour leaders assigned on this booking — choose one."
+                : "No guide or tour leader is assigned on this booking yet — choose one from Inventory."
+              : "Choose a guide / staff member from Inventory."
           }
         >
-          {/* A text box with suggestions: always editable, even when the booking already has a tour leader. */}
-          <input
-            list="extra-sale-tour-leaders"
-            value={form.tourLeader}
+          <select
+            value={form.tourLeader || NO_TOUR_LEADER}
             onChange={(e) => set("tourLeader", e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={() => {
-              // Never leave it empty — an empty tour leader means None.
-              if (!form.tourLeader.trim()) set("tourLeader", NO_TOUR_LEADER);
-            }}
             className={controlClass}
-            maxLength={255}
-            autoComplete="off"
-            placeholder="None"
-          />
-          <datalist id="extra-sale-tour-leaders">
+          >
+            <option value={NO_TOUR_LEADER}>{NO_TOUR_LEADER}</option>
             {tourLeaderOptions.map((n) => (
-              <option key={n} value={n} />
+              <option key={n} value={n}>
+                {n}
+              </option>
             ))}
-          </datalist>
+          </select>
         </Field>
 
         <Field label="Pax count" optional hint={booking ? "Taken from the booking." : undefined}>

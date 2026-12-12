@@ -145,21 +145,40 @@ function AgentTransportSection({ service, markupPct, usdRate }: { service: Servi
     return <p className="text-xs text-stone-400 py-4 text-center">No transport rates configured.</p>;
   }
 
-  // Group by serviceName
+  // Group by serviceName + validity period (a service can have several validity periods),
+  // newest validity first inside each service.
   const serviceGroups = new Map<string, any[]>();
   for (const r of rates) {
-    const key = r.serviceName ?? 'Unnamed';
+    const key = `${r.serviceName ?? 'Unnamed'}\u0001${r.validFrom ?? ''}\u0001${r.validUntil ?? ''}`;
     if (!serviceGroups.has(key)) serviceGroups.set(key, []);
     serviceGroups.get(key)!.push(r);
   }
+  const byName = new Map<string, [string, any[]][]>();
+  serviceGroups.forEach((rows, key) => {
+    const name = rows[0].serviceName ?? 'Unnamed';
+    const list = byName.get(name);
+    if (list) list.push([key, rows]); else byName.set(name, [[key, rows]]);
+  });
+  const orderedGroups: [string, any[]][] = [];
+  byName.forEach(list => {
+    list.sort((x, y) =>
+      String(y[1][0].validFrom ?? '').localeCompare(String(x[1][0].validFrom ?? ''))
+      || String(y[1][0].validUntil ?? '').localeCompare(String(x[1][0].validUntil ?? '')));
+    orderedGroups.push(...list);
+  });
 
   return (
     <div className="space-y-4">
       {!usdRate && <NoUsdRateNotice />}
-      {Array.from(serviceGroups.entries()).map(([svcName, rows]) => (
-        <div key={svcName} className="border border-stone-200 rounded-xl overflow-hidden">
-          <div className="px-3 py-2 bg-stone-50 border-b border-stone-200">
-            <span className="text-xs font-semibold text-stone-700">{svcName}</span>
+      {orderedGroups.map(([groupKey, rows]) => (
+        <div key={groupKey} className="border border-stone-200 rounded-xl overflow-hidden">
+          <div className="flex items-center gap-2 px-3 py-2 bg-stone-50 border-b border-stone-200">
+            <span className="text-xs font-semibold text-stone-700">{rows[0].serviceName ?? 'Unnamed'}</span>
+            {(rows[0].validFrom || rows[0].validUntil) && (
+              <span className="text-[10px] text-stone-400 font-mono">
+                {rows[0].validFrom ?? '?'} → {rows[0].validUntil ?? '?'}
+              </span>
+            )}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">

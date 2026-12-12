@@ -138,8 +138,9 @@ export default function BookingDetailPage() {
   const authUser = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canViewFinance = !!authUser && hasPermission('finance.journal.view');
-  // How much of the Itinerary this user gets (see useItineraryAccess): everything (admin tier), everything
-  // view-only (Sales), only the assigned columns while a task is open (work departments), or nothing.
+  // What this user may WORK on in the Itinerary (see useItineraryAccess): everything (admin tier), nothing
+  // (Sales, view-only), only the assigned columns while a task is open (work departments). Every user may VIEW the
+  // whole Itinerary — this only decides what is editable inside it, and is read here to wait until it is known.
   const itineraryAccess = useItineraryAccess(bookingId);
   const itineraryMode = itineraryAccess.mode;
   // Sales: edit their own booking until it is confirmed, then amend it. The itinerary table stays view-only for
@@ -189,29 +190,23 @@ export default function BookingDetailPage() {
   // Ticketing staff (and Admins) get a Ticketing tab on every booking — never Sales.
   const canWorkTicketing = useCanWorkTicketing() && !salesLike;
   const locked = isBookingLocked(booking);
-  // Deep links (?tab=itinerary&section=…&task=…) from notifications / dashboards: a work-department user
-  // with that task open lands on the Itinerary (just their assigned columns). If they have no open task
-  // (it was resolved, or never theirs) the Itinerary isn't available to them — with a task id they land on
-  // Communication (where the task chat lives), else on Pax Detail.
-  const hasTaskLink = !!searchParams?.get('task');
-  const itineraryUnavailable = itineraryMode === 'none';
+  // Deep links (?tab=itinerary&section=…&task=…) from notifications / dashboards open the Itinerary for everyone —
+  // every user can view the whole table; only the columns they were assigned (or their own department's) are editable.
+  // A ?tab=ticketing link opened by someone outside Ticketing / Admin (or by Sales) falls back to the first tab.
   const baseTab: Tab =
-    activeTab === 'Itinerary' && itineraryUnavailable
-      ? (hasTaskLink ? 'Communication' : 'Pax Detail')
-      // A ?tab=ticketing link opened by someone outside Ticketing / Admin (or by Sales) falls back to the first tab.
-      : activeTab === TICKETING_TAB && authHydrated && !canWorkTicketing
+    activeTab === TICKETING_TAB && authHydrated && !canWorkTicketing
+      ? 'Pax Detail'
+      // Same for ?tab=vendor-invoices for Sales.
+      : activeTab === VENDOR_INVOICES_TAB && salesLike
         ? 'Pax Detail'
-        // Same for ?tab=vendor-invoices for Sales.
-        : activeTab === VENDOR_INVOICES_TAB && salesLike
+        // ?tab=finance without finance.journal.view.
+        : activeTab === FINANCE_TAB && authHydrated && !canViewFinance
           ? 'Pax Detail'
-          // ?tab=finance without finance.journal.view.
-          : activeTab === FINANCE_TAB && authHydrated && !canViewFinance
-            ? 'Pax Detail'
-            : activeTab;
+          : activeTab;
   // A block booking has no Pax Detail tab (the default landing tab, and the fallback above), so it lands on
-  // the Itinerary instead — or Communication when the Itinerary isn't available to this user.
+  // the Itinerary instead.
   const currentTab: Tab = isBlock && blockHiddenTabs.has(baseTab)
-    ? (itineraryUnavailable ? 'Communication' : 'Itinerary')
+    ? 'Itinerary'
     : baseTab;
 
   // Version history of a locked booking that has been amended (empty otherwise).
@@ -266,10 +261,8 @@ export default function BookingDetailPage() {
 
   const lastAmendment = latestAmendment(revisions);
   const visibleTabs: Tab[] = [
-    // The Itinerary tab is hidden for a work-department user with no open task (and, while their tasks
-    // load, for anyone we already know is task-gated — so it never flashes in and out).
-    ...TABS.filter((t) => !(isBlock && blockHiddenTabs.has(t)))
-      .filter((t) => !(t === 'Itinerary' && (itineraryUnavailable || (itineraryMode === 'loading' && itineraryAccess.hydrated)))),
+    // The Itinerary tab is visible to every user (view-only outside the columns they work on).
+    ...TABS.filter((t) => !(isBlock && blockHiddenTabs.has(t))),
     ...(canWorkTicketing ? [TICKETING_TAB] : []),
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
     ...(canViewFinance && !isBlock ? [FINANCE_TAB] : []),
@@ -569,7 +562,7 @@ export default function BookingDetailPage() {
           </div>
         )}
 
-        {currentTab === 'Itinerary' && authHydrated && itineraryMode !== 'loading' && itineraryMode !== 'none' && (
+        {currentTab === 'Itinerary' && authHydrated && itineraryMode !== 'loading' && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Itinerary</h1>
             <p className="text-slate-500 text-sm mb-6">

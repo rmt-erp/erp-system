@@ -584,7 +584,8 @@ export default function EditServicePage() {
         }
         await serviceApi.update(serviceId, {
           categoryId:        catId,
-          name:              valid.map(a => a.name).join(', '),
+          // Unique names only — an activity with several validity periods has several rows.
+          name:              [...new Set(valid.map(a => a.name))].join(', '),
           serviceActivities: valid,
           agentPricing:      agentPricingPayload,
         } as any);
@@ -792,6 +793,7 @@ export default function EditServicePage() {
           <ActivitiesStep
             activities={serviceActivities}
             onChange={setServiceActivities}
+            allowAddValidity
           />
         )}
 
@@ -805,6 +807,7 @@ export default function EditServicePage() {
             sectors={airlineSectors}
             inventorySectors={inventorySectors}
             onChange={setAirlineSectors}
+            allowAddValidity
           />
         )}
 
@@ -831,6 +834,7 @@ export default function EditServicePage() {
             markupPercentage={markupPct}
             usdRate={usdRate}
             vatPercentage={vatRate ?? 13}
+            allowAddValidity
           />
         )}
 
@@ -841,6 +845,7 @@ export default function EditServicePage() {
             markupPercentage={markupPct}
             usdRate={usdRate}
             isUsd={isUsdGroup}
+            allowAddValidity
           />
         )}
 

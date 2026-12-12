@@ -62,6 +62,73 @@ function fmtDate(d: string | null | undefined): string {
   } catch { return d; }
 }
 
+// ── Validity periods ──────────────────────────────────────────────────────────
+// Rows with the same service name AND the same valid-from / valid-until form one period
+// (= one matrix row). Newest validity first inside each service.
+
+const periodKeyOf = (r: RateRow) =>
+  `${r.serviceName ?? 'Unnamed Service'}\u0001${r.validFrom ?? ''}\u0001${r.validUntil ?? ''}`;
+
+interface Period {
+  key:         string;
+  serviceName: string;
+  validFrom:   string | null;
+  validUntil:  string | null;
+  rows:        RateRow[];
+}
+
+function buildPeriods(rates: RateRow[]): Period[] {
+  const byName = new Map<string, Period[]>();
+  const byKey  = new Map<string, Period>();
+  for (const r of rates) {
+    const key = periodKeyOf(r);
+    let p = byKey.get(key);
+    if (!p) {
+      const serviceName = r.serviceName ?? 'Unnamed Service';
+      p = { key, serviceName, validFrom: r.validFrom ?? null, validUntil: r.validUntil ?? null, rows: [] };
+      byKey.set(key, p);
+      const list = byName.get(serviceName);
+      if (list) list.push(p); else byName.set(serviceName, [p]);
+    }
+    p.rows.push(r);
+  }
+  const out: Period[] = [];
+  byName.forEach(list => {
+    list.sort((a, b) =>
+      (b.validFrom ?? '').localeCompare(a.validFrom ?? '')
+      || (b.validUntil ?? '').localeCompare(a.validUntil ?? ''));
+    out.push(...list);
+  });
+  return out;
+}
+
+function todayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Tag shown only when a service has more than one validity period. */
+function periodTag(p: Period, all: Period[]): 'current' | 'upcoming' | 'previous' | null {
+  if (all.filter(o => o.serviceName === p.serviceName).length < 2) return null;
+  const t = todayISO();
+  if (p.validFrom && p.validFrom > t) return 'upcoming';
+  if (p.validUntil && p.validUntil < t) return 'previous';
+  return 'current';
+}
+
+function PeriodTag({ tag }: { tag: 'current' | 'upcoming' | 'previous' }) {
+  const cls = tag === 'current'
+    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : tag === 'upcoming'
+      ? 'bg-sky-50 text-sky-700 border-sky-200'
+      : 'bg-stone-100 text-stone-500 border-stone-200';
+  return (
+    <span className={cn('inline-block text-[9px] font-semibold px-1.5 py-0.5 rounded border uppercase tracking-wide', cls)}>
+      {tag}
+    </span>
+  );
+}
+
 // ── Validity date display badge ───────────────────────────────────────────────
 function ValidityDateBadge({
   validFrom,
@@ -163,18 +230,20 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
   const localRates    = rates.filter(r => r.partnerType === 'LOCAL_VEHICLE');
   const standardRates = rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE');
 
-  // Compute expiry counts across all rates (one count per unique service name)
-  const seenServices = new Set<string>();
+  // Expiry counts — one per unique service name. A service with several validity periods is
+  // only flagged when none of its periods is still usable (an expired older period is fine).
+  const statusesByService = new Map<string, ValidityStatus[]>();
+  for (const p of buildPeriods(rates)) {
+    const list = statusesByService.get(p.serviceName);
+    const st = getValidityStatus(p.validUntil);
+    if (list) list.push(st); else statusesByService.set(p.serviceName, [st]);
+  }
   let expiredCount = 0;
   let expiringSoonCount = 0;
-  for (const r of rates) {
-    const key = r.serviceName ?? '';
-    if (seenServices.has(key)) continue;
-    seenServices.add(key);
-    const st = getValidityStatus(r.validUntil);
-    if (st === 'expired') expiredCount++;
-    else if (st === 'expiring-soon') expiringSoonCount++;
-  }
+  statusesByService.forEach(list => {
+    if (list.every(st => st === 'expired')) expiredCount++;
+    else if (!list.some(st => st === 'valid' || st === 'no-date') && list.includes('expiring-soon')) expiringSoonCount++;
+  });
 
   return (
     <div className="space-y-5">
@@ -186,12 +255,8 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
 }
 
 function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
-  const serviceGroups = new Map<string, RateRow>();
-  for (const r of rates) {
-    const key = r.serviceName ?? 'Unnamed Service';
-    if (!serviceGroups.has(key)) serviceGroups.set(key, r);
-  }
-  const serviceList = Array.from(serviceGroups.entries());
+  const periods = buildPeriods(rates);
+  const serviceCount = new Set(periods.map(p => p.serviceName)).size;
 
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
@@ -201,7 +266,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
           {PT_LABELS['LOCAL_VEHICLE']}
         </span>
         <span className="ml-auto text-[10px] text-stone-400">
-          {serviceList.length} service{serviceList.length !== 1 ? 's' : ''} · per person + vehicle reservation
+          {serviceCount} service{serviceCount !== 1 ? 's' : ''} · per person + vehicle reservation
         </span>
       </div>
 
@@ -235,7 +300,10 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
             </tr>
           </thead>
           <tbody>
-            {serviceList.map(([serviceName, row], sIdx) => {
+            {periods.map((period, sIdx) => {
+              const serviceName = period.serviceName;
+              const row = period.rows[0];
+              const tag = periodTag(period, periods);
               const vs = getValidityStatus(row.validUntil);
               const isExpired      = vs === 'expired';
               const isExpiringSoon = vs === 'expiring-soon';
@@ -243,7 +311,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
 
               return (
                 <tr
-                  key={serviceName}
+                  key={period.key}
                   style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}
                   className="border-b border-stone-100 last:border-0"
                 >
@@ -274,6 +342,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                             <span className="text-[9px] text-stone-400">+{row.partnerMargin}% markup</span>
                           )}
                         </div>
+                        {tag && <div className="mt-1"><PeriodTag tag={tag} /></div>}
                         {(row.validFrom || row.validUntil) && (
                           <ValidityDateBadge validFrom={row.validFrom} validUntil={row.validUntil} />
                         )}
@@ -357,20 +426,7 @@ function LocalDisplayCell({
 }
 
 function StandardMatrix({ rates }: { rates: RateRow[] }) {
-  const serviceGroups = new Map<string, RateRow[]>();
-  const serviceDescriptions = new Map<string, string | null>();
-
-  for (const r of rates) {
-    const key = r.serviceName ?? 'Unnamed Service';
-    if (!serviceGroups.has(key)) {
-      serviceGroups.set(key, []);
-      serviceDescriptions.set(key, r.description ?? null);
-    }
-    serviceGroups.get(key)!.push(r);
-    if (!serviceDescriptions.get(key) && r.description) {
-      serviceDescriptions.set(key, r.description);
-    }
-  }
+  const periods = buildPeriods(rates);
 
   const vehicleColMap = new Map<string, { id: string; name: string; markup: number }>();
   for (const r of rates) {
@@ -381,18 +437,10 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
   }
   const vehicleCols = Array.from(vehicleColMap.values());
 
-  const getCell = (serviceName: string, vehicleId: string) =>
-    rates.find(r =>
-      r.serviceName === serviceName &&
-      (r.vehicleTypeId === vehicleId || r.vehicleTypeName === vehicleId),
-    );
+  const getCell = (period: Period, vehicleId: string) =>
+    period.rows.find(r => r.vehicleTypeId === vehicleId || r.vehicleTypeName === vehicleId);
 
-  const getServiceValidity = (serviceName: string) => {
-    const rows = serviceGroups.get(serviceName) ?? [];
-    return { validFrom: rows[0]?.validFrom, validUntil: rows[0]?.validUntil };
-  };
-
-  const serviceList = Array.from(serviceGroups.keys());
+  const serviceCount = new Set(periods.map(p => p.serviceName)).size;
   const types = Array.from(new Set(rates.map(r => r.partnerType ?? 'FLAT_RATE')));
 
   return (
@@ -418,7 +466,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
           })}
         </div>
         <span className="ml-auto text-[10px] text-stone-400">
-          {serviceList.length} service{serviceList.length !== 1 ? 's' : ''} · {vehicleCols.length} vehicle type{vehicleCols.length !== 1 ? 's' : ''}
+          {serviceCount} service{serviceCount !== 1 ? 's' : ''} · {vehicleCols.length} vehicle type{vehicleCols.length !== 1 ? 's' : ''}
         </span>
       </div>
 
@@ -465,13 +513,15 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
             </tr>
           </thead>
           <tbody>
-            {serviceList.map((serviceName, sIdx) => {
-              const firstRow = getCell(serviceName, vehicleCols[0]?.id ?? '');
+            {periods.map((period, sIdx) => {
+              const serviceName = period.serviceName;
+              const firstRow = getCell(period, vehicleCols[0]?.id ?? '') ?? period.rows[0];
               const pType    = firstRow?.partnerType ?? 'FLAT_RATE';
               const km       = firstRow?.km;
               const margin   = firstRow?.partnerMargin ?? 0;
-              const desc     = serviceDescriptions.get(serviceName);
-              const { validFrom, validUntil } = getServiceValidity(serviceName);
+              const desc     = period.rows.find(r => r.description)?.description ?? null;
+              const { validFrom, validUntil } = period;
+              const tag      = periodTag(period, periods);
               const vs = getValidityStatus(validUntil);
               const isExpired      = vs === 'expired';
               const isExpiringSoon = vs === 'expiring-soon';
@@ -479,7 +529,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
 
               return (
                 <tr
-                  key={serviceName}
+                  key={period.key}
                   style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}
                   className="border-b border-stone-100 last:border-0"
                 >
@@ -515,6 +565,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
                             <span className="text-[9px] text-stone-400">+{margin}% markup</span>
                           )}
                         </div>
+                        {tag && <div className="mt-1"><PeriodTag tag={tag} /></div>}
                         {(validFrom || validUntil) && (
                           <ValidityDateBadge validFrom={validFrom} validUntil={validUntil} />
                         )}
@@ -523,7 +574,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
                     </div>
                   </td>
                   {vehicleCols.map((vc, colIdx) => {
-                    const row = getCell(serviceName, vc.id);
+                    const row = getCell(period, vc.id);
                     const pal = getPalette(colIdx);
                     return (
                       <td key={vc.id} className="px-3 py-2.5 border-r border-stone-100 last:border-r-0">
