@@ -3,7 +3,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingSupplierStatus, SupplierType } from '../entities/booking-supplier-status.entity';
-import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { BookingsService } from './bookings.service';
 import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
@@ -65,8 +64,8 @@ const emptyCell = (): TransportPlanningCell => ({ slots: 0, items: [], unassigne
  *
  * READ-ONLY. Nothing here writes to the database.
  *
- * Bookings come from BookingsService#findAll — the same call (and the same visibility rules) the All Bookings list
- * and the Guide Planning sheet use — so a user only ever sees bookings they could already open. Vehicles are worked
+ * Bookings: every booking except cancelled and trashed ones (all booking types), for every user — like the Guide
+ * Planning sheet, it is NOT narrowed to "my bookings" the way the All Bookings list is. Vehicles are worked
  * out exactly the way the booking's Itinerary table does it: the Nth transport selection of a day is paired with the
  * Nth transport supplier-status row of that day, and that row's vehicleAssignments[k] holds the road captain,
  * vehicle type and vehicle number of vehicle k (a selection with quantity 2 has 2 vehicles).
@@ -75,28 +74,27 @@ const emptyCell = (): TransportPlanningCell => ({ slots: 0, items: [], unassigne
 export class TransportPlanningService {
   constructor(
     private readonly bookingsService: BookingsService,
+    @InjectRepository(Booking)
+    private readonly bookingRepo: Repository<Booking>,
     @InjectRepository(BookingSupplierStatus)
     private readonly statusRepo: Repository<BookingSupplierStatus>,
     @InjectRepository(RoadCaptain)
     private readonly roadCaptainRepo: Repository<RoadCaptain>,
   ) {}
 
-  async list(currentUser?: RequestUser): Promise<TransportPlanningRow[]> {
-    // 1. Every visible standard (non-block) booking, earliest arrival first. Paged so one huge response
-    //    is never built in a single query.
-    const PAGE = 200;
-    const bookings: any[] = [];
-    for (let page = 1; page <= 200; page++) {
-      const res = await this.bookingsService.findAll(
-        { bookingType: 'standard', sortBy: 'arrival', page, limit: PAGE } as BookingFilterDto,
-        currentUser,
-      );
-      bookings.push(...res.data);
-      if (page >= res.meta.totalPages) break;
-    }
+  // `_currentUser` is accepted for the controller but no longer narrows the sheet: the planning sheet lists every booking.
+  async list(_currentUser?: RequestUser): Promise<TransportPlanningRow[]> {
+    // 1. EVERY booking — standard, block and extra-sale bookings alike, whoever created it and whichever list it
+    //    appears in — except cancelled ones. (Not BookingsService#findAll: that is the All Bookings LIST, which only
+    //    returns the bookings a user created / is assigned to, skips room-block bookings here and hides the bookings of
+    //    linked extra sales, so the sheet used to miss bookings.) Trashed bookings stay out: TypeORM hides soft-deleted
+    //    rows by itself. This sheet is read-only and only shows what the booking's Itinerary table already holds.
+    const everything = await this.bookingRepo.find({ order: { departureDate: 'ASC', createdAt: 'DESC', id: 'ASC' } });
     // Cancelled trips are not part of the plan.
-    const live = bookings.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
+    const live: any[] = everything.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
     if (!live.length) return [];
+    // Display name of each booking's creator (the Sales team column) — one bulk lookup, never breaks the sheet.
+    await this.bookingsService.attachCreatorNames(live);
 
     // Road captains by id — only used when an assignment saved the id without the name.
     const captainNameById = new Map<string, string>();

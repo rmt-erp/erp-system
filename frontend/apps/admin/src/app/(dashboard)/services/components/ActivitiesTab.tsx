@@ -9,6 +9,7 @@
 
 import { Activity } from 'lucide-react';
 import type { ServiceActivityRecord } from '@/lib/api/serviceApi';
+import { fmtDateDisplay } from './ServiceShared';
 
 interface ActivitiesTabProps {
   activities: ServiceActivityRecord[];
@@ -61,6 +62,22 @@ export function ActivitiesTab({ activities }: ActivitiesTabProps) {
             {/* Description */}
             {act.description && (
               <p className="mt-2 text-xs text-stone-500 leading-relaxed">{act.description}</p>
+            )}
+
+            {/* Rate + validity (only shown when set) */}
+            {((act.rate ?? 0) > 0 || act.validFrom || act.validUntil) && (
+              <div className="mt-2 flex items-center gap-2 flex-wrap">
+                {(act.rate ?? 0) > 0 && (
+                  <span className="text-xs font-semibold tabular-nums rounded-md px-2 py-0.5 border bg-emerald-50 text-emerald-700 border-emerald-200">
+                    {(act.currency ?? 'USD') === 'NPR' ? 'NPR ' : '$'}{Number(act.rate).toLocaleString()}
+                  </span>
+                )}
+                {(act.validFrom || act.validUntil) && (
+                  <span className="text-[11px] font-mono text-stone-400">
+                    {act.validFrom ? fmtDateDisplay(act.validFrom) : '?'} → {act.validUntil ? fmtDateDisplay(act.validUntil) : '?'}
+                  </span>
+                )}
+              </div>
             )}
           </div>
         </div>

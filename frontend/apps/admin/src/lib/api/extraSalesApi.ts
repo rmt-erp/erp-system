@@ -130,6 +130,8 @@ export interface ExtraSaleBookingDetail extends ExtraSaleBookingHit {
   tourLeaderName: string;
   /** Every person assigned as a tour leader on the booking (empty when nobody is assigned yet). */
   tourLeaderNames?: string[];
+  /** Every guide / tour leader assigned on the booking, any role (tour leaders first). Empty when nobody is assigned. */
+  guideNames?: string[];
   /** The company the booking's agent belongs to, and that company's active brands. */
   agentCompanyId?: string | null;
   agentCompanyName?: string | null;

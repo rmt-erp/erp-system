@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Users, AlertTriangle, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -9,6 +9,12 @@ import {
   type ValidityStatus,
 } from './ServiceShared';
 import { apiClient } from '@/lib/api/client';
+import {
+  NewValidityForm, PeriodTag,
+  buildGroupedOrder, countPeriodsByGroup, countLineExpiry, insertIndexAfterGroup,
+  periodTagOf, dateOnly,
+  type ValidityFormGroup, type AddValidityArgs,
+} from './ValidityShared';
 
 interface SelectOption { id: string; name: string; }
 
@@ -26,6 +32,12 @@ function emptyRow(): SimpleGuideRow {
   return { id: uid(), roleId: '', roleName: '', paymentPerDay: 0, validFrom: null, validUntil: null, pax: null };
 }
 
+/** One role = one group of validity periods. Rows without a role stay on their own. */
+const roleGroupKey = (r: SimpleGuideRow) => (r.roleId ? `role:${r.roleId}` : `row:${r.id}`);
+/** One "line" = a role at a given pax count (each pax tier has its own rate per period). */
+const roleLineKey  = (r: SimpleGuideRow) => `${roleGroupKey(r)}|${r.pax ?? ''}`;
+const rowPeriodKey = (r: SimpleGuideRow) => `${dateOnly(r.validFrom)}\u0001${dateOnly(r.validUntil)}`;
+
 // ── Pricing table ─────────────────────────────────────────────────────────────
 
 function PricingTable({
@@ -38,6 +50,11 @@ function PricingTable({
 }) {
   const valid = rows.filter(r => r.roleId && r.paymentPerDay > 0);
   if (!valid.length) return null;
+
+  // Newest validity first inside each role; a role with several periods gets a Current /
+  // Upcoming / Previous tag. Display order only — the stored rows are never reordered.
+  const order        = buildGroupedOrder(valid, roleGroupKey);
+  const periodCounts = countPeriodsByGroup(valid, roleGroupKey);
 
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
@@ -63,7 +80,8 @@ function PricingTable({
             </tr>
           </thead>
           <tbody>
-            {valid.map((row, idx) => {
+            {order.map((rowIdx, idx) => {
+              const row = valid[rowIdx];
               const { baseRateWithMarkup, vatAmount, totalUsd } = calcGuideRate({
                 paymentPerDay:    row.paymentPerDay,
                 numberOfDays:     1,
@@ -72,6 +90,7 @@ function PricingTable({
                 vatPercentage,
               });
               const vs = getGuideRowValidityStatus(row.validUntil);
+              const tag = (periodCounts.get(roleGroupKey(row)) ?? 0) > 1 ? periodTagOf(row) : null;
               return (
                 <tr
                   key={row.id}
@@ -95,7 +114,7 @@ function PricingTable({
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs text-stone-400">
-                    <ValidityCell vs={vs} validFrom={row.validFrom} validUntil={row.validUntil} />
+                    <ValidityCell vs={vs} validFrom={row.validFrom} validUntil={row.validUntil} tag={tag} />
                   </td>
                   <td className="px-4 py-3 text-right text-xs text-stone-500 tabular-nums font-mono">
                     NPR {row.paymentPerDay.toLocaleString()}
@@ -139,10 +158,12 @@ function PricingTable({
 
 // ── Small validity display ────────────────────────────────────────────────────
 
-function ValidityCell({ vs, validFrom, validUntil }: {
+function ValidityCell({ vs, validFrom, validUntil, tag }: {
   vs:         ValidityStatus;
   validFrom:  string | null | undefined;
   validUntil: string | null | undefined;
+  /** Only set when the role has more than one validity period. */
+  tag?:       'current' | 'upcoming' | 'previous' | null;
 }) {
   if (!validFrom && !validUntil) {
     return <span className="text-stone-300 text-[11px]">No dates set</span>;
@@ -165,6 +186,7 @@ function ValidityCell({ vs, validFrom, validUntil }: {
           <Clock className="w-2.5 h-2.5" />Expiring soon
         </span>
       )}
+      {tag && <div><PeriodTag tag={tag} /></div>}
     </div>
   );
 }
@@ -336,7 +358,7 @@ export const EMPTY_SIMPLE_GUIDE_STAFF: SimpleS4GuideStaff = { rows: [] };
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function GuideStaffStep({
-  data, onChange, markupPercentage, usdRate, vatPercentage = 0,
+  data, onChange, markupPercentage, usdRate, vatPercentage = 0, allowAddValidity = false,
 }: {
   data:             SimpleS4GuideStaff;
   onChange:         (next: SimpleS4GuideStaff) => void;
@@ -344,6 +366,8 @@ export function GuideStaffStep({
   usdRate:          number | null;
   /** VAT % from Settings → Financial Policy. Defaults to 0 if not supplied. */
   vatPercentage?:   number;
+  /** Edit mode only — shows the "Add new validity" form (new dates + new rate for an existing role). */
+  allowAddValidity?: boolean;
 }) {
   const [guideRoles, setGuideRoles] = useState<SelectOption[]>([]);
 
@@ -363,8 +387,65 @@ export function GuideStaffStep({
   const updateRowBatch = (id: string, fields: Partial<SimpleGuideRow>) =>
     onChange({ ...data, rows: data.rows.map(r => r.id === id ? { ...r, ...fields } : r) });
 
-  const expiredCount      = data.rows.filter(r => getGuideRowValidityStatus(r.validUntil) === 'expired').length;
-  const expiringSoonCount = data.rows.filter(r => getGuideRowValidityStatus(r.validUntil) === 'expiring-soon').length;
+  // One count per role + pax line. A line with several validity periods is only flagged when none
+  // of its periods is still usable (an expired older period is expected once a new one is added).
+  const { expiredCount, expiringSoonCount } = countLineExpiry(data.rows, roleLineKey);
+
+  // ── Add new validity (edit mode) ─────────────────────────────────────────
+  // Groups = roles; periods = distinct valid-from / valid-until pairs (newest first);
+  // lines = the pax tiers of that role inside the period.
+  const validityGroups = useMemo<ValidityFormGroup[]>(() => {
+    const byRole = new Map<string, SimpleGuideRow[]>();
+    for (const r of data.rows) {
+      if (!r.roleId || !(r.paymentPerDay > 0)) continue;
+      const k = roleGroupKey(r);
+      const list = byRole.get(k);
+      if (list) list.push(r); else byRole.set(k, [r]);
+    }
+    const out: ValidityFormGroup[] = [];
+    byRole.forEach((rows, key) => {
+      const byPeriod = new Map<string, SimpleGuideRow[]>();
+      for (const r of rows) {
+        const pk = rowPeriodKey(r);
+        const list = byPeriod.get(pk);
+        if (list) list.push(r); else byPeriod.set(pk, [r]);
+      }
+      const periods = Array.from(byPeriod.entries()).map(([pk, prs]) => ({
+        key:        pk,
+        validFrom:  prs[0].validFrom  ?? null,
+        validUntil: prs[0].validUntil ?? null,
+        lines: prs.map(r => ({
+          key:   r.id,
+          label: r.pax ? `${r.pax} pax` : 'Per day',
+          rate:  r.paymentPerDay,
+          unit:  'NPR',
+        })),
+      }));
+      periods.sort((a, b) =>
+        dateOnly(b.validFrom).localeCompare(dateOnly(a.validFrom))
+        || dateOnly(b.validUntil).localeCompare(dateOnly(a.validUntil)));
+      out.push({ key, label: rows[0].roleName || 'Unnamed role', periods });
+    });
+    return out;
+  }, [data.rows]);
+
+  /** Copy the chosen period of a role into a new period with the new dates + new rate(s). */
+  const addValidity = ({ groupKey, periodKey, validFrom, validUntil, rates }: AddValidityArgs): string | null => {
+    const source = data.rows.filter(r =>
+      roleGroupKey(r) === groupKey && r.roleId && r.paymentPerDay > 0 && rowPeriodKey(r) === periodKey);
+    if (!source.length) return 'The rate you are copying from no longer exists.';
+
+    const copies: SimpleGuideRow[] = source
+      .filter(r => rates[r.id] != null)
+      .map(r => ({ ...r, id: uid(), paymentPerDay: rates[r.id], validFrom, validUntil }));
+    if (!copies.length) return 'Enter the rate for the new validity period.';
+
+    // Insert right after the role's last row so nothing else shifts position.
+    const rows = [...data.rows];
+    rows.splice(insertIndexAfterGroup(data.rows, roleGroupKey, groupKey), 0, ...copies);
+    onChange({ ...data, rows });
+    return null;
+  };
 
   return (
     <div className="space-y-4">
@@ -494,6 +575,17 @@ export function GuideStaffStep({
             <Plus className="w-3.5 h-3.5" />Add rate
           </button>
         </div>
+      )}
+
+      {/* Add new validity (edit mode) */}
+      {allowAddValidity && (
+        <NewValidityForm
+          title="Add new validity pricing"
+          subtitle="Pick an existing role, review its current rate, then enter the rate for a new validity period. The role (and its pax tiers) is copied into new rate rows and shown newest-first in the pricing summary."
+          groupLabel="Role"
+          groups={validityGroups}
+          onAdd={addValidity}
+        />
       )}
 
       {/* Pricing summary */}

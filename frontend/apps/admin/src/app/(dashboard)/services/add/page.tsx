@@ -555,7 +555,8 @@ export default function AddServicePage() {
         await serviceApi.create({
           ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
           categoryId:        catId,
-          name:              valid.map(a => a.name).join(', '),
+          // Unique names only — the same activity can be entered for several validity periods.
+          name:              [...new Set(valid.map(a => a.name))].join(', '),
           serviceActivities: valid,
           agentPricing:      agentPricingPayload,
         });

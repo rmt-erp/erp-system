@@ -3,7 +3,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingSupplierStatus, SupplierType } from '../entities/booking-supplier-status.entity';
-import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { BookingsService } from './bookings.service';
 import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
@@ -86,8 +85,8 @@ const emptyCell = (): GuidePlanningCell => ({ slots: 0, people: [], unassigned: 
  *
  * READ-ONLY. Nothing here writes to the database.
  *
- * Bookings come from BookingsService#findAll — the same call (and the same visibility rules) the All Bookings
- * list uses — so a user only ever sees the bookings they could already open. Guides are worked out exactly the
+ * Bookings: every booking except cancelled and trashed ones (all booking types), for every user — it is a shared
+ * planning sheet, so it is NOT narrowed to "my bookings" like the All Bookings list. Guides are worked out exactly the
  * way the booking's Itinerary table and BookingGuideEmailService do it: the Nth guide slot of a day is paired
  * with the Nth guide supplier-status row of that day, and the row's supplierName is the person chosen (it is
  * seeded with the guide SERVICE name, which does not count as a choice).
@@ -96,28 +95,27 @@ const emptyCell = (): GuidePlanningCell => ({ slots: 0, people: [], unassigned: 
 export class GuidePlanningService {
   constructor(
     private readonly bookingsService: BookingsService,
+    @InjectRepository(Booking)
+    private readonly bookingRepo: Repository<Booking>,
     @InjectRepository(BookingSupplierStatus)
     private readonly statusRepo: Repository<BookingSupplierStatus>,
     @InjectRepository(GuideStaffMember)
     private readonly guideStaffRepo: Repository<GuideStaffMember>,
   ) {}
 
-  async list(currentUser?: RequestUser): Promise<GuidePlanningRow[]> {
-    // 1. Every visible standard (non-block) booking, earliest arrival first. Paged so one huge response
-    //    is never built in a single query.
-    const PAGE = 200;
-    const bookings: any[] = [];
-    for (let page = 1; page <= 200; page++) {
-      const res = await this.bookingsService.findAll(
-        { bookingType: 'standard', sortBy: 'arrival', page, limit: PAGE } as BookingFilterDto,
-        currentUser,
-      );
-      bookings.push(...res.data);
-      if (page >= res.meta.totalPages) break;
-    }
+  // `_currentUser` is accepted for the controller but no longer narrows the sheet: the planning sheet lists every booking.
+  async list(_currentUser?: RequestUser): Promise<GuidePlanningRow[]> {
+    // 1. EVERY booking — standard, block and extra-sale bookings alike, whoever created it and whichever list it
+    //    appears in — except cancelled ones. (Not BookingsService#findAll: that is the All Bookings LIST, which only
+    //    returns the bookings a user created / is assigned to, skips room-block bookings here and hides the bookings of
+    //    linked extra sales, so the sheet used to miss bookings.) Trashed bookings stay out: TypeORM hides soft-deleted
+    //    rows by itself. This sheet is read-only and only shows what the booking's Itinerary table already holds.
+    const everything = await this.bookingRepo.find({ order: { departureDate: 'ASC', createdAt: 'DESC', id: 'ASC' } });
     // Cancelled trips are not part of the plan.
-    const live = bookings.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
+    const live: any[] = everything.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
     if (!live.length) return [];
+    // Display name of each booking's creator (the Sales team column) — one bulk lookup, never breaks the sheet.
+    await this.bookingsService.attachCreatorNames(live);
 
     // The role of every guide in the inventory (Guide Staff → Role), by lower-cased name: a person registered as an
     // "Assistant Guide" / "Porter" is classified by that, whatever the itinerary slot they were picked for is called.
