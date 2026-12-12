@@ -851,7 +851,7 @@ function extraNightBlockHtml(members: string[], roomType: string, dateText: stri
  * cell and one date cell). The same room with the same pax on back-to-back nights is ONE block with the whole date
  * range; pax who stay on different dates, or in different rooms, get their own blocks.
  */
-function extraNightRoomBlocks(nightLines: VendorEmailLine[], ctx: StayGroupContext): string[] {
+function extraNightRoomData(nightLines: VendorEmailLine[]) {
   interface Entry { date: string | null; roomNo: number; roomType: string; paxIds: string[] }
   const groups = new Map<string, Entry[]>();
   for (const l of nightLines) {
@@ -889,8 +889,11 @@ function extraNightRoomBlocks(nightLines: VendorEmailLine[], ctx: StayGroupConte
       });
     }
   }
-  blocks.sort((a, b) => a.start.localeCompare(b.start) || a.roomNo - b.roomNo);
-  return blocks
+  return blocks.sort((a, b) => a.start.localeCompare(b.start) || a.roomNo - b.roomNo);
+}
+
+function extraNightRoomBlocks(nightLines: VendorEmailLine[], ctx: StayGroupContext): string[] {
+  return extraNightRoomData(nightLines)
     .map((b) =>
       extraNightBlockHtml(
         // A pax without a name (or an id that no longer exists) gets no row.
@@ -1096,7 +1099,22 @@ export function buildStayPackageServicesText(lines: VendorEmailLine[]): string {
 }
 
 /** What the Service Order Voucher (final hotel email) is pre-filled with. Every value is plain text the sender can still edit. */
+export interface NightVoucherRow {
+  name: string;
+  checkIn: string;
+  checkOut: string;
+  nights: string;
+  roomType: string;
+}
+
 export interface StayServiceVoucherPrefill {
+  /** Stay only: the guests of the Pre / Post night vouchers. */
+  preNightRows?: NightVoucherRow[];
+  postNightRows?: NightVoucherRow[];
+  /** Set only on the Activity Supplier voucher. */
+  variant?: 'service';
+  serviceRequired?: string;
+  dateOfService?: string;
   /** Our Reference Number — the QT reference (the booking's own number when there is no quotation). */
   referenceNumber: string;
   /** Trip Code / Group Name — the booking's file name, the same trip code the email shows. */
@@ -1306,4 +1324,70 @@ export function styleBareTables(html: string): string {
                 : styleGeneric(block),
       )
   );
+}
+/** Activity Supplier voucher: "Service Required" is each selected service's description from the vendor's rate list. */
+export function buildActivityServiceVoucherPrefill(
+  lines: VendorEmailLine[],
+  rates: Array<{ name?: string | null; description?: string | null }>,
+  ctx: { bookingReference: string; tripCode: string; serviceProvider: string; tourLeaderName: string; paxCount: number; agentCompany: string },
+): StayServiceVoucherPrefill {
+  const key = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+  const plain = (v: string) =>
+    v.replace(/<br\s*\/?>|<\/(p|div|li)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\n\s*\n+/g, '\n').trim();
+  const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
+  const names = unique(lines.map((l) => l.service));
+  const required = names.map((name) => {
+    const body = plain(rates.find((r) => key(r.name) === key(name) && r.description?.trim())?.description ?? '');
+    if (!body) return name;
+    return names.length > 1 ? `${name}: ${body}` : body;
+  });
+  return {
+    variant: 'service',
+    serviceRequired: required.join('\n'),
+    dateOfService: unique(lines.map((l) => (l.date ? formatEmailDateDmy(l.date).replace('—', '') : ''))).join(', '),
+    referenceNumber: ctx.bookingReference,
+    tripCode: ctx.tripCode,
+    serviceProvider: ctx.serviceProvider,
+    tourLeader: ctx.tourLeaderName,
+    totalPax: ctx.paxCount > 0 ? String(ctx.paxCount) : '',
+    roomRequired: '',
+    roomType: '',
+    roomPlan: '',
+    visits: [],
+    remarks: unique(lines.map((l) => (l.notes ?? '').trim())).join('\n'),
+    agentCompany: ctx.agentCompany,
+  };
+}
+
+/** One row per named guest of the extra Pre / Post nights — same source and grouping as the email's night tables. */
+export function buildNightVoucherRows(
+  lines: VendorEmailLine[],
+  kind: 'pre' | 'post',
+  ctx: { membersByRoomType: Map<string, string[]>; paxNameById: Map<string, string> },
+): NightVoucherRow[] {
+  const nightLines = lines.filter((l) => l.nightKind === kind);
+  const dmy = (iso: string) => formatEmailDateDmy(iso).replace('—', '');
+  const row = (name: string, start: string | null, end: string | null, roomType: string): NightVoucherRow => ({
+    name,
+    checkIn: start ? dmy(start) : '',
+    checkOut: end ? dmy(end) : '',
+    nights: start && end ? String(Math.round((Date.parse(end) - Date.parse(start)) / 86400000)) : '',
+    roomType: roomType.toUpperCase(),
+  });
+  const rows = extraNightRoomData(nightLines.filter((l) => (l.nightRooms ?? []).length > 0)).flatMap((b) => {
+    const [start, end] = b.dateText.includes(' to ') ? b.dateText.split(' to ') : [null, null];
+    return b.paxIds
+      .map((id) => ctx.paxNameById.get(id)?.trim() ?? '')
+      .filter(Boolean)
+      .map((name) => row(name, start, end, b.roomType));
+  });
+  // Older nights without a room list: the rooming list's guests, first check-in to last check-out.
+  const legacy = nightLines.filter((l) => l.nightRooms == null);
+  const dates = [...new Set(legacy.map((l) => l.date).filter((d): d is string => !!d))].sort();
+  for (const type of new Set(legacy.flatMap((l) => (l.stay?.rooms ?? []).map((r) => r.name)))) {
+    for (const name of ctx.membersByRoomType.get(type) ?? []) {
+      if (name.trim()) rows.push(row(name.trim(), dates[0] ?? null, dates.length ? addDaysIso(dates[dates.length - 1], 1) : null, type));
+    }
+  }
+  return rows;
 }

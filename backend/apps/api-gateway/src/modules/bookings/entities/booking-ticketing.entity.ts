@@ -6,6 +6,18 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateCol
  */
 export type TicketingSectorClass = 'stol' | 'international' | 'other';
 
+/** One uploaded ticket file (stored in the `ticket_files` jsonb column). `path` is relative to `uploads` and never sent to the browser. */
+export interface TicketFileMeta {
+    id: string;
+    path: string;
+    name: string;
+    mime: string;
+    size: number | null;
+    /** ISO date-time. */
+    uploadedAt: string | null;
+    uploadedByName: string | null;
+}
+
 const numeric = {
     to: (v?: number | null) => v,
     from: (v?: string | null) => (v == null ? null : Number(v)),
@@ -81,6 +93,11 @@ export class BookingTicketing {
      * `ticketFilePath` is the file's path relative to the `uploads` folder and is never sent to the browser;
      * the file is only handed out by the authenticated download route.
      */
+    /** Every issued ticket file of this line (a flight can have several). Replaces the single-file columns below. */
+    @Column({ name: 'ticket_files', type: 'jsonb', default: () => `'[]'` })
+    ticketFiles: TicketFileMeta[];
+
+    /** @deprecated single-file columns — no longer written; migration 1796900000000 copied them into `ticketFiles`. */
     @Column({ name: 'ticket_file_path', type: 'text', nullable: true })
     ticketFilePath: string | null;
 

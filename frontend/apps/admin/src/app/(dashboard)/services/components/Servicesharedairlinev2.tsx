@@ -115,6 +115,12 @@ export function calcAirlineSectorPrices(opts: {
   agentPriceUSD:        number;
   commissionSellingNPR: number;
   commissionSellingUSD: number;
+  // RMT price: same as the agent price, but the commission is NOT divided by 2
+  rmtCommissionAmount:  number;
+  rmtReducedBaseFare:   number;
+  rmtVatOnBase:         number;
+  rmtPriceNPR:          number;
+  rmtPriceUSD:          number;
 } {
   const {
     baseFareRate, fuelSurchargeRate, airportTaxRate,
@@ -132,6 +138,8 @@ export function calcAirlineSectorPrices(opts: {
       commissionAmount: 0, reducedBaseFare: baseFareRate, agentVatOnBase: 0,
       agentPriceNPR: 0, agentPriceUSD: 0,
       commissionSellingNPR: 0, commissionSellingUSD: 0,
+      rmtCommissionAmount: 0, rmtReducedBaseFare: baseFareRate, rmtVatOnBase: 0,
+      rmtPriceNPR: 0, rmtPriceUSD: 0,
     };
   }
 
@@ -147,6 +155,12 @@ export function calcAirlineSectorPrices(opts: {
   const agentVatOnFuel   = fuelSurchargeRate * vatPct / 100;
   const rawAgent         = reducedBaseFare + agentVatOnBase + fuelSurchargeRate + agentVatOnFuel + airportTaxRate;
 
+  // ── RMT price — full commission deducted from the base fare (no ÷ 2) ──────
+  const rmtCommissionAmount = baseFareRate * markupPct / 100;
+  const rmtReducedBaseFare  = baseFareRate - rmtCommissionAmount;
+  const rmtVatOnBase        = rmtReducedBaseFare * vatPct / 100;
+  const rawRmt              = rmtReducedBaseFare + rmtVatOnBase + fuelSurchargeRate + agentVatOnFuel + airportTaxRate;
+
   if (airlineType === 'foreigner') {
     const sellingUSD    = Math.ceil(rawSelling);
     const agentPriceUSD = Math.ceil(rawAgent);
@@ -157,6 +171,8 @@ export function calcAirlineSectorPrices(opts: {
       agentPriceNPR: 0, agentPriceUSD,
       commissionSellingNPR: 0,
       commissionSellingUSD: agentPriceUSD,
+      rmtCommissionAmount, rmtReducedBaseFare, rmtVatOnBase,
+      rmtPriceNPR: 0, rmtPriceUSD: Math.ceil(rawRmt),
     };
   }
 
@@ -173,6 +189,9 @@ export function calcAirlineSectorPrices(opts: {
     agentPriceNPR, agentPriceUSD,
     commissionSellingNPR: agentPriceNPR,
     commissionSellingUSD: agentPriceUSD,
+    rmtCommissionAmount, rmtReducedBaseFare, rmtVatOnBase,
+    rmtPriceNPR: Math.ceil(rawRmt),
+    rmtPriceUSD: usdRate && usdRate > 0 ? Math.ceil(rawRmt / usdRate) : 0,
   };
 }
 

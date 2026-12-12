@@ -138,6 +138,11 @@ interface DayAccordionProps {
   bare?: boolean;
   /** With `bare`, hides "Add item" (the follow-on days of a hotel package). */
   hideAddItem?: boolean;
+  /**
+   * Booking pages only (create / edit / amend): domestic flights get flight number, departure date, arrival date
+   * and flight time inputs. Off by default, so the itinerary plan page is unchanged.
+   */
+  bookingFlightFields?: boolean;
 }
 
 export function DayAccordion({
@@ -166,6 +171,7 @@ export function DayAccordion({
   focusItemKey = null,
   bare = false,
   hideAddItem = false,
+  bookingFlightFields = false,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -279,7 +285,8 @@ export function DayAccordion({
       const aKey = (a as any)._instanceKey;
       const aType = (a as any)._selectedAirlineType;
       const summary = `${a.sectorName ?? "Flight"}${aType === "charter" ? " · Charter (fare editable)" : aType === "international" ? " · International (fare editable)" : ""}`;
-      items.push({ id: aKey ? `a-${aKey}` : `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary, selectionData: a });
+      const flight = [(a as any).flightNumber, (a as any).flightDate, (a as any).flightTime].filter(Boolean).join(" · ");
+      items.push({ id: aKey ? `a-${aKey}` : `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary: flight ? `${summary} · ${flight}` : summary, selectionData: a });
     }
     for (const g of day.guideSelections ?? []) {
       if (!g.serviceId) continue;
@@ -1308,6 +1315,7 @@ export function DayAccordion({
                 selectedAgentNames={selectedAgentNames}
                 tourLeaderCount={itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0}
                 nprPerUsd={nprPerUsd}
+                bookingFlightFields={bookingFlightFields}
                 // Margin-change requests exist only on the itinerary plan page (the one that
                 // turns item search on) — every other screen reusing this accordion is unchanged.
                 marginRequestContext={enableItemSearch ? { itineraryId: itinerary.id, dayNumber: day.dayNumber } : null}

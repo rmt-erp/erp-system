@@ -11,6 +11,9 @@ import {
 /** Where an extra sale stands with the Super Admin. */
 export type ExtraSaleApprovalStatus = 'pending' | 'approved' | 'declined';
 
+/** The "Payment Status" of the Extra Sales table. NULL = not set yet. */
+export type ExtraSalePaymentStatus = 'confirmed' | 'cancelled';
+
 /** One service picked in the Extra Sales form (same shape as an item added through the itinerary's "Add item" modal). */
 export interface ExtraSaleServiceItem {
   id?: string | null;
@@ -184,6 +187,10 @@ export class ExtraSale {
    */
   @Column({ name: 'approval_status', type: 'varchar', length: 20, default: 'pending' })
   approvalStatus: ExtraSaleApprovalStatus;
+
+  /** Payment Status column of the Extra Sales table — set from the table's dropdown (migration 1797000000000). */
+  @Column({ name: 'payment_status', type: 'varchar', length: 20, nullable: true })
+  paymentStatus: ExtraSalePaymentStatus | null;
 
   /** True only while approved (kept in step with `approvalStatus`; older code and data read this flag). */
   @Column({ name: 'is_verified', type: 'boolean', default: false })

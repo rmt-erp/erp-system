@@ -21,7 +21,7 @@
 // The tab renders one collapsible card per configured agent.
 // Each card shows the relevant pricing grid for the service category:
 //   Transport   → grid of vehicle × service, base rate (USD) vs agent selling
-//   Airline V2  → sector table with economy / business nett vs selling
+//   Airline V2  → sector table with RMT price (or selling price) vs agent selling
 //   Guide/Staff → table of role rows with base rate/day (USD) vs agent selling
 //                 (agent selling for guides INCLUDES VAT — see calcSellingWithVat)
 //   Permit      → table of permit entries with base price (USD) vs agent selling
@@ -31,6 +31,8 @@ import { Users, ChevronDown, ChevronUp, Truck, Plane, FileText } from 'lucide-re
 import { cn } from '@/lib/utils';
 import type { Service, ServiceAgentPricingRecord } from '@/lib/api/serviceApi';
 import { useIsSales } from '@/hooks/use-is-sales';
+import type { AirlineV2 } from './Servicesharedairlinev2';
+import { calcAirlineSectorPrices, isFlatUsdAirline, DEFAULT_FLAT_MARKUP_PCT } from './Servicesharedairlinev2';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -90,6 +92,11 @@ function resolveTransportNettUsd(r: any, usdRate: number | null | undefined): nu
   return Math.ceil(nettNpr / usdRate);
 }
 
+/** RMT price exists only for commission airlines priced per sector with VAT (local / foreigner). */
+function isRmtAirline(av2: AirlineV2 | null | undefined): boolean {
+  return av2?.serviceType === 'commission' && !isFlatUsdAirline(av2.airlineType);
+}
+
 function getCurrSymbol(currency: string): string {
   const map: Record<string, string> = {
     USD: '$', EUR: '€', GBP: '£', NPR: 'रू', INR: '₹', AUD: 'A$', CAD: 'C$',
@@ -110,12 +117,13 @@ function NettCell({ value, currency }: { value: number; currency: string }) {
   );
 }
 
-function SellingCell({ nett, markupPct, currency, vatPct = 0 }: { nett: number; markupPct: number; currency: string; vatPct?: number }) {
+function SellingCell({ nett, markupPct, currency, vatPct = 0, exact = false }: { nett: number; markupPct: number; currency: string; vatPct?: number; exact?: boolean }) {
   if (!nett) return (
     <div className="rounded px-2 py-1.5 text-xs text-center bg-slate-50 text-slate-300 border border-slate-100">—</div>
   );
   // vatPct is only passed by the Guide / Staff grid; every other category keeps the original formula.
-  const selling = vatPct > 0 ? calcSellingWithVat(nett, markupPct, vatPct) : calcSelling(nett, markupPct);
+  // `exact` (Airline only) strips float noise before rounding up, so e.g. 100 + 10% stays 110.
+  const selling = vatPct > 0 || exact ? calcSellingWithVat(nett, markupPct, vatPct) : calcSelling(nett, markupPct);
   return (
     <div className="rounded px-2 py-1.5 text-center bg-violet-50 border border-violet-200">
       <div className="text-xs font-bold text-violet-700 tabular-nums">
@@ -229,13 +237,23 @@ function AgentTransportSection({ service, markupPct, usdRate }: { service: Servi
 }
 
 // ── Airline V2 grid ───────────────────────────────────────────────────────────
+// The agent's markup is applied to:
+//   • commission airlines (local / foreigner) → the RMT price
+//   • everything else (non-commission, international, charter) → the selling price,
+//     because those have no commission and therefore no RMT price.
+// Calculated live with calcAirlineSectorPrices, so it always matches the fare table.
 
-function AgentAirlineSection({ service, markupPct }: { service: Service; markupPct: number }) {
-  const isSales = useIsSales();   // Sales dept: no Eco Nett / Biz Nett columns
-  const av2 = (service as any).airlineV2 as any;
+function AgentAirlineSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
+  const isSales = useIsSales();   // Sales dept: no cost (RMT / Selling price) column
+  const av2 = (service as any).airlineV2 as AirlineV2 | null | undefined;
   if (!av2?.sectors?.length) {
     return <p className="text-xs text-stone-400 py-4 text-center">No airline sectors configured.</p>;
   }
+
+  const { airlineType } = av2;
+  const useRmt   = isRmtAirline(av2);
+  const curr     = airlineType === 'local' ? 'NPR' : 'USD';
+  const baseName = useRmt ? 'RMT price' : 'Selling price';
 
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
@@ -244,24 +262,50 @@ function AgentAirlineSection({ service, markupPct }: { service: Service; markupP
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
               <th className="text-left px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Sector</th>
-              {!isSales && <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Eco Nett</th>}
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Eco Selling</th>
-              {!isSales && <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Biz Nett</th>}
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Biz Selling</th>
+              {!isSales && <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">{baseName}</th>}
+              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
-            {av2.sectors.map((s: any, i: number) => {
-              const ecoNett = s.economyNett ?? s.economySellingNPR ?? 0;
-              const bizNett = s.businessNett ?? s.businessSellingNPR ?? 0;
-              const curr    = s.currency ?? 'NPR';
+            {av2.sectors.map((s, i) => {
+              const calc = calcAirlineSectorPrices({
+                baseFareRate:      s.baseFareRate,
+                fuelSurchargeRate: s.fuelSurchargeRate,
+                airportTaxRate:    s.airportTaxRate,
+                vatPct:            s.vatRateSnapshot ?? av2.vatRate ?? 13,
+                markupPct:         isFlatUsdAirline(airlineType)
+                  ? (s.markupPct ?? av2.markupPct ?? DEFAULT_FLAT_MARKUP_PCT)
+                  : (av2.markupPct ?? 0),
+                usdRate,
+                airlineType,
+              });
+              const nett = curr === 'NPR'
+                ? (useRmt ? calc.rmtPriceNPR : calc.sellingNPR)
+                : (useRmt ? calc.rmtPriceUSD : calc.sellingUSD);
+              // Local fares are in NPR — also show the USD equivalent when a rate is set.
+              const nettUsd = curr === 'NPR' ? (useRmt ? calc.rmtPriceUSD : calc.sellingUSD) : 0;
               return (
-                <tr key={i}>
-                  <td className="px-3 py-2 text-stone-700 font-medium">{s.sectorName ?? '—'}</td>
-                  {!isSales && <td className="px-3 py-2 text-right"><NettCell value={ecoNett} currency={curr} /></td>}
-                  <td className="px-3 py-2 text-right"><SellingCell nett={ecoNett} markupPct={markupPct} currency={curr} /></td>
-                  {!isSales && <td className="px-3 py-2 text-right"><NettCell value={bizNett} currency={curr} /></td>}
-                  <td className="px-3 py-2 text-right"><SellingCell nett={bizNett} markupPct={markupPct} currency={curr} /></td>
+                <tr key={s.id ?? i}>
+                  <td className="px-3 py-2 text-stone-700 font-medium">
+                    {s.sectorName || '—'}
+                    {(s.validFrom || s.validUntil) && (
+                      <div className="text-[9px] font-mono font-normal text-stone-400">
+                        {s.validFrom ?? '?'} → {s.validUntil ?? '?'}
+                      </div>
+                    )}
+                  </td>
+                  {!isSales && (
+                    <td className="px-3 py-2 text-right">
+                      <NettCell value={nett} currency={curr} />
+                      {nettUsd > 0 && <div className="text-[9px] text-stone-400 mt-0.5">≈ $ {nettUsd.toLocaleString()}</div>}
+                    </td>
+                  )}
+                  <td className="px-3 py-2 text-right">
+                    <SellingCell nett={nett} markupPct={markupPct} currency={curr} exact />
+                    {nettUsd > 0 && (
+                      <div className="text-[9px] text-violet-400 mt-0.5">≈ $ {calcSellingWithVat(nettUsd, markupPct, 0).toLocaleString()}</div>
+                    )}
+                  </td>
                 </tr>
               );
             })}
@@ -432,7 +476,7 @@ function AgentCard({
       {open && (
         <div className="px-4 pb-4 pt-1 border-t border-stone-100 bg-stone-50/30">
           {catName === 'Transport'     && <AgentTransportSection service={service} markupPct={markupPct} usdRate={usdRate} />}
-          {catName === 'Airline'       && <AgentAirlineSection   service={service} markupPct={markupPct} />}
+          {catName === 'Airline'       && <AgentAirlineSection   service={service} markupPct={markupPct} usdRate={usdRate} />}
           {catName === 'Guide / Staff' && <AgentGuideSection     service={service} markupPct={markupPct} usdRate={usdRate} vatRate={vatRate} />}
           {catName === 'Permit'        && <AgentPermitSection    service={service} markupPct={markupPct} usdRate={usdRate} />}
           {catName === 'Activities'    && (
@@ -480,7 +524,9 @@ export function ServiceAgentTab({ service, usdRate = null, vatRate = null }: { s
           <span className="text-[11px] font-medium text-violet-600">
             {catName === 'Guide / Staff'
               ? 'Selling = Base Rate (USD) × (1 + Markup%) × (1 + VAT%)'
-              : 'Selling = Base Rate (USD) × (1 + Markup%)'}
+              : catName === 'Airline'
+                ? `Selling = ${isRmtAirline((service as any).airlineV2) ? 'RMT price' : 'Selling price'} × (1 + Markup%)`
+                : 'Selling = Base Rate (USD) × (1 + Markup%)'}
           </span>
         </div>
       </div>

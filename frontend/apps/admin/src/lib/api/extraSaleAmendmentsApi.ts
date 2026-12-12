@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { CreateExtraSalePayload } from './extraSalesApi';
 
 /**
  * Extra Sale amendments (request → Super Admin approval → edit → log).
@@ -6,13 +7,22 @@ import { apiClient } from './client';
  */
 
 /**
- * pending   → waiting for the Super Admin
- * approved  → the user may edit the extra sale (once)
- * declined  → the Super Admin said no
- * completed → the edit was saved; `sections` holds the before → after log
+ * pending   → waiting for the Super Admin to confirm the request
+ * approved  → confirmed: the user may edit the extra sale (the "Amend extra sales" button)
+ * declined  → the Super Admin said no to the request
+ * submitted → the user edited the extra sale and sent it for verification (nothing changed on it yet)
+ * completed → the Super Admin approved the edit and it was applied; `sections` holds the before → after log
+ * rejected  → the Super Admin declined the edit; the extra sale stays as it was
  * cancelled → withdrawn by the requester
  */
-export type ExtraSaleAmendmentStatus = 'pending' | 'approved' | 'declined' | 'completed' | 'cancelled';
+export type ExtraSaleAmendmentStatus =
+  | 'pending'
+  | 'approved'
+  | 'declined'
+  | 'submitted'
+  | 'completed'
+  | 'rejected'
+  | 'cancelled';
 
 export interface ExtraSaleAmendmentChange {
   label: string;
@@ -59,6 +69,16 @@ export interface ExtraSaleAmendment {
   completedAt: string | null;
   completedBy: string | null;
   completedByName: string | null;
+  /** The edited extra sale as the requester sent it (a Create Extra Sale payload) — set once submitted. */
+  proposed?: Record<string, unknown> | null;
+  submittedAt?: string | null;
+  submittedBy?: string | null;
+  submittedByName?: string | null;
+  verificationTaskId?: string | null;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  reviewedByName?: string | null;
+  reviewNote?: string | null;
   headline: string | null;
   sections: ExtraSaleAmendmentSection[];
   tasksSent: ExtraSaleAmendmentTaskSent[];
@@ -66,9 +86,9 @@ export interface ExtraSaleAmendment {
   updatedAt: string;
 }
 
-/** An amendment that is still in play for its extra sale: asked for, or approved but not yet edited. */
+/** An amendment that is still in play for its extra sale: asked for, approved but not yet edited, or edited and waiting for verification. */
 export const isOpenAmendment = (a: Pick<ExtraSaleAmendment, 'status'> | null | undefined): boolean =>
-  !!a && (a.status === 'pending' || a.status === 'approved');
+  !!a && (a.status === 'pending' || a.status === 'approved' || a.status === 'submitted');
 
 export const extraSaleAmendmentsApi = {
   /** "Amend" — asks the Super Admin(s) for approval (task + notification). */
@@ -89,4 +109,13 @@ export const extraSaleAmendmentsApi = {
     apiClient.post<ExtraSaleAmendment>(`/extra-sale-amendments/${id}/decline`, { note: note?.trim() || undefined }).then((r) => r.data),
   /** Withdraw a request that has not been decided yet. */
   cancel: (id: string) => apiClient.post<ExtraSaleAmendment>(`/extra-sale-amendments/${id}/cancel`).then((r) => r.data),
+  /** The edited extra sale, sent for the Super Admin's verification (nothing changes until it is approved). */
+  submit: (id: string, payload: CreateExtraSalePayload) =>
+    apiClient.post<ExtraSaleAmendment>(`/extra-sale-amendments/${id}/submit`, payload).then((r) => r.data),
+  /** Approve the edit — Super Admin only. Applies it and stores the before → after log. */
+  approveChanges: (id: string, note?: string) =>
+    apiClient.post<ExtraSaleAmendment>(`/extra-sale-amendments/${id}/approve-changes`, { note: note?.trim() || undefined }).then((r) => r.data),
+  /** Decline the edit — Super Admin only. The extra sale stays as it was. */
+  declineChanges: (id: string, note?: string) =>
+    apiClient.post<ExtraSaleAmendment>(`/extra-sale-amendments/${id}/decline-changes`, { note: note?.trim() || undefined }).then((r) => r.data),
 };

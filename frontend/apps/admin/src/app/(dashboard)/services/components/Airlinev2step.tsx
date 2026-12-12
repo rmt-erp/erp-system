@@ -486,6 +486,104 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
           </div>
         </div>
       )}
+
+      {/* ── RMT PRICE BREAKDOWN (commission only) ── */}
+      {isCommission && (
+        <div className="bg-violet-50 rounded-xl border border-violet-200 p-4 space-y-0.5">
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-violet-400 mb-2">
+            RMT price breakdown
+          </p>
+
+          {/* Base fare */}
+          <BLine
+            label="Base fare"
+            value={fmtRaw(sector.baseFareRate, prefix)}
+            color="text-stone-700"
+          />
+
+          {/* Commission deduction — immediately below base fare */}
+          <div className="my-1 rounded-lg border border-violet-200 bg-white px-3 py-2 space-y-1">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-[11px] font-semibold text-violet-600">Commission deduction</span>
+                <span className="ml-1.5 text-[10px] text-violet-400">
+                  ({markupPct}% of base fare)
+                </span>
+              </div>
+              <span className="text-[11px] font-mono font-semibold tabular-nums text-violet-600">
+                − {fmtRaw(calc.rmtCommissionAmount, prefix)}
+              </span>
+            </div>
+            <div className="text-[10px] text-violet-400 leading-relaxed">
+              {markupPct}% × {fmtRaw(sector.baseFareRate, prefix)} = {fmtRaw(calc.rmtCommissionAmount, prefix)}
+            </div>
+          </div>
+
+          {/* Reduced base fare */}
+          <div className="flex items-center justify-between py-1.5 border-b border-violet-100">
+            <span className="text-[11px] font-semibold text-violet-700">Reduced base fare</span>
+            <span className="text-[11px] font-mono font-semibold tabular-nums text-violet-700">
+              = {fmtRaw(calc.rmtReducedBaseFare, prefix)}
+            </span>
+          </div>
+
+          {/* VAT on reduced base */}
+          <BLine
+            label="VAT on reduced base"
+            sub={`(${vatPct}% × ${fmtRaw(calc.rmtReducedBaseFare, prefix)})`}
+            value={`+ ${fmtRaw(calc.rmtVatOnBase, prefix)}`}
+            color="text-stone-500"
+            indent
+          />
+
+          {/* Fuel surcharge */}
+          <BLine
+            label="Fuel surcharge"
+            value={`+ ${fmtRaw(sector.fuelSurchargeRate, prefix)}`}
+            color="text-amber-600"
+          />
+
+          {/* VAT on fuel */}
+          <BLine
+            label="VAT on fuel"
+            sub={`(${vatPct}% × ${fmtRaw(sector.fuelSurchargeRate, prefix)})`}
+            value={`+ ${fmtRaw(calc.vatOnFuel, prefix)}`}
+            color="text-stone-400"
+            indent
+          />
+
+          {/* Airport charge */}
+          <BLine
+            label="Airport charge"
+            value={`+ ${fmtRaw(sector.airportTaxRate, prefix)}`}
+            color="text-sky-600"
+          />
+
+          {/* RMT price total */}
+          <div className="pt-2 mt-1 border-t border-violet-200 space-y-1.5">
+            <div className="flex items-center justify-between bg-violet-100 border border-violet-200 rounded-lg px-3 py-2">
+              <div>
+                <span className="text-[11px] font-semibold text-violet-700">RMT price</span>
+                <span className="ml-1.5 text-[9px] text-violet-400 uppercase tracking-wide font-semibold">
+                  {isForeigner ? 'USD' : 'NPR'} · math.ceil applied
+                </span>
+              </div>
+              <span className="text-base font-semibold font-mono tabular-nums text-violet-700">
+                {fmtFinal(isForeigner ? calc.rmtPriceUSD : calc.rmtPriceNPR)}
+              </span>
+            </div>
+
+            {!isForeigner && usdRate && usdRate > 0 && calc.rmtPriceUSD > 0 && (
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] text-violet-400">≈ RMT price USD</span>
+                <span className="text-sm font-semibold font-mono tabular-nums text-violet-500">
+                  {fmtUSD(calc.rmtPriceUSD)}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -996,6 +1094,9 @@ export function AirlineV2Step({
                       <span className="font-medium text-stone-600">Agent price:</span>{' '}
                       Commission = ½ × ({markupPct}% of Base fare) · Reduced base = Base − Commission
                       · Recalculate: ReducedBase + VAT(ReducedBase) + Fuel + VAT(Fuel) + Airport → math.ceil
+                      {' · '}
+                      <span className="font-medium text-stone-600">RMT price:</span>{' '}
+                      same as Agent price, with Commission = {markupPct}% of Base fare (not halved)
                     </>
                   )}
                   {' — '}

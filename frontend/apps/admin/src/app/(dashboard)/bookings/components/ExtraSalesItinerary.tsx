@@ -6,6 +6,7 @@ import { ExternalLink, Loader2, ShoppingBag } from 'lucide-react';
 import { bookingApi } from '@/lib/api/bookingApi';
 import { extraSalesApi, type ExtraSale } from '@/lib/api/extraSalesApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
+import { ExtraSaleAmendControl } from './ExtraSaleAmendControl';
 
 const money = (n: number | null | undefined, currency: string) =>
   `${currency} ${Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -45,6 +46,9 @@ function ExtraSaleSection({ sale }: { sale: ExtraSale }) {
           <ExternalLink className="h-3.5 w-3.5" /> Open {sale.exNumber}
         </Link>
       </div>
+
+      {/* Request amend → (Super Admin confirms) → Amend extra sales. Renders nothing for people who may not amend. */}
+      <ExtraSaleAmendControl sale={sale} className="border-b border-slate-100 px-5 py-2.5" />
 
       <div className="p-5">
         {isLoading ? (

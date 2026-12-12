@@ -1916,6 +1916,7 @@ function EditBookingPage() {
                               onActivate={() => setActiveUid(uid)}
                               onUpdateDay={handleUpdateDay}
                               onReorderDay={handleReorderDay}
+                              bookingFlightFields
                               vehicleTypes={vehicleTypes}
                               guideRoles={guideRoles}
                               gitFitType={gitFitType}

@@ -62,6 +62,7 @@ export function StepOneForm({
   lookupsError,
   onProceed,
   readOnly = false,
+  lockYearAndQt = false,
 }: {
   form: ExtraSaleFormState;
   setForm: React.Dispatch<React.SetStateAction<ExtraSaleFormState>>;
@@ -70,6 +71,8 @@ export function StepOneForm({
   lookupsError: boolean;
   onProceed: () => void;
   readOnly?: boolean;
+  /** Amending an existing extra sale: its year (EX number) and QT booking cannot be changed, everything else can. */
+  lockYearAndQt?: boolean;
 }) {
   const [attempted, setAttempted] = useState(false);
   const set = <K extends keyof ExtraSaleFormState>(key: K, value: ExtraSaleFormState[K]) =>
@@ -162,6 +165,7 @@ export function StepOneForm({
           <select
             value={form.year}
             onChange={(e) => set("year", Number(e.target.value))}
+            disabled={lockYearAndQt}
             className={controlClass}
           >
             {yearChoices().map((y) => (
@@ -172,24 +176,27 @@ export function StepOneForm({
           </select>
         </Field>
 
-        <Field
-          label="QT No"
-          optional
-          hint={
-            booking
-              ? "Company (from the agent), pax / group name, file, agent, tour leader and pax are pulled from this booking."
-              : "Pick a booking to pull its details, or leave empty to fill them in yourself."
-          }
-        >
-          <QtBookingPicker
-            query={form.qtQuery}
-            booking={booking}
-            onQueryChange={(q) => set("qtQuery", q)}
-            onSelect={pickBooking}
-            onClear={clearBooking}
-            inputClassName={controlClass}
-          />
-        </Field>
+        {/* Amending: the QT booking stays as it is (a disabled fieldset switches off the picker inside it). */}
+        <fieldset disabled={lockYearAndQt} className="m-0 min-w-0 border-0 p-0">
+          <Field
+            label="QT No"
+            optional
+            hint={
+              booking
+                ? "Company (from the agent), pax / group name, file, agent, tour leader and pax are pulled from this booking."
+                : "Pick a booking to pull its details, or leave empty to fill them in yourself."
+            }
+          >
+            <QtBookingPicker
+              query={form.qtQuery}
+              booking={booking}
+              onQueryChange={(q) => set("qtQuery", q)}
+              onSelect={pickBooking}
+              onClear={clearBooking}
+              inputClassName={controlClass}
+            />
+          </Field>
+        </fieldset>
 
         <Field
           label="Company"

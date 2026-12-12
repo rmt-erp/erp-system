@@ -2099,6 +2099,7 @@ export class ItineraryService {
 
     const logBase = {
       sourceType: 'itinerary',
+      department: 'itinerary',
       itineraryId: itinerary.id,
       sourceTitle: itinerary.title,
       templateId: dto.templateId ?? null,
@@ -2154,7 +2155,11 @@ export class ItineraryService {
         ...(dto.replyTo ? { replyTo: dto.replyTo } : {}),
       });
 
-      await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT });
+      await this.emailLogService.record({
+        ...logBase,
+        attachments: [{ filename: attachmentFilename, content: pdfBuffer, contentType: 'application/pdf' }],
+        status: EmailLogStatus.SENT,
+      });
 
       // Unified activity trail (CRM funnel Phase 2): every real send shows
       // up on the linked lead/customer's — or, for B2B, the agent's —

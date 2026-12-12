@@ -1364,6 +1364,7 @@ export class DepartmentDashboardService {
     const toEmails = recipients.map((r) => r.email);
     const logBase = {
       sourceType: 'department_vendor',
+      department: 'vendor',
       sourceTitle: recipients.map((r) => r.vendor.name).join(', '),
       templateId: template?.id ?? null,
       templateName: template?.name ?? null,

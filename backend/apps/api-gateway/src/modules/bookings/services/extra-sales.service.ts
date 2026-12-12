@@ -493,6 +493,31 @@ export class ExtraSalesService {
   }
 
   /**
+   * Sets the "Payment Status" (confirmed / cancelled) shown in the Extra Sales table. Same people as create: the Sales
+   * department and the Super Admin. A declined extra sale cannot be changed.
+   */
+  async updatePaymentStatus(
+    id: string,
+    status: string | null | undefined,
+    user: { id?: string; roles?: string[] } | null | undefined,
+  ): Promise<ExtraSale> {
+    if (hasSuperAdminRole(user?.roles) === false) {
+      const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+      if (!isSalesDepartment(dbUser?.department ?? null)) {
+        throw new ForbiddenException('Only the Sales department and the Super Admin can change the payment status');
+      }
+    }
+    if (status !== 'confirmed' && status !== 'cancelled') {
+      throw new BadRequestException('Payment status must be "confirmed" or "cancelled"');
+    }
+    const sale = await this.repo.findOne({ where: { id } });
+    if (!sale) throw new NotFoundException('Extra sale not found');
+    if (sale.approvalStatus === 'declined') throw new BadRequestException('This extra sale was declined and cannot be changed');
+    sale.paymentStatus = status;
+    return this.repo.save(sale);
+  }
+
+  /**
    * “Decline”: marks the extra sale declined (it leaves the main list and shows only under the "Declined" filter, and it can
    * no longer be opened), closes the verification task and tells whoever created it. Super Admin only. Declining twice
    * does nothing; an approved extra sale cannot be declined.

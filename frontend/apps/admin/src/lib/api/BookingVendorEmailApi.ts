@@ -101,7 +101,20 @@ export interface VendorEmailComposeParams {
 }
 
 /** Stay (hotel) final email: what the Service Order Voucher is pre-filled with — every value is plain text the sender can edit. */
+export interface VoucherNightRow {
+  name: string;
+  checkIn: string;
+  checkOut: string;
+  nights: string;
+  roomType: string;
+}
+
 export interface VendorEmailVoucherPrefill {
+  preNightRows?: VoucherNightRow[];
+  postNightRows?: VoucherNightRow[];
+  variant?: "service";
+  serviceRequired?: string;
+  dateOfService?: string;
   /** Our Reference Number — the QT reference. */
   referenceNumber: string;
   /** Trip Code / Group Name. */

@@ -12,7 +12,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { EmailLogStatus, type EmailLogFilters } from "@/app/types/email";
+import { useEmailLogStats } from "@/hooks/use-email-logs";
+import { cn } from "@/lib/utils";
+import {
+  EMAIL_DEPARTMENT_META,
+  EMAIL_DEPARTMENT_ORDER,
+  EmailLogStatus,
+  type EmailDepartment,
+  type EmailLogFilters,
+} from "@/app/types/email";
 
 const STATUS_OPTIONS = [
   { label: "All statuses", value: "all" },
@@ -27,11 +35,13 @@ interface Props {
 
 export function EmailLogFiltersBar({ filters, onChange }: Props) {
   const [open, setOpen] = useState(false);
+  const { data: stats } = useEmailLogStats();
 
   const set = (patch: Partial<EmailLogFilters>) =>
     onChange({ ...filters, ...patch, page: 1 });
 
-  const hasActive = !!filters.search || !!filters.status || !!filters.dateFrom || !!filters.dateTo;
+  const hasActive =
+    !!filters.search || !!filters.status || !!filters.department || !!filters.dateFrom || !!filters.dateTo;
 
   const clear = () => onChange({ page: 1, limit: filters.limit });
 
@@ -41,7 +51,7 @@ export function EmailLogFiltersBar({ filters, onChange }: Props) {
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           <Input
-            placeholder="Search subject, recipient, itinerary…"
+            placeholder="Search subject, recipient, file name, sender…"
             value={filters.search ?? ""}
             onChange={(e) => set({ search: e.target.value || undefined })}
             className="pl-8 h-[34px] text-sm"
@@ -91,6 +101,36 @@ export function EmailLogFiltersBar({ filters, onChange }: Props) {
             </>
           )}
         </div>
+      </div>
+
+      {/* Department filter — Reservation (stay), Transport, Flight, Guide, Activity Suppliers, ... */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {(["" as const, ...EMAIL_DEPARTMENT_ORDER] as (EmailDepartment | "")[]).map((key) => {
+          const active = (filters.department ?? "") === key;
+          const count = key === "" ? stats?.total : stats?.byDepartment?.[key] ?? 0;
+          // Hide departments that have never sent anything, unless one of them is the active filter.
+          if (key !== "" && !active && !count) return null;
+          return (
+            <button
+              key={key || "all"}
+              type="button"
+              onClick={() => set({ department: key || undefined })}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                active
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              )}
+            >
+              {key === "" ? "All departments" : EMAIL_DEPARTMENT_META[key].label}
+              {count !== undefined && (
+                <span className={cn("tabular-nums text-[10px]", active ? "text-primary-foreground/80" : "text-muted-foreground/70")}>
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {open && (

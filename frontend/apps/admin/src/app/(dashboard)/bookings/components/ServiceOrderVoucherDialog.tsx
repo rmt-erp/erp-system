@@ -10,6 +10,9 @@ import {
   VOUCHER_BORDER,
   VOUCHER_COMPANY_LABEL,
   VOUCHER_DESIGNS,
+  voucherDesign,
+  NIGHT_COLUMNS,
+  NIGHT_ROW,
   VOUCHER_FILL,
   VOUCHER_REMARKS_PT,
   VOUCHER_VALUE_PT,
@@ -62,7 +65,7 @@ export function ServiceOrderVoucherDialog({ open, onOpenChange, initial, onSave 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const design = VOUCHER_DESIGNS[draft.company];
+  const design = voucherDesign(draft);
   const overflow = useMemo(() => voucherOverflow(draft), [draft]);
   const set = (key: keyof ServiceOrderVoucherData, value: string) => setDraft((d) => ({ ...d, [key]: value }));
 
@@ -122,7 +125,7 @@ export function ServiceOrderVoucherDialog({ open, onOpenChange, initial, onSave 
 
         {/* The voucher */}
         <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
-          <VoucherCanvas design={design} data={draft} onChange={set} />
+          <VoucherCanvas design={design} data={draft} onChange={set} onRows={(nightRows) => setDraft((d) => ({ ...d, nightRows }))} />
         </div>
 
         {overflow.length > 0 && (
@@ -158,10 +161,12 @@ function VoucherCanvas({
   design: d,
   data,
   onChange,
+  onRows,
 }: {
   design: VoucherDesign;
   data: ServiceOrderVoucherData;
   onChange: (key: keyof ServiceOrderVoucherData, value: string) => void;
+  onRows: (rows: NonNullable<ServiceOrderVoucherData["nightRows"]>) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -264,7 +269,7 @@ function VoucherCanvas({
           <div style={{ ...abs(d.tpin.rect), background: d.accent }} />
           {text(d.tpin.text, d.tpin.rect[0] + d.tpin.rect[2] / 2, d.tpin.base, d.tpin.size, { bold: true, color: "#FFFFFF", align: "c" }, "tpin")}
 
-          {text("SERVICE ORDER VOUCHER", d.heading.x, d.heading.base, d.heading.size, { bold: true, color: HEADING_COLOR }, "heading")}
+          {text(d.title ?? "SERVICE ORDER VOUCHER", d.heading.x, d.heading.base, d.heading.size, { bold: true, color: HEADING_COLOR }, "heading")}
           <div style={{ ...abs(d.heading.underline), background: d.accent }} />
 
           {d.fields.map((f) => (
@@ -290,6 +295,58 @@ function VoucherCanvas({
             );
           })}
 
+          {d.service && (
+            <>
+          {text("Service Required", d.service.labelX, d.service.labelBase, d.cardLabelSize, { bold: true, color: LABEL_COLOR }, "service-label")}
+          <textarea
+            aria-label="Service Required"
+            value={data.serviceRequired}
+            onChange={(e) => onChange("serviceRequired", e.target.value)}
+            onFocus={focusOn}
+            onBlur={focusOff}
+            style={{
+              ...inputStyle(d.service.box),
+              padding: `${PAD_Y_PT / k}px ${PAD_X_PT / k}px`,
+              fontSize: VOUCHER_REMARKS_PT / k,
+              lineHeight: 1.25,
+              resize: "none",
+            }}
+          />
+            </>
+          )}
+
+          {d.table && (
+            <div style={{ ...abs(d.table), overflow: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed", fontSize: d.labelSize * 1.15 }}>
+                <thead>
+                  <tr>
+                    {NIGHT_COLUMNS.map(([title, share]) => (
+                      <th key={title} style={{ width: `${share * 100}%`, height: d.labelSize * NIGHT_ROW, background: d.accent, color: "#FFFFFF", border: `1px solid ${VOUCHER_BORDER}`, textAlign: "left", padding: "0 4px" }}>{title}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.nightRows ?? []).map((row, i) => (
+                    <tr key={i}>
+                      {NIGHT_COLUMNS.map(([title, , key]) => (
+                        <td key={key} style={{ height: d.labelSize * NIGHT_ROW, border: `1px solid ${VOUCHER_BORDER}`, padding: 0 }}>
+                          <input
+                            aria-label={`${title}, row ${i + 1}`}
+                            value={row[key]}
+                            onChange={(e) => onRows((data.nightRows ?? []).map((x, j) => (j === i ? { ...x, [key]: e.target.value } : x)))}
+                            style={{ width: "100%", border: 0, background: "transparent", font: "inherit", padding: "0 4px" }}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {d.remarks && (
+            <>
           {text("REMARKS", d.remarks.labelX, d.remarks.labelBase, d.cardLabelSize, { bold: true, color: LABEL_COLOR }, "remarks-label")}
           <textarea
             aria-label="Remarks"
@@ -305,6 +362,8 @@ function VoucherCanvas({
               resize: "none",
             }}
           />
+            </>
+          )}
 
           <div style={{ ...abs(d.signature.line), background: HEADING_COLOR }} />
           {signatureLines(data).map((t, i) =>

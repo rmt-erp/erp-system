@@ -17,7 +17,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { useIsSuperAdmin } from '@/hooks/use-is-super-admin';
-import { extraSaleVerifyHref, isExtraSaleVerifyTask } from '@/lib/extra-sales-verification';
+import { extraSaleAmendHref, extraSaleVerifyHref, isExtraSaleAmendRequestTask, isExtraSaleAmendTask, isExtraSaleVerifyTask } from '@/lib/extra-sales-verification';
 import { Can } from '@/components/can';
 import { isTaskSection, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from '@/lib/task-sections';
 import {
@@ -668,6 +668,17 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Proceed to verify
+              </Link>
+            )}
+
+            {/* Extra-sale amendment tasks: the Super Admin confirms the request, or checks the amended extra sale, from here. */}
+            {isExtraSaleAmendTask(task) && isSuperAdmin && !isClosed(task.status) && (
+              <Link
+                href={extraSaleAmendHref(bookingId)}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-600"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {isExtraSaleAmendRequestTask(task) ? 'Review request' : 'Review changes'}
               </Link>
             )}
 

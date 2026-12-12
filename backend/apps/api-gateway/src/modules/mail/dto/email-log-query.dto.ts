@@ -38,6 +38,14 @@ export class EmailLogQueryDto {
   @IsUUID() @IsOptional()
   agentId?: string;
 
+  @ApiPropertyOptional({ description: 'Department filter: stay, transport, flight, guide, suppliers, itinerary, agent, customer, vendor, other' })
+  @IsString() @IsOptional()
+  department?: string;
+
+  @ApiPropertyOptional({ description: 'Super admin only — narrow to the emails one user sent. Ignored for everyone else (they only ever see their own).' })
+  @IsUUID() @IsOptional()
+  sentByUserId?: string;
+
   @ApiPropertyOptional()
   @IsString() @IsOptional()
   dateFrom?: string;

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { ShoppingBag } from 'lucide-react';
 import { extraSalesApi } from '@/lib/api/extraSalesApi';
+import { ExtraSaleAmendControl } from './ExtraSaleAmendControl';
 
 /**
  * Shown at the top of a booking page that is really an EXTRA SALE (its number is the EX number): who it was sold to,
@@ -40,6 +41,7 @@ export function ExtraSaleBanner({ bookingId }: { bookingId: string }) {
           </Link>
         )}
         {sale.review && <span className="basis-full text-xs text-orange-800">Review: {sale.review}</span>}
+        <ExtraSaleAmendControl sale={sale} tone="banner" className="basis-full" />
       </div>
     </div>
   );

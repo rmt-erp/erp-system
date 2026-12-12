@@ -9,11 +9,12 @@ import { EmailLogStatCards } from "./components/EmailLogStatCards";
 import { EmailLogFiltersBar } from "./components/EmailLogFiltersBar";
 import { EmailLogTable } from "./components/EmailLogTable";
 import type { EmailLogFilters } from "@/app/types/email";
-import { Can } from "@/components/can";
-import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
 
 export default function SentEmailsPage() {
   const qc = useQueryClient();
+  // Everyone sees the emails THEY sent; only a Super Admin sees everyone's (the API enforces this too).
+  const isSuperAdmin = useIsSuperAdmin();
 
   const [filters, setFilters] = useState<EmailLogFilters>({ page: 1, limit: 20 });
 
@@ -25,14 +26,6 @@ export default function SentEmailsPage() {
   };
 
   return (
-    <Can
-      permissions={["itinerary.view", "crm.communications.view"]}
-      fallback={
-        <div className="flex min-h-screen items-center justify-center p-8">
-          <AccessDeniedFallback mode="inline" action="view sent itinerary emails" />
-        </div>
-      }
-    >
     <div className="min-h-screen bg-background/50">
       <div className="sticky top-0 z-10 border-b border-border/60 bg-background/80 backdrop-blur-md">
         <div className="flex items-center justify-between max-w-6xl px-6 py-4 mx-auto">
@@ -41,9 +34,11 @@ export default function SentEmailsPage() {
               <Mail className="w-5 h-5 text-primary" />
             </div>
             <div>
-              <h1 className="text-base font-bold tracking-tight text-foreground">Sent Emails</h1>
+              <h1 className="text-base font-bold tracking-tight text-foreground">Email Logs</h1>
               <p className="text-xs text-muted-foreground/80">
-                {data ? `${data.total.toLocaleString()} emails sent` : "Loading activity…"}
+                {data
+                  ? `${data.total.toLocaleString()} ${isSuperAdmin ? "emails sent by everyone" : "emails sent by you"}`
+                  : "Loading activity…"}
               </p>
             </div>
           </div>
@@ -69,9 +64,9 @@ export default function SentEmailsPage() {
           isLoading={isLoading}
           filters={filters}
           onPageChange={(page) => setFilters((f) => ({ ...f, page }))}
+          showSender={isSuperAdmin}
         />
       </main>
     </div>
-    </Can>
   );
 }

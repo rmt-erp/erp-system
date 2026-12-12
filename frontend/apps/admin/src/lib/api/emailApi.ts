@@ -5,6 +5,7 @@ import type {
   CreateEmailTemplateInput,
   UpdateEmailTemplateInput,
   EmailLog,
+  EmailLogAttachment,
   EmailLogFilters,
   PaginatedEmailLogs,
   EmailLogStats,
@@ -45,4 +46,14 @@ export const emailLogApi = {
 
   get: (id: string): Promise<EmailLog> =>
     apiClient.get<EmailLog>(`${LOGS_BASE}/${id}`).then((r) => r.data),
+
+  /** The stored bytes of one attachment (sent with the auth header, so it can't be a plain link). */
+  downloadAttachment: (logId: string, attachmentId: string): Promise<Blob> =>
+    apiClient
+      .get(`${LOGS_BASE}/${logId}/attachments/${attachmentId}`, { responseType: "blob" })
+      .then((r) => r.data as Blob),
+
+  /** Deletes one attachment from the log. Returns the log with its remaining attachments. */
+  deleteAttachment: (logId: string, attachmentId: string): Promise<EmailLog & { attachments: EmailLogAttachment[] }> =>
+    apiClient.delete(`${LOGS_BASE}/${logId}/attachments/${attachmentId}`).then((r) => r.data),
 };

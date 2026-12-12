@@ -192,6 +192,10 @@ export interface ItineraryTransportSelection {
 }
 
 export interface ItineraryAirlineSelection {
+  /** Booking pages, domestic flights: departure date, arrival date (yyyy-MM-dd) and 24h time (HH:mm). */
+  flightDate?: string | null;
+  flightArrivalDate?: string | null;
+  flightTime?: string | null;
   vendorId: string;
   vendorName: string;
   serviceId?: string | null;

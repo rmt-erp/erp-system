@@ -23,14 +23,23 @@ import {
   bookingTicketingApi,
   SECTOR_CLASS_CHIP,
   SECTOR_CLASS_LABEL,
-  TICKETING_STATUS_CHIP,
-  TICKETING_STATUS_LABEL,
   TTL_REMINDER_DAYS,
   type SaveTicketingLinePayload,
   type TicketingLine,
   type TicketingSectorClass,
 } from "@/lib/api/bookingTicketingApi";
-import { TicketingEmailDialog } from "./TicketingEmailDialog";
+import { serviceInventoryApi } from "@/lib/api/serviceApi";
+import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
+
+/** The flight's booking status from the Itinerary table's Flight column — shown instead of the ticketing state. */
+const FLIGHT_STATUS_UI: Record<string, { label: string; chip: string }> = {
+  confirmed: { label: "Confirmed", chip: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+  issued: { label: "Issued", chip: "border-sky-200 bg-sky-50 text-sky-700" },
+  wait_listed: { label: "Waitlisted", chip: "border-amber-200 bg-amber-50 text-amber-700" },
+  cancelled: { label: "Cancelled", chip: "border-rose-200 bg-rose-50 text-rose-700" },
+  not_available: { label: "Not available", chip: "border-slate-300 bg-slate-100 text-slate-600" },
+  pending: { label: "Pending", chip: "border-amber-200 bg-amber-50 text-amber-600" },
+};
 
 const CURRENCIES = ["USD", "NPR", "INR", "EUR", "GBP"];
 
@@ -83,6 +92,48 @@ function TtlBadge({ days, ticketed }: { days: number | null; ticketed: boolean }
     <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${cls}`}>
       {soon && <BellRing className="h-2.5 w-2.5" />}
       {overdue ? `${-days} day${days === -1 ? "" : "s"} overdue` : days === 0 ? "Due today" : `${days} day${days === 1 ? "" : "s"} left`}
+    </span>
+  );
+}
+
+/** The airline's RMT price, shown under "Actual fare" for reference. It is never copied into the actual fare. */
+function RmtPrice({ line }: { line: TicketingLine }) {
+  const rmt = line.rmt;
+  // NPR fares also show the USD equivalent, at the same rate the service page uses.
+  const { data: usdRate } = useQuery({
+    queryKey: ["ticketing-usd-rate"],
+    queryFn: () => serviceInventoryApi.getUSDRate(),
+    enabled: rmt?.currency === "NPR",
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  if (!rmt) return line.rmtNote ? <p className="mt-1 text-[10px] text-slate-400">{line.rmtNote}</p> : null;
+  return (
+    <p className="mt-1 text-[11px] font-semibold text-violet-700">
+      RMT price: {rmt.currency === "NPR" ? "NPR " : "$"}
+      {rmt.amount.toLocaleString("en-US")}
+      {rmt.currency === "NPR" && usdRate && usdRate > 0 ? (
+        <span className="font-normal text-violet-500"> (≈ ${Math.ceil(rmt.rawAmount / usdRate).toLocaleString("en-US")})</span>
+      ) : null}
+    </p>
+  );
+}
+
+const AIRLINE_TYPE_UI: Record<string, { label: string; chip: string }> = {
+  local: { label: "Local", chip: "border-sky-200 bg-sky-50 text-sky-700" },
+  foreigner: { label: "Foreigner", chip: "border-indigo-200 bg-indigo-50 text-indigo-700" },
+  international: { label: "International", chip: "border-violet-200 bg-violet-50 text-violet-700" },
+  charter: { label: "Charter", chip: "border-orange-200 bg-orange-50 text-orange-700" },
+};
+
+/** Which partner group the airline belongs to, e.g. "Group: Buddha Air · Foreigner". */
+function AirlineGroupChip({ line }: { line: TicketingLine }) {
+  const type = line.airlineType ? AIRLINE_TYPE_UI[line.airlineType] : undefined;
+  const label = [line.partnerGroupName ? `Group: ${line.partnerGroupName}` : null, type?.label].filter(Boolean).join(" · ");
+  if (!label) return null;
+  return (
+    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${type?.chip ?? "border-slate-200 bg-white text-slate-600"}`}>
+      {label}
     </span>
   );
 }
@@ -242,6 +293,7 @@ function LineRow({
           />
         </div>
         <p className="mt-1 text-[10px] text-slate-400">Entered by Ticketing · not linked to costing</p>
+        <RmtPrice line={line} />
       </td>
 
       <td className="px-3 py-3">
@@ -263,10 +315,24 @@ function LineRow({
       </td>
 
       <td className="px-3 py-3">
-        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${TICKETING_STATUS_CHIP[line.status]}`}>
-          {line.status === "ticketed" ? <CheckCircle2 className="h-2.5 w-2.5" /> : <CircleDashed className="h-2.5 w-2.5" />}
-          {TICKETING_STATUS_LABEL[line.status]}
-        </span>
+        {(() => {
+          const fs = line.flightStatus ? FLIGHT_STATUS_UI[line.flightStatus] : undefined;
+          return fs ? (
+            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${fs.chip}`}>
+              {line.flightStatus === "confirmed" || line.flightStatus === "issued" ? (
+                <CheckCircle2 className="h-2.5 w-2.5" />
+              ) : (
+                <CircleDashed className="h-2.5 w-2.5" />
+              )}
+              {fs.label}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+              <CircleDashed className="h-2.5 w-2.5" />
+              No status
+            </span>
+          );
+        })()}
         {line.requiresEmail && (
           <p className="mt-1 text-[10px] text-slate-500">
             {line.emailSentAt
@@ -410,11 +476,12 @@ export function BookingTicketingPanel({ bookingId, bookingNumber }: { bookingId:
         const eligible = g.lines.filter((l) => l.requiresEmail);
         const picked = eligible.filter((l) => selected.has(l.lineKey));
         return (
-          <div key={g.airlineName} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div key={g.lines[0].airlineId ?? g.airlineName} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <Plane className="h-4 w-4 text-amber-700" />
                 <span className="text-sm font-semibold text-amber-900">{g.airlineName}</span>
+                <AirlineGroupChip line={g.lines[0]} />
                 <span className="text-[11px] text-amber-700">
                   {g.lines.length} sector{g.lines.length === 1 ? "" : "s"}
                 </span>
@@ -465,15 +532,18 @@ export function BookingTicketingPanel({ bookingId, bookingNumber }: { bookingId:
         );
       })}
 
-      {dialog && (
-        <TicketingEmailDialog
-          bookingId={bookingId}
-          bookingNumber={bookingNumber}
-          airlineName={dialog.airlineName}
-          lineKeys={dialog.lineKeys}
-          onClose={() => setDialog(null)}
-        />
-      )}
+      {/* Same compose dialog as "Email vendor" on the Itinerary table's Flight band, opened on the airline's Final booking email. */}
+      <SectionVendorEmailButton
+        bookingId={bookingId}
+        bookingNumber={bookingNumber}
+        section="flight"
+        controlled={{
+          open: !!dialog,
+          onClose: () => setDialog(null),
+          kind: "final",
+          vendorName: dialog?.airlineName ?? null,
+        }}
+      />
     </div>
   );
 }

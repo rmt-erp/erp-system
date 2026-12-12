@@ -331,6 +331,9 @@ export class CreateBookingFromItineraryDto {
   })
   @IsArray()
   @IsOptional()
+  // REQUIRED: with the global ValidationPipe's enableImplicitConversion, every object in an untyped `any[]` becomes an
+  // empty array — every day of a service-only booking (and all its flights / hotels) was lost without this.
+  @Type(() => Object)
   customDays?: any[];
 
   @ApiPropertyOptional({ description: 'Display title for a service-only booking, e.g. "Kathmandu Airport Transfer + City Guide". Defaults to "Service Booking" when omitted.' })

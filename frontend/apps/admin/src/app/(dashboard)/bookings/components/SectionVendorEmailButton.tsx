@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { format } from "date-fns";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,8 @@ import {
   Paperclip,
   Pencil,
   Send,
+  Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,7 +38,7 @@ import { useToast } from "@/hooks/use-toast";
 import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
 import { bookingApi, type BookingPackageInfo } from "@/lib/api/bookingApi";
 import { useVendorInvoiceAttachments, VendorInvoiceAttachmentsCard } from "./VendorEmailInvoiceAttachments";
-import { buildRoomingListPdfForBooking } from "@/lib/export/RoomingListPdf";
+import { buildActivityListPdfForBooking, buildRoomingListPdfForBooking } from "@/lib/export/RoomingListPdf";
 import {
   VOUCHER_COMPANY_LABEL,
   buildServiceOrderVoucherPdf,
@@ -174,6 +176,94 @@ interface SectionVendorEmailButtonProps {
   section: VendorEmailSection;
   /** Multi-package bookings: lets the email be limited to one itinerary. */
   packages?: BookingPackageInfo[];
+  /**
+   * Open the SAME dialog from somewhere else (e.g. the Ticketing tab's "Email airline"): no band button is drawn, the
+   * parent owns open / close, and the dialog can start on a given email kind and vendor (matched by id or name).
+   */
+  controlled?: { open: boolean; onClose: () => void; kind?: VendorEmailKind; vendorId?: string | null; vendorName?: string | null };
+}
+
+// ── Files the sender attaches by hand to the FLIGHT "Final booking" email ─────
+const ATTACH_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx";
+const ATTACH_EXT = /\.(pdf|jpe?g|png|webp|docx?|xlsx?)$/i;
+const ATTACH_MAX_FILES = 10;
+const ATTACH_MAX_EACH = 5 * 1024 * 1024;
+/** The request body is capped at 10 MB (base64 adds a third), so keep the sum well under that. */
+const ATTACH_MAX_TOTAL = 6 * 1024 * 1024;
+
+const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function AttachFilesCard({
+  files,
+  onAdd,
+  onRemove,
+  disabled,
+}: {
+  files: File[];
+  onAdd: (picked: File[]) => void;
+  onRemove: (index: number) => void;
+  disabled?: boolean;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const total = files.reduce((sum, f) => sum + f.size, 0);
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-2">
+          <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+          <div>
+            <p className="text-xs font-semibold text-slate-800">Attach files</p>
+            <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+              {files.length === 0
+                ? "Add the tickets or any other files — they are attached to this email when you send. PDF, image, Word or Excel, up to 5 MB each."
+                : `${files.length} file${files.length === 1 ? "" : "s"} (${fmtSize(total)}) will be attached when you send.`}
+            </p>
+          </div>
+        </div>
+        <div className="shrink-0">
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            accept={ATTACH_ACCEPT}
+            className="hidden"
+            tabIndex={-1}
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              e.target.value = ""; // so picking the same file again still fires onChange
+              if (picked.length) onAdd(picked);
+            }}
+          />
+          <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" disabled={disabled} onClick={() => inputRef.current?.click()}>
+            <Upload className="h-3 w-3" />
+            Add files
+          </Button>
+        </div>
+      </div>
+      {files.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {files.map((f, i) => (
+            <li key={`${f.name}-${f.size}-${i}`} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2 py-1">
+              <span className="min-w-0 truncate text-xs text-slate-700" title={f.name}>
+                {f.name}
+                <span className="ml-1.5 text-[11px] text-slate-400">{fmtSize(f.size)}</span>
+              </span>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onRemove(i)}
+                title="Remove this file"
+                aria-label={`Remove ${f.name}`}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -183,13 +273,19 @@ interface SectionVendorEmailButtonProps {
  * pre-filled draft, send. The draft comes from the saved Email Templates of the matching
  * `vendor_*` category (or the built-in standard text) with the booking's services table merged in.
  */
-export function SectionVendorEmailButton({ bookingId, bookingNumber, section, packages = [] }: SectionVendorEmailButtonProps) {
+export function SectionVendorEmailButton({ bookingId, bookingNumber, section, packages = [], controlled }: SectionVendorEmailButtonProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const sectionLabel = VENDOR_EMAIL_SECTION_LABEL[section];
   const isMultiPackage = packages.length > 1;
 
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlled ? controlled.open : internalOpen;
+  const setOpen = (v: boolean) => {
+    if (controlled) {
+      if (!v) controlled.onClose();
+    } else setInternalOpen(v);
+  };
   const [kind, setKind] = useState<VendorEmailKind>("preliminary");
   const [itineraryId, setItineraryId] = useState<string | null>(null);
   const [vendorId, setVendorId] = useState<string | null>(null);
@@ -209,7 +305,13 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   // Final hotel email: the Service Order Voucher (PDF). `voucherSaved` = what the sender saved in the Preview / Edit dialog
   // (null until then → the booking's pre-filled voucher is attached as it is).
   const [voucherOpen, setVoucherOpen] = useState(false);
+  // Stay final email: Pre / Post night vouchers. Each is attached only once saved and while its switch is on.
+  const [nightSaved, setNightSaved] = useState<Partial<Record<"pre" | "post", ServiceOrderVoucherData>>>({});
+  const [nightOff, setNightOff] = useState<Partial<Record<"pre" | "post", boolean>>>({});
+  const [nightOpen, setNightOpen] = useState<"pre" | "post" | null>(null);
   const [voucherSaved, setVoucherSaved] = useState<ServiceOrderVoucherData | null>(null);
+  // Flight "Final booking" email: files the sender attaches by hand.
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const signature = useEmailSignatureChoice(open);
 
   const vendorsQuery = useQuery({
@@ -229,6 +331,58 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   }, [vendorsQuery.data, itineraryId]);
 
   const selectedVendor = vendors.find((v) => v.vendorId === vendorId) ?? null;
+
+  // Opened from outside (Ticketing tab): start on the requested email kind, then pick the requested vendor once the list is in.
+  const presetVendorPending = useRef(false);
+  const controlledOpen = controlled?.open ?? false;
+  useEffect(() => {
+    if (!controlled || !controlledOpen) return;
+    setKind(controlled.kind ?? "preliminary");
+    setItineraryId(null);
+    setVendorId(null);
+    setTemplateId(null);
+    setAttachedFiles([]);
+    presetVendorPending.current = !!(controlled.vendorId || controlled.vendorName);
+    setNonce((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlledOpen]);
+  useEffect(() => {
+    if (!controlled || !controlledOpen || !presetVendorPending.current || !vendorsQuery.data) return;
+    presetVendorPending.current = false;
+    const all = vendorsQuery.data.vendors ?? [];
+    const name = (controlled.vendorName ?? "").trim().toLowerCase();
+    const match =
+      all.find((v) => !!controlled.vendorId && v.vendorId === controlled.vendorId) ??
+      (name ? all.find((v) => v.vendorName.trim().toLowerCase() === name) : undefined);
+    if (match) setVendorId(match.vendorId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlledOpen, vendorsQuery.data]);
+
+  const flightFinal = kind === "final" && section === "flight";
+  const addAttachedFiles = (picked: File[]) => {
+    const next = [...attachedFiles];
+    for (const f of picked) {
+      if (!ATTACH_EXT.test(f.name)) {
+        toast({ title: "Unsupported file", description: `"${f.name}" — attach a PDF, image, Word or Excel file.`, variant: "destructive" });
+        continue;
+      }
+      if (f.size > ATTACH_MAX_EACH) {
+        toast({ title: "File too large", description: `"${f.name}" is over 5 MB.`, variant: "destructive" });
+        continue;
+      }
+      if (next.some((x) => x.name === f.name && x.size === f.size)) continue; // already added
+      if (next.length >= ATTACH_MAX_FILES) {
+        toast({ title: "Too many files", description: `You can attach at most ${ATTACH_MAX_FILES} files.`, variant: "destructive" });
+        break;
+      }
+      if (next.reduce((sum, x) => sum + x.size, 0) + f.size > ATTACH_MAX_TOTAL) {
+        toast({ title: "Attachments too large", description: "All attachments together must be 6 MB or less.", variant: "destructive" });
+        continue;
+      }
+      next.push(f);
+    }
+    setAttachedFiles(next);
+  };
 
   const composeQuery = useQuery({
     queryKey: ["booking-vendor-email-compose", bookingId, section, kind, vendorId, itineraryId, templateId, nonce],
@@ -253,12 +407,15 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const bookingQuery = useQuery({
     queryKey: ["booking-rooming-list", bookingId, nonce],
     queryFn: () => bookingApi.getOne(bookingId),
-    enabled: open && section === "stay" && kind === "final",
+    enabled: open && (section === "stay" || section === "suppliers") && kind === "final",
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
   const roomingPaxCount = bookingQuery.data?.paxDetails?.length ?? 0;
+  // Stay sends the Rooming List; Activity Supplier sends the Guest Activity List. Same switch and preview.
+  const guestListName = section === "suppliers" ? "Guest Activity List" : "Rooming List";
+  const buildGuestListAttachment = section === "suppliers" ? buildActivityListPdfForBooking : buildRoomingListPdfForBooking;
 
   // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default off) and/or
   // the booking's Total Invoice (default off). Built from the booking's latest pricing sheet, previewable before sending.
@@ -282,6 +439,10 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     setAttachRooming(true);
     setVoucherSaved(null);
     setVoucherOpen(false);
+    setNightSaved({});
+    setNightOff({});
+    setNightOpen(null);
+    setAttachedFiles([]);
     invoice.setAttachHotel(false);
     invoice.setAttachTotal(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -290,7 +451,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   // Final hotel email: the Service Order Voucher replaces the auto-generated hotel voucher (the server sends the pre-fill with the draft).
   const voucherPrefill = compose?.voucherPrefill ?? null;
   const voucherBase = useMemo(() => (voucherPrefill ? voucherDataFromPrefill(voucherPrefill) : null), [voucherPrefill]);
-  const serviceOrderVoucher = kind === "final" && section === "stay" && !!voucherBase;
+  const serviceOrderVoucher = kind === "final" && (section === "stay" || section === "suppliers") && !!voucherBase;
   // Service Order Voucher: the on/off toggle only exists once the sender has saved the voucher in the Edit dialog.
   // Until then nothing is attached. For any other voucher type the toggle behaves as before.
   const voucherToggleVisible = serviceOrderVoucher ? !!voucherSaved : !!compose?.vouchers.supported;
@@ -308,14 +469,14 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
       const latest = await bookingApi.getOne(bookingId);
       if ((latest.paxDetails ?? []).length === 0) throw new Error("This booking has no pax details yet.");
       const tourLeader = await bookingVendorEmailApi.tourLeader(bookingId).catch(() => null);
-      const { bytes } = buildRoomingListPdfForBooking(latest, tourLeader);
+      const { bytes } = buildGuestListAttachment(latest, tourLeader);
       const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }));
       if (win) win.location.href = url;
       else window.open(url, "_blank");
       setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
     } catch (e: any) {
       win?.close();
-      toast({ title: "Could not build the rooming list PDF", description: e?.message, variant: "destructive" });
+      toast({ title: `Could not build the ${guestListName} PDF`, description: e?.message, variant: "destructive" });
     } finally {
       setRoomingPreviewBusy(false);
     }
@@ -326,13 +487,22 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
       // Final hotel email: the Rooming List as a PDF — same content as Guest Lists → Rooming List on the booking page
       // (same pax / room-sharing model), built from the latest data and laid out as the Excel table.
       let extraAttachments: { filename: string; contentBase64: string }[] | undefined;
-      if (kind === "final" && section === "stay" && attachRooming) {
+      if (kind === "final" && (section === "stay" || section === "suppliers") && attachRooming) {
         const latest = await bookingApi.getOne(bookingId);
         if ((latest.paxDetails ?? []).length > 0) {
           // Name of the TL / TL Contact Detail — the booking's tour leader (blank if the lookup fails).
           const tourLeader = await bookingVendorEmailApi.tourLeader(bookingId).catch(() => null);
-          const { filename, bytes } = buildRoomingListPdfForBooking(latest, tourLeader);
+          const { filename, bytes } = buildGuestListAttachment(latest, tourLeader);
           extraAttachments = [{ filename, contentBase64: bytesToBase64(bytes) }];
+        }
+      }
+      if (kind === "final" && section === "stay") {
+        for (const night of ["pre", "post"] as const) {
+          const saved = nightSaved[night];
+          if (!saved || nightOff[night]) continue;
+          const voucher = withCurrentSignature(saved, useAuthStore.getState().user);
+          const bytes = await buildServiceOrderVoucherPdf(voucher);
+          extraAttachments = [...(extraAttachments ?? []), { filename: voucherFileName(voucher), contentBase64: bytesToBase64(bytes) }];
         }
       }
       // Final hotel email: the Service Order Voucher (PDF) — only the one the sender saved in the Edit dialog, and only while its toggle is on.
@@ -348,6 +518,13 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
       if (kind === "final" && section === "stay") {
         const invoiceFiles = await invoice.buildAttachments();
         if (invoiceFiles.length) extraAttachments = [...(extraAttachments ?? []), ...invoiceFiles];
+      }
+      // Flight final email: the files the sender attached by hand.
+      if (flightFinal && attachedFiles.length) {
+        const mine = await Promise.all(
+          attachedFiles.map(async (f) => ({ filename: f.name, contentBase64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })),
+        );
+        extraAttachments = [...(extraAttachments ?? []), ...mine];
       }
       return bookingVendorEmailApi.send(bookingId, {
         kind,
@@ -371,8 +548,10 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
       if (res.voucherNumbers.length) bits.push(`Voucher${res.voucherNumbers.length > 1 ? "s" : ""} attached: ${res.voucherNumbers.join(", ")}.`);
       if (res.attachments?.some((f) => /^Service-Order-Voucher.*\.pdf$/i.test(f))) bits.push("Service order voucher attached.");
       if (res.attachments?.some((f) => /rooming-list\.pdf$/i.test(f))) bits.push("Rooming list attached.");
+      if (res.attachments?.some((f) => /guest-activity-list\.pdf$/i.test(f))) bits.push("Guest activity list attached.");
       const invoicePdfs = res.attachments?.filter((f) => /^Invoice-.*\.pdf$/i.test(f)) ?? [];
       if (invoicePdfs.length) bits.push(`Invoice${invoicePdfs.length > 1 ? "s" : ""} attached: ${invoicePdfs.join(", ")}.`);
+      if (flightFinal && attachedFiles.length) bits.push(`${attachedFiles.length} file${attachedFiles.length === 1 ? "" : "s"} attached.`);
       if (res.requestsMovedToOngoing > 0)
         bits.push(
           `${res.requestsMovedToOngoing} Sales request${res.requestsMovedToOngoing > 1 ? "s" : ""} moved to On going.`,
@@ -384,11 +563,16 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
       // Back to the vendor list (so the next vendor is one click away) with fresh "sent on …" badges.
       qc.invalidateQueries({ queryKey: ["booking-vendor-email-vendors", bookingId] });
       qc.invalidateQueries({ queryKey: ["booking-vendor-email-history", bookingId] });
+      if (section === "flight") {
+        qc.invalidateQueries({ queryKey: ["booking-ticketing", bookingId] });
+        qc.invalidateQueries({ queryKey: ["booking-ticketing-summary"] });
+      }
       qc.invalidateQueries({ queryKey: ["booking-tasks", bookingId] });
       qc.invalidateQueries({ queryKey: ["my-tasks"] });
       qc.invalidateQueries({ queryKey: ["department-dashboard"] });
       setVendorId(null);
       setTemplateId(null);
+      setAttachedFiles([]);
       setNonce((n) => n + 1);
     },
     onError: (e: any) =>
@@ -429,15 +613,17 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
 
   return (
     <>
-      <button
-        type="button"
-        onClick={openDialog}
-        title={`Email a ${sectionLabel.toLowerCase()} vendor about this booking${bookingNumber ? ` (${bookingNumber})` : ""}`}
-        className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-white shadow-sm ring-1 ring-white/30 transition-colors hover:bg-white/35 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-      >
-        <Mail className="h-3 w-3" />
-        Email vendor
-      </button>
+      {!controlled && (
+        <button
+          type="button"
+          onClick={openDialog}
+          title={`Email a ${sectionLabel.toLowerCase()} vendor about this booking${bookingNumber ? ` (${bookingNumber})` : ""}`}
+          className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-white shadow-sm ring-1 ring-white/30 transition-colors hover:bg-white/35 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          <Mail className="h-3 w-3" />
+          Email vendor
+        </button>
+      )}
 
       <Dialog
         open={open}
@@ -771,21 +957,23 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                     </div>
                   )}
 
-                  {kind === "final" && section === "stay" && (
+                  {kind === "final" && (section === "stay" || section === "suppliers") && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-2">
                           <BedDouble className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                           <div>
-                            <p className="text-xs font-semibold text-slate-800">Rooming list (PDF)</p>
+                            <p className="text-xs font-semibold text-slate-800">{guestListName} (PDF)</p>
                             <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
                               {bookingQuery.isLoading
                                 ? "Checking the booking's pax details…"
                                 : roomingPaxCount === 0
-                                  ? "This booking has no pax details yet, so there is no rooming list to attach. The email says \"Attached Rooming List\" — add the pax first."
+                                  ? section === "suppliers"
+                                    ? "This booking has no pax details yet, so there is no guest activity list to attach — add the pax first."
+                                    : "This booking has no pax details yet, so there is no rooming list to attach. The email says \"Attached Rooming List\" — add the pax first."
                                   : attachRooming
-                                    ? "The Rooming List — same content as Guest Lists → Rooming List on the booking page — is attached as a PDF when you send."
-                                    : "No rooming list will be attached."}
+                                    ? `The ${guestListName} — same content as Guest Lists → ${guestListName} on the booking page — is attached as a PDF when you send.`
+                                    : `No ${guestListName.toLowerCase()} will be attached.`}
                             </p>
                           </div>
                         </div>
@@ -811,13 +999,63 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                     </div>
                   )}
 
+                  {kind === "final" && section === "stay" && voucherBase && (["pre", "post"] as const).map((night) => {
+                    const label = night === "pre" ? "Pre night" : "Post night";
+                    const rows = (night === "pre" ? voucherPrefill?.preNightRows : voucherPrefill?.postNightRows) ?? [];
+                    const saved = nightSaved[night];
+                    return (
+                      <div key={night} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-semibold text-slate-800">{label} accommodation voucher</p>
+                            <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                              {rows.length === 0
+                                ? `No named ${label.toLowerCase()} guests for this hotel.`
+                                : saved && !nightOff[night]
+                                  ? `Saved (${VOUCHER_COMPANY_LABEL[saved.company]}) — attached as a PDF when you send.`
+                                  : "Not attached. Press Edit, choose the company and save it."}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={rows.length === 0 || sendMutation.isPending} onClick={() => setNightOpen(night)}>
+                              Edit
+                            </Button>
+                            {saved && (
+                              <Switch checked={!nightOff[night]} onCheckedChange={(on) => setNightOff((o) => ({ ...o, [night]: !on }))} />
+                            )}
+                          </div>
+                        </div>
+                        <ServiceOrderVoucherDialog
+                          open={nightOpen === night}
+                          onOpenChange={(o) => setNightOpen(o ? night : null)}
+                          initial={saved ?? { ...voucherBase, variant: night, nightRows: rows }}
+                          onSave={(data) => {
+                            setNightSaved((v) => ({ ...v, [night]: data }));
+                            setNightOff((o) => ({ ...o, [night]: false }));
+                            setNightOpen(null);
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+
                   {/* Invoice (PDF) section hidden for now — uncomment to bring it back.
                   {kind === "final" && section === "stay" && (
                     <VendorInvoiceAttachmentsCard invoice={invoice} vendorName={compose.vendor.name} disabled={sendMutation.isPending} />
                   )}
                   */}
 
-                  {kind === "final" && (
+                  {flightFinal && (
+                    <AttachFilesCard
+                      files={attachedFiles}
+                      onAdd={addAttachedFiles}
+                      onRemove={(i) => setAttachedFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                      disabled={sendMutation.isPending}
+                    />
+                  )}
+
+                  {/* The service voucher only applies to Stay / Transport — the flight (ticketing) final booking has none. */}
+                  {kind === "final" && section !== "flight" && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-2">
@@ -851,7 +1089,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                             )}
                           </div>
                         </div>
-                        {compose.vouchers.supported && (
+                        {(compose.vouchers.supported || serviceOrderVoucher) && (
                           <div className="flex shrink-0 items-center gap-2">
                             {serviceOrderVoucher && (
                               <Button

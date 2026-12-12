@@ -11,7 +11,7 @@ import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { myTasksApi, taskHref, taskItinerary, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
 import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
-import { extraSaleVerifyHref, isExtraSaleVerifyTask } from "@/lib/extra-sales-verification";
+import { extraSaleAmendHref, extraSaleVerifyHref, isExtraSaleAmendRequestTask, isExtraSaleAmendTask, isExtraSaleVerifyTask } from "@/lib/extra-sales-verification";
 import { MarginRequestsPanel } from "./MarginRequestsPanel";
 import {
   DEFAULT_TASK_DATE_FILTER, HISTORY_TAB_STATUS_OPTIONS, TASKS_TAB_STATUS_OPTIONS, TASK_DATE_PRESETS,
@@ -302,6 +302,18 @@ function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: bo
         >
           <ShieldCheck className="h-3.5 w-3.5" />
           Proceed to verify
+        </Link>
+      )}
+      {/* Extra-sale amendment tasks (Super Admin): confirm the request, or check the amended extra sale. */}
+      {isExtraSaleAmendTask(task) && isSuperAdmin && isOpen(task) && (
+        <Link
+          href={extraSaleAmendHref(task.bookingId)}
+          prefetch={false}
+          onClick={() => markSeen([task])}
+          className="inline-flex items-center gap-1.5 rounded-md bg-orange-500 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-orange-600"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {isExtraSaleAmendRequestTask(task) ? "Review request" : "Review changes"}
         </Link>
       )}
     </div>

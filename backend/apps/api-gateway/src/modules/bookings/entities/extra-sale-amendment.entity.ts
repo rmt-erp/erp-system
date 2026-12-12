@@ -2,13 +2,22 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateCol
 
 /**
  * Where an extra-sale amendment stands:
- *   pending   → asked for, waiting for the Super Admin
- *   approved  → the Super Admin said yes; the requester may now edit the extra sale (once)
- *   declined  → the Super Admin said no
- *   completed → the edit was saved (the before → after log is stored on the row)
- *   cancelled → withdrawn by the requester before a decision
+ *   pending   → asked for, waiting for the Super Admin to confirm the request
+ *   approved  → the Super Admin confirmed; the requester may now edit the extra sale (the "Amend extra sales" button)
+ *   declined  → the Super Admin said no to the request
+ *   submitted → the requester edited the extra sale and sent it for verification (nothing is changed on the extra sale yet)
+ *   completed → the Super Admin approved the edit: it was applied to the extra sale (the before → after log is stored on the row)
+ *   rejected  → the Super Admin declined the edit: the extra sale stays as it was
+ *   cancelled → withdrawn by the requester before it was submitted
  */
-export type ExtraSaleAmendmentStatus = 'pending' | 'approved' | 'declined' | 'completed' | 'cancelled';
+export type ExtraSaleAmendmentStatus =
+  | 'pending'
+  | 'approved'
+  | 'declined'
+  | 'submitted'
+  | 'completed'
+  | 'rejected'
+  | 'cancelled';
 
 /** One before → after line of the amendment log (same shape the booking Amendment Logs tab already draws). */
 export interface ExtraSaleAmendmentChange {
@@ -101,11 +110,41 @@ export class ExtraSaleAmendment {
   @Column({ name: 'completed_by_name', type: 'varchar', length: 255, nullable: true })
   completedByName: string | null;
 
-  /** One-line summary of the saved amendment (filled when it is completed). */
+  /** The edited extra sale exactly as the requester sent it (a Create Extra Sale payload). Applied only when the Super Admin approves. */
+  @Column({ type: 'jsonb', nullable: true })
+  proposed: Record<string, unknown> | null;
+
+  @Column({ name: 'submitted_at', type: 'timestamptz', nullable: true })
+  submittedAt: Date | null;
+
+  @Column({ name: 'submitted_by', type: 'uuid', nullable: true })
+  submittedBy: string | null;
+
+  @Column({ name: 'submitted_by_name', type: 'varchar', length: 255, nullable: true })
+  submittedByName: string | null;
+
+  /** The task sent to the Super Admin(s) asking them to verify the edited extra sale. */
+  @Column({ name: 'verification_task_id', type: 'uuid', nullable: true })
+  verificationTaskId: string | null;
+
+  /** The Super Admin's verdict on the edit (approve / decline). */
+  @Column({ name: 'reviewed_at', type: 'timestamptz', nullable: true })
+  reviewedAt: Date | null;
+
+  @Column({ name: 'reviewed_by', type: 'uuid', nullable: true })
+  reviewedBy: string | null;
+
+  @Column({ name: 'reviewed_by_name', type: 'varchar', length: 255, nullable: true })
+  reviewedByName: string | null;
+
+  @Column({ name: 'review_note', type: 'text', nullable: true })
+  reviewNote: string | null;
+
+  /** One-line summary of the amendment (filled when it is submitted, refreshed when it is completed). */
   @Column({ type: 'varchar', length: 255, nullable: true })
   headline: string | null;
 
-  /** What the saved amendment changed, before → after (filled when it is completed). */
+  /** What the amendment changes, before → after (filled when it is submitted, recomputed when it is completed). */
   @Column({ type: 'jsonb', default: () => `'[]'` })
   sections: ExtraSaleAmendmentSection[];
 

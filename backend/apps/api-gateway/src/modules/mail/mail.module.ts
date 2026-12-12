@@ -11,6 +11,7 @@ import { GmailSettingsController } from './controller/gmail-settings.controller'
 import { EmailSignatureController } from './controller/email-signature.controller';
 import { EmailTemplate } from './entities/email-template.entity';
 import { EmailLog } from './entities/email-log.entity';
+import { EmailLogAttachment } from './entities/email-log-attachment.entity';
 import { UserGmailCredential } from './entities/user-gmail-credential.entity';
 import { UserEmailSignature } from './entities/user-email-signature.entity';
 import { MailThread } from './entities/mail-thread.entity';
@@ -49,7 +50,7 @@ import { MailThread } from './entities/mail-thread.entity';
  */
 @Global()
 @Module({
-  imports: [TypeOrmModule.forFeature([EmailTemplate, EmailLog, UserGmailCredential, UserEmailSignature, MailThread])],
+  imports: [TypeOrmModule.forFeature([EmailTemplate, EmailLog, EmailLogAttachment, UserGmailCredential, UserEmailSignature, MailThread])],
   controllers: [EmailTemplateController, EmailLogController, GmailSettingsController, EmailSignatureController],
   providers: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService, UserEmailSignatureService],
   exports: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService, UserEmailSignatureService],

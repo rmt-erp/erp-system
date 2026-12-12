@@ -5,6 +5,8 @@ import { Agent } from '../../inventory/entities/inventory.entity';
 import { Company } from '@app/settings';
 import { BookingsService } from './bookings.service';
 import { MailService } from '../../mail/services/mail.service';
+import { EmailLogService } from '../../mail/services/email-log.service';
+import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
 import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
@@ -42,6 +44,7 @@ export class BookingAgentEmailService {
     private readonly mailService: MailService,
     private readonly gmailCredentialService: UserGmailCredentialService,
     private readonly signatureService: UserEmailSignatureService,
+    private readonly emailLogService: EmailLogService,
   ) {}
 
   /** Who the agent is and which address the email will go to by default. */
@@ -146,22 +149,50 @@ export class BookingAgentEmailService {
     `;
     const html = signature ? signature.appendTo(baseHtml) : baseHtml;
 
-    await this.mailService.send({
+    const attachmentFilename = `${booking.bookingNumber}-itinerary.pdf`;
+    const sentByName = [currentUser?.firstName, currentUser?.lastName].filter(Boolean).join(' ') || null;
+    const logBase = {
+      sourceType: 'booking_agent',
+      department: 'agent',
+      sourceTitle: `${booking.bookingNumber} · ${contact.agentName ?? 'Agent'} · Itinerary & price`,
+      design: 'classic',
       to,
-      cc: dto.ccEmails,
+      cc: dto.ccEmails ?? [],
       subject,
-      html,
-      attachments: [
-        {
-          filename: `${booking.bookingNumber}-itinerary.pdf`,
-          content: pdfBuffer,
-          contentType: 'application/pdf',
-        },
-        ...(signature ? [signature.attachment] : []),
-      ],
-      senderOverride: senderCredential ?? undefined,
-      ...sharedSenderIdentity(currentUser, !!senderCredential),
-    });
+      bodyHtml: signature ? signature.forLog(html) : html,
+      attachmentFilename,
+      attachments: [{ filename: attachmentFilename, content: pdfBuffer, contentType: 'application/pdf' }],
+      sentByUserId: currentUser?.id ?? null,
+      sentByName,
+      recipientType: 'b2b_agent' as const,
+      recipientName: contact.agentName ?? null,
+      agentId: contact.agentId ?? null,
+    };
+
+    try {
+      await this.mailService.send({
+        to,
+        cc: dto.ccEmails,
+        subject,
+        html,
+        attachments: [
+          {
+            filename: attachmentFilename,
+            content: pdfBuffer,
+            contentType: 'application/pdf',
+          },
+          ...(signature ? [signature.attachment] : []),
+        ],
+        senderOverride: senderCredential ?? undefined,
+        ...sharedSenderIdentity(currentUser, !!senderCredential),
+      });
+    } catch (err: any) {
+      await this.emailLogService
+        .record({ ...logBase, status: EmailLogStatus.FAILED, errorMessage: err?.message ?? 'Failed to send email' })
+        .catch(() => null);
+      throw err;
+    }
+    await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT }).catch(() => null);
 
     return { sentTo: to };
   }

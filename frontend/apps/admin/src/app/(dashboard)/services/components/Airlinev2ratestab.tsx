@@ -51,13 +51,14 @@ function todayISO(): string {
 function PricePill({ value, fmt, variant }: {
   value:   number;
   fmt:     (n: number) => string;
-  variant: 'emerald' | 'indigo' | 'sky' | 'rose';
+  variant: 'emerald' | 'indigo' | 'sky' | 'rose' | 'violet';
 }) {
   const cls = {
     emerald: 'bg-emerald-50 border-emerald-200 text-emerald-700',
     indigo:  'bg-indigo-50 border-indigo-200 text-indigo-700',
     sky:     'bg-sky-50 border-sky-200 text-sky-700',
     rose:    'bg-rose-50 border-rose-200 text-rose-700',
+    violet:  'bg-violet-50 border-violet-200 text-violet-700',
   }[variant];
   if (!value || value <= 0) return <span className="text-stone-300 text-xs">—</span>;
   return (
@@ -113,6 +114,8 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
       sellingUSD:       calc.sellingUSD,
       agentPriceNPR:    calc.agentPriceNPR,
       agentPriceUSD:    calc.agentPriceUSD,
+      rmtPriceNPR:      calc.rmtPriceNPR,
+      rmtPriceUSD:      calc.rmtPriceUSD,
       commissionAmount: calc.commissionAmount,
       validityStatus:   getValidityStatus(s.validUntil),
     };
@@ -322,6 +325,9 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                   {' · '}
                   <span className="font-semibold text-stone-600">Agent price:</span>{' '}
                   Selling − ({markupPct ?? 0}% of Selling)
+                  {' · '}
+                  <span className="font-semibold text-stone-600">RMT price:</span>{' '}
+                  Base fare − {markupPct ?? 0}% commission, then the same VAT, fuel and airport charges
                 </>
               )}
               {' → '}
@@ -396,6 +402,12 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                 {isCommission && !isInternational && (
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-rose-500 uppercase">
                     Agent price
+                  </th>
+                )}
+                {/* RMT price column — same visibility as Agent price */}
+                {isCommission && !isInternational && (
+                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-violet-500 uppercase">
+                    RMT price
                   </th>
                 )}
               </tr>
@@ -589,6 +601,42 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                             ) : null}
                             {s.agentPriceNPR > 0 && (
                               <span className="text-[9px] font-mono text-rose-400 tabular-nums">{fmtNPR(s.agentPriceNPR)}</span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )}
+
+                    {/* ── RMT price cell (commission only, never international) ── */}
+                    {isCommission && !isInternational && (
+                      <td className="px-3 py-3 text-right">
+                        {isExpired ? (
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span className="text-[9px] font-semibold text-red-400 uppercase tracking-wide">Do not use</span>
+                            {isForeigner ? (
+                              <span className="text-xs font-mono text-red-300 line-through tabular-nums">{fmtUSD(s.rmtPriceUSD)}</span>
+                            ) : (
+                              <>
+                                {hasUsdRate && s.rmtPriceUSD > 0 && (
+                                  <span className="text-xs font-mono text-red-300 line-through tabular-nums">{fmtUSD(s.rmtPriceUSD)}</span>
+                                )}
+                                {s.rmtPriceNPR > 0 && (
+                                  <span className="text-[9px] font-mono text-red-300/70 line-through tabular-nums">{fmtNPR(s.rmtPriceNPR)}</span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        ) : isForeigner ? (
+                          <PricePill value={s.rmtPriceUSD} fmt={fmtUSD} variant="violet" />
+                        ) : (
+                          <div className="flex flex-col items-end gap-1">
+                            {hasUsdRate && s.rmtPriceUSD > 0 ? (
+                              <PricePill value={s.rmtPriceUSD} fmt={fmtUSD} variant="violet" />
+                            ) : !hasUsdRate ? (
+                              <span className="text-[9px] text-stone-300 italic">USD rate N/A</span>
+                            ) : null}
+                            {s.rmtPriceNPR > 0 && (
+                              <span className="text-[9px] font-mono text-violet-400 tabular-nums">{fmtNPR(s.rmtPriceNPR)}</span>
                             )}
                           </div>
                         )}
