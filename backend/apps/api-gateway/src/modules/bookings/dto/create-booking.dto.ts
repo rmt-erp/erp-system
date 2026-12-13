@@ -11,6 +11,7 @@ import {
   IsInt,
   Min,
   MaxLength,
+  ArrayMaxSize,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -210,6 +211,19 @@ export class BookingPaxDetailDto {
   @IsOptional()
   departureFlightNumber?: string | null;
 
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Keys of the itinerary airline items (domestic / international flights on the day accordion) this traveller is on. ' +
+      'Chosen by the office per traveller — never auto-assigned. Absent / empty = no itinerary flight assigned.',
+  })
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  @MaxLength(400, { each: true })
+  @IsOptional()
+  assignedFlights?: string[];
+
   @ApiPropertyOptional({ type: () => BookingNightStayDto, description: 'Pre-night stay (block booking)' })
   @IsOptional()
   @ValidateNested()
@@ -331,6 +345,9 @@ export class CreateBookingFromItineraryDto {
   })
   @IsArray()
   @IsOptional()
+  // REQUIRED: with the global ValidationPipe's enableImplicitConversion, every object in an untyped `any[]` becomes an
+  // empty array — every day of a service-only booking (and all its flights / hotels) was lost without this.
+  @Type(() => Object)
   customDays?: any[];
 
   @ApiPropertyOptional({ description: 'Display title for a service-only booking, e.g. "Kathmandu Airport Transfer + City Guide". Defaults to "Service Booking" when omitted.' })

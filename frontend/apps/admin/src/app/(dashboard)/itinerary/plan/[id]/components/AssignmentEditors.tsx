@@ -1226,3 +1226,96 @@ export function TransportFlightFields({
     </div>
   );
 }
+// ─────────────────────────────────────────────────────────────────────────────
+// AirlineFlightFields — booking pages only (create / edit / amend), DOMESTIC flights.
+// Stored on the airline selection itself, so it saves with the day:
+//   flightNumber       "U4 601"      (or null)
+//   flightDate         "yyyy-MM-dd"  departure date (same name the transport items use)
+//   flightArrivalDate  "yyyy-MM-dd"  (or null)
+//   flightTime         "HH:mm" 24h   (or null)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface AirlineFlightPatch {
+  flightNumber?: string | null;
+  flightDate?: string | null;
+  flightArrivalDate?: string | null;
+  flightTime?: string | null;
+}
+
+export function AirlineFlightFields({
+  flightNumber,
+  flightDate,
+  flightArrivalDate,
+  flightTime,
+  onUpdate,
+}: AirlineFlightPatch & { onUpdate: (patch: AirlineFlightPatch) => void }) {
+  const { hh, mm } = splitFlightTime(flightTime);
+  const savedNumber = flightNumber ?? "";
+  const [numberDraft, setNumberDraft] = useState(savedNumber);
+  useEffect(() => {
+    setNumberDraft(savedNumber);
+  }, [savedNumber]);
+
+  const commitNumber = () => {
+    const next = numberDraft.trim().replace(/\s+/g, " ").toUpperCase();
+    setNumberDraft(next);
+    if (next !== savedNumber) onUpdate({ flightNumber: next || null });
+  };
+  const setHour = (v: string) => onUpdate({ flightTime: v ? `${v}:${mm || "00"}` : null });
+  const setMinute = (v: string) => onUpdate({ flightTime: v ? `${hh || "00"}:${v}` : null });
+  const arrivalBeforeDeparture = !!flightDate && !!flightArrivalDate && flightArrivalDate < flightDate;
+
+  const labelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 };
+  const captionStyle: React.CSSProperties = { fontSize: 10, fontWeight: 600, color: "#475569" };
+  const fieldStyle: React.CSSProperties = {
+    height: 30, padding: "0 8px", fontSize: 12, color: "#0F172A", background: "#fff",
+    border: "1px solid #CBD5E1", borderRadius: 7, outline: "none", boxSizing: "border-box", fontFamily: "inherit",
+  };
+
+  return (
+    <div style={{ marginTop: 8, padding: "10px 12px", background: "#F8FAFC", borderRadius: 10, border: "1px solid #E2E8F0" }}>
+      <div style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 8 }}>
+        Flight details
+      </div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <label style={labelStyle}>
+          <span style={captionStyle}>Flight number</span>
+          <input
+            value={numberDraft}
+            maxLength={20}
+            placeholder="e.g. U4 601"
+            onChange={(e) => setNumberDraft(e.target.value)}
+            onBlur={commitNumber}
+            onKeyDown={(e) => { if (e.key === "Enter") commitNumber(); }}
+            style={{ ...fieldStyle, width: 130 }}
+          />
+        </label>
+        <label style={labelStyle}>
+          <span style={captionStyle}>Departure date</span>
+          <input type="date" value={flightDate ?? ""} onChange={(e) => onUpdate({ flightDate: e.target.value || null })} style={{ ...fieldStyle, width: 150 }} />
+        </label>
+        <label style={labelStyle}>
+          <span style={captionStyle}>Arrival date</span>
+          <input type="date" value={flightArrivalDate ?? ""} onChange={(e) => onUpdate({ flightArrivalDate: e.target.value || null })} style={{ ...fieldStyle, width: 150 }} />
+        </label>
+        <div style={labelStyle}>
+          <span style={captionStyle}>Flight time (24h)</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <select aria-label="Flight time hour" value={hh} onChange={(e) => setHour(e.target.value)} style={{ ...fieldStyle, width: 62, cursor: "pointer" }}>
+              <option value="">HH</option>
+              {FLIGHT_HOURS.map((h) => <option key={h} value={h}>{h}</option>)}
+            </select>
+            <span style={{ fontWeight: 700, color: "#64748B" }}>:</span>
+            <select aria-label="Flight time minute" value={mm} onChange={(e) => setMinute(e.target.value)} style={{ ...fieldStyle, width: 62, cursor: "pointer" }}>
+              <option value="">MM</option>
+              {FLIGHT_MINUTES.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </div>
+        </div>
+      </div>
+      {arrivalBeforeDeparture && (
+        <div style={{ marginTop: 6, fontSize: 11, color: "#B91C1C" }}>The arrival date is before the departure date.</div>
+      )}
+    </div>
+  );
+}

@@ -381,3 +381,11 @@ export function buildRoomingListPdfForBooking(
   const model = buildGuestListModel(booking, tourLeader);
   return { filename: guestListPdfFileName('rooming', model), bytes: buildGuestListPdf('rooming', model) };
 }
+/** Builds the PDF for a booking — the same content as the Excel Guest Activity List (no Room Type / Room No.). */
+export function buildActivityListPdfForBooking(
+  booking: Booking,
+  tourLeader?: GuestListTourLeader | null,
+): { filename: string; bytes: Uint8Array } {
+  const model = buildGuestListModel(booking, tourLeader);
+  return { filename: guestListPdfFileName('activity', model), bytes: buildGuestListPdf('activity', model) };
+}

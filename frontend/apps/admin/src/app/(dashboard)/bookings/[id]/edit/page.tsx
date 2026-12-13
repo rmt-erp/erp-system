@@ -21,6 +21,7 @@ import { expandHotelPackageDays } from "@/lib/package-days";
 import type { PackageDayInfo } from "@/lib/package-days";
 import type { DisplayItem } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[itineraryId]/components/PaxDetailsForm";
+import { collectItineraryFlights, pruneAssignedFlights } from "@/lib/booking-pax-flights";
 import { PaxSizeField, PaxRemovalDialog } from "../../new/[itineraryId]/components/PaxRemoval";
 import { removePaxByIds, paxHasDetails } from "@/lib/booking-pax";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "../../new/[itineraryId]/components/RoomAssignmentSection";
@@ -664,6 +665,10 @@ function EditBookingPage() {
   // derived live from the Room Sharing section.
   const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
 
+  // The airline items of the working day list — each pax card lists them so the office can tick which flights that
+  // pax is on. A flight removed from its day simply stops being listed (and is dropped from the pax when saving).
+  const itineraryFlights = useMemo(() => collectItineraryFlights(plan.days), [plan.days]);
+
   // Pax size can be adjusted just like on the New Booking page — either down
   // or up past the itinerary's original group size. Resizing preserves
   // already-entered pax details for anyone still within the new size.
@@ -818,7 +823,7 @@ function EditBookingPage() {
     const dates = pl.departureDate && pl.returnDate ? { departureDate: pl.departureDate, returnDate: pl.returnDate } : {};
 
     // Stamp each pax's roomTypeId/roomTypeName from whichever room they're connected to.
-    const paxDetailsWithRooms = (L.paxList as BookingPaxDetail[]).map((pax) => {
+    const paxDetailsWithRooms = pruneAssignedFlights(L.paxList as BookingPaxDetail[], collectItineraryFlights(pl.days)).map((pax) => {
       const room = (L.rooms as BookingRoomAssignment[]).find((r) => r.paxIds.includes(pax.id));
       return { ...pax, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
     });
@@ -1679,7 +1684,7 @@ function EditBookingPage() {
                     title="Pax Details"
                     subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · adjust Pax Size above to add or remove travellers`}
                   />
-                  <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
+                  <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} itineraryFlights={itineraryFlights} />
                   {pendingPaxSize !== null && pendingPaxSize < paxList.length && (
                     <PaxRemovalDialog
                       paxList={paxList}
@@ -1916,6 +1921,7 @@ function EditBookingPage() {
                               onActivate={() => setActiveUid(uid)}
                               onUpdateDay={handleUpdateDay}
                               onReorderDay={handleReorderDay}
+                              bookingFlightFields
                               vehicleTypes={vehicleTypes}
                               guideRoles={guideRoles}
                               gitFitType={gitFitType}

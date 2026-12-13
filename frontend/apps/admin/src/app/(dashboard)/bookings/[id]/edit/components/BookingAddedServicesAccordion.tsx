@@ -566,6 +566,7 @@ export function BookingAddedServicesAccordion({
               )}
             </div>
             <DayAccordion
+              bookingFlightFields
               day={labeledDay}
               itinerary={syntheticItinerary}
               isOpen={!!openDays[dayNumber]}

@@ -22,6 +22,10 @@ export class EmailLogQueryDto {
   @IsUUID() @IsOptional()
   itineraryId?: string;
 
+  @ApiPropertyOptional({ description: 'Only the emails sent from this booking' })
+  @IsUUID() @IsOptional()
+  bookingId?: string;
+
   @ApiPropertyOptional({ enum: ['b2c_customer', 'b2b_agent', 'other'], description: 'Filter to B2B agent sends vs B2C customer/lead sends' })
   @IsString() @IsOptional()
   recipientType?: 'b2c_customer' | 'b2b_agent' | 'other';
@@ -37,6 +41,14 @@ export class EmailLogQueryDto {
   @ApiPropertyOptional()
   @IsUUID() @IsOptional()
   agentId?: string;
+
+  @ApiPropertyOptional({ description: 'Department filter: stay, transport, flight, guide, suppliers, itinerary, agent, customer, vendor, other' })
+  @IsString() @IsOptional()
+  department?: string;
+
+  @ApiPropertyOptional({ description: 'Super admin only — narrow to the emails one user sent. Ignored for everyone else (they only ever see their own).' })
+  @IsUUID() @IsOptional()
+  sentByUserId?: string;
 
   @ApiPropertyOptional()
   @IsString() @IsOptional()

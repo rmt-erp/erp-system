@@ -6,10 +6,10 @@ import { promises as fsp } from 'fs';
 import { join, resolve, sep } from 'path';
 import { User, hasAdminTierRole } from '@app/auth';
 import { Booking } from '../entities/booking.entity';
-import { BookingTicketing, TicketingSectorClass } from '../entities/booking-ticketing.entity';
+import { BookingTicketing, TicketFileMeta, TicketingSectorClass } from '../entities/booking-ticketing.entity';
 import { BookingSupplierStatus, SupplierType } from '../entities/booking-supplier-status.entity';
 import { Department } from '../../departments/entities/department.entity';
-import { Vendor } from '../../vendors/entities/vendor.entity';
+import { Vendor, VendorPartnerGroup } from '../../vendors/entities/vendor.entity';
 import { Quotation } from '../../crm/entities/quotation.entity';
 import { MailService } from '../../mail/services/mail.service';
 import { EmailLogService } from '../../mail/services/email-log.service';
@@ -25,6 +25,8 @@ import { BookingSectionTaskAccessService } from './booking-section-task-access.s
 import { BookingTablePermissionService } from './booking-table-permission.service';
 import { collectAirlineLines, isEmailedSectorClass, type TicketingAirlineLine } from '../utils/ticketing-sector.util';
 import { daysBetween } from '../utils/vendor-final-due.util';
+import { airlineRmtPrice, type AirlineRmt } from '../utils/airline-rmt.util';
+import { Service } from '../../services/entities/service.entity';
 import { styleBareTables } from '../booking-vendor-email.templates';
 import {
   TICKETING_EMAIL_TEMPLATE_NAME,
@@ -45,6 +47,9 @@ const UPLOAD_ROOT = join(process.cwd(), 'uploads');
 const TICKET_SUBDIR = 'booking-tickets';
 /** Largest ticket file accepted. */
 export const TICKET_MAX_BYTES = 10 * 1024 * 1024;
+/** Most ticket files one flight line can hold, and most accepted in a single upload. */
+export const TICKET_MAX_FILES_PER_LINE = 20;
+export const TICKET_MAX_FILES_PER_UPLOAD = 10;
 /** Accepted ticket file types → the extension the file is stored with (never taken from the client's file name). */
 export const TICKET_MIME_EXT: Record<string, string> = {
   'application/pdf': '.pdf',
@@ -82,6 +87,16 @@ export const kathmanduDay = (d: Date | string): string =>
 /** Whole calendar days from today to the time limit, Kathmandu time. Negative = already past. */
 export const daysToTtl = (ttl: Date | string, now = new Date()): number => daysBetween(kathmanduDay(now), kathmanduDay(ttl));
 
+/**
+ * Flight statuses (set in the Itinerary table's Flight "Booking Status" column) that stop the ticketing time limit:
+ * once the flight is Confirmed or Issued there is nothing left to ticket, so no timer, no reminder, no dashboard alert.
+ */
+export const TTL_STOPPING_FLIGHT_STATUSES: readonly string[] = ['confirmed', 'issued'];
+
+/** Does this flight status stop the ticketing time-limit timer? */
+export const flightStatusStopsTtl = (status: string | null | undefined): boolean =>
+  !!status && TTL_STOPPING_FLIGHT_STATUSES.includes(status);
+
 export type TicketingStatus = 'not_started' | 'pnr_added' | 'emailed' | 'ticketed';
 
 export interface TicketingLineView {
@@ -113,18 +128,57 @@ export interface TicketingLineView {
   status: TicketingStatus;
   updatedByName: string | null;
   updatedAt: string | null;
-  /** True once Ticketing has uploaded the issued ticket file for this line. */
+  /** True once at least one issued ticket file has been uploaded for this line. */
   hasTicket: boolean;
+  /** Every uploaded ticket of this line, oldest first. */
+  ticketFiles: TicketFileView[];
+  /** Latest file's details (kept for older clients). */
   ticketFileName: string | null;
   ticketFileSize: number | null;
   ticketUploadedAt: string | null;
   ticketUploadedByName: string | null;
+  /**
+   * The flight's booking status as shown in the Itinerary table's Flight band (confirmed / issued / cancelled /
+   * wait_listed / not_available / pending), or null when none is set. Only filled by list().
+   */
+  flightStatus: string | null;
+  /**
+   * True when the time-limit timer is stopped: the flight is Confirmed / Issued in the Itinerary table (or, on older
+   * records, was marked ticketed by hand). Only filled by list().
+   */
+  ttlStopped: boolean;
   /** Arrival / Departure details typed in by the Sales department (flight number + 24-hour "HH:mm" time). */
   arrivalFlightNumber: string | null;
   arrivalTime: string | null;
   departureFlightNumber: string | null;
   departureTime: string | null;
+  /** RMT price of this airline sector (reference only, never stored). Only filled by list(). */
+  rmt?: AirlineRmt | null;
+  /** Why there is no RMT price. Only filled by list(). */
+  rmtNote?: string | null;
+  /** Partner group the airline service belongs to (none for International / Charter). Only filled by list(). */
+  partnerGroupName?: string | null;
+  /** local | foreigner | international | charter. Only filled by list(). */
+  airlineType?: string | null;
 }
+
+export interface TicketFileView {
+  id: string;
+  name: string;
+  mime: string;
+  size: number | null;
+  uploadedAt: string | null;
+  uploadedByName: string | null;
+}
+
+const toFileView = (f: TicketFileMeta): TicketFileView => ({
+  id: f.id,
+  name: f.name || 'ticket',
+  mime: f.mime,
+  size: f.size ?? null,
+  uploadedAt: f.uploadedAt ?? null,
+  uploadedByName: f.uploadedByName ?? null,
+});
 
 export interface TicketingAirlineInfo {
   airlineId: string;
@@ -159,6 +213,10 @@ export interface TicketingLineState {
   emailSentAt: string | null;
   ticketedAt: string | null;
   status: TicketingStatus;
+  /** The flight's booking status from the Itinerary table's Flight column (null when none is set). */
+  flightStatus: string | null;
+  /** The time-limit timer is stopped (flight Confirmed / Issued, or marked ticketed by hand). */
+  ttlStopped: boolean;
 }
 
 @Injectable()
@@ -242,11 +300,14 @@ export class BookingTicketingService {
       status: 'not_started',
       updatedByName: rec?.updatedByName ?? null,
       updatedAt: rec?.updatedAt ? new Date(rec.updatedAt).toISOString() : null,
-      hasTicket: !!rec?.ticketFilePath,
-      ticketFileName: rec?.ticketFilePath ? (rec.ticketFileName ?? 'ticket') : null,
-      ticketFileSize: rec?.ticketFilePath ? (rec.ticketFileSize ?? null) : null,
-      ticketUploadedAt: rec?.ticketFilePath && rec.ticketUploadedAt ? new Date(rec.ticketUploadedAt).toISOString() : null,
-      ticketUploadedByName: rec?.ticketFilePath ? (rec.ticketUploadedByName ?? null) : null,
+      hasTicket: (rec?.ticketFiles?.length ?? 0) > 0,
+      ticketFiles: (rec?.ticketFiles ?? []).map(toFileView),
+      ticketFileName: rec?.ticketFiles?.length ? rec.ticketFiles[rec.ticketFiles.length - 1].name : null,
+      ticketFileSize: rec?.ticketFiles?.length ? (rec.ticketFiles[rec.ticketFiles.length - 1].size ?? null) : null,
+      ticketUploadedAt: rec?.ticketFiles?.length ? (rec.ticketFiles[rec.ticketFiles.length - 1].uploadedAt ?? null) : null,
+      ticketUploadedByName: rec?.ticketFiles?.length ? (rec.ticketFiles[rec.ticketFiles.length - 1].uploadedByName ?? null) : null,
+      flightStatus: null,
+      ttlStopped: !!rec?.ticketedAt,
       arrivalFlightNumber: rec?.arrivalFlightNumber ?? null,
       arrivalTime: rec?.arrivalTime ?? null,
       departureFlightNumber: rec?.departureFlightNumber ?? null,
@@ -285,7 +346,106 @@ export class BookingTicketingService {
     const recs = lines.length ? await this.repo.find({ where: { bookingId: booking.id } }) : [];
     const byKey = new Map(recs.map((r) => [r.lineKey, r]));
     const now = new Date();
-    return { canEdit: this.mayWork(ctx), lines: lines.map((l) => this.toView(l, byKey.get(l.lineKey) ?? null, now)) };
+    const views = lines.map((l) => this.toView(l, byKey.get(l.lineKey) ?? null, now));
+    if (views.length) await this.attachFlightStatus(booking, views);
+    if (views.length) await this.attachServiceInfo(lines, views);
+    return { canEdit: this.mayWork(ctx), lines: views };
+  }
+
+  /**
+   * The flight status of every given flight line, exactly as the Itinerary table's Flight "Booking Status" column
+   * shows it (mirrors `flightStatusOf` in BookingItineraryTable.tsx): a Confirmed / Cancelled itinerary row wins, then
+   * the row's own status on the booking (Issued, Waitlisted, Not available, Pending), then the booking's overall status.
+   *
+   * `keysByBooking` maps a booking id to the line keys ("<day>:<index>") to resolve. The result is keyed
+   * `<bookingId>|<lineKey>`; a line with no status is null. Best effort — a failure leaves the statuses empty.
+   */
+  async flightStatusMap(
+    bookings: Pick<Booking, 'id' | 'status' | 'lineStatuses'>[],
+    keysByBooking: Map<string, string[]>,
+  ): Promise<Map<string, string | null>> {
+    const out = new Map<string, string | null>();
+    if (bookings.length === 0) return out;
+    let rows: BookingSupplierStatus[] = [];
+    try {
+      rows = await this.supplierRepo.find({
+        where: { bookingId: In(bookings.map((b) => b.id)), supplierType: SupplierType.FLIGHT },
+        order: { createdAt: 'ASC', id: 'ASC' },
+      });
+    } catch (err) {
+      this.logger.warn(`Could not read flight statuses: ${(err as Error).message}`);
+    }
+    const byBookingDay = new Map<string, BookingSupplierStatus[]>();
+    rows.forEach((r) => {
+      const k = `${r.bookingId}|${Number(r.dayNumber)}`;
+      byBookingDay.set(k, [...(byBookingDay.get(k) ?? []), r]);
+    });
+    const known = ['confirmed', 'issued', 'wait_listed', 'cancelled', 'not_available'];
+    for (const b of bookings) {
+      const bookingStatus = String((b as any).status ?? '');
+      for (const lineKey of keysByBooking.get(b.id) ?? []) {
+        const [day, idx] = lineKey.split(':');
+        const index = Number(idx);
+        const sup = byBookingDay.get(`${b.id}|${Number(day)}`)?.[index];
+        const stored = (b.lineStatuses ?? {})[`TICKETING:${Number(day)}:${index}`];
+        let status: string | null = null;
+        if (sup?.status === 'confirmed') status = 'confirmed';
+        else if (sup?.status === 'cancelled') status = 'cancelled';
+        else if (stored === 'pending') status = 'pending';
+        else if (stored && known.includes(stored)) status = stored;
+        else if (['confirmed', 'partially_paid', 'fully_paid', 'in_progress', 'completed'].includes(bookingStatus)) status = 'confirmed';
+        else if (bookingStatus === 'cancelled') status = 'cancelled';
+        out.set(`${b.id}|${lineKey}`, status);
+      }
+    }
+    return out;
+  }
+
+  /** Fill `flightStatus` (and `ttlStopped`) of one booking's views. Best effort — a failure leaves the status empty. */
+  private async attachFlightStatus(booking: Booking, views: TicketingLineView[]): Promise<void> {
+    const map = await this.flightStatusMap([booking], new Map([[booking.id, views.map((v) => v.lineKey)]]));
+    for (const v of views) {
+      v.flightStatus = map.get(`${booking.id}|${v.lineKey}`) ?? null;
+      v.ttlStopped = !!v.ticketedAt || flightStatusStopsTtl(v.flightStatus);
+    }
+  }
+
+  /**
+   * Fill the RMT price and the partner group from the airline service each line was picked from. Best effort — a
+   * failure only leaves them empty and never blocks the ticketing screen. `views` is in the same order as `lines`.
+   */
+  private async attachServiceInfo(lines: TicketingAirlineLine[], views: TicketingLineView[]): Promise<void> {
+    const isUuid = (v: string | null): v is string => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+    try {
+      const ids = [...new Set(lines.map((l) => l.serviceId).filter(isUuid))];
+      const services = ids.length
+        ? await this.repo.manager.getRepository(Service).find({ where: { id: In(ids) }, select: { id: true, airlineV2: true, partnerGroupId: true, partnerGroupName: true }, loadEagerRelations: false })
+        : [];
+      const byId = new Map(services.map((s) => [s.id, s]));
+      const today = kathmanduDay(new Date());
+      // The group's current name (it may have been renamed since the airline was saved).
+      const groupIds = [...new Set(services.map((s) => s.partnerGroupId).filter(isUuid))];
+      const groups = groupIds.length
+        ? await this.repo.manager.getRepository(VendorPartnerGroup).find({ where: { id: In(groupIds) }, select: { id: true, name: true }, loadEagerRelations: false })
+        : [];
+      const groupName = new Map(groups.map((g) => [g.id, g.name]));
+      views.forEach((v, i) => {
+        const line = lines[i];
+        const service = line.serviceId ? byId.get(line.serviceId) : undefined;
+        const found = airlineRmtPrice(service?.airlineV2, line.sectorId, line.sectorName, line.travelDate ?? today);
+        v.rmt = found.rmt;
+        v.rmtNote = found.note;
+        const type = service?.airlineV2?.airlineType ?? line.airlineType ?? null;
+        v.airlineType = type;
+        // International / Charter have no partner group — the type alone identifies them.
+        v.partnerGroupName =
+          type === 'international' || type === 'charter'
+            ? null
+            : (service?.partnerGroupId ? groupName.get(service.partnerGroupId) : null) ?? service?.partnerGroupName ?? null;
+      });
+    } catch (err) {
+      this.logger.warn(`Could not work out the RMT prices: ${(err as Error).message}`);
+    }
   }
 
   /** One small summary per booking for the All Bookings list and the dashboard. */
@@ -293,17 +453,26 @@ export class BookingTicketingService {
     const ids = [...new Set(bookingIds)].slice(0, 200);
     if (ids.length === 0) return [];
     const [bookings, recs] = await Promise.all([
-      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate'] }),
+      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate', 'status', 'lineStatuses'] }),
       this.repo.find({ where: { bookingId: In(ids) } }),
     ]);
     const now = new Date();
-    return bookings.map((b) => {
+    const perBooking = bookings.map((b) => {
       const lines = collectAirlineLines(b);
       const byKey = new Map(recs.filter((r) => r.bookingId === b.id).map((r) => [r.lineKey, r]));
-      const views = lines.map((l) => this.toView(l, byKey.get(l.lineKey) ?? null, now));
-      const open = views.filter((v) => v.ticketingTimeLimit && !v.ticketedAt).sort((a, c) => a.ticketingTimeLimit!.localeCompare(c.ticketingTimeLimit!));
+      return { b, views: lines.map((l) => this.toView(l, byKey.get(l.lineKey) ?? null, now)) };
+    });
+    const flightStatuses = await this.flightStatusMap(bookings, new Map(perBooking.map(({ b, views }) => [b.id, views.map((v) => v.lineKey)])));
+    return perBooking.map(({ b, views }) => {
+      views.forEach((v) => {
+        v.flightStatus = flightStatuses.get(`${b.id}|${v.lineKey}`) ?? null;
+        v.ttlStopped = !!v.ticketedAt || flightStatusStopsTtl(v.flightStatus);
+      });
+      // A flight whose status is Confirmed / Issued has its timer stopped, so it never counts as an open time limit.
+      const open = views.filter((v) => v.ticketingTimeLimit && !v.ttlStopped).sort((a, c) => a.ticketingTimeLimit!.localeCompare(c.ticketingTimeLimit!));
       const emailLines = views.filter((v) => v.requiresEmail);
-      const ticketed = views.filter((v) => v.ticketedAt).length;
+      // "Ticketed" = ticket issued: marked ticketed by hand (older records) or the flight's status is Issued.
+      const ticketed = views.filter((v) => v.ticketedAt || v.flightStatus === 'issued').length;
       const emailsSent = emailLines.filter((v) => v.emailSentAt).length;
       const withPnr = views.filter((v) => v.pnr).length;
       const status: TicketingStatus =
@@ -331,15 +500,18 @@ export class BookingTicketingService {
     const ids = [...new Set(bookingIds)].slice(0, 300);
     if (ids.length === 0) return [];
     const [bookings, recs] = await Promise.all([
-      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate'] }),
+      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate', 'status', 'lineStatuses'] }),
       this.repo.find({ where: { bookingId: In(ids) } }),
     ]);
     const now = new Date();
+    const perBooking = bookings.map((b) => ({ b, lines: collectAirlineLines(b) }));
+    const flightStatuses = await this.flightStatusMap(bookings, new Map(perBooking.map(({ b, lines }) => [b.id, lines.map((l) => l.lineKey)])));
     const out: TicketingLineState[] = [];
-    for (const b of bookings) {
+    for (const { b, lines } of perBooking) {
       const byKey = new Map(recs.filter((r) => r.bookingId === b.id).map((r) => [r.lineKey, r]));
-      for (const l of collectAirlineLines(b)) {
+      for (const l of lines) {
         const v = this.toView(l, byKey.get(l.lineKey) ?? null, now);
+        const flightStatus = flightStatuses.get(`${b.id}|${v.lineKey}`) ?? null;
         out.push({
           bookingId: b.id,
           lineKey: v.lineKey,
@@ -351,6 +523,8 @@ export class BookingTicketingService {
           emailSentAt: v.emailSentAt,
           ticketedAt: v.ticketedAt,
           status: v.status,
+          flightStatus,
+          ttlStopped: !!v.ticketedAt || flightStatusStopsTtl(flightStatus),
         });
       }
     }
@@ -515,23 +689,32 @@ export class BookingTicketingService {
     await fsp.unlink(abs).catch(() => undefined); // best effort — a missing file is not an error
   }
 
-  async uploadTicket(
+  /** Upload one or more ticket files to a flight line. All files are validated first; nothing is saved if any is bad. */
+  async uploadTickets(
     booking: Booking,
     lineKey: string,
-    file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number } | undefined,
+    files: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number }[] | undefined,
     user?: RequestUser | null,
   ): Promise<TicketingLineView> {
     await this.assertMayEditLine(booking, user);
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');
 
-    if (!file?.buffer?.length) throw new BadRequestException('No file received');
-    if (file.buffer.length > TICKET_MAX_BYTES) throw new BadRequestException('The ticket file is too large (max 10 MB)');
-    const mime = (file.mimetype ?? '').toLowerCase();
-    const ext = TICKET_MIME_EXT[mime];
-    if (!ext || !matchesSignature(mime, file.buffer)) {
-      throw new BadRequestException('Upload the ticket as a PDF, JPG, PNG or WEBP file');
+    if (!files?.length) throw new BadRequestException('No file received');
+    if (files.length > TICKET_MAX_FILES_PER_UPLOAD) {
+      throw new BadRequestException(`Upload at most ${TICKET_MAX_FILES_PER_UPLOAD} files at a time`);
     }
+    const checked = files.map((file) => {
+      const label = (file.originalname ?? 'file').slice(0, 80);
+      if (!file?.buffer?.length) throw new BadRequestException(`"${label}" is empty`);
+      if (file.buffer.length > TICKET_MAX_BYTES) throw new BadRequestException(`"${label}" is too large (max 10 MB)`);
+      const mime = (file.mimetype ?? '').toLowerCase();
+      const ext = TICKET_MIME_EXT[mime];
+      if (!ext || !matchesSignature(mime, file.buffer)) {
+        throw new BadRequestException(`"${label}" must be a PDF, JPG, PNG or WEBP file`);
+      }
+      return { file, mime, ext };
+    });
 
     let rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });
     if (!rec) {
@@ -548,63 +731,67 @@ export class BookingTicketingService {
         fareCurrency: 'USD',
       });
     }
-    const previousPath = rec.ticketFilePath;
+    const existing = rec.ticketFiles ?? [];
+    if (existing.length + checked.length > TICKET_MAX_FILES_PER_LINE) {
+      throw new BadRequestException(`A flight can hold at most ${TICKET_MAX_FILES_PER_LINE} ticket files`);
+    }
 
     await fsp.mkdir(join(UPLOAD_ROOT, TICKET_SUBDIR), { recursive: true });
-    // Random, unguessable name — the client's own file name is only kept for display / the downloaded copy.
-    const relPath = `${TICKET_SUBDIR}/${randomUUID()}${ext}`;
-    await fsp.writeFile(join(UPLOAD_ROOT, relPath), file.buffer);
-
-    const originalName = (file.originalname ?? '').replace(/[\r\n\\/]+/g, ' ').trim().slice(0, 200);
-    rec.ticketFilePath = relPath;
-    rec.ticketFileName = originalName || `ticket${ext}`;
-    rec.ticketFileMime = mime;
-    rec.ticketFileSize = file.buffer.length;
-    rec.ticketUploadedAt = new Date();
-    rec.ticketUploadedByName = fullName(user);
-    rec.updatedById = user?.id ?? null;
-    rec.updatedByName = fullName(user);
-
-    let saved: BookingTicketing;
+    const now = new Date().toISOString();
+    const added: TicketFileMeta[] = [];
     try {
-      saved = await this.repo.save(rec);
+      for (const { file, mime, ext } of checked) {
+        // Random, unguessable name — the client's own file name is only kept for display / the downloaded copy.
+        const relPath = `${TICKET_SUBDIR}/${randomUUID()}${ext}`;
+        await fsp.writeFile(join(UPLOAD_ROOT, relPath), file.buffer!);
+        const originalName = (file.originalname ?? '').replace(/[\r\n\\/]+/g, ' ').trim().slice(0, 200);
+        added.push({
+          id: randomUUID(),
+          path: relPath,
+          name: originalName || `ticket${ext}`,
+          mime,
+          size: file.buffer!.length,
+          uploadedAt: now,
+          uploadedByName: fullName(user),
+        });
+      }
+      rec.ticketFiles = [...existing, ...added];
+      rec.updatedById = user?.id ?? null;
+      rec.updatedByName = fullName(user);
+      const saved = await this.repo.save(rec);
+      return this.toView(line, saved);
     } catch (err) {
-      await this.deleteTicketFile(relPath); // do not leave an orphan file behind
+      for (const f of added) await this.deleteTicketFile(f.path); // do not leave orphan files behind
       throw err;
     }
-    await this.deleteTicketFile(previousPath); // replaced — the old copy is no longer needed
-    return this.toView(line, saved);
   }
 
-  async removeTicket(booking: Booking, lineKey: string, user?: RequestUser | null): Promise<TicketingLineView> {
+  /** Remove ONE uploaded ticket file of a line. */
+  async removeTicket(booking: Booking, lineKey: string, fileId: string, user?: RequestUser | null): Promise<TicketingLineView> {
     await this.assertMayEditLine(booking, user);
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');
     const rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });
-    if (!rec?.ticketFilePath) throw new NotFoundException('No ticket has been uploaded for this flight');
+    const target = rec?.ticketFiles?.find((f) => f.id === fileId);
+    if (!rec || !target) throw new NotFoundException('That ticket file was not found');
 
-    const oldPath = rec.ticketFilePath;
-    rec.ticketFilePath = null;
-    rec.ticketFileName = null;
-    rec.ticketFileMime = null;
-    rec.ticketFileSize = null;
-    rec.ticketUploadedAt = null;
-    rec.ticketUploadedByName = null;
+    rec.ticketFiles = rec.ticketFiles.filter((f) => f.id !== fileId);
     rec.updatedById = user?.id ?? null;
     rec.updatedByName = fullName(user);
     const saved = await this.repo.save(rec);
-    await this.deleteTicketFile(oldPath);
+    await this.deleteTicketFile(target.path);
     return this.toView(line, saved);
   }
 
-  /** Where the uploaded ticket of a line is on disk, for the download route. The caller has already proven access to the booking. */
-  async getTicketFile(booking: Booking, lineKey: string): Promise<{ absPath: string; fileName: string; mime: string }> {
+  /** Where ONE uploaded ticket is on disk, for the download / view route. The caller has already proven access to the booking. */
+  async getTicketFile(booking: Booking, lineKey: string, fileId: string): Promise<{ absPath: string; fileName: string; mime: string }> {
     const rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });
-    const abs = rec?.ticketFilePath ? this.ticketAbsPath(rec.ticketFilePath) : null;
-    if (!rec || !abs) throw new NotFoundException('No ticket has been uploaded for this flight');
+    const meta = rec?.ticketFiles?.find((f) => f.id === fileId);
+    const abs = meta ? this.ticketAbsPath(meta.path) : null;
+    if (!meta || !abs) throw new NotFoundException('That ticket file was not found');
     const exists = await fsp.stat(abs).then((st) => st.isFile()).catch(() => false);
     if (!exists) throw new NotFoundException('The ticket file is no longer available — ask Ticketing to upload it again');
-    return { absPath: abs, fileName: rec.ticketFileName || 'ticket', mime: rec.ticketFileMime || 'application/octet-stream' };
+    return { absPath: abs, fileName: meta.name || 'ticket', mime: meta.mime || 'application/octet-stream' };
   }
 
   // ── The airline email ───────────────────────────────────────────────────
@@ -743,6 +930,8 @@ export class BookingTicketingService {
 
     const logBase = {
       sourceType: 'booking_ticketing',
+      bookingId: booking.id,
+      department: 'flight',
       sourceTitle: `${booking.bookingNumber} · ${airlineName} · Ticketing`,
       templateId: null,
       templateName: TICKETING_EMAIL_TEMPLATE_NAME,

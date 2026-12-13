@@ -90,7 +90,7 @@ export const navLinks: NavLink[] = [
       },
       {
         id: "itinerary-sent-email",
-        name: "Sent Emails",
+        name: "Email Logs",
         href: "/itinerary/sent-email",
         requiredPermission: "itinerary.view",
       },

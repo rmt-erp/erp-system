@@ -69,6 +69,11 @@ export interface BookingPaxDetail {
     departureFlightTime?: string | null;
     /** This pax's DEPARTURE flight number. Optional. */
     departureFlightNumber?: string | null;
+    /**
+     * Keys of the itinerary airline items (flights on the day accordion) this pax is travelling on. Picked by the
+     * office per pax, never auto-assigned. Optional — absent on older bookings and when no flight is assigned.
+     */
+    assignedFlights?: string[];
     /** Room type UUID this pax is booked into, selected from inventory. */
     roomTypeId: string | null;
     /** Room type display name, sent alongside roomTypeId. */

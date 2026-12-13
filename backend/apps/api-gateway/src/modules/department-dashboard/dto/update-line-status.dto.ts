@@ -1,8 +1,11 @@
 import { IsIn, IsString, Matches, MaxLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
-/** The only statuses a single dashboard row can be set to. */
-export const DASHBOARD_LINE_STATUSES = ['confirmed', 'cancelled', 'not_available', 'wait_listed'] as const;
+/**
+ * The only statuses a single dashboard row can be set to. 'issued' is for flights (ticket issued) — the Itinerary
+ * table's Flight "Booking Status" dropdown offers it, so it has to be accepted here too.
+ */
+export const DASHBOARD_LINE_STATUSES = ['confirmed', 'cancelled', 'not_available', 'wait_listed', 'issued'] as const;
 export type DashboardLineStatus = (typeof DASHBOARD_LINE_STATUSES)[number];
 
 /**

@@ -9,6 +9,7 @@ import { Booking } from '@/lib/api/bookingApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
 import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
 import { ExtraSalesItinerary, useBookingExtraSales } from './ExtraSalesItinerary';
+import { ExtraSaleOwnAmendControl } from './ExtraSaleAmendControl';
 import { isBookingLocked } from '@/lib/booking-lock';
 import { additionalKindOfDay } from '@/lib/booking-additional';
 import { useItineraryAccess } from '@/hooks/use-itinerary-access';
@@ -228,6 +229,8 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
           paxDetails={booking.paxDetails ?? []}
           // "Email vendor" on the Stay band is for the main itinerary only.
           hideStayVendorEmail={shownDays.length > 0 && shownDays.every((d: any) => additionalKindOfDay(d) !== null)}
+          // On an extra sale's own booking page, its amend control sits next to Re-sync (nothing shows on ordinary bookings).
+          toolbarExtra={!readOnly && !limitedView && activeTab === 'main' ? <ExtraSaleOwnAmendControl bookingId={booking.id} /> : undefined}
         />
         )}
       </div>

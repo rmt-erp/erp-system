@@ -23,6 +23,9 @@ export type ExtraSalePriceBasis = 'per_person' | 'total';
 /** Where an extra sale stands with the Super Admin. */
 export type ExtraSaleApprovalStatus = 'pending' | 'approved' | 'declined';
 
+/** The Payment Status column of the Extra Sales table (null / missing = not set yet). */
+export type ExtraSalePaymentStatus = 'confirmed' | 'cancelled';
+
 /** The list's status filter. 'all' = approved + pending (declined ones only show under 'declined'). */
 export type ExtraSaleStatusFilter = 'all' | ExtraSaleApprovalStatus;
 
@@ -72,6 +75,8 @@ export interface ExtraSale {
   commissionPayableDate?: string | null;
   commissionTourLeader?: string | null;
   status: string;
+  /** Payment Status column — set from the table's dropdown. */
+  paymentStatus?: ExtraSalePaymentStatus | null;
   /** pending → approved | declined, decided by the Super Admin. */
   approvalStatus?: ExtraSaleApprovalStatus;
   declinedAt?: string | null;
@@ -216,6 +221,9 @@ export const extraSalesApi = {
   /** "Decline" — Super Admin only. Hides the extra sale from the main list and closes its verification task. */
   decline: (id: string, reason?: string) =>
     apiClient.post<ExtraSale>(`/extra-sales/${id}/decline`, { reason: reason?.trim() || undefined }).then((r) => r.data),
+  /** Sales department / Super Admin — set the Payment Status (confirmed / cancelled). */
+  setPaymentStatus: (id: string, status: ExtraSalePaymentStatus) =>
+    apiClient.patch<ExtraSale>(`/extra-sales/${id}/payment-status`, { status }).then((r) => r.data),
   /** Where to open an extra sale (creates the booking page of an older extra sale the first time). */
   open: (id: string) => apiClient.post<ExtraSaleOpenTarget>(`/extra-sales/${id}/open`).then((r) => r.data),
 };

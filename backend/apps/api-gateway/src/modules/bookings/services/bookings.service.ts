@@ -28,6 +28,8 @@ import type { AiRephraseMode, AiTone } from '../../itinerary/services/itinerary-
 import { BookingOperationAccessService } from './booking-operation-access.service';
 import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
 import { MailService } from '../../mail/services/mail.service';
+import { EmailLogService } from '../../mail/services/email-log.service';
+import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
 import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
@@ -49,6 +51,17 @@ export const LOCKED_BOOKING_STATUSES: readonly BookingStatus[] = [
   BookingStatus.IN_PROGRESS,
   BookingStatus.COMPLETED,
 ];
+
+/** The rooms sent with a new booking, as stored in Booking.roomAssignments (a block booking has none). */
+function roomAssignmentsOf(dto: CreateBookingFromItineraryDto) {
+  if (dto.bookingType === 'block') return [];
+  return (dto.roomAssignments ?? []).map((r, i) => ({
+    id: r.id ?? `room-${i + 1}`,
+    roomTypeId: r.roomTypeId ?? null,
+    roomTypeName: r.roomTypeName ?? null,
+    paxIds: Array.isArray(r.paxIds) ? r.paxIds : [],
+  }));
+}
 
 @Injectable()
 export class BookingsService {
@@ -73,6 +86,7 @@ export class BookingsService {
     private readonly agentTeamAccess: BookingAgentTeamAccessService,
     // The booking PDF page's engine — renders through the same ItineraryPdfService as the itinerary PDF page.
     private readonly itineraryPdf: BookingItineraryPdfService,
+    private readonly emailLogService: EmailLogService,
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
@@ -901,6 +915,8 @@ export class BookingsService {
       originalItineraryIds: itineraryIds,
       departureDate: dto.departureDate,
       returnDate: dto.returnDate,
+      // Flights / hotels / transport … added on the Review step must be part of the itinerary, not only of addedItems.
+      includeAddedItems: true,
     });
     const storedDays = nights.status === 'converted' ? nights.days : combinedDays;
     const storedAddedItems = nights.status === 'converted' ? nights.addedItems : dto.addedItems ?? {};
@@ -967,12 +983,15 @@ export class BookingsService {
           departureFlightDate: p.departureFlightDate ?? null,
           departureFlightTime: p.departureFlightTime ?? null,
           departureFlightNumber: p.departureFlightNumber ?? null,
+          // Only present when the office assigned at least one itinerary flight, so every other pax keeps its old shape.
+          ...(Array.isArray(p.assignedFlights) && p.assignedFlights.length
+            ? { assignedFlights: Array.from(new Set(p.assignedFlights.map((k) => String(k).trim()).filter(Boolean))) }
+            : {}),
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
-        // Room assignment is now captured per-pax above; kept as an empty array
-        // here for backward compatibility with the existing jsonb column.
-        roomAssignments: [],
+        // The room sharing picked on the New Booking page. The itinerary's Stay → No. of Rooms reads it.
+        roomAssignments: roomAssignmentsOf(dto),
         costing,
         // Fixed reference point for the Original vs Updated comparison on
         // the Edit page — the costing exactly as first created, before any
@@ -1128,10 +1147,15 @@ export class BookingsService {
           departureFlightDate: p.departureFlightDate ?? null,
           departureFlightTime: p.departureFlightTime ?? null,
           departureFlightNumber: p.departureFlightNumber ?? null,
+          // Only present when the office assigned at least one itinerary flight, so every other pax keeps its old shape.
+          ...(Array.isArray(p.assignedFlights) && p.assignedFlights.length
+            ? { assignedFlights: Array.from(new Set(p.assignedFlights.map((k) => String(k).trim()).filter(Boolean))) }
+            : {}),
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
-        roomAssignments: [],
+        // The room sharing picked on the New Booking page. The itinerary's Stay → No. of Rooms reads it.
+        roomAssignments: roomAssignmentsOf(dto),
         costing,
         // Fixed reference point for the Original vs Updated comparison on
         // the Edit page — the costing exactly as first created, before any
@@ -1957,22 +1981,51 @@ export class BookingsService {
     const signature = await this.signatureService.prepareForSend(currentUser?.id, dto.includeSignature);
     const bodyHtml = signature ? signature.appendTo(baseBodyHtml) : baseBodyHtml;
 
-    await this.mailService.send({
+    const pdfFilename = `${booking.bookingNumber || 'block-booking'}-itinerary.pdf`;
+    const logBase = {
+      sourceType: 'booking_customer',
+      bookingId: booking.id,
+      department: 'customer',
+      sourceTitle: `${booking.bookingNumber || 'Booking'} · ${booking.customerName ?? 'Customer'} · Itinerary PDF`,
+      design: 'classic',
       to: dto.toEmails,
-      cc: dto.ccEmails,
+      cc: dto.ccEmails ?? [],
       subject,
-      html: bodyHtml,
-      attachments: [
-        {
-          filename: `${booking.bookingNumber || 'block-booking'}-itinerary.pdf`,
-          content: pdfBuffer,
-          contentType: 'application/pdf',
-        },
-        ...(signature ? [signature.attachment] : []),
-      ],
-      senderOverride: senderCredential ?? undefined,
-      ...sharedSenderIdentity(currentUser, !!senderCredential),
-    });
+      bodyHtml: signature ? signature.forLog(bodyHtml) : bodyHtml,
+      attachmentFilename: pdfFilename,
+      attachments: [{ filename: pdfFilename, content: pdfBuffer, contentType: 'application/pdf' }],
+      sentByUserId: currentUser?.id ?? null,
+      sentByName: [currentUser?.firstName, currentUser?.lastName].filter(Boolean).join(' ') || null,
+      recipientType: 'b2c_customer' as const,
+      recipientName: booking.customerName ?? null,
+      customerId: booking.customerId ?? null,
+      leadId: booking.leadId ?? null,
+    };
+
+    try {
+      await this.mailService.send({
+        to: dto.toEmails,
+        cc: dto.ccEmails,
+        subject,
+        html: bodyHtml,
+        attachments: [
+          {
+            filename: pdfFilename,
+            content: pdfBuffer,
+            contentType: 'application/pdf',
+          },
+          ...(signature ? [signature.attachment] : []),
+        ],
+        senderOverride: senderCredential ?? undefined,
+        ...sharedSenderIdentity(currentUser, !!senderCredential),
+      });
+    } catch (err: any) {
+      await this.emailLogService
+        .record({ ...logBase, status: EmailLogStatus.FAILED, errorMessage: err?.message ?? 'Failed to send email' })
+        .catch(() => null);
+      throw err;
+    }
+    await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT }).catch(() => null);
 
     booking.pdfSentAt = new Date();
     booking.pdfSentTo = dto.toEmails;

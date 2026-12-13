@@ -4,10 +4,11 @@ import React, { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { ArrowLeft, Ban, Check, Loader2, Lock, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Ban, Check, Loader2, Lock, PencilLine, ShieldCheck } from "lucide-react";
 import { useAuthStore } from "@/store/auth.store";
 import { useCanCreateExtraSale } from "@/hooks/use-can-create-extra-sale";
 import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
+import { extraSaleAmendmentsApi, type ExtraSaleAmendment } from "@/lib/api/extraSaleAmendmentsApi";
 import { approvalStatusOf, extraSalesApi, type ExtraSale, type ExtraSaleFormLookups } from "@/lib/api/extraSalesApi";
 import { StepOneForm } from "../components/StepOneForm";
 import { StepThreeReview } from "../components/StepThreeReview";
@@ -28,6 +29,10 @@ import {
 // The same page is the VERIFICATION form: /extra-sales/new?verifyBooking=<id> (the "Proceed to verify" button of the
 // verification task, and the notification link) loads the saved extra sale into the three steps, read-only, and step 3 ends
 // with two buttons, "Decline" and "Approve". Only the Super Admin may decide.
+//
+// And it is the AMEND form: /extra-sales/new?amendId=<id> (the "Amend extra sales" button, once the Super Admin confirmed the
+// amendment request) loads the saved extra sale into the same three steps, everything editable except the year and the QT
+// booking, and step 3 ends with "Send for verification" — the extra sale only changes when the Super Admin approves.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const STEPS = ["Details", "Pax", "Review"] as const;
@@ -75,10 +80,13 @@ function Wizard({
   initialForm,
   verifySale,
   lookups,
+  amendment = null,
 }: {
   initialForm: ExtraSaleFormState;
   verifySale: ExtraSale | null;
   lookups: UseQueryResult<ExtraSaleFormLookups>;
+  /** Amending an approved extra sale (see the header comment). */
+  amendment?: ExtraSaleAmendment | null;
 }) {
   const verifying = !!verifySale;
   const [step, setStep] = useState(0);
@@ -88,8 +96,19 @@ function Wizard({
     <div className="mx-auto max-w-4xl p-4 md:p-6">
       <BackLink />
       <h1 className="mb-4 text-lg font-bold text-slate-900">
-        {verifySale ? `Approve Extra Sale ${verifySale.exNumber}` : "Create Extra Sale"}
+        {verifySale ? `Approve Extra Sale ${verifySale.exNumber}` : amendment ? `Amend Extra Sale ${amendment.exNumber}` : "Create Extra Sale"}
       </h1>
+
+      {amendment && (
+        <div className="mb-4 flex items-start gap-2 rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-900">
+          <PencilLine className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Everything is filled in as saved and can be edited, except the year and the QT booking. When you are done, press{" "}
+            <strong>Send for verification</strong> on the last step — the extra sale only changes once the Super Admin approves it. If you change the
+            services, the itinerary of this extra sale is replaced by the new one when it is approved.
+          </span>
+        </div>
+      )}
 
       {verifySale &&
         (approvalStatusOf(verifySale) === "approved" ? (
@@ -131,6 +150,7 @@ function Wizard({
           lookupsLoading={lookups.isLoading}
           lookupsError={lookups.isError}
           readOnly={verifying}
+          lockYearAndQt={!!amendment}
           onProceed={() => {
             setForm((f) => prepareStepTwo(f));
             window.scrollTo({ top: 0 });
@@ -159,6 +179,7 @@ function Wizard({
           form={form}
           brands={lookups.data?.brands ?? []}
           verifySale={verifySale}
+          amendment={amendment}
           onEditStep={(n) => {
             window.scrollTo({ top: 0 });
             setStep(n);
@@ -176,6 +197,9 @@ function NewExtraSaleInner() {
   const isSuperAdmin = useIsSuperAdmin();
   const verifyBookingId = useSearchParams()?.get("verifyBooking") ?? null;
   const verifyMode = !!verifyBookingId;
+  const amendId = useSearchParams()?.get("amendId") ?? null;
+  const amendMode = !verifyMode && !!amendId;
+  const userId = useAuthStore((s) => s.user?.id ?? null);
 
   const lookups = useQuery({
     queryKey: ["extra-sales", "form-lookups"],
@@ -195,6 +219,22 @@ function NewExtraSaleInner() {
       if (!sale) return null;
       const booking = sale.bookingId ? await extraSalesApi.bookingDetail(sale.bookingId).catch(() => null) : null;
       return { sale, booking };
+    },
+  });
+
+  // Amending: the amendment (must be confirmed by the Super Admin), the extra sale it is about, and its QT booking.
+  const toAmend = useQuery({
+    queryKey: ["amend-extra-sale", amendId],
+    enabled: amendMode && canCreate,
+    refetchOnWindowFocus: false,
+    staleTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const amendment = await extraSaleAmendmentsApi.getOne(amendId as string);
+      const sale = amendment.extraBookingId ? await extraSalesApi.byExtraBooking(amendment.extraBookingId) : null;
+      if (!sale) return null;
+      const booking = sale.bookingId ? await extraSalesApi.bookingDetail(sale.bookingId).catch(() => null) : null;
+      return { amendment, sale, booking };
     },
   });
 
@@ -240,6 +280,83 @@ function NewExtraSaleInner() {
         initialForm={formFromExtraSale(sale, booking)}
         verifySale={sale}
         lookups={lookups}
+      />
+    );
+  }
+
+  if (amendMode) {
+    const Shell = ({ children }: { children: React.ReactNode }) => (
+      <div className="p-4 md:p-6">
+        <BackLink />
+        <h1 className="text-lg font-bold text-slate-900">Amend Extra Sale</h1>
+        {children}
+      </div>
+    );
+    if (!canCreate) {
+      return (
+        <Shell>
+          <p className="mt-2 text-sm text-slate-500">Only the Sales department and the Super Admin can amend extra sales.</p>
+        </Shell>
+      );
+    }
+    if (toAmend.isLoading) {
+      return (
+        <div className="flex items-center gap-2 p-6 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading the extra sale…
+        </div>
+      );
+    }
+    if (toAmend.isError || !toAmend.data) {
+      return (
+        <Shell>
+          <p className="mt-2 text-sm text-rose-600">Could not find or load this amendment. It may have been removed.</p>
+        </Shell>
+      );
+    }
+    const { amendment, sale, booking } = toAmend.data;
+    if (amendment.requestedBy !== userId && !isSuperAdmin) {
+      return (
+        <Shell>
+          <p className="mt-2 text-sm text-slate-500">Only the person who asked for this amendment can edit the extra sale.</p>
+        </Shell>
+      );
+    }
+    if (amendment.status !== "approved") {
+      const why: Record<string, string> = {
+        pending: "The Super Admin has not confirmed this amendment request yet.",
+        submitted: "This amendment was already sent for verification.",
+        completed: "This amendment was already approved and applied.",
+        declined: "This amendment request was declined.",
+        rejected: "The edit of this amendment was declined.",
+        cancelled: "This amendment request was withdrawn.",
+      };
+      return (
+        <Shell>
+          <p className="mt-2 text-sm text-slate-600">{why[amendment.status] ?? "This amendment cannot be edited."}</p>
+        </Shell>
+      );
+    }
+    if (sale.bookingId && !booking) {
+      return (
+        <Shell>
+          <p className="mt-2 text-sm text-rose-600">The QT booking of this extra sale could not be loaded. Refresh the page and try again.</p>
+        </Shell>
+      );
+    }
+    if (!lookups.data && lookups.isLoading) {
+      return (
+        <div className="flex items-center gap-2 p-6 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+        </div>
+      );
+    }
+    return (
+      <Wizard
+        key={amendment.id}
+        initialForm={formFromExtraSale(sale, booking)}
+        verifySale={null}
+        lookups={lookups}
+        amendment={amendment}
       />
     );
   }

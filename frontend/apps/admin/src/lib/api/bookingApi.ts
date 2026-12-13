@@ -65,6 +65,12 @@ export interface BookingPaxDetail {
   /** This pax's DEPARTURE flight number, e.g. "QR 648". Optional. */
   departureFlightNumber?: string | null;
   /**
+   * Keys of the itinerary airline items (the flights on the day accordion) this pax is travelling on — see
+   * lib/booking-pax-flights.ts. Picked by the office per pax, never assigned automatically. Optional: absent on
+   * older bookings and when the pax is on none of the itinerary flights.
+   */
+  assignedFlights?: string[];
+  /**
    * Room type UUID this pax is booked into. Derived/denormalized from
    * whichever BookingRoomAssignment this pax's id appears in — not edited
    * directly on the pax form, since rooms are normally shared across

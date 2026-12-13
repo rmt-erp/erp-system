@@ -21,16 +21,26 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import {
   bookingTicketingApi,
+  isTtlStopped,
   SECTOR_CLASS_CHIP,
   SECTOR_CLASS_LABEL,
-  TICKETING_STATUS_CHIP,
-  TICKETING_STATUS_LABEL,
   TTL_REMINDER_DAYS,
   type SaveTicketingLinePayload,
   type TicketingLine,
   type TicketingSectorClass,
 } from "@/lib/api/bookingTicketingApi";
-import { TicketingEmailDialog } from "./TicketingEmailDialog";
+import { serviceInventoryApi } from "@/lib/api/serviceApi";
+import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
+
+/** The flight's booking status from the Itinerary table's Flight column — shown instead of the ticketing state. */
+const FLIGHT_STATUS_UI: Record<string, { label: string; chip: string }> = {
+  confirmed: { label: "Confirmed", chip: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+  issued: { label: "Issued", chip: "border-sky-200 bg-sky-50 text-sky-700" },
+  wait_listed: { label: "Waitlisted", chip: "border-amber-200 bg-amber-50 text-amber-700" },
+  cancelled: { label: "Cancelled", chip: "border-rose-200 bg-rose-50 text-rose-700" },
+  not_available: { label: "Not available", chip: "border-slate-300 bg-slate-100 text-slate-600" },
+  pending: { label: "Pending", chip: "border-amber-200 bg-amber-50 text-amber-600" },
+};
 
 const CURRENCIES = ["USD", "NPR", "INR", "EUR", "GBP"];
 
@@ -70,8 +80,21 @@ function fmtDate(iso: string | null) {
   return format(new Date(y, m - 1, d), "d MMM yyyy");
 }
 
-function TtlBadge({ days, ticketed }: { days: number | null; ticketed: boolean }) {
-  if (ticketed || days == null) return null;
+/**
+ * The time-limit countdown. Once the flight is Confirmed / Issued in the Itinerary table the timer is stopped, so the
+ * countdown gives way to a "Timer stopped" chip naming the status that stopped it.
+ */
+function TtlBadge({ days, stopped, flightStatus }: { days: number | null; stopped: boolean; flightStatus?: string | null }) {
+  if (days == null) return null;
+  if (stopped) {
+    const by = flightStatus === "confirmed" || flightStatus === "issued" ? FLIGHT_STATUS_UI[flightStatus].label : null;
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+        <CheckCircle2 className="h-2.5 w-2.5" />
+        Timer stopped{by ? ` · ${by}` : ""}
+      </span>
+    );
+  }
   const overdue = days < 0;
   const soon = days <= TTL_REMINDER_DAYS;
   const cls = overdue
@@ -87,6 +110,52 @@ function TtlBadge({ days, ticketed }: { days: number | null; ticketed: boolean }
   );
 }
 
+/**
+ * Small hint under the Actual fare input. The RMT price itself is loaded INTO the input (see draftOf) until Ticketing
+ * saves a fare of their own; this only says so, and explains why there is no RMT price when the fare has none.
+ */
+function RmtHint({ line, prefilled }: { line: TicketingLine; prefilled: boolean }) {
+  const rmt = line.rmt;
+  // NPR fares also show the USD equivalent, at the same rate the service page uses.
+  const { data: usdRate } = useQuery({
+    queryKey: ["ticketing-usd-rate"],
+    queryFn: () => serviceInventoryApi.getUSDRate(),
+    enabled: !!prefilled && rmt?.currency === "NPR",
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  if (!rmt) return line.rmtNote ? <p className="mt-1 text-[10px] text-slate-400">{line.rmtNote}</p> : null;
+  if (!prefilled) return null;
+  return (
+    <p className="mt-1 text-[11px] font-semibold text-violet-700">
+      Loaded from RMT price
+      {rmt.currency === "NPR" && usdRate && usdRate > 0 ? (
+        <span className="font-normal text-violet-500"> (≈ ${Math.ceil(rmt.rawAmount / usdRate).toLocaleString("en-US")})</span>
+      ) : null}
+      <span className="font-normal text-violet-500"> · edit if the ticketed fare differs, then Save</span>
+    </p>
+  );
+}
+
+const AIRLINE_TYPE_UI: Record<string, { label: string; chip: string }> = {
+  local: { label: "Local", chip: "border-sky-200 bg-sky-50 text-sky-700" },
+  foreigner: { label: "Foreigner", chip: "border-indigo-200 bg-indigo-50 text-indigo-700" },
+  international: { label: "International", chip: "border-violet-200 bg-violet-50 text-violet-700" },
+  charter: { label: "Charter", chip: "border-orange-200 bg-orange-50 text-orange-700" },
+};
+
+/** Which partner group the airline belongs to, e.g. "Group: Buddha Air · Foreigner". */
+function AirlineGroupChip({ line }: { line: TicketingLine }) {
+  const type = line.airlineType ? AIRLINE_TYPE_UI[line.airlineType] : undefined;
+  const label = [line.partnerGroupName ? `Group: ${line.partnerGroupName}` : null, type?.label].filter(Boolean).join(" · ");
+  if (!label) return null;
+  return (
+    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${type?.chip ?? "border-slate-200 bg-white text-slate-600"}`}>
+      {label}
+    </span>
+  );
+}
+
 // ── One editable row ──────────────────────────────────────────────────────────
 
 interface Draft {
@@ -97,13 +166,27 @@ interface Draft {
   sectorClass: TicketingSectorClass;
 }
 
-const draftOf = (l: TicketingLine): Draft => ({
+/** What is saved on the server for this line. */
+const savedOf = (l: TicketingLine): Draft => ({
   pnr: l.pnr ?? "",
   fare: l.actualFare == null ? "" : String(l.actualFare),
   currency: l.fareCurrency || "USD",
   ttl: toNptInput(l.ticketingTimeLimit),
   sectorClass: l.sectorClass,
 });
+
+/** True while no actual fare is saved yet and the airline sector has an RMT price to start from. */
+const rmtPrefillOf = (l: TicketingLine) => (l.actualFare == null && l.rmt ? l.rmt : null);
+
+/**
+ * What the row's inputs start with: the saved values — except that, until a fare is saved, the Actual fare input
+ * (and its currency) is loaded with the sector's RMT price. It stays an unsaved edit (see `dirty`), so Save keeps it.
+ */
+const draftOf = (l: TicketingLine): Draft => {
+  const base = savedOf(l);
+  const rmt = rmtPrefillOf(l);
+  return rmt ? { ...base, fare: String(rmt.amount), currency: rmt.currency } : base;
+};
 
 function LineRow({
   line,
@@ -126,7 +209,7 @@ function LineRow({
   useEffect(() => setDraft(draftOf(line)), [line]);
 
   const dirty = useMemo(() => {
-    const base = draftOf(line);
+    const base = savedOf(line);
     return (Object.keys(base) as (keyof Draft)[]).some((k) => base[k] !== draft[k]);
   }, [line, draft]);
 
@@ -157,12 +240,15 @@ function LineRow({
       toast({ title: "Could not save", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
   });
 
+  // Older records may still carry a hand-set "ticketed" flag — those rows stay locked and can be reopened.
   const ticketed = !!line.ticketedAt;
+  // The time-limit timer stops once the flight is Confirmed / Issued in the Itinerary table (or on that older flag).
+  const ttlStopped = isTtlStopped(line);
   const lock = !canEdit || save.isPending;
   const missingForEmail = line.requiresEmail && (!line.pnr || line.actualFare == null || !line.ticketingTimeLimit);
 
   return (
-    <tr className={`border-t border-slate-100 align-top ${ticketed ? "bg-emerald-50/30" : ""}`}>
+    <tr className={`border-t border-slate-100 align-top ${ttlStopped ? "bg-emerald-50/30" : ""}`}>
       {/* Select for the airline email (STOL / International only) */}
       <td className="w-8 px-3 py-3">
         {line.requiresEmail ? (
@@ -242,6 +328,7 @@ function LineRow({
           />
         </div>
         <p className="mt-1 text-[10px] text-slate-400">Entered by Ticketing · not linked to costing</p>
+        <RmtHint line={line} prefilled={!!rmtPrefillOf(line) && draft.fare === draftOf(line).fare} />
       </td>
 
       <td className="px-3 py-3">
@@ -253,8 +340,8 @@ function LineRow({
           className="h-8 w-[178px] text-xs"
         />
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <TtlBadge days={line.daysToTtl} ticketed={ticketed} />
-          {line.ttlReminderSentAt && !ticketed && (
+          <TtlBadge days={line.daysToTtl} stopped={ttlStopped} flightStatus={line.flightStatus} />
+          {line.ttlReminderSentAt && !ttlStopped && (
             <span className="text-[10px] text-slate-400" title="The automatic reminder has been sent">
               reminded {format(new Date(line.ttlReminderSentAt), "d MMM")}
             </span>
@@ -263,10 +350,24 @@ function LineRow({
       </td>
 
       <td className="px-3 py-3">
-        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${TICKETING_STATUS_CHIP[line.status]}`}>
-          {line.status === "ticketed" ? <CheckCircle2 className="h-2.5 w-2.5" /> : <CircleDashed className="h-2.5 w-2.5" />}
-          {TICKETING_STATUS_LABEL[line.status]}
-        </span>
+        {(() => {
+          const fs = line.flightStatus ? FLIGHT_STATUS_UI[line.flightStatus] : undefined;
+          return fs ? (
+            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${fs.chip}`}>
+              {line.flightStatus === "confirmed" || line.flightStatus === "issued" ? (
+                <CheckCircle2 className="h-2.5 w-2.5" />
+              ) : (
+                <CircleDashed className="h-2.5 w-2.5" />
+              )}
+              {fs.label}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+              <CircleDashed className="h-2.5 w-2.5" />
+              No status
+            </span>
+          );
+        })()}
         {line.requiresEmail && (
           <p className="mt-1 text-[10px] text-slate-500">
             {line.emailSentAt
@@ -285,22 +386,10 @@ function LineRow({
               {save.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
               Save
             </Button>
-            {ticketed ? (
+            {ticketed && (
               <Button size="sm" variant="outline" className="h-7 gap-1 px-2.5 text-xs" disabled={save.isPending} onClick={() => save.mutate({ ticketed: false })}>
                 <Undo2 className="h-3 w-3" />
                 Reopen
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 gap-1 px-2.5 text-xs"
-                disabled={save.isPending || (!draft.pnr.trim() && !line.pnr)}
-                title={!draft.pnr.trim() && !line.pnr ? "Add the PNR first" : "Ticket issued — stops the time-limit reminders"}
-                onClick={() => save.mutate({ ticketed: true })}
-              >
-                <CheckCircle2 className="h-3 w-3" />
-                Ticketed
               </Button>
             )}
           </div>
@@ -319,7 +408,9 @@ function LineRow({
  *   2. enter the ACTUAL ticketed fare of every sector (never linked to the costing portal),
  *   3. enter the ticketing time limit — an automatic reminder goes out 5 days before it,
  *   4. for STOL and International sectors, email the airline,
- *   5. mark the ticket as issued.
+ *   5. set the flight's status (Itinerary table → Flight band) to Issued / Confirmed — that stops the time-limit timer.
+ *
+ * The Status column mirrors that flight status; there is no separate "Ticketed" button any more.
  */
 export function BookingTicketingPanel({ bookingId, bookingNumber }: { bookingId: string; bookingNumber?: string | null }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -401,7 +492,8 @@ export function BookingTicketingPanel({ bookingId, bookingNumber }: { bookingId:
         <BellRing className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
           Enter the <strong>PNR</strong>, the <strong>actual fare</strong> and the <strong>ticketing time limit</strong> for each sector. Ticketing is
-          reminded automatically {TTL_REMINDER_DAYS} days before a time limit. <strong>STOL</strong> and <strong>International</strong> sectors are
+          reminded automatically {TTL_REMINDER_DAYS} days before a time limit, until the flight's status in the Itinerary table is{" "}
+          <strong>Confirmed</strong> or <strong>Issued</strong>. <strong>STOL</strong> and <strong>International</strong> sectors are
           emailed to the airline once all three are filled in.
         </span>
       </div>
@@ -410,11 +502,12 @@ export function BookingTicketingPanel({ bookingId, bookingNumber }: { bookingId:
         const eligible = g.lines.filter((l) => l.requiresEmail);
         const picked = eligible.filter((l) => selected.has(l.lineKey));
         return (
-          <div key={g.airlineName} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div key={g.lines[0].airlineId ?? g.airlineName} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <Plane className="h-4 w-4 text-amber-700" />
                 <span className="text-sm font-semibold text-amber-900">{g.airlineName}</span>
+                <AirlineGroupChip line={g.lines[0]} />
                 <span className="text-[11px] text-amber-700">
                   {g.lines.length} sector{g.lines.length === 1 ? "" : "s"}
                 </span>
@@ -465,15 +558,18 @@ export function BookingTicketingPanel({ bookingId, bookingNumber }: { bookingId:
         );
       })}
 
-      {dialog && (
-        <TicketingEmailDialog
-          bookingId={bookingId}
-          bookingNumber={bookingNumber}
-          airlineName={dialog.airlineName}
-          lineKeys={dialog.lineKeys}
-          onClose={() => setDialog(null)}
-        />
-      )}
+      {/* Same compose dialog as "Email vendor" on the Itinerary table's Flight band, opened on the airline's Final booking email. */}
+      <SectionVendorEmailButton
+        bookingId={bookingId}
+        bookingNumber={bookingNumber}
+        section="flight"
+        controlled={{
+          open: !!dialog,
+          onClose: () => setDialog(null),
+          kind: "final",
+          vendorName: dialog?.airlineName ?? null,
+        }}
+      />
     </div>
   );
 }

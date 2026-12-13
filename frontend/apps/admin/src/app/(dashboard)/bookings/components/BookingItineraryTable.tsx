@@ -5,8 +5,9 @@ import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
 import { dayDateOffset } from "@/lib/booking-nights";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Loader2, PlaneLanding, PlaneTakeoff, ExternalLink } from "lucide-react";
+import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Eye, Loader2, PlaneLanding, PlaneTakeoff, ExternalLink } from "lucide-react";
 import { paxFlightLeg, type PaxFlightKind } from "@/lib/booking-pax";
+import { collectItineraryFlights, paxOfFlight } from "@/lib/booking-pax-flights";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -44,6 +45,9 @@ import {
   TICKET_FILE_ACCEPT,
   TICKET_FILE_MAX_BYTES,
   TICKET_FILE_TYPES,
+  TICKET_MAX_FILES_PER_LINE,
+  TICKET_MAX_FILES_PER_UPLOAD,
+  type TicketFile,
   type SaveSalesFlightInfoPayload,
   type TicketingLine,
 } from "@/lib/api/bookingTicketingApi";
@@ -89,6 +93,12 @@ interface RowItem {
   /** Airline items only — the route and flight number. */
   sector?: string | null;
   flightNumber?: string | null;
+  /** Airline items only — departure date, arrival date (yyyy-MM-dd) and 24h time entered in the booking's day editor. */
+  flightDate?: string | null;
+  flightArrivalDate?: string | null;
+  flightTime?: string | null;
+  /** Airline items only — the key pax carry in `assignedFlights` (see lib/booking-pax-flights.ts); feeds the "View more" of the Flight band. */
+  flightKey?: string;
   /** Transport items only — the vendor, the vehicle type booked and how many of that vehicle. */
   vendorId?: string | null;
   /** Transport items only — the transport service's name (used to spot "International" / "Mountain" services). */
@@ -336,6 +346,40 @@ interface PaxFlightRow {
 /** Both flights of a pax, in the order they are listed on a day: arrival first, then departure. */
 const PAX_FLIGHT_KINDS: PaxFlightKind[] = ["arrival", "departure"];
 
+/** "2027-04-12" → "12 Apr 2027" ("" when not set or not a date). */
+function flightDay(iso: string | null | undefined): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(iso ?? "")) return "";
+  const d = new Date(`${iso!.slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? "" : format(d, "d MMM yyyy");
+}
+
+/**
+ * The pax flights of one day (from Pax details), shown under the airline lines of the Departure / Arrival columns.
+ * Pax on the same flight number and time share one entry.
+ */
+function PaxFlightList({ flights, kind }: { flights: PaxFlightRow[]; kind: PaxFlightKind }) {
+  const groups = new Map<string, { number: string; time: string; names: string[] }>();
+  for (const f of flights) {
+    if (f.kind !== kind) continue;
+    const key = `${f.flightNumber}|${f.flightTime}`;
+    const g = groups.get(key) ?? { number: f.flightNumber, time: f.flightTime, names: [] };
+    g.names.push(f.paxName || f.paxLabel);
+    groups.set(key, g);
+  }
+  if (groups.size === 0) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      {Array.from(groups.entries()).map(([key, g]) => (
+        <div key={key} className="leading-tight" title={g.names.join(", ")}>
+          <span className="font-mono font-semibold text-slate-700">{g.number || "—"}</span>
+          {g.time && <span className="text-slate-600"> · {g.time}</span>}
+          <span className="block text-[11px] text-slate-400">{g.names.length === 1 ? g.names[0] : `${g.names.length} pax`}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Small "Arrival" / "Departure" tag shown next to a pax flight. */
 function FlightKindBadge({ kind }: { kind: PaxFlightKind }) {
   const arrival = kind === "arrival";
@@ -403,7 +447,7 @@ const SECTION_MIN_WIDTH: Record<"day" | SectionKey, number> = {
   day: 340,
   stay: 720,
   transport: 700,
-  flight: 1040,
+  flight: 1180,
   guide: 430,
   permit: 120,
   activities: 290,
@@ -614,6 +658,9 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
 
   const sorted = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
 
+  // Each airline item's key (the one pax carry in `assignedFlights`), found by the item itself so day order never matters.
+  const flightKeyOf = new Map<any, string>(collectItineraryFlights(sorted).map((f) => [f.selection, f.key]));
+
   return sorted.map((day) => {
     const custom = (day?.activities ?? [])
       .filter((a: any) => a.type === "custom")
@@ -697,6 +744,10 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         matchKey: `flight:${day.dayNumber}:${i}`,
         sector: a.sectorName ?? null,
         flightNumber: a.flightNumber ?? null,
+        flightDate: a.flightDate ?? null,
+        flightArrivalDate: a.flightArrivalDate ?? null,
+        flightTime: a.flightTime ?? null,
+        flightKey: flightKeyOf.get(a),
       })),
       guide: (day?.guideSelections ?? []).map((g: any, i: number) => ({
         name: g.serviceName,
@@ -1298,66 +1349,330 @@ function FlightStatusCell({
 }
 
 /**
- * Issued-ticket cell of ONE flight. Ticketing (or an Admin) uploads the ticket the airline issued — PDF or
- * image — and can replace or remove it; everyone else who can open the booking (Sales) just downloads it.
- * The file lives on the flight's Ticketing record, so the Ticketing tab and this table always agree.
+ * Wraps an image ticket (JPG / PNG / WEBP) in a one-page PDF, entirely in the browser, so every ticket can be viewed in
+ * the PDF viewer. The image is re-encoded as JPEG (white behind transparency) and embedded; the page is A4-wide
+ * (595 pt) and as tall as the image needs. The stored file is never changed — Download still gives the original.
+ */
+async function imageBlobToPdfBlob(blob: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas is not available");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0);
+  const jpeg = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not encode the image"))), "image/jpeg", 0.92),
+  );
+  const jpegBytes = new Uint8Array(await jpeg.arrayBuffer());
+
+  const pw = 595;
+  const ph = Math.max(1, Math.round((pw * canvas.height) / canvas.width));
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const offsets: number[] = [];
+  let length = 0;
+  const push = (data: string | Uint8Array) => {
+    const bytes = typeof data === "string" ? enc.encode(data) : data;
+    chunks.push(bytes);
+    length += bytes.length;
+  };
+  const startObject = (n: number) => {
+    offsets[n] = length;
+    push(`${n} 0 obj\n`);
+  };
+
+  push("%PDF-1.4\n");
+  startObject(1);
+  push("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  startObject(2);
+  push("<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+  startObject(3);
+  push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>\nendobj\n`);
+  const content = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+  startObject(4);
+  push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`);
+  startObject(5);
+  push(
+    `<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`,
+  );
+  push(jpegBytes);
+  push("\nendstream\nendobj\n");
+  const xrefAt = length;
+  let xref = "xref\n0 6\n0000000000 65535 f \n";
+  for (let n = 1; n <= 5; n++) xref += `${String(offsets[n]).padStart(10, "0")} 00000 n \n`;
+  push(xref);
+  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF`);
+  return new Blob(chunks as BlobPart[], { type: "application/pdf" });
+}
+
+/** "1.2 MB" / "340 KB" */
+function formatFileSize(bytes: number | null | undefined): string {
+  if (bytes == null) return "";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatTicketUploadedOn(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  return new Date(iso).toLocaleString("en-GB", {
+    timeZone: "Asia/Kathmandu",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+/**
+ * Viewer for ALL tickets of ONE flight: a list on the left (name, size, who / when), a preview of the selected file
+ * on the right (PDF or image, fetched with the user's token), and View / Download / Remove per file. Ticketing
+ * (canUpload) can also add more files from here.
+ */
+function TicketViewerDialog({
+  open,
+  onOpenChange,
+  title,
+  files,
+  canUpload,
+  uploading,
+  removingId,
+  onPickFiles,
+  onRemove,
+  onDownload,
+  fetchBlob,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  files: TicketFile[];
+  canUpload: boolean;
+  uploading: boolean;
+  removingId: string | null;
+  onPickFiles: () => void;
+  onRemove: (file: TicketFile) => void;
+  onDownload: (file: TicketFile) => void;
+  fetchBlob: (file: TicketFile) => Promise<Blob>;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ url: string; mime: string } | null>(null);
+  const [previewState, setPreviewState] = useState<"idle" | "loading" | "error">("idle");
+
+  // Keep a valid file selected: the first one when opened, a neighbour after the selected one is removed.
+  useEffect(() => {
+    if (!open) return;
+    if (files.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !files.some((f) => f.id === selectedId)) setSelectedId(files[0].id);
+  }, [open, files, selectedId]);
+
+  const selected = files.find((f) => f.id === selectedId) ?? null;
+  const selectedFileId = selected?.id ?? null;
+
+  // Load the selected file as a blob URL (revoked when the selection changes or the dialog closes).
+  useEffect(() => {
+    if (!open || !selected) {
+      setPreview(null);
+      setPreviewState("idle");
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setPreview(null);
+    setPreviewState("loading");
+    fetchBlob(selected)
+      .then(async (blob) => {
+        // PDF mode: a PDF is shown as is; an image ticket is wrapped in a one-page PDF. If that fails, show the image itself.
+        let shown: Blob = new Blob([blob], { type: selected.mime || blob.type });
+        if (selected.mime.startsWith("image/")) {
+          try {
+            shown = await imageBlobToPdfBlob(blob);
+          } catch {
+            /* keep the image */
+          }
+        }
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(shown);
+        setPreview({ url: objectUrl, mime: shown.type });
+        setPreviewState("idle");
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewState("error");
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, selectedFileId]);
+
+  const isImage = (mime: string) => mime.startsWith("image/"); // only when the PDF conversion failed
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-5xl gap-3 sm:max-w-5xl">
+        <DialogHeader>
+          <DialogTitle>Tickets — {title}</DialogTitle>
+          <DialogDescription>
+            {files.length} {files.length === 1 ? "file" : "files"} uploaded for this flight. Select a file to view it as a PDF.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid min-h-0 gap-3 md:grid-cols-[280px_1fr]">
+          <div className="flex min-h-0 flex-col gap-2">
+            <ul className="max-h-[55vh] space-y-1.5 overflow-y-auto pr-1">
+              {files.length === 0 && <li className="rounded-md border border-dashed border-slate-200 p-3 text-xs text-slate-400">No tickets uploaded yet.</li>}
+              {files.map((f) => {
+                const active = f.id === selectedId;
+                const when = formatTicketUploadedOn(f.uploadedAt);
+                return (
+                  <li
+                    key={f.id}
+                    className={`rounded-md border p-2 ${active ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}
+                  >
+                    <button type="button" onClick={() => setSelectedId(f.id)} className="block w-full text-left">
+                      <div className="truncate text-xs font-semibold text-slate-800" title={f.name}>
+                        {f.name}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {[formatFileSize(f.size), when, f.uploadedByName ? `by ${f.uploadedByName}` : null].filter(Boolean).join(" · ")}
+                      </div>
+                    </button>
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onDownload(f)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                      >
+                        <Download className="size-3" /> Download
+                      </button>
+                      {canUpload && (
+                        <button
+                          type="button"
+                          disabled={removingId === f.id}
+                          onClick={() => {
+                            if (window.confirm(`Remove "${f.name}"?`)) onRemove(f);
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                        >
+                          {removingId === f.id ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />} Remove
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {canUpload && (
+              <button
+                type="button"
+                onClick={onPickFiles}
+                disabled={uploading}
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60"
+              >
+                {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+                Add more tickets
+              </button>
+            )}
+          </div>
+
+          <div className="flex h-[55vh] min-h-[260px] flex-col overflow-hidden rounded-md border border-slate-200 bg-slate-50">
+            {selected && preview && (
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+                <span className="truncate text-xs font-medium text-slate-700">{selected.name}</span>
+                <a
+                  href={preview.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-amber-700 hover:underline"
+                >
+                  <ExternalLink className="size-3" /> Open in new tab
+                </a>
+              </div>
+            )}
+            <div className="flex min-h-0 flex-1 items-center justify-center">
+              {!selected ? (
+                <span className="text-xs text-slate-400">Nothing to preview</span>
+              ) : previewState === "loading" ? (
+                <Loader2 className="size-5 animate-spin text-slate-400" />
+              ) : previewState === "error" ? (
+                <span className="px-4 text-center text-xs text-rose-600">Could not load this ticket. Try Download instead.</span>
+              ) : preview && isImage(preview.mime) ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={preview.url} alt={selected.name} className="max-h-full max-w-full object-contain" />
+              ) : preview ? (
+                <iframe src={`${preview.url}#toolbar=1&navpanes=0&view=FitH`} title={selected.name} className="size-full border-0 bg-white" />
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Issued-ticket cell of ONE flight. Ticketing (or an Admin) uploads one or MORE tickets the airline issued — PDF or
+ * image — and can add more or remove any of them; everyone else who can open the booking (Sales) can view and download
+ * all of them. The files live on the flight's Ticketing record, so the Ticketing tab and this table always agree.
  */
 function TicketCell({
   line,
+  title,
   canUpload,
   uploading,
-  removing,
-  downloading,
+  removingId,
   onUpload,
   onRemove,
   onDownload,
+  fetchBlob,
 }: {
   line: TicketingLine | undefined;
+  /** Short label of the flight, shown in the viewer's heading. */
+  title: string;
   canUpload: boolean;
   uploading: boolean;
-  removing: boolean;
-  downloading: boolean;
-  onUpload: (file: File) => void;
-  onRemove: () => void;
-  onDownload: () => void;
+  removingId: string | null;
+  onUpload: (files: File[]) => void;
+  onRemove: (file: TicketFile) => void;
+  onDownload: (file: TicketFile) => void;
+  fetchBlob: (file: TicketFile) => Promise<Blob>;
 }) {
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
-  const hasTicket = !!line?.hasTicket;
-  const busy = uploading || removing;
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const files = line?.ticketFiles ?? [];
 
   const pick = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // so picking the same file again still fires onChange
-    if (!file) return;
-    if (!TICKET_FILE_TYPES.includes(file.type)) {
-      toast({ title: "Unsupported file", description: "Upload the ticket as a PDF, JPG, PNG or WEBP file.", variant: "destructive" });
+    const picked = Array.from(e.target.files ?? []);
+    e.target.value = ""; // so picking the same files again still fires onChange
+    if (picked.length === 0) return;
+    if (picked.length > TICKET_MAX_FILES_PER_UPLOAD) {
+      toast({ title: "Too many files", description: `Upload at most ${TICKET_MAX_FILES_PER_UPLOAD} files at a time.`, variant: "destructive" });
       return;
     }
-    if (file.size > TICKET_FILE_MAX_BYTES) {
-      toast({ title: "File too large", description: "The ticket file must be 10 MB or smaller.", variant: "destructive" });
+    if (files.length + picked.length > TICKET_MAX_FILES_PER_LINE) {
+      toast({ title: "Too many tickets", description: `A flight can hold at most ${TICKET_MAX_FILES_PER_LINE} ticket files.`, variant: "destructive" });
       return;
     }
-    onUpload(file);
+    const bad = picked.find((f) => !TICKET_FILE_TYPES.includes(f.type));
+    if (bad) {
+      toast({ title: "Unsupported file", description: `"${bad.name}" must be a PDF, JPG, PNG or WEBP file.`, variant: "destructive" });
+      return;
+    }
+    const big = picked.find((f) => f.size > TICKET_FILE_MAX_BYTES);
+    if (big) {
+      toast({ title: "File too large", description: `"${big.name}" is over 10 MB.`, variant: "destructive" });
+      return;
+    }
+    onUpload(picked);
   };
-
-  const uploadedOn = line?.ticketUploadedAt
-    ? new Date(line.ticketUploadedAt).toLocaleString("en-GB", {
-        timeZone: "Asia/Kathmandu",
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      })
-    : null;
-  const ticketTitle = [
-    line?.ticketFileName,
-    uploadedOn ? `Uploaded ${uploadedOn}${line?.ticketUploadedByName ? ` by ${line.ticketUploadedByName}` : ""}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
 
   const iconBtn =
     "inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 shadow-xs hover:bg-slate-50 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50";
@@ -1365,54 +1680,39 @@ function TicketCell({
   return (
     <div className="flex items-center gap-1.5">
       {canUpload && (
-        <input ref={inputRef} type="file" accept={TICKET_FILE_ACCEPT} onChange={pick} className="hidden" tabIndex={-1} />
+        <input ref={inputRef} type="file" multiple accept={TICKET_FILE_ACCEPT} onChange={pick} className="hidden" tabIndex={-1} />
       )}
 
-      {hasTicket ? (
+      {files.length > 0 ? (
         <>
           <button
             type="button"
-            onClick={onDownload}
-            disabled={downloading || busy}
-            title={ticketTitle ? `Download ticket — ${ticketTitle}` : "Download ticket"}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+            onClick={() => setViewerOpen(true)}
+            title="View all uploaded tickets of this flight"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
           >
-            {downloading ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5 shrink-0" />}
-            Download
+            <Eye className="size-3.5 shrink-0" />
+            View tickets ({files.length})
           </button>
           {canUpload && (
-            <>
-              <button
-                type="button"
-                onClick={() => inputRef.current?.click()}
-                disabled={busy}
-                title="Replace ticket"
-                aria-label="Replace ticket"
-                className={iconBtn}
-              >
-                {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm("Remove the uploaded ticket for this flight?")) onRemove();
-                }}
-                disabled={busy}
-                title="Remove ticket"
-                aria-label="Remove ticket"
-                className={`${iconBtn} hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600`}
-              >
-                {removing ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              disabled={uploading}
+              title="Add more tickets"
+              aria-label="Add more tickets"
+              className={iconBtn}
+            >
+              {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+            </button>
           )}
         </>
       ) : canUpload ? (
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          disabled={busy}
-          title="Upload the issued ticket (PDF, JPG, PNG or WEBP, up to 10 MB)"
+          disabled={uploading}
+          title="Upload the issued tickets — one or several (PDF, JPG, PNG or WEBP, up to 10 MB each)"
           className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 text-[11px] font-semibold text-amber-800 shadow-xs hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5 shrink-0" />}
@@ -1423,6 +1723,20 @@ function TicketCell({
           Not uploaded
         </span>
       )}
+
+      <TicketViewerDialog
+        open={viewerOpen}
+        onOpenChange={setViewerOpen}
+        title={title}
+        files={files}
+        canUpload={canUpload}
+        uploading={uploading}
+        removingId={removingId}
+        onPickFiles={() => inputRef.current?.click()}
+        onRemove={onRemove}
+        onDownload={onDownload}
+        fetchBlob={fetchBlob}
+      />
     </div>
   );
 }
@@ -1856,6 +2170,83 @@ function StayRoomPaxViewMore({
 }
 
 /**
+ * Flight → Sector cell → "View more": which pax are on this flight. One modal per airline line.
+ * Read-only — worked out from the `assignedFlights` the office ticked on each pax (Edit / Amend → Pax details),
+ * nothing is fetched or saved. Renders nothing when the booking has no pax or the line has no key.
+ */
+function FlightPaxViewMore({
+  item,
+  paxDetails,
+  dayLabel,
+}: {
+  item: RowItem;
+  paxDetails: BookingPaxDetail[];
+  dayLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!item.flightKey || paxDetails.length === 0) return null;
+
+  const onFlight = paxOfFlight(item.flightKey, paxDetails);
+  const notOnFlight = paxDetails.filter((p) => !onFlight.some((q) => q.id === p.id));
+  const nameOf = (p: BookingPaxDetail) => {
+    const name = (p.paxName ?? "").trim();
+    return name ? `${name} (Pax ${p.label})` : `Pax ${p.label}`;
+  };
+  const when = [item.flightDate ? flightDay(item.flightDate) : "", item.flightTime ?? ""].filter(Boolean).join(" · ");
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-1 inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
+      >
+        View more
+        <ExternalLink className="h-3 w-3" />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Pax on this flight — {item.name || "Flight"}</DialogTitle>
+            <DialogDescription>
+              {[dayLabel, item.sector, item.flightNumber, when].filter(Boolean).join(" · ")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+              {onFlight.length} of {paxDetails.length} pax
+            </span>
+          </div>
+
+          {onFlight.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+              No pax is assigned to this flight yet. Assign it from Edit / Amend → Pax details.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {onFlight.map((p) => (
+                <li key={p.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+                  <span className="font-semibold text-slate-800">{nameOf(p)}</span>
+                  {p.nationality ? <span className="text-slate-400"> · {p.nationality}</span> : null}
+                  {p.passportNo ? <span className="text-slate-400"> · Passport {p.passportNo}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {notOnFlight.length > 0 && onFlight.length > 0 && (
+            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-[11px] text-slate-500">
+              Not on this flight: {notOnFlight.map(nameOf).join(", ")}
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/**
  * Stay → "No. of Rooms" / "Room Category" cell. One block per hotel of the day, in the same order as the
  * Accommodation cell next to it. Read-only. The "No. of Rooms" cell also carries the "View more" button that shows
  * which room each pax sleeps in.
@@ -2103,6 +2494,11 @@ interface BookingItineraryTableProps {
   /** The table shows the additional booking itinerary (pre / post nights, airport transfers): no "Email vendor" on its Stay band. */
   hideStayVendorEmail?: boolean;
   /**
+   * Extra controls for the table's toolbar, shown right next to the Re-sync button (and kept even when that button is
+   * hidden — e.g. for Sales). Used by extra sales for their "Request amend / Amend extra sales" control.
+   */
+  toolbarExtra?: ReactNode;
+  /**
    * Which half of the Itinerary tab this table is: the "main" itinerary (default) or the "additional" booking itinerary.
    * Tasks assigned from this table are tagged with it, and only tasks of the same half are counted, listed,
    * highlighted or granted edit rights here.
@@ -2210,7 +2606,7 @@ function DualScrollbar({ children }: { children: ReactNode }) {
   );
 }
 
-export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails, hideStayVendorEmail = false, itineraryScope = "main" }: BookingItineraryTableProps) {
+export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails, hideStayVendorEmail = false, toolbarExtra, itineraryScope = "main" }: BookingItineraryTableProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
@@ -2743,22 +3139,20 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   // Issued ticket file: Ticketing / Admin upload, replace and remove it; anyone who can see the flight downloads it.
   const ticketUpload = useMutation({
-    mutationFn: ({ lineKey, file }: { lineKey: string; file: File }) => bookingTicketingApi.uploadTicket(bookingId, lineKey, file),
-    onSuccess: () => toast({ title: "Ticket uploaded" }),
+    mutationFn: ({ lineKey, files }: { lineKey: string; files: File[] }) => bookingTicketingApi.uploadTickets(bookingId, lineKey, files),
+    onSuccess: (_d, v) => toast({ title: v.files.length > 1 ? `${v.files.length} tickets uploaded` : "Ticket uploaded" }),
     onError: (e: any) =>
       toast({ title: "Could not upload ticket", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
     onSettled: invalidateTicketing,
   });
 
   const ticketRemove = useMutation({
-    mutationFn: ({ lineKey }: { lineKey: string }) => bookingTicketingApi.removeTicket(bookingId, lineKey),
+    mutationFn: ({ lineKey, fileId }: { lineKey: string; fileId: string }) => bookingTicketingApi.removeTicket(bookingId, lineKey, fileId),
     onSuccess: () => toast({ title: "Ticket removed" }),
     onError: (e: any) =>
       toast({ title: "Could not remove ticket", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
     onSettled: invalidateTicketing,
   });
-
-  const [downloadingTicket, setDownloadingTicket] = useState<string | null>(null);
 
   // International / Mountain transport lines whose "View more" modal is open, keyed `dayNumber:transportIndex`.
   const [expandedTransport, setExpandedTransport] = useState<Set<string>>(() => new Set());
@@ -2769,14 +3163,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       else next.add(key);
       return next;
     });
-  const downloadTicket = async (lineKey: string, fileName?: string | null) => {
-    setDownloadingTicket(lineKey);
+  const downloadTicket = async (lineKey: string, file: TicketFile) => {
     try {
-      await bookingTicketingApi.downloadTicket(bookingId, lineKey, fileName || undefined);
+      await bookingTicketingApi.downloadTicket(bookingId, lineKey, file.id, file.name);
     } catch (e: any) {
       toast({ title: "Could not download ticket", description: e?.message, variant: "destructive" });
-    } finally {
-      setDownloadingTicket(null);
     }
   };
 
@@ -3437,7 +3828,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     2 +
     (sections.stay ? 5 : 0) +
     (sections.transport ? 5 : 0) +
-    (sections.flight ? 8 : 0) +
+    (sections.flight ? 9 : 0) +
     (sections.guide ? 3 : 0) +
     (sections.permit ? 1 : 0) +
     (sections.activities ? 2 : 0);
@@ -3572,6 +3963,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               {suppliers.length === 0 ? "Sync statuses from itinerary" : "Re-sync"}
             </Button>
           )}
+
+          {toolbarExtra}
         </div>
       </div>
 
@@ -3596,7 +3989,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 </th>
               )}
               {sections.flight && (
-                <th colSpan={8} data-task-section="flight" className={`sec-flight px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>
+                <th colSpan={9} data-task-section="flight" className={`sec-flight px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>
                   <BannerContent label="Flight" action={bandActions("flight", "flight")} />
                 </th>
               )}
@@ -3643,6 +4036,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("flight")}>Flight Date</th>
               <th className={thc("flight")}>TTL Date</th>
               <th className={thc("flight")}>Booking Status</th>
+              <th className={thc("flight")}>Flight Number</th>
               <th className={thc("flight")}>
                 Departure
                 <span className="block text-[9px] font-medium normal-case tracking-normal text-amber-700/70">Flight no. · Time</span>
@@ -3689,6 +4083,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
                 </>
               );
+              const paxFlights = sections.flight ? paxFlightsForDay(row.dayNumber) : [];
+              // Lines with entered flight details are taller; every flight column uses the same height so lines stay level.
+              const flightSlot = row.airline.some((a) => a.flightDate || a.flightArrivalDate || a.flightTime)
+                ? "flex min-h-[52px] items-center"
+                : SLOT;
               // "View more" modals of International / Mountain transport lines: vehicles, flight number / date / time of
               // the pax flying on THIS day (matched on the pax's flight date). Opened from the Vehicle Number cell.
               const detailItems = sections.transport
@@ -3982,7 +4381,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
                   {sections.flight && (
                     <>
-                  {/* Flight: Ticket · Sector · PNR · Flight Date · TTL Date · Booking Status · Arrival · Departure (Arrival / Departure are Sales-only) */}
+                  {/* Flight: Ticket · Sector · PNR · Flight Date · TTL Date · Booking Status · Flight Number · Departure · Arrival (Arrival / Departure are Sales-only) */}
                   <td className={tdc("flight", odd, "min-w-[190px]", true)}>
                     {row.airline.length === 0 ? (
                       <span className="text-slate-300">—</span>
@@ -3992,16 +4391,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                           const lineKey = `${row.dayNumber}:${i}`;
                           const line = flightLine(row.dayNumber, i);
                           return (
-                            <div key={i} className={SLOT}>
+                            <div key={i} className={flightSlot}>
                               <TicketCell
                                 line={line}
+                                title={[row.airline[i]?.sector, line?.flightNumber ?? row.airline[i]?.flightNumber].filter(Boolean).join(" · ") || `Day ${row.dayNumber}`}
                                 canUpload={canWorkFlights}
                                 uploading={ticketUpload.isPending && ticketUpload.variables?.lineKey === lineKey}
-                                removing={ticketRemove.isPending && ticketRemove.variables?.lineKey === lineKey}
-                                downloading={downloadingTicket === lineKey}
-                                onUpload={(file) => ticketUpload.mutate({ lineKey, file })}
-                                onRemove={() => ticketRemove.mutate({ lineKey })}
-                                onDownload={() => downloadTicket(lineKey, line?.ticketFileName)}
+                                removingId={ticketRemove.isPending && ticketRemove.variables?.lineKey === lineKey ? ticketRemove.variables.fileId : null}
+                                onUpload={(files) => ticketUpload.mutate({ lineKey, files })}
+                                onRemove={(file) => ticketRemove.mutate({ lineKey, fileId: file.id })}
+                                onDownload={(file) => downloadTicket(lineKey, file)}
+                                fetchBlob={(file) => bookingTicketingApi.fetchTicketBlob(bookingId, lineKey, file.id)}
                               />
                             </div>
                           );
@@ -4015,10 +4415,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     ) : (
                       <div className="flex flex-col gap-2">
                         {row.airline.map((a, i) => (
-                          <div key={i} className={SLOT}>
+                          <div key={i} className={flightSlot}>
                             <div className="leading-tight">
                               <div className="font-medium text-slate-700">{a.sector || "—"}</div>
-                              {a.flightNumber && <div className="text-[11px] text-slate-400">{a.flightNumber}</div>}
+                              {a.name && <div className="text-[11px] text-slate-400">{a.name}</div>}
+                              <FlightPaxViewMore item={a} paxDetails={paxDetails ?? []} dayLabel={`Day ${row.dayNumber}`} />
                             </div>
                           </div>
                         ))}
@@ -4031,7 +4432,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     ) : (
                       <div className="flex flex-col gap-2">
                         {row.airline.map((_, i) => (
-                          <div key={i} className={SLOT}>
+                          <div key={i} className={flightSlot}>
                             <PnrCell
                               saved={flightLine(row.dayNumber, i)?.pnr ?? supplierFor("flight" as SupplierType, row.dayNumber, i)?.confirmationNumber ?? ""}
                               canEdit={canWorkFlights}
@@ -4045,12 +4446,16 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   </td>
                   <td className={tdc("flight", odd, "whitespace-nowrap")}>
                     {row.airline.length === 0 ? (
-                      <span className="text-slate-300">—</span>
+                      paxFlights.length > 0 && date ? (
+                        <span className="font-medium text-slate-700">{format(date, "d MMM yyyy")}</span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((_, i) => (
-                          <div key={i} className={`${SLOT} font-medium text-slate-700`}>
-                            {date ? format(date, "d MMM yyyy") : `Day ${row.dayNumber}`}
+                        {row.airline.map((a, i) => (
+                          <div key={i} className={`${flightSlot} font-medium text-slate-700`}>
+                            {flightDay(a.flightDate) || (date ? format(date, "d MMM yyyy") : `Day ${row.dayNumber}`)}
                           </div>
                         ))}
                       </div>
@@ -4062,7 +4467,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     ) : (
                       <div className="flex flex-col gap-2">
                         {row.airline.map((_, i) => (
-                          <div key={i} className={SLOT}>
+                          <div key={i} className={flightSlot}>
                             <TtlDateCell
                               saved={
                                 flightLine(row.dayNumber, i)?.ticketingTimeLimit
@@ -4084,7 +4489,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     ) : (
                       <div className="flex flex-col gap-2">
                         {row.airline.map((_, i) => (
-                          <div key={i} className={SLOT}>
+                          <div key={i} className={flightSlot}>
                             <FlightStatusCell
                               status={flightStatusOf(row.dayNumber, i)}
                               canEdit={canWorkFlights}
@@ -4098,13 +4503,44 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       </div>
                     )}
                   </td>
-                  <td className={tdc("flight", odd, "min-w-[200px]")}>
+                  <td className={tdc("flight", odd, "min-w-[110px] whitespace-nowrap")}>
                     {row.airline.length === 0 ? (
-                      <span className="text-slate-300">—</span>
+                      paxFlights.some((f) => f.flightNumber) ? (
+                        <div className="flex flex-col gap-1 font-mono font-semibold text-slate-700">
+                          {uniqStrings(paxFlights.map((f) => f.flightNumber)).map((n) => (
+                            <div key={n}>{n}</div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((_, i) => (
-                          <div key={i} className={SLOT}>
+                        {row.airline.map((a, i) => {
+                          const flightNo = (a.flightNumber || flightLine(row.dayNumber, i)?.flightNumber || "").trim();
+                          return (
+                            <div key={i} className={`${flightSlot} font-medium text-slate-700`}>
+                              {flightNo || <span className="text-slate-300">—</span>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </td>
+                  <td className={tdc("flight", odd, "min-w-[200px]")}>
+                    {row.airline.length === 0 ? (
+                      paxFlights.some((f) => f.kind === "departure") ? null : <span className="text-slate-300">—</span>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {row.airline.map((a, i) => (
+                          <div key={i} className={flightSlot}>
+                            <div className="flex flex-col gap-0.5">
+                            {[flightDay(a.flightDate), a.flightTime].filter(Boolean).join(" · ") && (
+                              <div className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                                {[flightDay(a.flightDate), a.flightTime].filter(Boolean).join(" · ")}
+                              </div>
+                            )}
+                            {(canEditSalesFlightInfo || ![flightDay(a.flightDate), a.flightTime].filter(Boolean).join(" · ") || flightLine(row.dayNumber, i)?.departureFlightNumber || flightLine(row.dayNumber, i)?.departureTime) && (
                             <SalesFlightInfoCell
                               savedFlightNumber={flightLine(row.dayNumber, i)?.departureFlightNumber ?? ""}
                               savedTime={flightLine(row.dayNumber, i)?.departureTime ?? ""}
@@ -4120,18 +4556,32 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 })
                               }
                             />
+                            )}
+                            </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+                    {paxFlights.some((f) => f.kind === "departure") && (
+                      <div className={row.airline.length ? "mt-2" : ""}>
+                        <PaxFlightList flights={paxFlights} kind="departure" />
                       </div>
                     )}
                   </td>
                   <td className={tdc("flight", odd, "min-w-[200px]")}>
                     {row.airline.length === 0 ? (
-                      <span className="text-slate-300">—</span>
+                      paxFlights.some((f) => f.kind === "arrival") ? null : <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((_, i) => (
-                          <div key={i} className={SLOT}>
+                        {row.airline.map((a, i) => (
+                          <div key={i} className={flightSlot}>
+                            <div className="flex flex-col gap-0.5">
+                            {flightDay(a.flightArrivalDate) && (
+                              <div className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                                {flightDay(a.flightArrivalDate)}
+                              </div>
+                            )}
+                            {(canEditSalesFlightInfo || !flightDay(a.flightArrivalDate) || flightLine(row.dayNumber, i)?.arrivalFlightNumber || flightLine(row.dayNumber, i)?.arrivalTime) && (
                             <SalesFlightInfoCell
                               savedFlightNumber={flightLine(row.dayNumber, i)?.arrivalFlightNumber ?? ""}
                               savedTime={flightLine(row.dayNumber, i)?.arrivalTime ?? ""}
@@ -4147,8 +4597,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 })
                               }
                             />
+                            )}
+                            </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+                    {paxFlights.some((f) => f.kind === "arrival") && (
+                      <div className={row.airline.length ? "mt-2" : ""}>
+                        <PaxFlightList flights={paxFlights} kind="arrival" />
                       </div>
                     )}
                   </td>

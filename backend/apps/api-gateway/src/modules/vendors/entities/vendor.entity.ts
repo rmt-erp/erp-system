@@ -87,6 +87,21 @@ export interface AdditionalProduct {
   validUntil?: string | null;
 }
 
+export interface HotelValidity {
+  id:               string;
+  validFrom:        string;
+  validTo:          string;
+  checkInTime?:     string | null;
+  checkOutTime?:    string | null;
+  isTrekkingLodge?: boolean;
+  roomTypeRates?:     any[];
+  mealExtraServices?: any[];
+  /** Packages (+ their day-by-day itineraries) for this validity */
+  additionalProducts?: any[];
+  /** Activity Supplier: activity pricing. Partner Inbound: a single margin-only entry. */
+  activityVendorRates?: any[];
+}
+
 export interface TransportVendorRate {
   vehicleTypeId:   string;
   vehicleTypeName: string;
@@ -283,6 +298,20 @@ export class Vendor {
 
   @Column({ name: 'additional_products', type: 'jsonb', nullable: true })
   additionalProducts: AdditionalProduct[] | null;
+
+  // ── Hotel rate validities ───────────────────────────────────────────────────
+  // The rates on the columns above belong to the "base" validity, whose date
+  // range is stored here. Any further validity periods (each a full copy of
+  // check-in/out, accommodation type, room rates, meals/services and packages)
+  // live in rate_validities.
+  @Column({ name: 'rate_validity_from', type: 'date', nullable: true })
+  rateValidityFrom: string | null;
+
+  @Column({ name: 'rate_validity_to', type: 'date', nullable: true })
+  rateValidityTo: string | null;
+
+  @Column({ name: 'rate_validities', type: 'jsonb', nullable: true })
+  rateValidities: HotelValidity[] | null;
 
   @Column({ name: 'hotel_rooms', type: 'jsonb', nullable: true })
   hotelRooms: HotelRoomInventory[] | null;

@@ -29,6 +29,7 @@ import { VendorDetailHeader, type AnyTabId, type Tab } from '../components/vendo
 import { LoadingSkeleton, fmtDate } from '../components/vendorDetail/Shared';
 import { DashboardTab } from '../components/vendorDetail/DashboardTab';
 import { HotelInventoryTab, RoomRatesTab, MealsTab, PackagesTab, AirlinePricingTab } from '../components/vendorDetail/HotelTabs';
+import { HotelValidityViews } from '../components/vendorDetail/HotelValidityViews';
 import { FinancialTab, PoliciesTab, DocsTab } from '../components/vendorDetail/FinancialPoliciesDocs';
 import { AgentTab } from '../components/vendorDetail/AgentTab';
 import { ChangeLogsTab } from '../components/vendorDetail/ChangeLogsTab';
@@ -419,43 +420,51 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           )}
 
           {currentTab === 'rates' && (
-            <RoomRatesTab
-              vendor={vendor}
-              fitMargin={fitMargin}
-              gitMargin={gitMargin}
-              inventoryRoomTypes={inventoryRTs}
-              toUsd={toUsd}
-              currency={currency}
-              mealPlanCodes={mealPlanCodes}
-            />
+            <HotelValidityViews vendor={vendor} render={v => (
+              <RoomRatesTab
+                vendor={v}
+                fitMargin={fitMargin}
+                gitMargin={gitMargin}
+                inventoryRoomTypes={inventoryRTs}
+                toUsd={toUsd}
+                currency={currency}
+                mealPlanCodes={mealPlanCodes}
+              />
+            )} />
           )}
 
           {currentTab === 'meals' && (
-            <MealsTab
-              vendor={vendor}
-              fitMargin={fitMargin}
-              gitMargin={gitMargin}
-              toUsd={toUsd}
-              currency={currency}
-            />
-          )}
-
-          {currentTab === 'packages' && (
-            catName === 'Activity Supplier' ? (
-              <ActivityPackagesTab
-                vendor={vendor}
-                markupPct={Number((group as any)?.markupPercentage ?? 0)}
-                toUsd={toUsd}
-                currency={currency}
-              />
-            ) : (
-              <PackagesTab
-                vendor={vendor}
+            <HotelValidityViews vendor={vendor} render={v => (
+              <MealsTab
+                vendor={v}
                 fitMargin={fitMargin}
                 gitMargin={gitMargin}
                 toUsd={toUsd}
                 currency={currency}
               />
+            )} />
+          )}
+
+          {currentTab === 'packages' && (
+            catName === 'Activity Supplier' ? (
+              <HotelValidityViews vendor={vendor} render={v => (
+                <ActivityPackagesTab
+                  vendor={v}
+                  markupPct={Number((group as any)?.markupPercentage ?? 0)}
+                  toUsd={toUsd}
+                  currency={currency}
+                />
+              )} />
+            ) : (
+              <HotelValidityViews vendor={vendor} render={v => (
+                <PackagesTab
+                  vendor={v}
+                  fitMargin={fitMargin}
+                  gitMargin={gitMargin}
+                  toUsd={toUsd}
+                  currency={currency}
+                />
+              )} />
             )
           )}
 
@@ -513,7 +522,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           )}
 
           {currentTab === 'activity_rates' && (
-            <ActivityRatesTab vendor={vendor} />
+            <HotelValidityViews vendor={vendor} render={v => <ActivityRatesTab vendor={v} />} />
           )}
 
           {currentTab === 'change-logs' && isSuperAdmin && (

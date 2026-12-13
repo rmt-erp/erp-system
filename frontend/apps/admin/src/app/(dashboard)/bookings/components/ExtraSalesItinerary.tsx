@@ -6,6 +6,7 @@ import { ExternalLink, Loader2, ShoppingBag } from 'lucide-react';
 import { bookingApi } from '@/lib/api/bookingApi';
 import { extraSalesApi, type ExtraSale } from '@/lib/api/extraSalesApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
+import { ExtraSaleAmendControl } from './ExtraSaleAmendControl';
 
 const money = (n: number | null | undefined, currency: string) =>
   `${currency} ${Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -58,6 +59,8 @@ function ExtraSaleSection({ sale }: { sale: ExtraSale }) {
         ) : (
           <BookingItineraryTable
             itineraryScope="main"
+            // Request amend → (Super Admin confirms) → Amend extra sales, next to Re-sync. Renders nothing for people who may not amend.
+            toolbarExtra={<ExtraSaleAmendControl sale={sale} />}
             bookingId={extra.id}
             days={extra.itinerarySnapshot ?? []}
             departureDate={extra.departureDate ?? null}

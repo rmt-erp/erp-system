@@ -8,7 +8,8 @@ import { extraSalesApi } from '@/lib/api/extraSalesApi';
 /**
  * Shown at the top of a booking page that is really an EXTRA SALE (its number is the EX number): who it was sold to,
  * the company, the service date, the price and the review note — plus a link back to the QT booking when it has one.
- * Renders nothing for every ordinary booking.
+ * Renders nothing for every ordinary booking. (The amend buttons are NOT here — they sit in the itinerary table's toolbar,
+ * next to Re-sync; see ExtraSaleAmendControl.)
  */
 export function ExtraSaleBanner({ bookingId }: { bookingId: string }) {
   const { data: sale } = useQuery({

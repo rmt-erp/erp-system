@@ -2,10 +2,11 @@
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { History, Pencil } from 'lucide-react';
+import { History, Pencil, ShoppingBag } from 'lucide-react';
 import { bookingApi, type EditLogEntry } from '@/lib/api/bookingApi';
 import { formatWhen } from '@/lib/booking-revision-view';
 import { AREA_ICON, AREA_TONE, BookingAmendmentLogs, ChangeRow } from './BookingAmendmentLogs';
+import { ExtraSaleLogs, useExtraSaleLogs } from './ExtraSaleLog';
 
 /** Column headings shown above the before → after rows on wider screens. */
 function ColumnHeadings() {
@@ -141,11 +142,12 @@ export function BookingEditLogs({ bookingId }: { bookingId: string }) {
   );
 }
 
-type LogsView = 'amendments' | 'edits';
+type LogsView = 'amendments' | 'edits' | 'extra';
 
 /**
- * The "Amendment Logs" tab of the booking page: two clearly separated sections —
- * Amendment Logs (amendments of a locked booking) and Edit Logs (saves of the Edit page).
+ * The "Amendment Logs" tab of the booking page: three clearly separated sections —
+ * Amendment Logs (amendments of a locked booking), Edit Logs (saves of the Edit page) and
+ * Extra Sales Logs (amendments of the extra sales of this booking).
  */
 export function BookingLogsPanel({ bookingId, initialView = 'amendments' }: { bookingId: string; initialView?: LogsView }) {
   const [view, setView] = useState<LogsView>(initialView);
@@ -163,9 +165,12 @@ export function BookingLogsPanel({ bookingId, initialView = 'amendments' }: { bo
     retry: false,
   });
 
+  const { data: extraLogs } = useExtraSaleLogs(bookingId);
+
   const options: { key: LogsView; label: string; count: number | undefined; Icon: typeof History }[] = [
     { key: 'amendments', label: 'Amendment Logs', count: amendmentLogs?.length, Icon: History },
     { key: 'edits', label: 'Edit Logs', count: editLogs?.length, Icon: Pencil },
+    { key: 'extra', label: 'Extra Sales Logs', count: extraLogs?.length, Icon: ShoppingBag },
   ];
 
   return (
@@ -195,6 +200,13 @@ export function BookingLogsPanel({ bookingId, initialView = 'amendments' }: { bo
         <div>
           <p className="mb-3 text-xs text-slate-500">Amendments of the confirmed booking, latest first.</p>
           <BookingAmendmentLogs bookingId={bookingId} />
+        </div>
+      ) : view === 'extra' ? (
+        <div>
+          <p className="mb-3 text-xs text-slate-500">
+            Amendments of the extra sales of this booking, latest first: who asked, who approved, and what changed (before and now).
+          </p>
+          <ExtraSaleLogs bookingId={bookingId} />
         </div>
       ) : (
         <div>

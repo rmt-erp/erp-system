@@ -104,6 +104,12 @@ export function HeaderUserMenu() {
           >
             Profile Settings
           </DropdownMenuItem>
+          <DropdownMenuItem
+            className="cursor-pointer text-xs"
+            onClick={() => router.push("/email-logs")}
+          >
+            Email Logs
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             className="cursor-pointer text-xs text-destructive focus:text-destructive"

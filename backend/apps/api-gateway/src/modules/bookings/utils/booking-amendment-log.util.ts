@@ -270,6 +270,9 @@ const PAX_FIELDS: { key: string; label: string }[] = [
 const nightText = (n: any): string | null =>
   n && n.stay ? `Stays${n.roomNo ? ` (room ${n.roomNo})` : ''}${n.roomTypeName ? ` · ${n.roomTypeName}` : ''}` : n ? 'Not staying' : null;
 
+const flightsText = (v: any): string | null =>
+  Array.isArray(v) && v.length ? `${v.length} flight${v.length === 1 ? '' : 's'}` : null;
+
 const paxTitle = (p: any) => (typeof p?.paxName === 'string' && p.paxName.trim() ? p.paxName.trim() : `Pax ${p?.label ?? ''}`.trim());
 
 export function travellerGroups(prev: any, cur: any): AmendmentLogGroup[] {
@@ -290,6 +293,9 @@ export function travellerGroups(prev: any, cur: any): AmendmentLogGroup[] {
       const av = fmt(p?.[f.key]);
       if (bv !== av) rows.push({ label: f.label, before: bv, after: av });
     }
+    const flB = flightsText(old?.assignedFlights);
+    const flA = flightsText(p?.assignedFlights);
+    if (flB !== flA) rows.push({ label: 'Itinerary flights assigned', before: flB, after: flA });
     const preB = nightText(old?.preNight);
     const preA = nightText(p?.preNight);
     if (preB !== preA) rows.push({ label: 'Pre-night', before: preB, after: preA });

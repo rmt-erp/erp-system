@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, Ban, CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { extraSaleAmendmentsApi, type ExtraSaleAmendment } from "@/lib/api/extraSaleAmendmentsApi";
 import {
   approvalStatusOf,
   extraSalesApi,
@@ -64,12 +65,15 @@ export function StepThreeReview({
   onEditStep,
   onBack,
   verifySale = null,
+  amendment = null,
 }: {
   form: ExtraSaleFormState;
   brands: ExtraSaleBrandOption[];
   onEditStep: (step: number) => void;
   onBack: () => void;
   verifySale?: ExtraSale | null;
+  /** Amending an approved extra sale: the last button sends the edited form to the Super Admin for verification instead of creating a new one. */
+  amendment?: ExtraSaleAmendment | null;
 }) {
   const router = useRouter();
   const qc = useQueryClient();
@@ -85,10 +89,18 @@ export function StepThreeReview({
   const warning = serviceDateWarning(form.serviceDate, form.booking);
 
   const save = useMutation({
-    mutationFn: () => extraSalesApi.create(buildCreatePayload(form)),
+    mutationFn: async (): Promise<ExtraSale> => {
+      if (amendment) {
+        // Nothing on the extra sale changes yet: the edit goes to the Super Admin, who approves or declines it.
+        await extraSaleAmendmentsApi.submit(amendment.id, buildCreatePayload(form));
+        return { exNumber: amendment.exNumber } as ExtraSale;
+      }
+      return extraSalesApi.create(buildCreatePayload(form));
+    },
     onSuccess: (row) => {
       setSaved({ row, outcome: "created" });
       qc.invalidateQueries({ queryKey: ["extra-sales"] });
+      qc.invalidateQueries({ queryKey: ["extra-sale-amendments"] });
       // The creator's own task list now holds the verification request too.
       qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("my-task") });
       setTimeout(() => router.push("/extra-sales"), 1800);
@@ -139,7 +151,9 @@ export function StepThreeReview({
             ? "Extra sale approved"
             : isDeclined
               ? "Extra sale declined"
-              : "Extra sale created — sent to the Super Admin for approval"}
+              : amendment
+                ? "Amended extra sale sent to the Super Admin for verification"
+                : "Extra sale created — sent to the Super Admin for approval"}
         </p>
         <p className="mt-1 text-2xl font-bold tracking-wide text-slate-900">{saved.row.exNumber}</p>
         <p className="mt-3 text-xs text-slate-500">Taking you to the Extra Sales list…</p>
@@ -159,7 +173,9 @@ export function StepThreeReview({
         <p className="text-xs text-slate-500">
           {verifying
             ? "Check everything, then press Approve or Decline."
-            : "Check everything, then generate. The EX number is given when you generate, and the Super Admin is asked to approve it."}
+            : amendment
+              ? "Check everything, then send it for verification. The extra sale only changes once the Super Admin approves."
+              : "Check everything, then generate. The EX number is given when you generate, and the Super Admin is asked to approve it."}
         </p>
       </div>
 
@@ -337,7 +353,7 @@ export function StepThreeReview({
             className="inline-flex h-10 items-center gap-2 rounded-md bg-orange-500 px-5 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
           >
             {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-            Generate extra sales and verify
+            {amendment ? "Send for verification" : "Generate extra sales and verify"}
           </button>
         )}
       </div>
