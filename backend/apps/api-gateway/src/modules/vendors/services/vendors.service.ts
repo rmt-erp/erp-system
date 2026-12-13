@@ -159,6 +159,23 @@ function normalizeCancellationPolicy(arr: any[]): any[] {
   }));
 }
 
+function normalizeRateValidities(arr: any[]): any[] {
+  if (!Array.isArray(arr)) return [];
+  return arr.filter(v => v && typeof v === 'object').map(v => ({
+    id:              v.id ?? '',
+    validFrom:       v.validFrom ?? v.valid_from ?? '',
+    validTo:         v.validTo   ?? v.valid_to   ?? '',
+    checkInTime:     v.checkInTime  ?? null,
+    checkOutTime:    v.checkOutTime ?? null,
+    isTrekkingLodge: !!v.isTrekkingLodge,
+    roomTypeRates:      v.roomTypeRates      ? normalizeRoomTypeRates(v.roomTypeRates)           : [],
+    mealExtraServices:  v.mealExtraServices  ? normalizeMealServices(v.mealExtraServices)        : [],
+    additionalProducts: v.additionalProducts ? normalizeAdditionalProducts(v.additionalProducts) : [],
+    // Activity Supplier / Partner Inbound validities carry their own activity rates (or margin entry)
+    ...(Array.isArray(v.activityVendorRates) ? { activityVendorRates: v.activityVendorRates } : {}),
+  }));
+}
+
 function normalizeVendor(vendor: Vendor): Vendor {
   if (vendor.mealExtraServices)  vendor.mealExtraServices  = normalizeMealServices(vendor.mealExtraServices);
   if (vendor.additionalProducts) vendor.additionalProducts = normalizeAdditionalProducts(vendor.additionalProducts);
@@ -166,6 +183,7 @@ function normalizeVendor(vendor: Vendor): Vendor {
   if (vendor.childPricing)       (vendor as any).childPricing = normalizeChildPricing((vendor as any).childPricing);
   if ((vendor as any).paymentConditions) (vendor as any).paymentConditions = normalizePaymentConditions((vendor as any).paymentConditions);
   if (vendor.cancellationPolicy) vendor.cancellationPolicy = normalizeCancellationPolicy(vendor.cancellationPolicy as any) as any;
+  if ((vendor as any).rateValidities) (vendor as any).rateValidities = normalizeRateValidities((vendor as any).rateValidities);
 
   if ((vendor as any).hotelRooms) {
     (vendor as any).hotelRooms = unwrapArray((vendor as any).hotelRooms).map((r: any) => ({

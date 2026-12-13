@@ -17,3 +17,29 @@ export const isExtraSaleVerifyTask = (t: { title?: string | null }): boolean =>
  */
 export const extraSaleVerifyHref = (taskBookingId: string): string =>
   `/extra-sales/new?verifyBooking=${encodeURIComponent(taskBookingId)}`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Amendments of an approved extra sale — two different tasks reach the Super Admin:
+//   1. "Amendment approval required: extra sale …"      → may this extra sale be amended?   (button: "Review request")
+//   2. "Amendment verification required: extra sale …"  → is the amended extra sale correct? (button: "Review changes")
+// MUST mirror EXTRA_SALE_AMEND_TASK_PREFIX / EXTRA_SALE_AMEND_VERIFY_TASK_PREFIX in
+// backend/.../bookings/services/extra-sales-amendments.service.ts.
+// ─────────────────────────────────────────────────────────────────────────────
+export const EXTRA_SALE_AMEND_TASK_PREFIX = "Amendment approval required";
+export const EXTRA_SALE_AMEND_VERIFY_TASK_PREFIX = "Amendment verification required";
+
+/** Is this the "may this extra sale be amended?" task? */
+export const isExtraSaleAmendRequestTask = (t: { title?: string | null }): boolean =>
+  !!t.title?.startsWith(EXTRA_SALE_AMEND_TASK_PREFIX);
+
+/** Is this the "is the amended extra sale correct?" task? */
+export const isExtraSaleAmendVerifyTask = (t: { title?: string | null }): boolean =>
+  !!t.title?.startsWith(EXTRA_SALE_AMEND_VERIFY_TASK_PREFIX);
+
+/** Either of the two amendment tasks. */
+export const isExtraSaleAmendTask = (t: { title?: string | null }): boolean =>
+  isExtraSaleAmendRequestTask(t) || isExtraSaleAmendVerifyTask(t);
+
+/** Where the amendment buttons go. The task lives on the extra sale's own companion booking; the page finds the open amendment from it. */
+export const extraSaleAmendHref = (taskBookingId: string): string =>
+  `/extra-sales/amendment?booking=${encodeURIComponent(taskBookingId)}`;

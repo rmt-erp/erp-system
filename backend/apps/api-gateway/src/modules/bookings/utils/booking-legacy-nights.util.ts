@@ -141,9 +141,12 @@ export function canonicalizeLegacyNights(input: {
   originalItineraryIds?: string[] | null;
   departureDate?: unknown;
   returnDate?: unknown;
+  /** Booking creation: also convert when addedItems holds ordinary items (no nights), so they reach the itinerary. */
+  includeAddedItems?: boolean;
 }): LegacyNightsResult {
   const snapshot = Array.isArray(input.itinerarySnapshot) ? input.itinerarySnapshot : [];
-  if (!hasLegacyNights(input.addedItems, input.itinerarySnapshot)) return { status: 'skipped', reason: 'not-legacy' };
+  const hasAddedItems = !!input.includeAddedItems && Object.values(addedDaysOf(input.addedItems)).some((d) => countItems(d) > 0);
+  if (!hasAddedItems && !hasLegacyNights(input.addedItems, input.itinerarySnapshot)) return { status: 'skipped', reason: 'not-legacy' };
   if (snapshot.length === 0) return { status: 'skipped', reason: 'no-days' };
   if (snapshot.some((d) => !isPlainObject(d))) return { status: 'skipped', reason: 'corrupt-days' };
   if ((input.deletedDayNumbers ?? []).length > 0) return { status: 'skipped', reason: 'has-deleted-days' };

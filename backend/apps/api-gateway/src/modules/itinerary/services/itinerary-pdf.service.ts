@@ -135,7 +135,8 @@ function resolveWeatherImageForRender(html: string): string {
   return html.split(FRONTEND_WEATHER_IMAGE_SRC).join(WEATHER_GRAPHIC());
 }
 
-/** "Services Excluded" always starts a new page (see h2.chn-excluded-title). Bodies saved before that class
+/** "Services Excluded" shares the page where "Services Included" ends only when that page is less than half full
+ *  and the section fits there, else it starts a new page (see h2.chn-excluded-title). Bodies saved before that class
  *  existed, or rewritten by AI, get it here at render time. */
 function markServicesExcludedTitle(html: string): string {
   if (!html || !/excluded/i.test(html)) return html;
@@ -625,6 +626,17 @@ function dayTransportPickupTimes(day: any, serviceById: Map<string, Service> | u
     if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time) && !out.includes(time)) out.push(time);
   }
   return out;
+}
+
+/**
+ * Flight number of every flight (airline line) planned on a day, in plan order — "TBC" for a flight whose number
+ * has not been entered yet. Empty when the day has no flight. Used for the flight lines at the end of a day in the
+ * Client and Descriptive Itinerary (the flight leaves and lands on the day's own date).
+ */
+function dayFlightNumbers(day: any): string[] {
+  return ((day?.airlineSelections ?? []) as any[])
+    .filter((a) => a?.vendorId)
+    .map((a) => String(a?.flightNumber ?? '').replace(/\s+/g, ' ').trim() || 'TBC');
 }
 
 /**
@@ -1758,9 +1770,16 @@ export class ItineraryPdfService {
           // Transport pick-up time: its own row after Meals Included, only on a day whose transport has one.
           const pickupTimes = dayTransportPickupTimes(day, resolved?.serviceById);
           const pickupRowHtml = pickupTimes.length ? row('Pick up time:', `<p>${escapeHtml(pickupTimes.join(', '))}</p>`) : '';
+          // Flight(s) of the day: number, departure and arrival date, at the very end of the day (only on a day with a flight).
+          // The date lines are left out when the itinerary has no start date.
+          const flightNumbers = dayFlightNumbers(day);
+          const flightRowsHtml = flightNumbers.length
+            ? row('Flight number:', flightNumbers.map((n) => `<p>${escapeHtml(n)}</p>`).join('')) +
+              (date ? row('Flight departure:', `<p>${escapeHtml(date)}</p>`) + row('Flight arrival:', `<p>${escapeHtml(date)}</p>`) : '')
+            : '';
           return `<div class="chn-itin-day"><div class="chn-itin-daylabel">Day ${String(day.dayNumber).padStart(2, '0')}:</div><div class="chn-itin-body">${
             headText ? `<div class="chn-itin-head">${escapeHtml(headText)}</div>` : ''
-          }${row('Activity of the day:', actHtml)}${row('Accommodation:', accHtml)}${row('Room Category:', roomHtml)}${row('Meals Included:', mealsHtml)}${pickupRowHtml}</div></div>`;
+          }${row('Activity of the day:', actHtml)}${row('Accommodation:', accHtml)}${row('Room Category:', roomHtml)}${row('Meals Included:', mealsHtml)}${pickupRowHtml}${flightRowsHtml}</div></div>`;
         })
         .join('');
       return `<div class="chn-itin"><div class="chn-itin-title">Itinerary:</div>${blocks}</div>`;
@@ -1839,8 +1858,18 @@ export class ItineraryPdfService {
         const pickupLineHtml = pickupTimes.length
           ? `<p><strong>Pick up time:</strong> ${escapeHtml(pickupTimes.join(', '))}</p>`
           : '';
-        const narrativeHtml = paragraphs.length || pickupLineHtml
-          ? `<div class="chn-dd-body">${paragraphs.map((t) => `<p>${escapeHtml(t)}</p>`).join('')}${pickupLineHtml}</div>`
+        // Flight(s) of the day: number, departure and arrival date, on their own lines after the pick-up time (only on a day
+        // with a flight). Each line starts with "Flight …" so the Day by Day gap filler keeps treating them as fixed lines.
+        const flightNumbers = dayFlightNumbers(day);
+        const flightDate = dateLabel || formatDayDate(itinerary.startDate, day.dayNumber);
+        const flightLinesHtml = flightNumbers.length
+          ? `<p><strong>Flight number:</strong> ${escapeHtml(flightNumbers.join(', '))}</p>` +
+            (flightDate
+              ? `<p><strong>Flight departure date:</strong> ${escapeHtml(flightDate)}</p><p><strong>Flight arrival date:</strong> ${escapeHtml(flightDate)}</p>`
+              : '')
+          : '';
+        const narrativeHtml = paragraphs.length || pickupLineHtml || flightLinesHtml
+          ? `<div class="chn-dd-body">${paragraphs.map((t) => `<p>${escapeHtml(t)}</p>`).join('')}${pickupLineHtml}${flightLinesHtml}</div>`
           : '';
 
         const blockHtml =
@@ -3224,10 +3253,34 @@ export class ItineraryPdfService {
        table (one row per person in the group) it is what left the title
        alone on a page with the table pushed to the next one. The table itself
        still splits row by row and repeats its header. */
-    /* "Services Excluded" always starts on a new page, never straight after "Services Included". */
+    /* "Services Excluded" is no longer forced onto a new page. It stays on the page where "Services Included"
+       ends ONLY when that page is still less than half full at that point AND the whole Excluded section
+       (title + list) fits in the rest of that page; otherwise it starts a fresh page. Plain CSS, so the live
+       preview (Paged.js) and the downloaded PDF (Chromium) paginate it the same way:
+       - the title is unbreakable and carries ~half a page of padding-bottom (pulled straight back by the
+         equal negative margin-bottom, so nothing moves visibly). It can therefore only be placed where about
+         half a page is still free; if less is left it moves, together with its list (title keeps-with-next),
+         to the next page. Tuned for the 874px content area (1122 - 130 top - 118 bottom): one 37px title line +
+         350px padding + the ~50px that trails the Included table = ~half a page. (No margin-top is set here, so the
+         spacing above the title stays whatever the existing table / "p + h2" rules give it.)
+       - the list is unbreakable too, so it also moves to the next page when it does not fit in what is left. */
     h2.chn-excluded-title {
-      break-before: page;
-      page-break-before: always;
+      break-before: auto;
+      page-break-before: auto;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      padding-bottom: 350px;
+      margin-bottom: -324px;
+    }
+    h2.chn-excluded-title + ul,
+    h2.chn-excluded-title + ol {
+      break-inside: avoid;
+      page-break-inside: avoid;
+      /* The usual 14px under the list becomes padding (6px last-item margin + 8px = the same 14px), so it is part
+         of the unbreakable box: a list that would end right at the page bottom moves to the next page instead of
+         leaving a trailing margin that spills onto an empty page. */
+      margin-bottom: 0;
+      padding-bottom: 8px;
     }
     h2.chn-quotes-title {
       break-before: page;

@@ -4,6 +4,7 @@ import React from "react";
 import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Plane, PlaneLanding, PlaneTakeoff, Clock } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
 import { nextFreePaxId, composePaxName, paxNameParts } from "@/lib/booking-pax";
+import { assignedFlightKeysOf, describeFlight, type ItineraryFlight } from "@/lib/booking-pax-flights";
 
 const cardStyle: React.CSSProperties = {
   background: "#F8FAFC",
@@ -78,6 +79,12 @@ interface PaxDetailsFormProps {
   hideIdentity?: boolean;
   /** Opt-in (Additional booking). Hides the Dietary Restriction field of every pax card. The saved value is kept as it is. */
   hideDietary?: boolean;
+  /**
+   * Opt-in. The airline items of the itinerary (see collectItineraryFlights). When given and not empty, every pax card
+   * gets an "Itinerary flights" list with one tick box per flight, so the office can say which flights that pax is
+   * on. Nothing is ticked for anyone by default. Left out everywhere else, so those forms look and behave as before.
+   */
+  itineraryFlights?: ItineraryFlight[];
 }
 
 /**
@@ -87,10 +94,18 @@ interface PaxDetailsFormProps {
  * pax entries and it doesn't assign rooms (see RoomAssignmentSection, since
  * a room is normally shared across several pax rather than owned by one).
  */
-export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, renderPaxExtra, hideFlights, hideRoom, hideIdentity, hideDietary }: PaxDetailsFormProps) {
+export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, renderPaxExtra, hideFlights, hideRoom, hideIdentity, hideDietary, itineraryFlights }: PaxDetailsFormProps) {
   function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
     const next = paxList.slice();
     next[index] = { ...next[index], ...patch };
+    onChange(next);
+  }
+
+  /** Ticks / unticks one itinerary flight for one pax. Flights that no longer exist are dropped on the way. */
+  function setPaxFlights(index: number, keys: string[]) {
+    const next = paxList.slice();
+    const { assignedFlights: _old, ...rest } = next[index] as any;
+    next[index] = (keys.length ? { ...rest, assignedFlights: keys } : rest) as BookingPaxDetail;
     onChange(next);
   }
 
@@ -326,6 +341,49 @@ export function PaxDetailsForm({ paxList, onChange, roomLabelForPax, renderPaxEx
               </Field>
             </div>
             )}
+
+            {itineraryFlights && itineraryFlights.length > 0 && (() => {
+              const flights = itineraryFlights;
+              const selected = assignedFlightKeysOf(pax, flights);
+              const toggle = (key: string) =>
+                setPaxFlights(i, selected.includes(key) ? selected.filter((k) => k !== key) : flights.map((f) => f.key).filter((k) => k === key || selected.includes(k)));
+              return (
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 5 }}>
+                    <label style={{ ...fieldLabelStyle, marginBottom: 0 }}><Plane size={11} />Itinerary flights ({selected.length}/{flights.length})</label>
+                    <div style={{ display: "flex", gap: 10, fontSize: 11, fontWeight: 600 }}>
+                      <button type="button" onClick={() => setPaxFlights(i, flights.map((f) => f.key))}
+                        style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "#2563EB" }}>Select all</button>
+                      <button type="button" onClick={() => setPaxFlights(i, [])} disabled={selected.length === 0}
+                        style={{ background: "none", border: "none", padding: 0, cursor: selected.length ? "pointer" : "default", color: selected.length ? "#64748B" : "#CBD5E1" }}>Clear</button>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {flights.map((f) => {
+                      const on = selected.includes(f.key);
+                      return (
+                        <label
+                          key={f.key}
+                          style={{
+                            display: "flex", alignItems: "flex-start", gap: 8, padding: "7px 10px", borderRadius: 8, cursor: "pointer",
+                            border: `1px solid ${on ? "#BFDBFE" : "#E2E8F0"}`, background: on ? "#EFF6FF" : "#fff", fontSize: 12, color: "#0F172A",
+                          }}
+                        >
+                          <input type="checkbox" checked={on} onChange={() => toggle(f.key)} style={{ marginTop: 2, cursor: "pointer" }} />
+                          <span style={{ minWidth: 0 }}>
+                            <span style={{ fontWeight: 700 }}>Day {f.dayNumber}</span>
+                            <span style={{ color: "#64748B" }}> · {describeFlight(f)}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div style={{ fontSize: 10.5, color: "#94A3B8", marginTop: 4 }}>
+                    Not assigned automatically — tick only the flights this pax will take.
+                  </div>
+                </div>
+              );
+            })()}
 
             {renderPaxExtra && (() => {
               const extra = renderPaxExtra(pax, i);

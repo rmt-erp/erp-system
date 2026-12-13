@@ -44,6 +44,8 @@ export interface ExtraSaleBookingDetail extends ExtraSaleBookingHit {
   tourLeaderName: string;
   /** Every person assigned as a tour leader on the booking (the form lets the user pick one). Empty when nobody is assigned. */
   tourLeaderNames: string[];
+  /** Every guide / tour leader assigned on the booking, any role (the Group / tour leader dropdown lists these for a QT). */
+  guideNames: string[];
   /** The company the booking's agent belongs to (the agent's "Invoicing Company"), or null. */
   agentCompanyId: string | null;
   agentCompanyName: string | null;
@@ -491,6 +493,31 @@ export class ExtraSalesService {
   }
 
   /**
+   * Sets the "Payment Status" (confirmed / cancelled) shown in the Extra Sales table. Same people as create: the Sales
+   * department and the Super Admin. A declined extra sale cannot be changed.
+   */
+  async updatePaymentStatus(
+    id: string,
+    status: string | null | undefined,
+    user: { id?: string; roles?: string[] } | null | undefined,
+  ): Promise<ExtraSale> {
+    if (hasSuperAdminRole(user?.roles) === false) {
+      const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+      if (!isSalesDepartment(dbUser?.department ?? null)) {
+        throw new ForbiddenException('Only the Sales department and the Super Admin can change the payment status');
+      }
+    }
+    if (status !== 'confirmed' && status !== 'cancelled') {
+      throw new BadRequestException('Payment status must be "confirmed" or "cancelled"');
+    }
+    const sale = await this.repo.findOne({ where: { id } });
+    if (!sale) throw new NotFoundException('Extra sale not found');
+    if (sale.approvalStatus === 'declined') throw new BadRequestException('This extra sale was declined and cannot be changed');
+    sale.paymentStatus = status;
+    return this.repo.save(sale);
+  }
+
+  /**
    * “Decline”: marks the extra sale declined (it leaves the main list and shows only under the "Declined" filter, and it can
    * no longer be opened), closes the verification task and tells whoever created it. Super Admin only. Declining twice
    * does nothing; an approved extra sale cannot be declined.
@@ -807,7 +834,13 @@ export class ExtraSalesService {
         name: (p?.paxName ?? '').toString().trim(),
       }))
       .filter((p) => p.name);
-    const [leader, agentCompany] = await Promise.all([this.tourLeaderFor(b), this.agentCompanyFor(b)]);
+    const [leader, agentCompany, assignedGuides] = await Promise.all([
+      this.tourLeaderFor(b),
+      this.agentCompanyFor(b),
+      this.assignedGuidesFor(b),
+    ]);
+    // Tour leaders first, then every other assigned guide (no duplicates).
+    const guideNames = [...new Map([...leader.names, ...assignedGuides].map((n) => [n.trim().toLowerCase(), n.trim()])).values()].filter(Boolean);
     return {
       ...this.toHit(b),
       paxSize: Number(b.paxSize) || pax.length || 0,
@@ -815,6 +848,7 @@ export class ExtraSalesService {
       hasTourLeader: leader.has,
       tourLeaderName: leader.name,
       tourLeaderNames: leader.names,
+      guideNames,
       ...agentCompany,
     };
   }
@@ -914,6 +948,36 @@ export class ExtraSalesService {
       return { has: true, name: names[0] ?? '', names };
     } catch {
       return { has: false, name: '', names: [] };
+    }
+  }
+
+  /**
+   * Every guide / tour leader assigned on the booking, whatever the role (Itinerary table → Guide). Same assignment
+   * rule as tourLeaderFor, but it does not depend on the itinerary having a tour leader. Never throws — a lookup
+   * problem simply reads as "nobody assigned".
+   */
+  private async assignedGuidesFor(booking: Booking): Promise<string[]> {
+    try {
+      const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+      const rows = (await this.supplierStatus.list(booking.id)).filter((r) => r.supplierType === SupplierType.GUIDE);
+      const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+      const seen = new Set<string>();
+      const names: string[] = [];
+      days.forEach((day, idx) => {
+        const dayNumber: number = day?.dayNumber ?? idx + 1;
+        const rowsForDay = rows.filter((r) => r.dayNumber === dayNumber);
+        (day?.guideSelections ?? []).forEach((g: any, i: number) => {
+          const row = rowsForDay[i];
+          const saved = row && row.status !== SupplierBookingStatusValue.CANCELLED ? (row.supplierName ?? '').trim() : '';
+          const assigned = saved && norm(saved) !== norm(g?.serviceName) ? saved : '';
+          if (!assigned || seen.has(norm(assigned))) return;
+          seen.add(norm(assigned));
+          names.push(assigned);
+        });
+      });
+      return names;
+    } catch {
+      return [];
     }
   }
 }

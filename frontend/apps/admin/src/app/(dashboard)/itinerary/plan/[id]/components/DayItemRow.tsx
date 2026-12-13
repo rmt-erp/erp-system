@@ -13,7 +13,7 @@ import {
 import { RoomAssignmentEditor } from "./RoomAssignmentEditor";
 import { PackageSelectionEditor } from "./PackageSelectionEditor";
 import { PartnerInboundEditor } from "./PartnerInboundEditor";
-import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor, AirlineFareEditor, TransportFlightFields } from "./AssignmentEditors";
+import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor, AirlineFareEditor, TransportFlightFields, AirlineFlightFields } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
 import { toUSD, buildHotelPricing } from "../../../components/ResolvePricing";
@@ -406,6 +406,8 @@ function loadActivityVendorPackages(vendorId: string): Promise<ActivityVendorPac
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface DayItemRowProps {
+  /** Booking pages only: show flight number / departure & arrival date / time on domestic flights. */
+  bookingFlightFields?: boolean;
   item: LocalDayItem;
   groupSize: number;
   gitFitType: "GIT" | "FIT";
@@ -443,6 +445,7 @@ export function DayItemRow({
   nprPerUsd,
   marginRequestContext = null,
   autoExpand = false,
+  bookingFlightFields = false,
 }: DayItemRowProps) {
   const [expanded, setExpanded] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -506,8 +509,11 @@ export function DayItemRow({
     item.type === "airline" &&
     (sel._selectedAirlineType === "international" || sel._selectedAirlineType === "charter");
 
+  // Booking pages: flight number / dates / time of a DOMESTIC flight (international and charter are not domestic).
+  const hasFlightDetailsEditor = bookingFlightFields && item.type === "airline" && !isInternationalAirline;
+
   const hasSubEditor =
-    hasRoomEditor || hasPackageEditor || hasMealsEditor || hasActivityPackageEditor ||
+    hasFlightDetailsEditor || hasRoomEditor || hasPackageEditor || hasMealsEditor || hasActivityPackageEditor ||
     item.type === "partnerInbound" ||
     item.type === "transport" ||
     item.type === "guide" ||
@@ -1065,6 +1071,15 @@ export function DayItemRow({
               onUpdateQty={(qty) =>
                 onUpdateSelection({ ...sel, _guideQty: qty })
               }
+            />
+          )}
+          {hasFlightDetailsEditor && (
+            <AirlineFlightFields
+              flightNumber={sel.flightNumber ?? null}
+              flightDate={sel.flightDate ?? null}
+              flightArrivalDate={sel.flightArrivalDate ?? null}
+              flightTime={sel.flightTime ?? null}
+              onUpdate={(patch) => onUpdateSelection({ ...sel, ...patch })}
             />
           )}
           {isInternationalAirline && (

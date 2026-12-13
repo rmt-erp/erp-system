@@ -91,7 +91,9 @@ export function hasDayFill(html: string): boolean {
   return !!html && html.includes(DAY_FILL_CLASS);
 }
 
-const PICKUP_RE = /^\s*pick\s*up\s*time/i;
+// The fixed lines at the end of a day's body: its "Pick up time" and its flight lines ("Flight number", "Flight departure
+// date", "Flight arrival date"). They are neither narrative text to continue nor a place to insert fill text after.
+const PICKUP_RE = /^\s*(pick\s*up\s*time|flight\s+(number|departure\s+date|arrival\s+date))/i;
 
 function textOf(el: Element | null | undefined): string {
   return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -150,7 +152,7 @@ function paragraphsOf(sentences: { text: string; para: number }[], k: number): s
     .map((para) => (groups.get(para) as string[]).join(' '));
 }
 
-/** Adds `paragraphs` as fill paragraphs to the n-th day block, after its own text and before its "Pick up time" line. */
+/** Adds `paragraphs` as fill paragraphs to the n-th day block, after its own text and before its "Pick up time" / flight lines. */
 function insertFill(html: string, n: number, paragraphs: string[]): string {
   const root = parse(html);
   const dd = root.querySelectorAll('.chn-dd')[n];

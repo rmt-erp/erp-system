@@ -11,6 +11,12 @@ import {
   fmtDateDisplay,
   uid,
 } from './ServiceShared';
+import {
+  NewValidityForm, PeriodTag,
+  buildGroupedOrder, countPeriodsByGroup, countLineExpiry, insertIndexAfterGroup,
+  periodTagOf, dateOnly,
+  type ValidityFormGroup, type AddValidityArgs,
+} from './ValidityShared';
 
 interface PermitStepProps {
   data:             S4Permit;
@@ -19,7 +25,14 @@ interface PermitStepProps {
   usdRate:          number | null;
   /** When true, base price is already in USD — no NPR→USD conversion */
   isUsd?:           boolean;
+  /** Edit mode only — shows the "Add new validity" form (new dates + new price for an existing permit). */
+  allowAddValidity?: boolean;
 }
+
+/** One permit name = one group of validity periods. Unnamed rows stay on their own. */
+const permitGroupKey = (r: PermitRow) =>
+  r.name.trim() ? `name:${r.name.trim().toLowerCase()}` : `row:${r.id}`;
+const permitPeriodKey = (r: PermitRow) => `${dateOnly(r.validFrom)}\u0001${dateOnly(r.validUntil)}`;
 
 const EMPTY_ROW = (): Omit<PermitRow, 'id' | 'totalNpr' | 'totalUsd'> => ({
   name:             '',
@@ -63,7 +76,7 @@ function ValidityBadge({ validUntil }: { validUntil: string | null | undefined }
   );
 }
 
-export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = false }: PermitStepProps) {
+export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = false, allowAddValidity = false }: PermitStepProps) {
   const [form, setForm] = useState<Omit<PermitRow, 'id' | 'totalNpr' | 'totalUsd'>>({
     ...EMPTY_ROW(),
     markupPercentage,
@@ -140,9 +153,81 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
     if (id === editingId) resetForm();
   };
 
-  // Count expiry statuses for summary
-  const expiredCount      = data.rows.filter(r => getValidityStatus(r.validUntil) === 'expired').length;
-  const expiringSoonCount = data.rows.filter(r => getValidityStatus(r.validUntil) === 'expiring-soon').length;
+  // Count expiry statuses for summary — one per permit. A permit with several validity periods is
+  // only flagged when none of its periods is still usable (an expired older period is expected).
+  const { expiredCount, expiringSoonCount } = countLineExpiry(data.rows, permitGroupKey);
+
+  // Table display: newest validity first inside each permit (stored order is never touched);
+  // a permit with several periods gets a Current / Upcoming / Previous tag.
+  const order        = buildGroupedOrder(data.rows, permitGroupKey);
+  const periodCounts = countPeriodsByGroup(data.rows, permitGroupKey);
+
+  // ── Add new validity (edit mode) ─────────────────────────────────────────
+  const validityGroups: ValidityFormGroup[] = (() => {
+    const byPermit = new Map<string, PermitRow[]>();
+    for (const r of data.rows) {
+      if (!r.name.trim() || !(r.basePrice > 0)) continue;
+      const k = permitGroupKey(r);
+      const list = byPermit.get(k);
+      if (list) list.push(r); else byPermit.set(k, [r]);
+    }
+    const out: ValidityFormGroup[] = [];
+    byPermit.forEach((rows, key) => {
+      const byPeriod = new Map<string, PermitRow[]>();
+      for (const r of rows) {
+        const pk = permitPeriodKey(r);
+        const list = byPeriod.get(pk);
+        if (list) list.push(r); else byPeriod.set(pk, [r]);
+      }
+      const periods = Array.from(byPeriod.entries()).map(([pk, prs]) => ({
+        key:        pk,
+        validFrom:  prs[0].validFrom  ?? null,
+        validUntil: prs[0].validUntil ?? null,
+        lines: prs.map(r => ({
+          key:   r.id,
+          label: `Base price (${isUsd ? 'USD' : 'NPR'})`,
+          rate:  r.basePrice,
+          unit:  isUsd ? '$' : 'NPR',
+        })),
+      }));
+      periods.sort((a, b) =>
+        dateOnly(b.validFrom).localeCompare(dateOnly(a.validFrom))
+        || dateOnly(b.validUntil).localeCompare(dateOnly(a.validUntil)));
+      out.push({ key, label: rows[0].name, periods });
+    });
+    return out;
+  })();
+
+  /** Copy the chosen period of a permit into a new period with the new dates + new base price. */
+  const addValidity = ({ groupKey, periodKey, validFrom, validUntil, rates }: AddValidityArgs): string | null => {
+    const source = data.rows.filter(r =>
+      permitGroupKey(r) === groupKey && r.name.trim() && r.basePrice > 0 && permitPeriodKey(r) === periodKey);
+    if (!source.length) return 'The permit you are copying from no longer exists.';
+
+    const copies: PermitRow[] = source
+      .filter(r => rates[r.id] != null)
+      .map(r => ({
+        ...r,
+        id:        uid(),
+        basePrice: rates[r.id],
+        validFrom,
+        validUntil,
+        // Markup % (and name / description) are copied; totals are recalculated for the new price.
+        ...calcPermitTotals({
+          basePrice:        rates[r.id],
+          markupPercentage: r.markupPercentage,
+          usdRate:          usdRate ?? 0,
+          isUsd,
+        }),
+      }));
+    if (!copies.length) return 'Enter the price for the new validity period.';
+
+    // Insert right after the permit's last row so nothing else shifts position.
+    const rows = [...data.rows];
+    rows.splice(insertIndexAfterGroup(data.rows, permitGroupKey, groupKey), 0, ...copies);
+    onChange({ rows });
+    return null;
+  };
 
   return (
     <div className="space-y-5">
@@ -370,6 +455,17 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
         </div>
       </div>
 
+      {/* Add new validity (edit mode) */}
+      {allowAddValidity && (
+        <NewValidityForm
+          title="Add new validity pricing"
+          subtitle="Pick an existing permit, review its current price, then enter the price for a new validity period. The permit (name, description and markup %) is copied into a new row and shown newest-first in the permit rate table."
+          groupLabel="Permit"
+          groups={validityGroups}
+          onAdd={addValidity}
+        />
+      )}
+
       {/* Table */}
       {data.rows.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 border border-dashed border-stone-200 rounded-xl bg-stone-50/50">
@@ -410,8 +506,10 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((row, idx) => {
+                {order.map((rowIdx, idx) => {
+                  const row         = data.rows[rowIdx];
                   const vs          = getValidityStatus(row.validUntil);
+                  const tag         = (periodCounts.get(permitGroupKey(row)) ?? 0) > 1 ? periodTagOf(row) : null;
                   const isExpired   = vs === 'expired';
                   const isSoon      = vs === 'expiring-soon';
                   const hasDate     = !!(row.validFrom || row.validUntil);
@@ -501,6 +599,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                         ) : (
                           <span className="text-[10px] text-stone-300">—</span>
                         )}
+                        {tag && <div className="mt-1"><PeriodTag tag={tag} /></div>}
                       </td>
 
                       {/* Edit / Remove */}

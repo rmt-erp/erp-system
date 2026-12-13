@@ -60,6 +60,11 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() focEveryNRooms?: number;
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) additionalProducts?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) hotelRooms?: any[];
+  // Hotel rate validities — base validity dates + additional validity copies
+  @ApiPropertyOptional() @IsOptional() @IsString() rateValidityFrom?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsString() rateValidityTo?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) rateValidities?: any[];
+
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) transportVendorRates?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) activityVendorRates?: any[];
   @ApiPropertyOptional() @IsOptional() @IsString() selectedInventoryVendorId?: string | null;

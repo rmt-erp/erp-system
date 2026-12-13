@@ -11,7 +11,7 @@ import type { BookingSupplierStatus } from '@/lib/api/bookingApi';
  *   Transport     → vehicle number AND road captain picked for EVERY booked
  *                   vehicle, and status Confirmed.
  *   Flight        → PNR entered, TTL date set, status Confirmed
- *   Guide         → a guide picked, and status Confirmed
+ *   Guide         → a guide picked, and status Confirmed (porters are not part of this)
  */
 
 export interface ConfirmBlocker {
@@ -28,6 +28,20 @@ const clampQty = (v: unknown): number => {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_VEHICLE_SLOTS) : 1;
 };
 const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+
+/**
+ * Porters are stored as guide selections too (same rule as the guide planning sheet: the role, the service it was picked
+ * from, or — when there is no role — the roles on its rate rows). Porters are not shown on the Itinerary table and have no
+ * status to work, so they never block a booking. Their supplier-status rows still exist: lines are paired by position,
+ * so the Nth selection must keep counting even when it is skipped.
+ */
+export function isPorterGuideSelection(g: any): boolean {
+  const role = String(g?.roleName ?? g?._guideRole?.name ?? '').trim();
+  const rateRoles = role
+    ? []
+    : (Array.isArray(g?.guideStaffRates) ? g.guideStaffRates : []).map((r: any) => String(r?.roleName ?? '').trim());
+  return [role, g?.serviceName, ...rateRoles].join(' ').toLowerCase().includes('porter');
+}
 
 const NOT_SYNCED = 'Not synced yet — use “Sync statuses from itinerary” on the Itinerary tab';
 
@@ -104,6 +118,7 @@ export function getConfirmBlockers(days: any[] | null | undefined, suppliers: Bo
 
     // Guide
     (day?.guideSelections ?? []).forEach((g: any, i: number) => {
+      if (isPorterGuideSelection(g)) return; // porters are not shown and have no status to sort out
       const s = byTypeDay.get(`guide:${dn}`)?.[i];
       const issues: string[] = [];
       if (!s) issues.push(NOT_SYNCED);

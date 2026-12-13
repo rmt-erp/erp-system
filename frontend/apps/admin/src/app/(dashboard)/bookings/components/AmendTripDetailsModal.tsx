@@ -18,6 +18,8 @@ import { bookingRef, hasBookingRef } from '@/lib/booking-ref';
 import { buildTripChangeGroups, type AmendChangeGroup } from '@/lib/booking-amend-changes';
 import { AmendTaskForm, amendTaskDescription, amendTaskTitle } from './AmendTaskModal';
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from '../new/[itineraryId]/components/PaxDetailsForm';
+import { bookingItineraryFlights } from '@/lib/booking-flight-days';
+import { pruneAssignedFlights } from '@/lib/booking-pax-flights';
 import { PaxSizeField, PaxRemovalDialog } from '../new/[itineraryId]/components/PaxRemoval';
 import {
   RoomAssignmentSection,
@@ -170,6 +172,9 @@ export function AmendTripDetailsModal({
     [stampRooms, pax, rooms],
   );
 
+  // The booking's itinerary flights — each pax card lists them so the office can tick which flights that pax is on.
+  const itineraryFlights = useMemo(() => bookingItineraryFlights(booking), [booking]);
+
   // Live from the Room types section below, so a pax card shows the room it is being put in straight away.
   const roomLabelForPax = useMemo(() => buildRoomLabelLookup(pax, rooms), [pax, rooms]);
 
@@ -263,7 +268,7 @@ export function AmendTripDetailsModal({
       if (adults !== booking.adultsCount) payload.adultsCount = adults;
       if (children !== booking.childrenCount) payload.childrenCount = children;
       if (infants !== booking.infantsCount) payload.infantsCount = infants;
-      if (paxChanged) payload.paxDetails = relabelPax(stampedPax);
+      if (paxChanged) payload.paxDetails = relabelPax(pruneAssignedFlights(stampedPax, itineraryFlights));
       if (roomsChanged || (paxChanged && rooms.length > 0)) payload.roomAssignments = rooms;
       if (reason.trim()) payload.reason = reason.trim();
 
@@ -437,7 +442,7 @@ export function AmendTripDetailsModal({
                   Fill in what you have now — anything left blank can be added in a later amendment.
                 </p>
               )}
-              <PaxDetailsForm paxList={pax} onChange={setPax} roomLabelForPax={roomLabelForPax} />
+              <PaxDetailsForm paxList={pax} onChange={setPax} roomLabelForPax={roomLabelForPax} itineraryFlights={itineraryFlights} />
             </section>
           )}
 

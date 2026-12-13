@@ -2,6 +2,21 @@ import {
   Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index,
 } from 'typeorm';
 
+/** Departments an email log can be filed under (the filter on the Email Logs page). */
+export const EMAIL_LOG_DEPARTMENTS = [
+  'stay',
+  'transport',
+  'flight',
+  'guide',
+  'suppliers',
+  'itinerary',
+  'agent',
+  'customer',
+  'vendor',
+  'other',
+] as const;
+export type EmailLogDepartment = (typeof EMAIL_LOG_DEPARTMENTS)[number];
+
 export enum EmailLogStatus {
   SENT = 'sent',
   FAILED = 'failed',
@@ -23,6 +38,9 @@ export enum EmailLogStatus {
 @Index(['status'])
 @Index(['itineraryId'])
 @Index(['createdAt'])
+@Index(['department'])
+@Index(['sentByUserId'])
+@Index(['bookingId'])
 export class EmailLog {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -34,12 +52,23 @@ export class EmailLog {
   @Column({ name: 'itinerary_id', type: 'uuid', nullable: true })
   itineraryId: string | null;
 
+  /** The booking this email was sent from (booking emails only) — powers the Email Logs list on the booking's Memo tab. */
+  @Column({ name: 'booking_id', type: 'uuid', nullable: true })
+  bookingId: string | null;
+
   /** Snapshot — survives the itinerary being renamed/deleted later. */
   @Column({ name: 'source_title', type: 'varchar', length: 255, nullable: true })
   sourceTitle: string | null;
 
   @Column({ name: 'template_id', type: 'uuid', nullable: true })
   templateId: string | null;
+
+  /**
+   * Which part of the business sent this email — one of EMAIL_LOG_DEPARTMENTS (stay, transport, flight, guide,
+   * suppliers, itinerary, agent, customer, vendor, other). Drives the "department" filter on the Email Logs page.
+   */
+  @Column({ name: 'department', type: 'varchar', length: 30, default: 'other' })
+  department: string;
 
   // ── Recipient party (B2B agent vs B2C customer/lead) ─────────────────────
   // Populated at send time from the itinerary being emailed (see

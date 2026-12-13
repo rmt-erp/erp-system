@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { useIsAdmin } from '@/hooks/use-is-admin';
 import { RichHtmlStyles } from './RichHtmlStyles';
+import { BookingEmailLogsPanel } from './BookingEmailLogsPanel';
 
 // CKEditor touches window / document when it is created, so it is only ever loaded in the browser.
 const RichTextEditor = dynamic(() => import('./RichTextEditor').then((m) => m.RichTextEditor), {
@@ -58,6 +59,9 @@ export function BookingMemoPanel({ bookingId }: { bookingId: string }) {
 
   // Which screen of the tab is showing: the table, the new-memo form, or one memo's content.
   const [view, setView] = useState<{ mode: 'list' } | { mode: 'new' } | { mode: 'detail'; id: string }>({ mode: 'list' });
+
+  // The tab has two sections: the booking's memos, and the emails sent from this booking.
+  const [section, setSection] = useState<'memos' | 'emails'>('memos');
 
   const [title, setTitle] = useState('');
   const [html, setHtml] = useState('');
@@ -177,7 +181,7 @@ export function BookingMemoPanel({ bookingId }: { bookingId: string }) {
       <RichHtmlStyles />
       <div className="mb-1.5 flex items-start justify-between gap-3">
         <h1 className="text-2xl font-semibold text-slate-900">Memo</h1>
-        {mode === 'list' && (
+        {section === 'memos' && mode === 'list' && (
           <button
             type="button"
             onClick={openNew}
@@ -192,7 +196,40 @@ export function BookingMemoPanel({ bookingId }: { bookingId: string }) {
         and can be edited later.
       </p>
 
-      <div className="space-y-5 max-w-5xl">
+      <div className="mb-5 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="tablist" aria-label="Memo sections">
+        {([
+          ['memos', 'Memos'],
+          ['emails', 'Email Logs'],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={section === key}
+            onClick={() => {
+              if (key === section) return;
+              // Leaving a half-written memo behind for the email list would silently keep it; ask first.
+              if (section === 'memos' && ((mode === 'new' && (title.trim() || hasRichContent(html))) || (mode === 'detail' && editingId && editDirty)) && !window.confirm('Discard your unsaved memo changes?')) return;
+              if (section === 'memos') {
+                setEditingId(null);
+                setTitle('');
+                setHtml('');
+                setView({ mode: 'list' });
+              }
+              setSection(key);
+            }}
+            className={`rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors ${
+              section === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {section === 'emails' && <BookingEmailLogsPanel bookingId={bookingId} />}
+
+      <div className={`space-y-5 max-w-5xl ${section === 'memos' ? '' : 'hidden'}`}>
         {/* ── New memo form ── */}
         {mode === 'new' && (
           <div>

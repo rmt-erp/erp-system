@@ -10,7 +10,7 @@ import { Department } from '../../departments/entities/department.entity';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { sectionForDepartment } from '../utils/task-section.util';
 import { formatTimeLimit } from '../booking-ticketing.templates';
-import { TTL_REMINDER_DAYS, daysToTtl } from './booking-ticketing.service';
+import { BookingTicketingService, TTL_REMINDER_DAYS, daysToTtl, flightStatusStopsTtl } from './booking-ticketing.service';
 
 /** The dashboard panel also shows time limits coming up in the next few days beyond the reminder window. */
 const PANEL_HORIZON_DAYS = 10;
@@ -44,7 +44,7 @@ const inDays = (n: number) => (n < 0 ? `${-n} day${n === -1 ? '' : 's'} overdue`
  * "Request for automated reminder 05 days prior to ticketing time limit."
  *
  * Every day at 08:00 (Kathmandu) each ticket that is
- *   • not yet issued (Ticketing has not marked it ticketed),
+ *   • not yet issued (the flight's status in the Itinerary table is not Confirmed / Issued — either one stops the timer),
  *   • on a live booking, and
  *   • within 5 days of its ticketing time limit (or already past it),
  * and has not been reminded yet, notifies every active member of the Ticketing department — an in-app
@@ -61,6 +61,7 @@ export class BookingTicketingReminderService {
     @InjectRepository(Department) private readonly departmentRepo: Repository<Department>,
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     private readonly notificationService: NotificationService,
+    private readonly ticketing: BookingTicketingService,
   ) {}
 
   @Cron('0 8 * * *', { name: 'booking-ticketing-ttl-reminder', timeZone: 'Asia/Kathmandu' })
@@ -130,21 +131,29 @@ export class BookingTicketingReminderService {
     return this.computeDue();
   }
 
-  /** Open (not ticketed) lines whose time limit is overdue or inside the panel horizon, soonest first. */
+  /**
+   * Open lines whose time limit is overdue or inside the panel horizon, soonest first. A line is "open" until its flight
+   * is Confirmed or Issued in the Itinerary table (or, on older records, was marked ticketed by hand).
+   */
   async computeDue(): Promise<TicketingTtlDueItem[]> {
     const recs = await this.repo.find({ where: { ticketingTimeLimit: Not(IsNull()), ticketedAt: IsNull() } });
     if (recs.length === 0) return [];
     const bookings = await this.bookingRepo.find({
       where: { id: In([...new Set(recs.map((r) => r.bookingId))]) },
-      select: ['id', 'bookingNumber', 'customerName', 'status'],
+      select: ['id', 'bookingNumber', 'customerName', 'status', 'lineStatuses'],
     });
     const byId = new Map(bookings.map((b) => [b.id, b]));
+    const keysByBooking = new Map<string, string[]>();
+    recs.forEach((r) => keysByBooking.set(r.bookingId, [...(keysByBooking.get(r.bookingId) ?? []), r.lineKey]));
+    const flightStatuses = await this.ticketing.flightStatusMap(bookings, keysByBooking);
     const now = new Date();
 
     const items: TicketingTtlDueItem[] = [];
     for (const r of recs) {
       const b = byId.get(r.bookingId);
       if (!b || b.status === BookingStatus.CANCELLED || b.status === BookingStatus.COMPLETED) continue;
+      // Flight Confirmed / Issued → the timer is stopped: no reminder, no dashboard alert.
+      if (flightStatusStopsTtl(flightStatuses.get(`${r.bookingId}|${r.lineKey}`))) continue;
       const days = daysToTtl(r.ticketingTimeLimit!, now);
       if (days > PANEL_HORIZON_DAYS) continue;
       items.push({
@@ -186,7 +195,7 @@ export class BookingTicketingReminderService {
       .join('');
     return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;">
       <p>Hi ${esc(fullName(user))},</p>
-      <p>These tickets are close to their <strong>ticketing time limit</strong>. Issue the ticket (or ask the airline for an extension) before it lapses, then mark it as ticketed on the booking's Ticketing tab.</p>
+      <p>These tickets are close to their <strong>ticketing time limit</strong>. Issue the ticket (or ask the airline for an extension) before it lapses, then set the flight's status to Issued in the booking's Itinerary table.</p>
       <table style="border-collapse:collapse;width:100%;max-width:720px;">
         <thead><tr style="background:#f8fafc;text-align:left;">
           <th style="padding:8px 10px;">Booking</th><th style="padding:8px 10px;">Airline / sector</th>

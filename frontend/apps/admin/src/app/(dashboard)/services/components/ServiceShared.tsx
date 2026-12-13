@@ -420,7 +420,8 @@ export function buildPermitServicePayload(opts: {
   };
 });
 
-  const serviceNames = permitRates.map(r => r.name).filter(Boolean).join(', ');
+  // Unique names only — a permit with several validity periods has several rows with the same name.
+  const serviceNames = [...new Set(permitRates.map(r => r.name).filter(Boolean))].join(', ');
 
   return {
     status:           'active' as const,

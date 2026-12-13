@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, RequirePermission } from '@app/auth';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
@@ -104,6 +104,17 @@ export class ExtraSalesController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.service.decline(id, body?.reason, user);
+  }
+
+  @Patch(':id/payment-status')
+  @ApiOperation({ summary: 'Set the Payment Status (confirmed / cancelled) of an extra sale (Sales department and Super Admin only)' })
+  @RequirePermission('bookings.view')
+  paymentStatus(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { status?: string } | undefined,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.service.updatePaymentStatus(id, body?.status, user);
   }
 
   @Get('bookings/:id')

@@ -270,6 +270,7 @@ export function ServiceItemsBuilder({
       {days.map((day) => (
         <div key={day.dayNumber} style={{ position: "relative" }}>
           <DayAccordion
+            bookingFlightFields
             day={day}
             itinerary={syntheticItinerary}
             isOpen={!!openDays[day.dayNumber]}

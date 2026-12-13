@@ -1,6 +1,6 @@
 import {
   IsNotEmpty, IsString, IsOptional, IsEnum, IsDateString, MaxLength,
-  IsArray, ArrayNotEmpty, ArrayMaxSize, ArrayUnique, IsUUID, IsIn,
+  IsArray, ArrayNotEmpty, ArrayUnique, IsUUID, IsIn,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingTaskStatus, BookingTaskPriority, VENDOR_RESPONSE_STATUSES } from '../entities/booking-task.entity';
@@ -161,15 +161,4 @@ export class SetVendorResponseDto {
   @IsString()
   @MaxLength(1000)
   note?: string;
-}
-
-/** "My Tasks" multi-delete — the ids of the tasks to remove (single delete is just one id). */
-export class DeleteMyTasksDto {
-  @ApiProperty({ description: 'Ids of the tasks to delete', type: [String] })
-  @IsArray()
-  @ArrayNotEmpty()
-  @ArrayMaxSize(200)
-  @ArrayUnique()
-  @IsUUID('all', { each: true })
-  ids: string[];
 }

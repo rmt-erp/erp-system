@@ -125,6 +125,16 @@ export function buildTripChangeGroups(before: TripSnapshot, after: TripSnapshot)
         to: String(now).trim() ? fmt(now) : '—',
       });
     }
+    const flightsWas = oldP.assignedFlights ?? [];
+    const flightsNow = newP.assignedFlights ?? [];
+    if (JSON.stringify(flightsWas) !== JSON.stringify(flightsNow)) {
+      const count = (n: number) => (n ? `${n} flight${n === 1 ? '' : 's'}` : '—');
+      people.push({
+        label: `${paxTitle(oldP)} · Itinerary flights assigned`,
+        from: count(flightsWas.length),
+        to: count(flightsNow.length),
+      });
+    }
   }
   if (people.length) groups.push({ title: 'Traveller details', lines: people });
 

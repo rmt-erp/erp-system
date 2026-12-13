@@ -498,6 +498,7 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
                   onUpdateDay={handleUpdateDay}
                   // Amendments never move, add or remove days.
                   onReorderDay={() => {}}
+                  bookingFlightFields
                   vehicleTypes={vehicleTypes}
                   guideRoles={guideRoles}
                   gitFitType={gitFitType}

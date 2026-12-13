@@ -3,12 +3,13 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { Ban, ChevronLeft, ChevronRight, Loader2, Lock, Plus, RefreshCw, Search, ShoppingBag } from "lucide-react";
 import {
   approvalStatusOf,
   extraSalesApi,
   type ExtraSale,
+  type ExtraSalePaymentStatus,
   type ExtraSaleStatusFilter,
 } from "@/lib/api/extraSalesApi";
 import { useCanCreateExtraSale } from "@/hooks/use-can-create-extra-sale";
@@ -112,6 +113,76 @@ function ExNumberLink({ x }: { x: ExtraSale }) {
   );
 }
 
+/**
+ * Payment Status of one extra sale — a Confirmed / Cancelled dropdown for the Sales department and the Super Admin
+ * (the same people who can create an extra sale); a read-only chip for everyone else. Saves on change.
+ */
+function PaymentStatusCell({ x, disabled }: { x: ExtraSale; disabled: boolean }) {
+  const qc = useQueryClient();
+  const canEdit = useCanCreateExtraSale() && !disabled;
+  const [value, setValue] = useState<ExtraSalePaymentStatus | "">(x.paymentStatus ?? "");
+  const [error, setError] = useState<string | null>(null);
+
+  // Follow the server copy after a refetch.
+  useEffect(() => setValue(x.paymentStatus ?? ""), [x.paymentStatus]);
+
+  const save = useMutation({
+    mutationFn: (status: ExtraSalePaymentStatus) => extraSalesApi.setPaymentStatus(x.id, status),
+    onSuccess: () => {
+      setError(null);
+      qc.invalidateQueries({ queryKey: ["extra-sales"] });
+    },
+    onError: (e: any) => {
+      setValue(x.paymentStatus ?? ""); // roll back
+      setError(e?.response?.data?.message ?? e?.message ?? "Could not save");
+    },
+  });
+
+  const tone =
+    value === "confirmed"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+      : value === "cancelled"
+        ? "border-rose-200 bg-rose-50 text-rose-700"
+        : "border-slate-200 bg-white text-slate-500";
+
+  if (!canEdit) {
+    return value ? (
+      <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${tone}`}>
+        {value === "confirmed" ? "Confirmed" : "Cancelled"}
+      </span>
+    ) : (
+      <Dash />
+    );
+  }
+
+  return (
+    <div>
+      <div className="flex items-center gap-1.5">
+        <select
+          value={value}
+          disabled={save.isPending}
+          aria-label={`Payment status of ${x.exNumber}`}
+          onChange={(e) => {
+            const next = e.target.value as ExtraSalePaymentStatus;
+            if (!next) return;
+            setValue(next);
+            save.mutate(next);
+          }}
+          className={`h-8 rounded-md border px-2 text-[12px] font-semibold outline-none focus:border-slate-400 disabled:opacity-60 ${tone}`}
+        >
+          <option value="" disabled>
+            Select…
+          </option>
+          <option value="confirmed">Confirmed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        {save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
+      </div>
+      {error && <div className="mt-0.5 text-[11px] text-rose-600">{error}</div>}
+    </div>
+  );
+}
+
 function ExtraSaleRow({ x }: { x: ExtraSale }) {
   const services = x.serviceItems ?? [];
   const status = approvalStatusOf(x);
@@ -195,6 +266,9 @@ function ExtraSaleRow({ x }: { x: ExtraSale }) {
       </td>
       <td className={`${tdc} whitespace-nowrap font-semibold ${unverified || declined ? "" : "text-slate-900"}`}>{money(x.totalAmount, x.currency)}</td>
       <td className={tdc}>{x.paymentCollectionBy || <Dash />}</td>
+      <td className={`${tdc} whitespace-nowrap`}>
+        <PaymentStatusCell x={x} disabled={declined} />
+      </td>
       {SHOW_HIDDEN_PAYMENT_FIELDS && <td className={tdc}>{x.allowancePayable || <Dash />}</td>}
       {SHOW_HIDDEN_PAYMENT_FIELDS && (
         <td className={`${tdc} whitespace-nowrap`}>
@@ -362,7 +436,7 @@ export default function ExtraSalesPage() {
       ) : (
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
           <div className="overflow-x-auto">
-            <table className={`w-full border-collapse ${SHOW_HIDDEN_PAYMENT_FIELDS ? "min-w-[2400px]" : "min-w-[2000px]"}`}>
+            <table className={`w-full border-collapse ${SHOW_HIDDEN_PAYMENT_FIELDS ? "min-w-[2550px]" : "min-w-[2150px]"}`}>
               <thead>
                 <tr>
                   <th className={thClass}>EX No</th>
@@ -378,6 +452,7 @@ export default function ExtraSalesPage() {
                   <th className={thClass}>Price</th>
                   <th className={thClass}>Total</th>
                   <th className={thClass}>Payment Collection By</th>
+                  <th className={thClass}>Payment Status</th>
                   {SHOW_HIDDEN_PAYMENT_FIELDS && <th className={thClass}>Allowance Payable</th>}
                   {SHOW_HIDDEN_PAYMENT_FIELDS && <th className={thClass}>Allowance Date Paid</th>}
                   <th className={thClass}>Commission Payable</th>

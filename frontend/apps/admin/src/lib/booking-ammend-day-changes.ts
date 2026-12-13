@@ -88,6 +88,9 @@ const CATEGORIES: Category[] = [
     ident: (s) => `${s.vendorId ?? ''}|${s.sectorId ?? ''}`,
     fields: [
       ['flightNumber', 'Flight no.', text],
+      ['flightDate', 'Departure date', text],
+      ['flightArrivalDate', 'Arrival date', text],
+      ['flightTime', 'Flight time', text],
       ['sectorName', 'Sector', text],
       ['notes', 'Notes', text],
     ],

@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo } from 'react';
-import { Plane, Info, AlertTriangle, Clock } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Plane, Info, AlertTriangle, Clock, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useIsSales } from '@/hooks/use-is-sales';
 import type { AirlineV2 } from './Servicesharedairlinev2';
@@ -36,16 +36,29 @@ function fmtValidUntil(validUntil: string | null | undefined): string {
   } catch { return validUntil; }
 }
 
+/** Sectors with several validity periods share an inventory sector id (or charter route name). */
+function sectorGroupKey(s: { inventorySectorId?: string; sectorName?: string; id?: string }, isCharter: boolean, idx: number): string {
+  if (s.inventorySectorId) return `inv:${s.inventorySectorId}`;
+  if (isCharter && s.sectorName?.trim()) return `name:${s.sectorName.trim().toLowerCase()}`;
+  return `row:${s.id ?? idx}`;
+}
+
+function todayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function PricePill({ value, fmt, variant }: {
   value:   number;
   fmt:     (n: number) => string;
-  variant: 'emerald' | 'indigo' | 'sky' | 'rose';
+  variant: 'emerald' | 'indigo' | 'sky' | 'rose' | 'violet';
 }) {
   const cls = {
     emerald: 'bg-emerald-50 border-emerald-200 text-emerald-700',
     indigo:  'bg-indigo-50 border-indigo-200 text-indigo-700',
     sky:     'bg-sky-50 border-sky-200 text-sky-700',
     rose:    'bg-rose-50 border-rose-200 text-rose-700',
+    violet:  'bg-violet-50 border-violet-200 text-violet-700',
   }[variant];
   if (!value || value <= 0) return <span className="text-stone-300 text-xs">—</span>;
   return (
@@ -57,6 +70,7 @@ function PricePill({ value, fmt, variant }: {
 
 export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   const isSales = useIsSales();   // Sales dept: no Base / Charter price, Fuel, Airport, VAT% or Markup% columns
+  const [tableCollapsed, setTableCollapsed] = useState(false);
   const { sectors, serviceType, vatRate, markupPct, airlineType } = airlineV2;
   const isCommission    = serviceType === 'commission';
   const isForeigner     = airlineType === 'foreigner';
@@ -100,19 +114,69 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
       sellingUSD:       calc.sellingUSD,
       agentPriceNPR:    calc.agentPriceNPR,
       agentPriceUSD:    calc.agentPriceUSD,
+      rmtPriceNPR:      calc.rmtPriceNPR,
+      rmtPriceUSD:      calc.rmtPriceUSD,
       commissionAmount: calc.commissionAmount,
       validityStatus:   getValidityStatus(s.validUntil),
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [sectors, vat, markupPct, resolvedUsdRate, airlineType]);
 
-  const expiredSectors      = enriched.filter(s => s.validityStatus === 'expired');
-  const expiringSoonSectors = enriched.filter(s => s.validityStatus === 'expiring-soon');
+  // ── Group validity periods of the same sector: newest validity first ────────
+  const groupedRows = (() => {
+    const groups = new Map<string, typeof enriched>();
+    enriched.forEach((r, i) => {
+      const k = sectorGroupKey(r, isCharter, i);
+      const arr = groups.get(k);
+      if (arr) arr.push(r); else groups.set(k, [r]);
+    });
+    const out: { key: string; rows: typeof enriched }[] = [];
+    groups.forEach((rows, key) => {
+      const sorted = rows
+        .map((r, i) => ({ r, i }))
+        .sort((a, b) => {
+          const fa = a.r.validFrom ?? '';
+          const fb = b.r.validFrom ?? '';
+          if (fa !== fb) return fb.localeCompare(fa);
+          const ua = a.r.validUntil ?? '';
+          const ub = b.r.validUntil ?? '';
+          if (ua !== ub) return ub.localeCompare(ua);
+          return a.i - b.i;
+        })
+        .map(x => x.r);
+      out.push({ key, rows: sorted });
+    });
+    return out;
+  })();
 
-  const totalSellingNPR = enriched.reduce((acc, r) => acc + r.sellingNPR, 0);
-  const totalSellingUSD = enriched.reduce((acc, r) => acc + r.sellingUSD, 0);
-  const totalAgentNPR   = enriched.reduce((acc, r) => acc + r.agentPriceNPR, 0);
-  const totalAgentUSD   = enriched.reduce((acc, r) => acc + r.agentPriceUSD, 0);
+  const today = todayISO();
+
+  // Per sector group: the row that is "in force" — current one, else the nearest upcoming,
+  // else the most recent one. Used for totals and for the "Current / Previous" tags.
+  const activeRowIdOf = new Map<string, string | undefined>();
+  groupedRows.forEach(g => {
+    const current  = g.rows.find(r => (!r.validFrom || r.validFrom <= today) && (!r.validUntil || r.validUntil >= today));
+    const upcoming = [...g.rows].reverse().find(r => r.validFrom && r.validFrom > today);
+    activeRowIdOf.set(g.key, (current ?? upcoming ?? g.rows[0])?.id);
+  });
+  const activeRows = groupedRows.flatMap(g => g.rows.filter(r => r.id === activeRowIdOf.get(g.key)).slice(0, 1));
+
+  // A validity period that has been followed by a newer one is "previous" — it must not
+  // raise expiry warnings, because the sector is already covered.
+  const isSuperseded = (r: (typeof enriched)[number], rows: typeof enriched) =>
+    rows.length > 1 && rows.some(o => o !== r && (o.validFrom ?? '') > (r.validFrom ?? ''));
+
+  const supersededIds = new Set<string>();
+  groupedRows.forEach(g => g.rows.forEach(r => { if (isSuperseded(r, g.rows)) supersededIds.add(r.id); }));
+
+  const expiredSectors      = enriched.filter(s => s.validityStatus === 'expired'       && !supersededIds.has(s.id));
+  const expiringSoonSectors = enriched.filter(s => s.validityStatus === 'expiring-soon' && !supersededIds.has(s.id));
+
+  // Totals count one row per sector (the one in force) so extra validities never double-count
+  const totalSellingNPR = activeRows.reduce((acc, r) => acc + r.sellingNPR, 0);
+  const totalSellingUSD = activeRows.reduce((acc, r) => acc + r.sellingUSD, 0);
+  const totalAgentNPR   = activeRows.reduce((acc, r) => acc + r.agentPriceNPR, 0);
+  const totalAgentUSD   = activeRows.reduce((acc, r) => acc + r.agentPriceUSD, 0);
 
   const currencyLabel = isForeigner || isInternational ? 'USD' : 'NPR';
 
@@ -127,9 +191,10 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
         ? 'Domestic'
         : '—';
 
+  const sectorCount = groupedRows.length;
   const airlineTypeSub = isInternational
-    ? `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · USD`
-    : `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · ${currencyLabel}`;
+    ? `${sectorCount} sector${sectorCount !== 1 ? 's' : ''} · USD`
+    : `${sectorCount} sector${sectorCount !== 1 ? 's' : ''} · ${currencyLabel}`;
 
   // ── Table badge label ───────────────────────────────────────────────────────
   const tableBadgeLabel = isCharter
@@ -260,6 +325,9 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                   {' · '}
                   <span className="font-semibold text-stone-600">Agent price:</span>{' '}
                   Selling − ({markupPct ?? 0}% of Selling)
+                  {' · '}
+                  <span className="font-semibold text-stone-600">RMT price:</span>{' '}
+                  Base fare − {markupPct ?? 0}% commission, then the same VAT, fuel and airport charges
                 </>
               )}
               {' → '}
@@ -274,14 +342,24 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
 
       {/* ── Table ──────────────────────────────────────────────────────── */}
       <div className="border border-stone-200 rounded-xl overflow-hidden">
-        <div className="flex items-center gap-2 px-4 py-3 bg-stone-50 border-b border-stone-200">
+        <button
+          type="button"
+          onClick={() => setTableCollapsed(c => !c)}
+          aria-expanded={!tableCollapsed}
+          className={cn(
+            'w-full flex items-center gap-2 px-4 py-3 bg-stone-50 text-left',
+            !tableCollapsed && 'border-b border-stone-200',
+          )}
+        >
           <Plane className="w-3.5 h-3.5 text-stone-400" />
           <span className="text-xs font-semibold text-stone-600">Sector fare table</span>
           <span className={cn('ml-auto text-[10px] font-semibold px-2 py-0.5 rounded border', tableBadgeCls)}>
             {tableBadgeLabel}
           </span>
-        </div>
+          <ChevronDown className={cn('w-4 h-4 text-stone-400 transition-transform', !tableCollapsed && 'rotate-180')} />
+        </button>
 
+        {!tableCollapsed && (
         <div className="overflow-x-auto">
           <table className="w-full text-sm min-w-[700px]">
             <thead>
@@ -326,12 +404,20 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                     Agent price
                   </th>
                 )}
+                {/* RMT price column — same visibility as Agent price */}
+                {isCommission && !isInternational && (
+                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-violet-500 uppercase">
+                    RMT price
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
-              {enriched.map((s, idx) => {
+              {groupedRows.flatMap(g => g.rows.map(r => ({ r, multi: g.rows.length > 1, groupKey: g.key }))).map(({ r: s, multi, groupKey }, idx) => {
                 const isExpired      = s.validityStatus === 'expired';
                 const isExpiringSoon = s.validityStatus === 'expiring-soon';
+                const isPrevious     = multi && supersededIds.has(s.id);
+                const isInForce      = multi && activeRowIdOf.get(groupKey) === s.id;
 
                 return (
                   <tr
@@ -358,6 +444,16 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                           {isCharter && (
                             <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-amber-50 text-amber-700 border-amber-200">
                               {CHARTER_AIRCRAFT_OPTIONS.find(o => o.value === s.aircraftType)?.label ?? 'Helicopter'}
+                            </span>
+                          )}
+                          {isInForce && (
+                            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 uppercase tracking-wide">
+                              {s.validFrom && s.validFrom > today ? 'Upcoming' : 'Current'}
+                            </span>
+                          )}
+                          {isPrevious && (
+                            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-stone-100 border border-stone-200 text-stone-500 uppercase tracking-wide">
+                              Previous
                             </span>
                           )}
                           {isExpired && (
@@ -510,12 +606,49 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                         )}
                       </td>
                     )}
+
+                    {/* ── RMT price cell (commission only, never international) ── */}
+                    {isCommission && !isInternational && (
+                      <td className="px-3 py-3 text-right">
+                        {isExpired ? (
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span className="text-[9px] font-semibold text-red-400 uppercase tracking-wide">Do not use</span>
+                            {isForeigner ? (
+                              <span className="text-xs font-mono text-red-300 line-through tabular-nums">{fmtUSD(s.rmtPriceUSD)}</span>
+                            ) : (
+                              <>
+                                {hasUsdRate && s.rmtPriceUSD > 0 && (
+                                  <span className="text-xs font-mono text-red-300 line-through tabular-nums">{fmtUSD(s.rmtPriceUSD)}</span>
+                                )}
+                                {s.rmtPriceNPR > 0 && (
+                                  <span className="text-[9px] font-mono text-red-300/70 line-through tabular-nums">{fmtNPR(s.rmtPriceNPR)}</span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        ) : isForeigner ? (
+                          <PricePill value={s.rmtPriceUSD} fmt={fmtUSD} variant="violet" />
+                        ) : (
+                          <div className="flex flex-col items-end gap-1">
+                            {hasUsdRate && s.rmtPriceUSD > 0 ? (
+                              <PricePill value={s.rmtPriceUSD} fmt={fmtUSD} variant="violet" />
+                            ) : !hasUsdRate ? (
+                              <span className="text-[9px] text-stone-300 italic">USD rate N/A</span>
+                            ) : null}
+                            {s.rmtPriceNPR > 0 && (
+                              <span className="text-[9px] font-mono text-violet-400 tabular-nums">{fmtNPR(s.rmtPriceNPR)}</span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       {/* ── Footer totals ───────────────────────────────────────────────── */}
@@ -526,7 +659,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
         )}>
           <div className="flex flex-col gap-0.5">
             <span className="text-xs font-semibold text-stone-400 uppercase tracking-wider">
-              Total · {enriched.length} sector{enriched.length !== 1 ? 's' : ''}
+              Total · {sectorCount} sector{sectorCount !== 1 ? 's' : ''}
             </span>
             {expiredSectors.length > 0 && (
               <span className="text-[10px] text-red-400 flex items-center gap-1">

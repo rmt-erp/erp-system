@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { Plus, Trash2, Plane, Info, ChevronDown, Calendar } from 'lucide-react';
+import { Plus, Trash2, Plane, Info, ChevronDown, Calendar, CopyPlus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type {
   AirlineSectorV2, AirlineServiceType, AirlineType,
@@ -21,6 +21,8 @@ interface AirlineV2StepProps {
   sectors:          AirlineSectorV2[];
   inventorySectors: InventoryAirlineSector[];
   onChange:         (sectors: AirlineSectorV2[]) => void;
+  /** Edit mode only — shows the "New validity" action on each sector card. */
+  allowAddValidity?: boolean;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -37,6 +39,58 @@ function fmtNPR(n: number) {
 }
 function fmtUSD(n: number) {
   return `$${Math.ceil(n).toLocaleString('en-US')}`;
+}
+
+/** "2026-01-01" → "01 Jan 2026" (no timezone shift) */
+function fmtDay(d: string | null | undefined): string {
+  if (!d) return '?';
+  const [y, m, day] = d.split('-').map(Number);
+  if (!y || !m || !day) return d;
+  const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m - 1];
+  return `${String(day).padStart(2, '0')} ${mon} ${y}`;
+}
+
+/**
+ * Key that identifies "the same sector" across several validity periods.
+ * Inventory sector id when chosen; otherwise the typed charter route; otherwise the row itself.
+ */
+function sectorGroupKey(s: AirlineSectorV2, isCharter: boolean): string {
+  if (s.inventorySectorId) return `inv:${s.inventorySectorId}`;
+  if (isCharter && s.sectorName?.trim()) return `name:${s.sectorName.trim().toLowerCase()}`;
+  return `row:${s.id}`;
+}
+
+/**
+ * Display order: sectors stay grouped in the order they first appear; inside a group the
+ * newest validity (latest "valid from") comes first. Returns indexes into the original array,
+ * so the stored order is never touched.
+ */
+function buildDisplayOrder(sectors: AirlineSectorV2[], isCharter: boolean): number[] {
+  const groups = new Map<string, number[]>();
+  sectors.forEach((s, i) => {
+    const k = sectorGroupKey(s, isCharter);
+    const arr = groups.get(k);
+    if (arr) arr.push(i); else groups.set(k, [i]);
+  });
+  const out: number[] = [];
+  groups.forEach(idxs => {
+    idxs.sort((a, b) => {
+      const fa = sectors[a].validFrom ?? '';
+      const fb = sectors[b].validFrom ?? '';
+      if (fa !== fb) return fb.localeCompare(fa);
+      const ua = sectors[a].validUntil ?? '';
+      const ub = sectors[b].validUntil ?? '';
+      if (ua !== ub) return ub.localeCompare(ua);
+      return a - b;
+    });
+    out.push(...idxs);
+  });
+  return out;
+}
+
+function todayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 // ── Number input ──────────────────────────────────────────────────────────────
@@ -432,6 +486,104 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
           </div>
         </div>
       )}
+
+      {/* ── RMT PRICE BREAKDOWN (commission only) ── */}
+      {isCommission && (
+        <div className="bg-violet-50 rounded-xl border border-violet-200 p-4 space-y-0.5">
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-violet-400 mb-2">
+            RMT price breakdown
+          </p>
+
+          {/* Base fare */}
+          <BLine
+            label="Base fare"
+            value={fmtRaw(sector.baseFareRate, prefix)}
+            color="text-stone-700"
+          />
+
+          {/* Commission deduction — immediately below base fare */}
+          <div className="my-1 rounded-lg border border-violet-200 bg-white px-3 py-2 space-y-1">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-[11px] font-semibold text-violet-600">Commission deduction</span>
+                <span className="ml-1.5 text-[10px] text-violet-400">
+                  ({markupPct}% of base fare)
+                </span>
+              </div>
+              <span className="text-[11px] font-mono font-semibold tabular-nums text-violet-600">
+                − {fmtRaw(calc.rmtCommissionAmount, prefix)}
+              </span>
+            </div>
+            <div className="text-[10px] text-violet-400 leading-relaxed">
+              {markupPct}% × {fmtRaw(sector.baseFareRate, prefix)} = {fmtRaw(calc.rmtCommissionAmount, prefix)}
+            </div>
+          </div>
+
+          {/* Reduced base fare */}
+          <div className="flex items-center justify-between py-1.5 border-b border-violet-100">
+            <span className="text-[11px] font-semibold text-violet-700">Reduced base fare</span>
+            <span className="text-[11px] font-mono font-semibold tabular-nums text-violet-700">
+              = {fmtRaw(calc.rmtReducedBaseFare, prefix)}
+            </span>
+          </div>
+
+          {/* VAT on reduced base */}
+          <BLine
+            label="VAT on reduced base"
+            sub={`(${vatPct}% × ${fmtRaw(calc.rmtReducedBaseFare, prefix)})`}
+            value={`+ ${fmtRaw(calc.rmtVatOnBase, prefix)}`}
+            color="text-stone-500"
+            indent
+          />
+
+          {/* Fuel surcharge */}
+          <BLine
+            label="Fuel surcharge"
+            value={`+ ${fmtRaw(sector.fuelSurchargeRate, prefix)}`}
+            color="text-amber-600"
+          />
+
+          {/* VAT on fuel */}
+          <BLine
+            label="VAT on fuel"
+            sub={`(${vatPct}% × ${fmtRaw(sector.fuelSurchargeRate, prefix)})`}
+            value={`+ ${fmtRaw(calc.vatOnFuel, prefix)}`}
+            color="text-stone-400"
+            indent
+          />
+
+          {/* Airport charge */}
+          <BLine
+            label="Airport charge"
+            value={`+ ${fmtRaw(sector.airportTaxRate, prefix)}`}
+            color="text-sky-600"
+          />
+
+          {/* RMT price total */}
+          <div className="pt-2 mt-1 border-t border-violet-200 space-y-1.5">
+            <div className="flex items-center justify-between bg-violet-100 border border-violet-200 rounded-lg px-3 py-2">
+              <div>
+                <span className="text-[11px] font-semibold text-violet-700">RMT price</span>
+                <span className="ml-1.5 text-[9px] text-violet-400 uppercase tracking-wide font-semibold">
+                  {isForeigner ? 'USD' : 'NPR'} · math.ceil applied
+                </span>
+              </div>
+              <span className="text-base font-semibold font-mono tabular-nums text-violet-700">
+                {fmtFinal(isForeigner ? calc.rmtPriceUSD : calc.rmtPriceNPR)}
+              </span>
+            </div>
+
+            {!isForeigner && usdRate && usdRate > 0 && calc.rmtPriceUSD > 0 && (
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] text-violet-400">≈ RMT price USD</span>
+                <span className="text-sm font-semibold font-mono tabular-nums text-violet-500">
+                  {fmtUSD(calc.rmtPriceUSD)}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -441,6 +593,7 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
 function SectorCard({
   sector, index, serviceType, vatPct, markupPct, usdRate,
   airlineType, inventorySectors, onUpdate, onRemove,
+  allowAddValidity, onAddValidity, validityCount,
 }: {
   sector:           AirlineSectorV2;
   index:            number;
@@ -452,12 +605,52 @@ function SectorCard({
   inventorySectors: InventoryAirlineSector[];
   onUpdate:         (s: AirlineSectorV2) => void;
   onRemove:         () => void;
+  allowAddValidity?: boolean;
+  /** Returns an error message, or null when the copy was created. */
+  onAddValidity?:    (from: string, until: string) => string | null;
+  /** How many validity periods exist for this sector (incl. this one). */
+  validityCount:     number;
 }) {
   const isForeigner  = airlineType === 'foreigner';
   const isIntl       = isFlatUsdAirline(airlineType);   // international OR charter (flat USD + markup%)
   const isCharter    = airlineType === 'charter';
   const isCommission = serviceType === 'commission';
   const currPrefix   = isForeigner ? '$' : 'NPR';
+
+  // Collapse / expand the whole card
+  const [collapsed, setCollapsed] = useState(false);
+
+  // "New validity" inline form
+  const [addingValidity, setAddingValidity] = useState(false);
+  const [newFrom,  setNewFrom]  = useState<string | null>(null);
+  const [newUntil, setNewUntil] = useState<string | null>(null);
+  const [validityError, setValidityError] = useState<string | null>(null);
+
+  const canCopy = isCharter ? !!sector.sectorName?.trim() : !!sector.inventorySectorId;
+
+  const closeValidityForm = () => {
+    setAddingValidity(false);
+    setNewFrom(null);
+    setNewUntil(null);
+    setValidityError(null);
+  };
+
+  const submitValidity = () => {
+    if (!newFrom || !newUntil) { setValidityError('Choose both a valid-from and a valid-until date.'); return; }
+    if (newUntil < newFrom)    { setValidityError('Valid until must be on or after valid from.'); return; }
+    const err = onAddValidity?.(newFrom, newUntil) ?? null;
+    if (err) { setValidityError(err); return; }
+    closeValidityForm();
+  };
+
+  // Validity status badge (only when dates are set)
+  const today = todayISO();
+  const validityBadge = (() => {
+    if (!sector.validFrom && !sector.validUntil) return null;
+    if (sector.validUntil && sector.validUntil < today) return { label: 'Expired',  cls: 'bg-red-50 text-red-600 border-red-200' };
+    if (sector.validFrom  && sector.validFrom  > today) return { label: 'Upcoming', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+    return { label: 'Current', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+  })();
 
   // For international / charter, use per-sector markup; default to 10 if unset
   const sectorMarkup = isIntl ? (sector.markupPct ?? DEFAULT_FLAT_MARKUP_PCT) : markupPct;
@@ -469,7 +662,20 @@ function SectorCard({
   return (
     <div className="bg-white rounded-xl border border-stone-200">
       {/* Header */}
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-stone-100 bg-stone-50 rounded-t-xl">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed(c => !c)}
+        onKeyDown={e => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCollapsed(c => !c); }
+        }}
+        className={cn(
+          'flex items-center gap-3 px-4 py-3 bg-stone-50 cursor-pointer select-none',
+          collapsed ? 'rounded-xl' : 'border-b border-stone-100 rounded-t-xl',
+        )}
+      >
         <div className="w-6 h-6 rounded-md bg-white border border-stone-200 flex items-center justify-center text-[11px] font-semibold text-stone-500 shrink-0">
           {index + 1}
         </div>
@@ -502,15 +708,94 @@ function SectorCard({
               {sectorMarkup}% markup
             </span>
           )}
+          {(sector.validFrom || sector.validUntil) && (
+            <span className="inline-flex items-center gap-1 text-[10px] text-stone-500 font-mono">
+              <Calendar className="w-3 h-3 text-stone-300" />
+              {fmtDay(sector.validFrom)} → {fmtDay(sector.validUntil)}
+            </span>
+          )}
+          {validityBadge && (
+            <span className={cn('text-[9px] font-semibold px-1.5 py-0.5 rounded border', validityBadge.cls)}>
+              {validityBadge.label}
+            </span>
+          )}
+          {validityCount > 1 && (
+            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-stone-100 text-stone-500 border-stone-200">
+              {validityCount} validities
+            </span>
+          )}
         </div>
+        {allowAddValidity && (
+          <button
+            type="button"
+            disabled={!canCopy}
+            title={canCopy ? 'Copy this sector into a new validity period' : 'Choose a sector first'}
+            onClick={e => {
+              e.stopPropagation();
+              setCollapsed(false);
+              setAddingValidity(v => !v);
+              setValidityError(null);
+            }}
+            className="flex items-center gap-1 h-6 px-2 rounded-md border border-stone-200 bg-white text-[10px] font-semibold text-stone-600 hover:bg-stone-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+          >
+            <CopyPlus className="w-3 h-3" />
+            New validity
+          </button>
+        )}
         <button
-          onClick={onRemove}
+          type="button"
+          onClick={e => { e.stopPropagation(); onRemove(); }}
           className="w-6 h-6 rounded flex items-center justify-center text-stone-300 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
         >
           <Trash2 className="w-3.5 h-3.5" />
         </button>
+        <ChevronDown className={cn('w-4 h-4 text-stone-400 shrink-0 transition-transform', !collapsed && 'rotate-180')} />
       </div>
 
+      {/* ── New validity form ── */}
+      {allowAddValidity && addingValidity && !collapsed && (
+        <div className="px-4 py-3 bg-sky-50 border-b border-sky-100 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-[11px] text-sky-700 leading-relaxed">
+              <span className="font-semibold">Add a new validity for {sector.sectorName || 'this sector'}.</span>{' '}
+              The sector, base fare{isIntl ? '' : ', fuel surcharge, airport charge'}{isIntl ? ', markup' : ''} and terms &amp; conditions
+              are copied from this card — change them in the new card afterwards if needed.
+            </p>
+            <button
+              type="button"
+              onClick={closeValidityForm}
+              className="w-5 h-5 rounded flex items-center justify-center text-sky-400 hover:text-sky-700 hover:bg-sky-100 transition-colors shrink-0"
+              aria-label="Cancel new validity"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-3 max-w-md">
+            <DateInput label="New valid from"  value={newFrom}  onChange={v => { setNewFrom(v);  setValidityError(null); }} />
+            <DateInput label="New valid until" value={newUntil} onChange={v => { setNewUntil(v); setValidityError(null); }} />
+          </div>
+          {validityError && <p className="text-[11px] text-red-600">{validityError}</p>}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={submitValidity}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-700 transition-colors"
+            >
+              <CopyPlus className="w-3.5 h-3.5" />
+              Create validity
+            </button>
+            <button
+              type="button"
+              onClick={closeValidityForm}
+              className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-medium text-stone-600 hover:bg-stone-50 transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!collapsed && (
       <div className="p-4 space-y-4">
         {/* Row 1: Sector (or free-text charter route) + validity */}
         {isCharter && (
@@ -674,6 +959,7 @@ function SectorCard({
           />
         )}
       </div>
+      )}
     </div>
   );
 }
@@ -682,7 +968,7 @@ function SectorCard({
 
 export function AirlineV2Step({
   airlineType, serviceType, vatRate, usdRate, markupPct,
-  sectors, inventorySectors, onChange,
+  sectors, inventorySectors, onChange, allowAddValidity = false,
 }: AirlineV2StepProps) {
   const vat          = vatRate ?? 13;
   const isForeigner  = airlineType === 'foreigner';
@@ -724,6 +1010,51 @@ export function AirlineV2Step({
   };
   const removeSector = (idx: number) => onChange(sectors.filter((_, i) => i !== idx));
 
+  // Newest validity first inside each sector group (display only — stored order is unchanged)
+  const displayOrder = useMemo(
+    () => buildDisplayOrder(sectors, isCharter),
+    [sectors, isCharter],
+  );
+  const groupCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    sectors.forEach(s => {
+      const k = sectorGroupKey(s, isCharter);
+      m.set(k, (m.get(k) ?? 0) + 1);
+    });
+    return m;
+  }, [sectors, isCharter]);
+
+  /** Copy sector `idx` into a new validity period. Returns an error message or null. */
+  const addValidity = (idx: number, from: string, until: string): string | null => {
+    const src = sectors[idx];
+    if (!src) return 'Sector not found.';
+
+    // A charter route that has never been saved has no stable id yet — give it the same
+    // synthetic id the payload builder would, so the copy and the original stay one group.
+    const base: AirlineSectorV2 = (isCharter && !src.inventorySectorId)
+      ? { ...src, inventorySectorId: `charter-${src.id}` }
+      : src;
+
+    const key = sectorGroupKey(base, isCharter);
+    const dup = sectors.some((s, i) =>
+      i !== idx
+      && sectorGroupKey(s, isCharter) === key
+      && s.validFrom === from && s.validUntil === until);
+    if (dup || (base.validFrom === from && base.validUntil === until)) {
+      return 'A validity with these exact dates already exists for this sector.';
+    }
+
+    const copy: AirlineSectorV2 = { ...base, id: uid(), validFrom: from, validUntil: until };
+
+    const next = sectors.map((s, i) => (i === idx ? base : s));
+    // insert right after the last member of this group so nothing else shifts position
+    let last = idx;
+    next.forEach((s, i) => { if (sectorGroupKey(s, isCharter) === key) last = Math.max(last, i); });
+    next.splice(last + 1, 0, copy);
+    onChange(next);
+    return null;
+  };
+
   return (
     <div className="space-y-4">
       {/* Info banner */}
@@ -763,6 +1094,9 @@ export function AirlineV2Step({
                       <span className="font-medium text-stone-600">Agent price:</span>{' '}
                       Commission = ½ × ({markupPct}% of Base fare) · Reduced base = Base − Commission
                       · Recalculate: ReducedBase + VAT(ReducedBase) + Fuel + VAT(Fuel) + Airport → math.ceil
+                      {' · '}
+                      <span className="font-medium text-stone-600">RMT price:</span>{' '}
+                      same as Agent price, with Commission = {markupPct}% of Base fare (not halved)
                     </>
                   )}
                   {' — '}
@@ -806,11 +1140,13 @@ export function AirlineV2Step({
         </div>
       ) : (
         <div className="space-y-3">
-          {sectors.map((s, i) => (
+          {displayOrder.map((i, pos) => {
+            const s = sectors[i];
+            return (
             <SectorCard
               key={s.id}
               sector={s}
-              index={i}
+              index={pos}
               serviceType={serviceType}
               vatPct={vat}
               markupPct={markupPct}
@@ -819,8 +1155,12 @@ export function AirlineV2Step({
               inventorySectors={inventorySectors}
               onUpdate={ns => updateSector(i, ns)}
               onRemove={() => removeSector(i)}
+              allowAddValidity={allowAddValidity}
+              onAddValidity={(from, until) => addValidity(i, from, until)}
+              validityCount={groupCounts.get(sectorGroupKey(s, isCharter)) ?? 1}
             />
-          ))}
+            );
+          })}
           <button
             onClick={addSector}
             disabled={!canAddSector}

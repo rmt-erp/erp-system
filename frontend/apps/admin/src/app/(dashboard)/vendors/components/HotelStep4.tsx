@@ -856,6 +856,7 @@ export function Step4Hotel({
   onCheckOutChange,
   isTrekkingLodge = false,
   onTrekkingLodgeChange,
+  hideAgentPricing = false,
 }: {
   data: S4Hotel; onChange: (k: keyof S4Hotel, v: any) => void;
   inventoryRoomTypes: RoomTypeInventory[]; hotelRooms?: HotelRoomInventory[];
@@ -870,6 +871,8 @@ export function Step4Hotel({
   onCheckOutChange?: (v: string) => void;
   isTrekkingLodge?: boolean;
   onTrekkingLodgeChange?: (v: boolean) => void;
+  /** Hide the Agent Pricing section (used inside extra rate validities). */
+  hideAgentPricing?: boolean;
 }) {
   const [expandedRoom, setExpandedRoom] = useState<string | null>(null);
   const [customMealName, setCustomMealName] = useState('');
@@ -1338,11 +1341,13 @@ export function Step4Hotel({
       />
 
       {/* Agent Pricing */}
-      <AgentPricingSection
-        data={data}
-        onChange={onChange}
-        inventoryAgents={inventoryAgents}
-      />
+      {!hideAgentPricing && (
+        <AgentPricingSection
+          data={data}
+          onChange={onChange}
+          inventoryAgents={inventoryAgents}
+        />
+      )}
     </div>
   );
 }

@@ -1,22 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRightLeft, Ban, BadgeCheck, CalendarDays, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, Loader2, MessageSquare, Search, ShieldCheck, Trash2, XCircle,
+  ArrowRightLeft, Ban, BadgeCheck, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, ShieldCheck, XCircle,
 } from "lucide-react";
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { myTasksApi, taskHref, taskItinerary, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
 import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
-import { useCanDeleteTasks } from "@/hooks/use-can-delete-tasks";
-import { useAuthStore } from "@/store/auth.store";
-import { toast } from "@/hooks/use-toast";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { extraSaleVerifyHref, isExtraSaleVerifyTask } from "@/lib/extra-sales-verification";
+import { extraSaleAmendHref, extraSaleVerifyHref, isExtraSaleAmendRequestTask, isExtraSaleAmendTask, isExtraSaleVerifyTask } from "@/lib/extra-sales-verification";
 import { MarginRequestsPanel } from "./MarginRequestsPanel";
 import {
   DEFAULT_TASK_DATE_FILTER, HISTORY_TAB_STATUS_OPTIONS, TASKS_TAB_STATUS_OPTIONS, TASK_DATE_PRESETS,
@@ -62,10 +57,6 @@ const RELATION_LABEL: Record<MyTask["relation"], string> = {
   assigned_by_me: "Assigned by you",
   both: "Yours",
 };
-
-/** A task the signed-in user is personally on — created by them or assigned to them by name (department-shared tasks don't count). */
-const isMyOwnTask = (t: MyTask, userId?: string | null) =>
-  !!userId && (t.authorId === userId || t.assignees.some((a) => a.id === userId));
 
 const isOpen = (t: MyTask) => t.status !== "done" && t.status !== "cancelled";
 
@@ -313,6 +304,18 @@ function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: bo
           Proceed to verify
         </Link>
       )}
+      {/* Extra-sale amendment tasks (Super Admin): confirm the request, or check the amended extra sale. */}
+      {isExtraSaleAmendTask(task) && isSuperAdmin && isOpen(task) && (
+        <Link
+          href={extraSaleAmendHref(task.bookingId)}
+          prefetch={false}
+          onClick={() => markSeen([task])}
+          className="inline-flex items-center gap-1.5 rounded-md bg-orange-500 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-orange-600"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {isExtraSaleAmendRequestTask(task) ? "Review request" : "Review changes"}
+        </Link>
+      )}
     </div>
     </div>
   );
@@ -450,6 +453,86 @@ function TaskGroupCard({ tasks, showArrival = false }: { tasks: MyTask[]; showAr
   );
 }
 
+// ── Pagination ─────────────────────────────────────────────────────────────
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+const DEFAULT_PAGE_SIZE = 20;
+
+/** Page numbers to show: always the first and last, the current page and its neighbours, "…" for the gaps. */
+function pageNumbers(page: number, totalPages: number): (number | "gap")[] {
+  const keep = new Set([1, totalPages, page - 1, page, page + 1]);
+  const nums = [...keep].filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b);
+  const out: (number | "gap")[] = [];
+  nums.forEach((n, i) => {
+    if (i > 0 && n - nums[i - 1] > 1) out.push("gap");
+    out.push(n);
+  });
+  return out;
+}
+
+function Pagination({
+  page, totalPages, total, pageSize, onPageChange, onPageSizeChange,
+}: {
+  page: number;
+  totalPages: number;
+  total: number;
+  pageSize: number;
+  onPageChange: (p: number) => void;
+  onPageSizeChange: (n: number) => void;
+}) {
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(page * pageSize, total);
+  const btn =
+    "inline-flex h-8 min-w-8 items-center justify-center rounded-md border border-border bg-card px-2 text-[12.5px] font-medium text-foreground transition-colors hover:border-orange-300 disabled:pointer-events-none disabled:opacity-40";
+
+  return (
+    <div className="flex flex-col gap-3 pt-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-muted-foreground">
+        <span>
+          Showing <strong className="text-foreground">{from}–{to}</strong> of <strong className="text-foreground">{total}</strong>
+        </span>
+        <label className="inline-flex items-center gap-1.5">
+          Per page
+          <select
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            aria-label="Tasks per page"
+            className="h-8 rounded-md border border-border bg-card px-1.5 text-[12.5px] text-foreground outline-none focus:border-orange-400"
+          >
+            {PAGE_SIZE_OPTIONS.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <nav className="flex flex-wrap items-center gap-1" aria-label="Task pages">
+        <button type="button" className={btn} disabled={page <= 1} onClick={() => onPageChange(page - 1)} aria-label="Previous page">
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        {pageNumbers(page, totalPages).map((n, i) =>
+          n === "gap" ? (
+            <span key={`gap-${i}`} className="px-1 text-muted-foreground">…</span>
+          ) : (
+            <button
+              key={n}
+              type="button"
+              onClick={() => onPageChange(n)}
+              aria-current={n === page ? "page" : undefined}
+              className={cn(btn, n === page && "border-orange-500 bg-orange-500 text-white hover:border-orange-500")}
+            >
+              {n}
+            </button>
+          ),
+        )}
+        <button type="button" className={btn} disabled={page >= totalPages} onClick={() => onPageChange(page + 1)} aria-label="Next page">
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </nav>
+    </div>
+  );
+}
+
 // ── Page ───────────────────────────────────────────────────────────────────
 
 export default function MyTasksPage() {
@@ -462,13 +545,9 @@ export default function MyTasksPage() {
   const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
   const [dateFilter, setDateFilter] = useState<TaskDateFilter>(DEFAULT_TASK_DATE_FILTER);
 
-  // Delete controls — only for the one person allowed to delete tasks (the API checks this too).
-  const canDelete = useCanDeleteTasks();
-  const userId = useAuthStore((s) => s.user?.id ?? null);
-  const qc = useQueryClient();
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  // Pagination — the list can hold hundreds of tasks, so only one page of cards is rendered at a time.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const { data: tasks = [], isLoading, isError } = useQuery({
     queryKey: ["my-tasks", "list"],
@@ -566,52 +645,16 @@ export default function MyTasksPage() {
     );
   }, [filteredEntries, query]);
 
-  // ── Delete (single / multi) ──────────────────────────────────────────────
-  const ownIdsOf = (e: Entry) => e.tasks.filter((t) => isMyOwnTask(t, userId)).map((t) => t.id);
-  const selectableIds = useMemo(
-    () => visible.flatMap((e) => e.tasks.filter((t) => isMyOwnTask(t, userId)).map((t) => t.id)),
-    [visible, userId],
-  );
-  // Only ids that still exist (a refresh may have dropped some).
-  const selectedIds = useMemo(() => {
-    const live = new Set(tasks.map((t) => t.id));
-    return [...selected].filter((id) => live.has(id));
-  }, [selected, tasks]);
-  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selected.has(id));
+  // ── Pagination ───────────────────────────────────────────────────────────
+  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * pageSize;
+  const pagedEntries = useMemo(() => visible.slice(pageStart, pageStart + pageSize), [visible, pageStart, pageSize]);
 
-  const toggleIds = (ids: string[]) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      const every = ids.length > 0 && ids.every((id) => next.has(id));
-      for (const id of ids) {
-        if (every) next.delete(id);
-        else next.add(id);
-      }
-      return next;
-    });
-  const stopSelecting = () => {
-    setSelecting(false);
-    setSelected(new Set());
-  };
-
-  const deleteMutation = useMutation({
-    mutationFn: (ids: string[]) => myTasksApi.deleteMany(ids),
-    onSuccess: ({ deleted, skipped }) => {
-      toast({
-        title: deleted === 1 ? "Task deleted" : `${deleted} tasks deleted`,
-        description: skipped > 0 ? `${skipped} could not be deleted (not your task).` : undefined,
-      });
-      setConfirmOpen(false);
-      stopSelecting();
-      qc.invalidateQueries({ queryKey: ["my-tasks"] });
-    },
-    onError: (err: unknown) =>
-      toast({
-        title: "Couldn't delete the tasks",
-        description: err instanceof Error && err.message ? err.message : undefined,
-        variant: "destructive",
-      }),
-  });
+  // Back to page 1 whenever the list itself changes (tab, chip, filters, search, page size).
+  useEffect(() => {
+    setPage(1);
+  }, [view, filter, statusFilter, dateFilter, query, pageSize]);
 
   const FILTERS: { key: FilterKey; label: string }[] = [
     { key: "all", label: "All" },
@@ -743,48 +786,6 @@ export default function MyTasksPage() {
         )}
       </div>
 
-      {/* Delete controls — shown only to the user who is allowed to delete tasks. */}
-      {canDelete && (
-        <div className="flex flex-wrap items-center gap-2">
-          {!selecting ? (
-            <button
-              type="button"
-              onClick={() => setSelecting(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground hover:border-red-300 hover:text-red-600"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Select tasks to delete
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setSelected(allSelected ? new Set() : new Set(selectableIds))}
-                disabled={selectableIds.length === 0}
-                className="inline-flex h-9 items-center rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground hover:border-orange-300 disabled:opacity-50"
-              >
-                {allSelected ? "Clear selection" : `Select all (${selectableIds.length})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmOpen(true)}
-                disabled={selectedIds.length === 0 || deleteMutation.isPending}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-3 text-[12.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete{selectedIds.length > 0 ? ` (${selectedIds.length})` : ""}
-              </button>
-              <button type="button" onClick={stopSelecting} className="text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
-                Cancel
-              </button>
-              <span className="text-[12px] text-muted-foreground">
-                Only tasks you created or that are assigned to you can be selected.
-              </span>
-            </>
-          )}
-        </div>
-      )}
-
       {isLoading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
@@ -819,59 +820,27 @@ export default function MyTasksPage() {
               arrived, and bookings with no date last.
             </p>
           )}
-          {visible.map((e) => {
-            const card =
-              e.tasks.length > 1
-                ? <TaskGroupCard key={e.key} tasks={e.tasks} showArrival={showArrival} />
-                : <TaskRow key={e.key} task={e.tasks[0]} showArrival={showArrival} />;
-            if (!(canDelete && selecting)) return card;
-            const ownIds = ownIdsOf(e);
-            return (
-              <div key={e.key} className="flex items-start gap-2.5">
-                <Checkbox
-                  className="mt-5"
-                  aria-label="Select task"
-                  disabled={ownIds.length === 0}
-                  checked={ownIds.length > 0 && ownIds.every((id) => selected.has(id))}
-                  onCheckedChange={() => toggleIds(ownIds)}
-                />
-                <div className="min-w-0 flex-1">{card}</div>
-              </div>
-            );
-          })}
+          {pagedEntries.map((e) =>
+            e.tasks.length > 1
+              ? <TaskGroupCard key={e.key} tasks={e.tasks} showArrival={showArrival} />
+              : <TaskRow key={e.key} task={e.tasks[0]} showArrival={showArrival} />,
+          )}
+
+          {visible.length > PAGE_SIZE_OPTIONS[0] && (
+            <Pagination
+              page={currentPage}
+              totalPages={totalPages}
+              total={visible.length}
+              pageSize={pageSize}
+              onPageChange={(p) => {
+                setPage(p);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onPageSizeChange={setPageSize}
+            />
+          )}
         </div>
       )}
-
-      <Dialog open={confirmOpen} onOpenChange={(o) => { if (!deleteMutation.isPending) setConfirmOpen(o); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete {selectedIds.length === 1 ? "this task" : `${selectedIds.length} tasks`}?</DialogTitle>
-            <DialogDescription>
-              {selectedIds.length === 1 ? "The task and its conversation" : "The selected tasks and their conversations"} will be
-              permanently removed for everyone on {selectedIds.length === 1 ? "it" : "them"}. This can&apos;t be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => setConfirmOpen(false)}
-              disabled={deleteMutation.isPending}
-              className="inline-flex h-9 items-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => deleteMutation.mutate(selectedIds)}
-              disabled={deleteMutation.isPending || selectedIds.length === 0}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              {deleteMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Delete
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

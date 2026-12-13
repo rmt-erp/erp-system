@@ -24,6 +24,7 @@
 // Used by PricingSheet.tsx (see PriceVerifyPopover / VerifyEntry).
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { applyRateValidity } from "./vendorValidity";
 import { apiClient } from "@/lib/api/client";
 import {
   buildHotelPricing,
@@ -639,7 +640,9 @@ export async function fetchLiveSingleSupplementContribution(
       );
     }
 
-    const [v, roomTypes] = await Promise.all([fetchVendor(h.vendorId), fetchRoomTypes()]);
+    const [vRaw, roomTypes] = await Promise.all([fetchVendor(h.vendorId), fetchRoomTypes()]);
+    // Re-check against the SAME rate validity the hotel was priced from
+    const v = applyRateValidity(vRaw, h._rateValidityId);
     const freshInventory = buildHotelInventoryFromVendor(v, roomTypes);
     if (!freshInventory) throw new VerifyUnavailableError("no-rate-card");
 
@@ -1057,7 +1060,9 @@ export async function fetchLivePricing(
 
       case "hotel": {
         if (!sel?.vendorId) throw new VerifyUnavailableError("no-reference");
-        const [v, roomTypes] = await Promise.all([fetchVendor(sel.vendorId), fetchRoomTypes()]);
+        const [vRaw, roomTypes] = await Promise.all([fetchVendor(sel.vendorId), fetchRoomTypes()]);
+        // Re-check against the SAME rate validity the hotel was priced from
+        const v = applyRateValidity(vRaw, sel._rateValidityId);
         const freshInventory = buildHotelInventoryFromVendor(v, roomTypes);
         // Packages-only hotels price off `_assignedPackages` frozen on the
         // selection with no separate vendor-side rate card to re-read, so

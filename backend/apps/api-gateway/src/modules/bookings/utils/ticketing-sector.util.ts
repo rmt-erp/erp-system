@@ -50,6 +50,9 @@ export interface TicketingAirlineLine {
   airlineId: string | null;
   airlineName: string;
   sectorName: string | null;
+  /** The airline SERVICE and the sector picked on the itinerary (used to look up the RMT price). */
+  serviceId: string | null;
+  sectorId: string | null;
   flightNumber: string | null;
   /** yyyy-MM-dd — booking departure date + (dayNumber − 1). */
   travelDate: string | null;
@@ -110,6 +113,8 @@ export function collectAirlineLines(booking: Booking): TicketingAirlineLine[] {
         airlineId: a?.vendorId ?? a?.serviceId ?? null,
         airlineName: a?.vendorName ?? 'Airline',
         sectorName,
+        serviceId: a?.serviceId ?? a?.vendorId ?? null,
+        sectorId: a?.sectorId ?? null,
         flightNumber: a?.flightNumber ?? null,
         travelDate: dayDate,
         airlineType,

@@ -226,6 +226,7 @@ export function BlockQtGenerateDialog({
         onClose={(next) => {
           if (!next && !saving) onClose();
         }}
+        closeOnOutsideClick={false}
         size="xl"
         title="QT Generate"
         description="Add the pax details and room types. Generating the QT creates the booking ref number and locks the booking."

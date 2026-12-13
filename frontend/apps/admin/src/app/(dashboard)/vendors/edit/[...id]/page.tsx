@@ -21,15 +21,19 @@ import {
   StepBar, Step1, Step2, Step3, Step5, Step6,
   buildVendorPayload,
   type PaymentCondition,
+  type HotelValidityState, serializeHotelValidity,
 } from '../../components/vendorShared';
 
-import { AgentPricingSection, Step4Hotel } from '../../components/HotelStep4';
+import { AgentPricingSection } from '../../components/HotelStep4';
+import { HotelValidityManager } from '../../components/HotelValidityManager';
+import { ActivityValidityManager } from '../../components/ActivityValidityManager';
+import { serializeActivityValidity, type ActivityValidityState } from '../../components/activityValidity';
 import { Step4Airline } from '../../components/AirlineStep4';
 import { Step4Transport } from '../../components/TransportStep4';
 import { serviceApi } from '@/lib/api/serviceApi';
 import type { InventoryServiceItem } from '../../components/vendorShared';
 import { ServiceSelectorStep } from '../../components/ServiceSelector';
-import { Step4Activity, serializeActivityPackages, type ActivityVendorRate } from '../../components/ActivityStep4';
+import { serializeActivityPackages, type ActivityVendorRate } from '../../components/ActivityStep4';
 import { usePermission } from '@/hooks/use-permission';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
@@ -157,6 +161,44 @@ function hydrateActivityPackages(rawAdditional: any[]): VendorPackage[] {
     }));
 }
 
+/** Additional hotel rate validities saved on the vendor (vendors.rate_validities). */
+function hydrateHotelValidities(raw: any[]): HotelValidityState[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(v => v && typeof v === 'object').map(v => ({
+    id: v.id || uid(),
+    validFrom: String(v.validFrom || '').slice(0, 10),
+    validTo: String(v.validTo || '').slice(0, 10),
+    checkInTime: v.checkInTime || '',
+    checkOutTime: v.checkOutTime || '',
+    isTrekkingLodge: !!v.isTrekkingLodge,
+    data: {
+      roomTypes: hydrateRoomTypes(v.roomTypeRates ?? []),
+      mealServices: hydrateMealServices(v.mealExtraServices ?? []),
+      packages: hydratePackages(Array.isArray(v.additionalProducts) ? v.additionalProducts : []),
+      agentPricingEnabled: false,
+      agentPricing: [],
+    },
+  }));
+}
+
+/** Additional Activity Supplier / Partner Inbound rate validities (vendors.rate_validities). */
+function hydrateActivityValidities(raw: any[], isInbound: boolean): ActivityValidityState[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(v => v && typeof v === 'object').map(v => {
+    const rates: any[] = Array.isArray(v.activityVendorRates) ? v.activityVendorRates : [];
+    const packages = isInbound ? [] : hydrateActivityPackages(Array.isArray(v.additionalProducts) ? v.additionalProducts : []);
+    return {
+      id: v.id || uid(),
+      validFrom: String(v.validFrom || '').slice(0, 10),
+      validTo: String(v.validTo || '').slice(0, 10),
+      rates: isInbound ? [] : rates.map((r: any) => ({ ...r, _key: r._key || crypto.randomUUID() })),
+      packages,
+      packagesEnabled: packages.length > 0,
+      margin: isInbound ? Number(rates[0]?.markup ?? 0) : 0,
+    };
+  });
+}
+
 function hydrateChildPolicies(raw: any[]): ChildBracket[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(c => ({
@@ -220,6 +262,11 @@ export default function EditVendorPage() {
   const [s2, setS2] = useState<S2>({ ...EMPTY_S2 });
   const [s3, setS3] = useState<S3>({ ...EMPTY_S3 });
   const [s4Hotel, setS4Hotel] = useState<S4Hotel>({ ...EMPTY_S4_HOTEL });
+  // Hotel rate validities: date range of the base rates (s4Hotel/s2 above) + extra validity copies
+  const [baseValidity, setBaseValidity] = useState<{ from: string; to: string }>({ from: '', to: '' });
+  const [validities, setValidities] = useState<HotelValidityState[]>([]);
+  // Activity Supplier / Partner Inbound: extra validity copies (base dates share baseValidity above)
+  const [activityValidities, setActivityValidities] = useState<ActivityValidityState[]>([]);
   const [s4Transport, setS4Transport] = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
   const [activityRates, setActivityRates] = useState<ActivityVendorRate[]>([]);
@@ -343,6 +390,11 @@ export default function EditVendorPage() {
         const savedPackages = hydrateActivityPackages(rawAdditional);
         setActivityPackages(savedPackages);
         setActivityPackagesEnabled(savedPackages.length > 0);
+        setBaseValidity({
+          from: String((vendor as any).rateValidityFrom || '').slice(0, 10),
+          to:   String((vendor as any).rateValidityTo   || '').slice(0, 10),
+        });
+        setActivityValidities(hydrateActivityValidities((vendor as any).rateValidities ?? [], catName === 'Partner Inbound'));
       } else {
         const hydratedAgent = hydrateAgentPricing((vendor as any).agentPricing ?? []);
         setS4Hotel({
@@ -352,6 +404,11 @@ export default function EditVendorPage() {
           agentPricingEnabled: hydratedAgent.length > 0,
           agentPricing: hydratedAgent,
         });
+        setBaseValidity({
+          from: String((vendor as any).rateValidityFrom || '').slice(0, 10),
+          to:   String((vendor as any).rateValidityTo   || '').slice(0, 10),
+        });
+        setValidities(hydrateHotelValidities((vendor as any).rateValidities ?? []));
       }
 
       // Step 5
@@ -470,6 +527,20 @@ export default function EditVendorPage() {
 
   const handleSubmit = async () => {
     if (!canEdit) return;
+    if (isActivities) {
+      const bad = activityValidities.find(v => !v.validFrom || !v.validTo || v.validTo < v.validFrom);
+      if (bad || (baseValidity.from && baseValidity.to && baseValidity.to < baseValidity.from)) {
+        setError('Every rate validity needs a valid From and To date (To must not be before From).');
+        return;
+      }
+    }
+    if (isHotel) {
+      const bad = validities.find(v => !v.validFrom || !v.validTo || v.validTo < v.validFrom);
+      if (bad || (baseValidity.from && baseValidity.to && baseValidity.to < baseValidity.from)) {
+        setError('Every rate validity needs a valid From and To date (To must not be before From).');
+        return;
+      }
+    }
     setSaving(true); setError(null);
     try {
       const payload = buildVendorPayload({
@@ -496,6 +567,18 @@ export default function EditVendorPage() {
         (payload as any).additionalProducts = activityPackagesEnabled && !isPartnerInbound
           ? serializeActivityPackages(activityPackages)
           : [];
+      }
+      if (isHotel) {
+        // Always sent (even when empty) so deleting a validity actually removes it
+        (payload as any).rateValidityFrom = baseValidity.from || null;
+        (payload as any).rateValidityTo   = baseValidity.to   || null;
+        (payload as any).rateValidities   = validities.map(serializeHotelValidity);
+      }
+      if (isActivities) {
+        (payload as any).rateValidityFrom = baseValidity.from || null;
+        (payload as any).rateValidityTo   = baseValidity.to   || null;
+        (payload as any).rateValidities   = activityValidities.map(v =>
+          serializeActivityValidity(v, { isPartnerInbound, vendorName: s2.name }));
       }
       await vendorApi.update(vendorId, payload);
       if (isTransport) await inventoryApi.replaceTransportVendorRates(vendorId, transportRates);
@@ -623,36 +706,50 @@ export default function EditVendorPage() {
               onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
               fitMargin={fitMargin} gitMargin={gitMargin} />
           ) : isActivities ? (
-            <Step4Activity
-              rates={activityRates}
-              onChange={setActivityRates}
-              usdRate={usdRate}
-              currency={s3.currency || 'NPR'}
-              markupPct={markupPct}
-              agentPricing={activityAgentPricing}
-              onAgentPricingChange={setActivityAgentPricing}
-              packages={isPartnerInbound ? undefined : activityPackages}
-              onPackagesChange={isPartnerInbound ? undefined : setActivityPackages}
-              packagesEnabled={isPartnerInbound ? false : activityPackagesEnabled}
-              onPackagesEnabledChange={isPartnerInbound ? undefined : setActivityPackagesEnabled}
-              inventoryPackageBases={inventoryPackageBases}
-              mealPlanCodes={mealPlanCodes}
-              marginEditable={isPartnerInbound}
-              onMarginChange={isPartnerInbound ? setPartnerMargin : undefined}
+            <ActivityValidityManager
+              baseValidity={baseValidity}
+              onBaseValidityChange={setBaseValidity}
+              validities={activityValidities}
+              onValiditiesChange={setActivityValidities}
+              base={{
+                rates: activityRates,
+                onChange: setActivityRates,
+                usdRate,
+                currency: s3.currency || 'NPR',
+                markupPct,
+                agentPricing: activityAgentPricing,
+                onAgentPricingChange: setActivityAgentPricing,
+                packages: isPartnerInbound ? undefined : activityPackages,
+                onPackagesChange: isPartnerInbound ? undefined : setActivityPackages,
+                packagesEnabled: isPartnerInbound ? false : activityPackagesEnabled,
+                onPackagesEnabledChange: isPartnerInbound ? undefined : setActivityPackagesEnabled,
+                inventoryPackageBases,
+                mealPlanCodes,
+                marginEditable: isPartnerInbound,
+                onMarginChange: isPartnerInbound ? setPartnerMargin : undefined,
+              }}
             />
           ) : (
-            <Step4Hotel data={s4Hotel}
-              onChange={(k, v) => setS4Hotel(d => ({ ...d, [k]: v }))}
-              inventoryRoomTypes={inventoryRoomTypes} hotelRooms={s2.hotelRooms}
-              fitMargin={fitMargin} gitMargin={gitMargin}
-              usdRate={usdRate} currency={s3.currency}
-              inventoryUnits={inventoryUnits} mealPlanCodes={mealPlanCodes}
-              inventoryPackageBases={inventoryPackageBases} inventoryAgents={inventoryAgents}
-              checkInTime={s2.checkInTime} checkOutTime={s2.checkOutTime}
-              onCheckInChange={v => setS2(d => ({ ...d, checkInTime: v }))}
-              onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))}
-              isTrekkingLodge={s2.isTrekkingLodge}
-              onTrekkingLodgeChange={v => setS2(d => ({ ...d, isTrekkingLodge: v }))} />
+            <HotelValidityManager
+              baseValidity={baseValidity}
+              onBaseValidityChange={setBaseValidity}
+              validities={validities}
+              onValiditiesChange={setValidities}
+              common={{
+                inventoryRoomTypes, hotelRooms: s2.hotelRooms,
+                fitMargin, gitMargin, usdRate, currency: s3.currency,
+                inventoryUnits, mealPlanCodes, inventoryPackageBases, inventoryAgents,
+              }}
+              base={{
+                data: s4Hotel,
+                onChange: (k, v) => setS4Hotel(d => ({ ...d, [k]: v })),
+                checkInTime: s2.checkInTime, checkOutTime: s2.checkOutTime,
+                onCheckInChange: v => setS2(d => ({ ...d, checkInTime: v })),
+                onCheckOutChange: v => setS2(d => ({ ...d, checkOutTime: v })),
+                isTrekkingLodge: s2.isTrekkingLodge,
+                onTrekkingLodgeChange: v => setS2(d => ({ ...d, isTrekkingLodge: v })),
+              }}
+            />
           )
         )}
 

@@ -37,8 +37,34 @@ export const TICKETING_STATUS_CHIP: Record<TicketingStatus, string> = {
   ticketed: 'border-emerald-200 bg-emerald-50 text-emerald-700',
 };
 
+/**
+ * Flight statuses (the Itinerary table's Flight "Booking Status") that stop the ticketing time-limit timer.
+ * Mirrors TTL_STOPPING_FLIGHT_STATUSES in the backend's booking-ticketing.service.ts.
+ */
+export const TTL_STOPPING_FLIGHT_STATUSES = ['confirmed', 'issued'] as const;
+
+/**
+ * Is this flight's time-limit timer stopped? True once the flight is Confirmed / Issued in the Itinerary table (or, on
+ * older records, was marked ticketed by hand). Uses the server's `ttlStopped` when present so an older API response
+ * still works.
+ */
+export const isTtlStopped = (line: Pick<TicketingLine, 'ticketedAt' | 'flightStatus' | 'ttlStopped'>): boolean =>
+  line.ttlStopped ?? (!!line.ticketedAt || (!!line.flightStatus && (TTL_STOPPING_FLIGHT_STATUSES as readonly string[]).includes(line.flightStatus)));
+
 /** The reminder goes out this many days before the ticketing time limit (server-side cron, 08:00 Kathmandu). */
 export const TTL_REMINDER_DAYS = 5;
+
+/** One uploaded ticket file of a flight line. */
+export interface TicketFile {
+  id: string;
+  name: string;
+  mime: string;
+  /** Bytes. */
+  size: number | null;
+  /** ISO date-time. */
+  uploadedAt: string | null;
+  uploadedByName: string | null;
+}
 
 export interface TicketingLine {
   /** "<dayNumber>:<index within that day's airline selections>" — same key the dashboard uses. */
@@ -69,14 +95,27 @@ export interface TicketingLine {
   status: TicketingStatus;
   updatedByName: string | null;
   updatedAt: string | null;
-  /** True once Ticketing has uploaded the issued ticket file for this line. */
+  /** True once at least one issued ticket file has been uploaded for this line. */
   hasTicket: boolean;
+  /** Every uploaded ticket of this line, oldest first. Optional so an older API response still type-checks. */
+  ticketFiles?: TicketFile[];
+  /** Latest file's details (legacy single-file fields). */
   ticketFileName: string | null;
   /** Bytes. */
   ticketFileSize: number | null;
   /** ISO date-time. */
   ticketUploadedAt: string | null;
   ticketUploadedByName: string | null;
+  /**
+   * The flight's booking status as set in the Itinerary table's Flight column (confirmed / issued / cancelled /
+   * wait_listed / not_available / pending). null when none is set. Optional so an older API response still type-checks.
+   */
+  flightStatus?: string | null;
+  /**
+   * The time-limit timer is stopped: the flight is Confirmed / Issued in the Itinerary table (or was marked ticketed
+   * by hand on an older record). Optional so an older API response still type-checks — use `isTtlStopped(line)`.
+   */
+  ttlStopped?: boolean;
   /**
    * Arrival / Departure details typed in by the SALES department (flight number + 24-hour "HH:mm" time).
    * Optional so an older API response without them still type-checks.
@@ -85,11 +124,22 @@ export interface TicketingLine {
   arrivalTime?: string | null;
   departureFlightNumber?: string | null;
   departureTime?: string | null;
+  /** RMT price of this airline sector — reference only, never stored. Null when the fare has none. */
+  rmt?: { amount: number; rawAmount: number; currency: 'NPR' | 'USD' } | null;
+  /** Why there is no RMT price. */
+  rmtNote?: string | null;
+  /** Partner group of the airline (null for International / Charter). */
+  partnerGroupName?: string | null;
+  /** local | foreigner | international | charter. */
+  airlineType?: string | null;
 }
 
 /** The issued ticket file: PDF or image, up to 10 MB. Mirrors the server's rule. */
 export const TICKET_FILE_ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp';
 export const TICKET_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/** Most files accepted in one upload / held by one flight (mirrors the server). */
+export const TICKET_MAX_FILES_PER_UPLOAD = 10;
+export const TICKET_MAX_FILES_PER_LINE = 20;
 export const TICKET_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
 export interface TicketingListResponse {
@@ -191,6 +241,10 @@ export interface TicketingLineState {
   emailSentAt: string | null;
   ticketedAt: string | null;
   status: TicketingStatus;
+  /** The flight's booking status from the Itinerary table's Flight column (null when none is set). */
+  flightStatus?: string | null;
+  /** The time-limit timer is stopped (flight Confirmed / Issued, or marked ticketed by hand). */
+  ttlStopped?: boolean;
 }
 
 const base = (bookingId: string) => `/bookings/${bookingId}/ticketing`;
@@ -210,10 +264,10 @@ export const bookingTicketingApi = {
       .get<TicketingEmailCompose>(`${base(bookingId)}/emails/compose`, { params: { lineKeys: lineKeys.join(',') } })
       .then((r) => r.data),
 
-  /** Ticketing / Admin — upload (or replace) the issued ticket of one flight line. */
-  uploadTicket: (bookingId: string, lineKey: string, file: File) => {
+  /** Ticketing / Admin — upload one or more issued tickets to one flight line (added to those already there). */
+  uploadTickets: (bookingId: string, lineKey: string, files: File[]) => {
     const form = new FormData();
-    form.append('file', file);
+    files.forEach((f) => form.append('files', f));
     return apiClient
       .post<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket`, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -222,23 +276,22 @@ export const bookingTicketingApi = {
       .then((r) => r.data);
   },
 
-  /** Ticketing / Admin — remove the uploaded ticket of one flight line. */
-  removeTicket: (bookingId: string, lineKey: string) =>
-    apiClient.delete<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket`).then((r) => r.data),
+  /** Ticketing / Admin — remove ONE uploaded ticket of one flight line. */
+  removeTicket: (bookingId: string, lineKey: string, fileId: string) =>
+    apiClient.delete<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket/${fileId}`).then((r) => r.data),
 
   /**
-   * Anyone who can open the booking — download the issued ticket of one flight line.
-   * Fetched as a blob through apiClient (not a bare <a href>) so the Bearer token is attached; see
+   * Anyone who can open the booking — fetch ONE issued ticket as a Blob.
+   * Fetched through apiClient (not a bare <a href>) so the Bearer token is attached; see
    * bookingApi.downloadPdf for the same reasoning.
    */
-  downloadTicket: async (bookingId: string, lineKey: string, filename?: string): Promise<void> => {
-    let blob: Blob;
+  fetchTicketBlob: async (bookingId: string, lineKey: string, fileId: string): Promise<Blob> => {
     try {
-      const response = await apiClient.get(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket`, {
+      const response = await apiClient.get(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket/${fileId}`, {
         responseType: 'blob',
         timeout: 120_000,
       });
-      blob = response.data as Blob;
+      return response.data as Blob;
     } catch (e: any) {
       // The error body of a blob request is unreadable, so map the one case worth explaining.
       if (/\b404\b/.test(String(e?.message ?? ''))) {
@@ -246,6 +299,11 @@ export const bookingTicketingApi = {
       }
       throw e;
     }
+  },
+
+  /** Save ONE ticket to the user's computer. */
+  downloadTicket: async (bookingId: string, lineKey: string, fileId: string, filename?: string): Promise<void> => {
+    const blob = await bookingTicketingApi.fetchTicketBlob(bookingId, lineKey, fileId);
     const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = blobUrl;

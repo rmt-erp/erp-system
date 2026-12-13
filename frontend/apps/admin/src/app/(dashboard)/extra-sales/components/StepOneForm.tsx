@@ -12,8 +12,8 @@ import {
   NO_TOUR_LEADER,
   serviceDateWarning,
   summarizeServiceDays,
+  bookingGuideChoices,
   tourLeaderFromBooking,
-  tourLeaderOptionsFromBooking,
   validateStepOne,
   yearChoices,
   type ExtraSaleFormState,
@@ -62,6 +62,7 @@ export function StepOneForm({
   lookupsError,
   onProceed,
   readOnly = false,
+  lockYearAndQt = false,
 }: {
   form: ExtraSaleFormState;
   setForm: React.Dispatch<React.SetStateAction<ExtraSaleFormState>>;
@@ -70,6 +71,8 @@ export function StepOneForm({
   lookupsError: boolean;
   onProceed: () => void;
   readOnly?: boolean;
+  /** Amending an existing extra sale: its year (EX number) and QT booking cannot be changed, everything else can. */
+  lockYearAndQt?: boolean;
 }) {
   const [attempted, setAttempted] = useState(false);
   const set = <K extends keyof ExtraSaleFormState>(key: K, value: ExtraSaleFormState[K]) =>
@@ -129,12 +132,18 @@ export function StepOneForm({
 
   const agentLocked = !!booking?.agentName;
   const fileLocked = !!booking?.fileName;
-  // The tour leader is ALWAYS editable. A booking only pre-fills it (and its own leaders are listed first); the user can
-  // still pick anyone from Inventory, "None", or type a name that is not in the list.
+  // Group / tour leader dropdown:
+  //  - QT selected and it has guides / tour leaders assigned → only those people;
+  //  - QT selected but nobody is assigned yet → every guide / staff member from Inventory;
+  //  - no QT → every guide / staff member from Inventory.
+  // "None" is always there, and the current value is always kept in the list (e.g. a saved extra sale).
+  const bookingGuides = useMemo(() => (booking ? bookingGuideChoices(booking) : []), [booking]);
+  const leaderFromBookingList = bookingGuides.length > 0;
   const tourLeaderOptions = useMemo(() => {
-    const fromBooking = booking ? tourLeaderOptionsFromBooking(booking) : [];
-    return [...new Set([...fromBooking, NO_TOUR_LEADER, ...(lookups?.guides ?? [])].filter(Boolean))];
-  }, [booking, lookups]);
+    const base = leaderFromBookingList ? bookingGuides : (lookups?.guides ?? []);
+    const current = form.tourLeader.trim();
+    return [...new Set([...base, current].filter((n) => n && n !== NO_TOUR_LEADER))];
+  }, [leaderFromBookingList, bookingGuides, lookups, form.tourLeader]);
 
   const proceed = () => {
     setAttempted(true);
@@ -156,6 +165,7 @@ export function StepOneForm({
           <select
             value={form.year}
             onChange={(e) => set("year", Number(e.target.value))}
+            disabled={lockYearAndQt}
             className={controlClass}
           >
             {yearChoices().map((y) => (
@@ -166,24 +176,27 @@ export function StepOneForm({
           </select>
         </Field>
 
-        <Field
-          label="QT No"
-          optional
-          hint={
-            booking
-              ? "Company (from the agent), pax / group name, file, agent, tour leader and pax are pulled from this booking."
-              : "Pick a booking to pull its details, or leave empty to fill them in yourself."
-          }
-        >
-          <QtBookingPicker
-            query={form.qtQuery}
-            booking={booking}
-            onQueryChange={(q) => set("qtQuery", q)}
-            onSelect={pickBooking}
-            onClear={clearBooking}
-            inputClassName={controlClass}
-          />
-        </Field>
+        {/* Amending: the QT booking stays as it is (a disabled fieldset switches off the picker inside it). */}
+        <fieldset disabled={lockYearAndQt} className="m-0 min-w-0 border-0 p-0">
+          <Field
+            label="QT No"
+            optional
+            hint={
+              booking
+                ? "Company (from the agent), pax / group name, file, agent, tour leader and pax are pulled from this booking."
+                : "Pick a booking to pull its details, or leave empty to fill them in yourself."
+            }
+          >
+            <QtBookingPicker
+              query={form.qtQuery}
+              booking={booking}
+              onQueryChange={(q) => set("qtQuery", q)}
+              onSelect={pickBooking}
+              onClear={clearBooking}
+              inputClassName={controlClass}
+            />
+          </Field>
+        </fieldset>
 
         <Field
           label="Company"
@@ -310,30 +323,24 @@ export function StepOneForm({
           label="Group / tour leader"
           hint={
             booking
-              ? "Pre-filled from the booking — you can change it: pick from the list or type a name."
-              : "Pick from the list or type a name."
+              ? leaderFromBookingList
+                ? "Guides / tour leaders assigned on this booking — choose one."
+                : "No guide or tour leader is assigned on this booking yet — choose one from Inventory."
+              : "Choose a guide / staff member from Inventory."
           }
         >
-          {/* A text box with suggestions: always editable, even when the booking already has a tour leader. */}
-          <input
-            list="extra-sale-tour-leaders"
-            value={form.tourLeader}
+          <select
+            value={form.tourLeader || NO_TOUR_LEADER}
             onChange={(e) => set("tourLeader", e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={() => {
-              // Never leave it empty — an empty tour leader means None.
-              if (!form.tourLeader.trim()) set("tourLeader", NO_TOUR_LEADER);
-            }}
             className={controlClass}
-            maxLength={255}
-            autoComplete="off"
-            placeholder="None"
-          />
-          <datalist id="extra-sale-tour-leaders">
+          >
+            <option value={NO_TOUR_LEADER}>{NO_TOUR_LEADER}</option>
             {tourLeaderOptions.map((n) => (
-              <option key={n} value={n} />
+              <option key={n} value={n}>
+                {n}
+              </option>
             ))}
-          </datalist>
+          </select>
         </Field>
 
         <Field label="Pax count" optional hint={booking ? "Taken from the booking." : undefined}>

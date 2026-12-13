@@ -26,6 +26,8 @@ type ModalProps = {
   size?: keyof typeof modalSizes
   children: React.ReactNode
   className?: string
+  /** false = clicking outside the window does not close it (only the X / a Close button does). Default true. */
+  closeOnOutsideClick?: boolean
 }
 
 function Modal({
@@ -36,10 +38,15 @@ function Modal({
   size = "md",
   children,
   className,
+  closeOnOutsideClick = true,
 }: ModalProps) {
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className={cn(modalSizes[size], className)}>
+      <DialogContent
+        className={cn(modalSizes[size], className)}
+        onPointerDownOutside={closeOnOutsideClick ? undefined : (e) => e.preventDefault()}
+        onInteractOutside={closeOnOutsideClick ? undefined : (e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}

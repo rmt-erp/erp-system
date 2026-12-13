@@ -182,18 +182,9 @@ const anyIncludes = (values: (string | null | undefined)[], q: string): boolean 
 /** Every name shown in a column (road captain / vehicle / vehicle number). */
 const namesOf = (cell: TransportPlanningCell): string[] => cell.items.map((p) => p.name);
 
-/** Sorted, de-duplicated, non-empty names — for the filter suggestions. */
-function uniqueSorted(values: (string | null | undefined)[]): string[] {
-  const seen = new Map<string, string>();
-  for (const v of values) {
-    const t = (v ?? "").trim();
-    if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
-  }
-  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
-}
-
 /**
- * Free-text search over the trip code, QT ref, agency, road captain, sales team, vehicle and vehicle number.
+ * The ONE search box of the page: trip code (booking file), QT ref no, agency, road captain, sales team, vehicle and
+ * vehicle number.
  * Each word typed must be found in at least one of those fields, so "ram kathmandu" finds a booking whose
  * road captain is Ram and whose sales team is someone from Kathmandu, and word order does not matter.
  */
@@ -233,14 +224,9 @@ export default function TransportPlanningPage() {
   const [search, setSearch] = useState("");
   const [year, setYear] = useState("all");
   const [month, setMonth] = useState("all");
-  // Trip date range (yyyy-MM-dd, both ends inclusive), trip code and QT ref filters.
+  // Trip date range (yyyy-MM-dd, both ends inclusive).
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [tripFilter, setTripFilter] = useState("");
-  const [qtFilter, setQtFilter] = useState("");
-  // Road captain and sales team filters (partial, case-insensitive match).
-  const [captainFilter, setCaptainFilter] = useState("");
-  const [salesFilter, setSalesFilter] = useState("");
   // "all" = everything, upcoming trips first · "upcoming" = this month onward · "past" = earlier months only
   const [scope, setScope] = useState<"all" | "upcoming" | "past">("all");
 
@@ -255,19 +241,6 @@ export default function TransportPlanningPage() {
     });
     return Array.from(set).sort();
   }, [rows]);
-
-  // Suggestions for the trip code / QT ref boxes (typing still works for anything not listed).
-  const tripOptions = useMemo(
-    () => Array.from(new Set(rows.map((r) => r.bookingFileName).filter((v): v is string => !!v))).sort(),
-    [rows],
-  );
-  const qtOptions = useMemo(
-    () => Array.from(new Set(rows.map((r) => r.bookingNumber).filter((v): v is string => !!v))).sort(),
-    [rows],
-  );
-  // Suggestions for the road captain / sales team boxes.
-  const captainOptions = useMemo(() => uniqueSorted(rows.flatMap((r) => namesOf(r.roadCaptain))), [rows]);
-  const salesOptions = useMemo(() => uniqueSorted(rows.map((r) => r.salesTeam)), [rows]);
 
   // The date range, the Year / Month dropdowns and the Upcoming / Past dropdown all narrow the same thing (when the
   // trip runs), so using one resets the other — otherwise e.g. Month = February plus a January date range shows nothing.
@@ -298,29 +271,14 @@ export default function TransportPlanningPage() {
     setDateTo("");
   };
 
-  const hasExtraFilters = !!(
-    dateFrom ||
-    dateTo ||
-    tripFilter.trim() ||
-    qtFilter.trim() ||
-    captainFilter.trim() ||
-    salesFilter.trim()
-  );
+  const hasExtraFilters = !!(dateFrom || dateTo);
   const clearExtraFilters = () => {
     setDateFrom("");
     setDateTo("");
-    setTripFilter("");
-    setQtFilter("");
-    setCaptainFilter("");
-    setSalesFilter("");
   };
 
   const filtered = useMemo(() => {
     const q = norm(search);
-    const tripFilterQ = norm(tripFilter);
-    const qtFilterQ = norm(qtFilter);
-    const captainQ = norm(captainFilter);
-    const salesQ = norm(salesFilter);
     return rows.filter((r) => {
       if (!matchesSearch(r, q)) return false;
       const key = monthKeyOf(r);
@@ -329,10 +287,6 @@ export default function TransportPlanningPage() {
       // Date range: any trip that runs on a day inside it (start to end), not only trips that START inside it.
       // A booking with no travel date can't be placed in a range, so it is hidden while one is set.
       if ((dateFrom || dateTo) && !tripOverlapsRange(r.departureDate, r.returnDate, dateFrom, dateTo)) return false;
-      if (tripFilterQ && !(r.bookingFileName ?? "").toLowerCase().includes(tripFilterQ)) return false;
-      if (qtFilterQ && !(r.bookingNumber ?? "").toLowerCase().includes(qtFilterQ)) return false;
-      if (captainQ && !anyIncludes(namesOf(r.roadCaptain), captainQ)) return false;
-      if (salesQ && !anyIncludes([r.salesTeam], salesQ)) return false;
       if (scope !== "all") {
         // Bookings with no travel date can't be placed, so they only show under "All".
         if (key === NO_DATE) return false;
@@ -341,7 +295,7 @@ export default function TransportPlanningPage() {
       }
       return true;
     });
-  }, [rows, search, year, month, scope, nowKey, dateFrom, dateTo, tripFilter, qtFilter, captainFilter, salesFilter]);
+  }, [rows, search, year, month, scope, nowKey, dateFrom, dateTo]);
 
   // Month blocks. Upcoming months (this month onward) come first, soonest first; months already gone follow,
   // most recent first; bookings with no travel date are last. Rows inside a month stay in trip-start order
@@ -390,7 +344,7 @@ export default function TransportPlanningPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search file, QT, agency, road captain, sales team, vehicle…"
+              placeholder="Search trip code, QT ref no, agency, road captain, sales team, vehicle, vehicle number…"
               className={`${controlClass} pl-8 w-80`}
             />
           </div>
@@ -427,7 +381,7 @@ export default function TransportPlanningPage() {
         </div>
       </div>
 
-      {/* Date range / trip / QT filters */}
+      {/* Date range filter (everything else is found with the search box above) */}
       <div className="flex flex-wrap items-end gap-3 mb-4">
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
           Trip dates — from
@@ -446,66 +400,6 @@ export default function TransportPlanningPage() {
             onChange={(e) => changeDateTo(e.target.value)}
             className={controlClass}
           />
-        </label>
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
-          Trip code
-          <input
-            list="planning-trip-options"
-            value={tripFilter}
-            onChange={(e) => setTripFilter(e.target.value)}
-            placeholder="e.g. GPAANEA270103"
-            className={`${controlClass} w-52`}
-          />
-          <datalist id="planning-trip-options">
-            {tripOptions.map((t) => (
-              <option key={t} value={t} />
-            ))}
-          </datalist>
-        </label>
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
-          QT ref no
-          <input
-            list="planning-qt-options"
-            value={qtFilter}
-            onChange={(e) => setQtFilter(e.target.value)}
-            placeholder="e.g. 026QT0001"
-            className={`${controlClass} w-44`}
-          />
-          <datalist id="planning-qt-options">
-            {qtOptions.map((q) => (
-              <option key={q} value={q} />
-            ))}
-          </datalist>
-        </label>
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
-          Road captain
-          <input
-            list="planning-captain-options"
-            value={captainFilter}
-            onChange={(e) => setCaptainFilter(e.target.value)}
-            placeholder="Road captain name"
-            className={`${controlClass} w-48`}
-          />
-          <datalist id="planning-captain-options">
-            {captainOptions.map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
-        </label>
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
-          Sales team
-          <input
-            list="planning-sales-options"
-            value={salesFilter}
-            onChange={(e) => setSalesFilter(e.target.value)}
-            placeholder="Sales team name"
-            className={`${controlClass} w-48`}
-          />
-          <datalist id="planning-sales-options">
-            {salesOptions.map((n) => (
-              <option key={n} value={n} />
-            ))}
-          </datalist>
         </label>
         {hasExtraFilters && (
           <button

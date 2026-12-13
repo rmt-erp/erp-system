@@ -17,6 +17,7 @@ import { combineItinerariesForBooking, CombinedPackageInfo } from "@/lib/booking
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./components/PaxDetailsForm";
+import { collectItineraryFlights, pruneAssignedFlights } from "@/lib/booking-pax-flights";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "./components/RoomAssignmentSection";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -351,6 +352,9 @@ export default function NewBookingFromItineraryPage() {
   // derived live from the Room Sharing section below.
   const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
 
+  // The itinerary's airline items — each pax card lists them so the office can tick which flights that pax is on.
+  const itineraryFlights = useMemo(() => collectItineraryFlights(itinerary?.days), [itinerary]);
+
   // ── Effective itinerary for pricing ─────────────────────────────────────
   // Costing is now always computed for the booking's actual Pax Size, not
   // the itinerary's original design capacity — PricingSheet's `forcePax`
@@ -401,7 +405,7 @@ export default function NewBookingFromItineraryPage() {
       // see the "taken elsewhere" chip state in RoomAssignmentSection).
       // This keeps older views that read the room straight off a pax record
       // (e.g. the booking detail page) showing the right shared room.
-      const paxDetailsWithRooms = paxList.map((pax) => {
+      const paxDetailsWithRooms = pruneAssignedFlights(paxList, itineraryFlights).map((pax) => {
         const room = rooms.find((r) => r.paxIds.includes(pax.id));
         return {
           ...pax,
@@ -701,7 +705,7 @@ export default function NewBookingFromItineraryPage() {
                 title="Pax Details"
                 subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · auto-filled from the itinerary's pax size, adjustable above`}
               />
-              <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
+              <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} itineraryFlights={itineraryFlights} />
             </div>
 
             <div style={cardStyle}>

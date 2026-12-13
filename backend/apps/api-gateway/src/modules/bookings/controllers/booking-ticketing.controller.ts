@@ -10,16 +10,16 @@ import {
   Put,
   Query,
   Res,
-  UploadedFile,
+  UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, RequirePermission } from '@app/auth';
 import { BookingsService } from '../services/bookings.service';
-import { BookingTicketingService, TICKET_MAX_BYTES } from '../services/booking-ticketing.service';
+import { BookingTicketingService, TICKET_MAX_BYTES, TICKET_MAX_FILES_PER_UPLOAD } from '../services/booking-ticketing.service';
 import { BookingTicketingReminderService } from '../services/booking-ticketing-reminder.service';
 import {
   SaveSalesFlightInfoDto,
@@ -108,49 +108,53 @@ export class BookingTicketingController {
   // Upload / remove: Ticketing department or Admin (checked in the service). Download: anyone who can open the booking.
 
   @Post(':lineKey/ticket')
-  @ApiOperation({ summary: 'Upload (or replace) the issued ticket of one airline line — PDF / JPG / PNG / WEBP, max 10 MB' })
+  @ApiOperation({ summary: 'Upload one or more issued tickets to one airline line — PDF / JPG / PNG / WEBP, max 10 MB each' })
   @RequirePermission('bookings.view')
-  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: TICKET_MAX_BYTES, files: 1 } }))
+  @UseInterceptors(
+    FilesInterceptor('files', TICKET_MAX_FILES_PER_UPLOAD, { storage: memoryStorage(), limits: { fileSize: TICKET_MAX_BYTES, files: TICKET_MAX_FILES_PER_UPLOAD } }),
+  )
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
-  async uploadTicket(
+  @ApiBody({ schema: { type: 'object', properties: { files: { type: 'array', items: { type: 'string', format: 'binary' } } } } })
+  async uploadTickets(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
     @Param('lineKey') lineKey: string,
-    @UploadedFile() file: Express.Multer.File,
+    @UploadedFiles() files: Express.Multer.File[],
     @CurrentUser() user: RequestUser | null,
   ) {
     if (!LINE_KEY_RE.test(lineKey)) throw new BadRequestException('lineKey must look like "2:0"');
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.ticketing.uploadTicket(booking, lineKey, file, user);
+    return this.ticketing.uploadTickets(booking, lineKey, files, user);
   }
 
-  @Get(':lineKey/ticket')
-  @ApiOperation({ summary: 'Download the issued ticket of one airline line' })
+  @Get(':lineKey/ticket/:fileId')
+  @ApiOperation({ summary: 'Download / view one issued ticket of an airline line' })
   @RequirePermission('bookings.view')
   async downloadTicket(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
     @Param('lineKey') lineKey: string,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
     @Res() res: Response,
     @CurrentUser() user: RequestUser | null,
   ) {
     if (!LINE_KEY_RE.test(lineKey)) throw new BadRequestException('lineKey must look like "2:0"');
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    const file = await this.ticketing.getTicketFile(booking, lineKey);
+    const file = await this.ticketing.getTicketFile(booking, lineKey, fileId);
     res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
     res.download(file.absPath, file.fileName);
   }
 
-  @Delete(':lineKey/ticket')
-  @ApiOperation({ summary: 'Remove the uploaded ticket of one airline line' })
+  @Delete(':lineKey/ticket/:fileId')
+  @ApiOperation({ summary: 'Remove one uploaded ticket of an airline line' })
   @RequirePermission('bookings.view')
   async removeTicket(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
     @Param('lineKey') lineKey: string,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
     @CurrentUser() user: RequestUser | null,
   ) {
     if (!LINE_KEY_RE.test(lineKey)) throw new BadRequestException('lineKey must look like "2:0"');
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.ticketing.removeTicket(booking, lineKey, user);
+    return this.ticketing.removeTicket(booking, lineKey, fileId, user);
   }
 }
 

@@ -12,6 +12,7 @@ import {
 } from '../entities/booking-vendor-email.entity';
 import { VoucherStatus } from '../entities/booking-voucher.entity';
 import { BookingTicketing } from '../entities/booking-ticketing.entity';
+import { collectAirlineLines, isEmailedSectorClass } from '../utils/ticketing-sector.util';
 import { Department } from '../../departments/entities/department.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Quotation } from '../../crm/entities/quotation.entity';
@@ -50,6 +51,8 @@ import {
   buildStayPackageServicesHtml,
   buildStayGroupDetailsHtml,
   buildStayServiceVoucherPrefill,
+  buildNightVoucherRows,
+  buildActivityServiceVoucherPrefill,
   escapeHtml,
   formatEmailDate,
   leftoverPlaceholders,
@@ -64,6 +67,24 @@ import {
   type VendorEmailMergeFields,
 } from '../booking-vendor-email.templates';
 import { SendBookingVendorEmailDto, VendorEmailComposeQueryDto } from '../dto/booking-vendor-email.dto';
+
+/** The MIME type of a hand-attached flight email file, or null when its name / first bytes don't match a supported type. */
+function flightAttachmentKind(filename: string, b: Buffer): string | null {
+  const ext = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase();
+  if (!ext || b.length < 8) return null;
+  const startsWith = (...bytes: number[]) => bytes.every((v, i) => b[i] === v);
+  const zip = startsWith(0x50, 0x4b);
+  const ole = startsWith(0xd0, 0xcf, 0x11, 0xe0);
+  if (ext === 'pdf') return b.subarray(0, 4).toString('latin1') === '%PDF' ? 'application/pdf' : null;
+  if (ext === 'jpg' || ext === 'jpeg') return startsWith(0xff, 0xd8, 0xff) ? 'image/jpeg' : null;
+  if (ext === 'png') return startsWith(0x89, 0x50, 0x4e, 0x47) ? 'image/png' : null;
+  if (ext === 'webp') return b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP' ? 'image/webp' : null;
+  if (ext === 'docx') return zip ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : null;
+  if (ext === 'xlsx') return zip ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : null;
+  if (ext === 'doc') return ole ? 'application/msword' : null;
+  if (ext === 'xls') return ole ? 'application/vnd.ms-excel' : null;
+  return null;
+}
 
 const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
   (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || u?.email || null;
@@ -722,8 +743,8 @@ export class BookingVendorEmailService {
     ]);
     const agentCompanyPan = await this.agentCompanyPanFor(agentCompany, q.section);
     const stayExtras = await this.stayExtrasFor(booking, q.section, q.kind);
-    // Service Order Voucher (stay only): the booking's tour leader, whether or not the itinerary's "Tour leader" switch is on.
-    const voucherLeader = q.section === 'stay' ? await this.bookingTourLeader(booking).catch(() => null) : null;
+    // Service Order Voucher (stay and activity supplier): the booking's tour leader, whether or not the itinerary's "Tour leader" switch is on.
+    const voucherLeader = q.section === 'stay' || q.section === 'suppliers' ? await this.bookingTourLeader(booking).catch(() => null) : null;
     const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo, agentCompany, hasSignatureImage, {
       pnr,
       agentCompanyPan,
@@ -784,7 +805,7 @@ export class BookingVendorEmailService {
       },
       voucherPrefill:
         q.section === 'stay'
-          ? buildStayServiceVoucherPrefill(lines, {
+          ? this.withNightRows(booking, lines, buildStayServiceVoucherPrefill(lines, {
               bookingReference: qtRefNo || booking.bookingNumber || '',
               tripCode: booking.bookingFileName?.trim() || booking.bookingNumber || '',
               // Name of the Service Provider = the hotel this email goes to (not the agent).
@@ -792,11 +813,48 @@ export class BookingVendorEmailService {
               tourLeaderName: voucherLeader?.name || stayExtras.tourLeader?.name?.trim() || '',
               paxCount: Math.max(0, Number(booking.paxSize) || 0),
               agentCompany,
-            })
-          : null,
+              // Same tour leader / rooming list the email body uses, so "Room Required" matches its "ROOMS REQUIRED" line.
+              tourLeader: stayExtras.tourLeader ?? null,
+              occupancyByRoomType: this.roomingOf(booking).occupancy,
+            }))
+          : q.section === 'suppliers'
+            ? buildActivityServiceVoucherPrefill(lines, vendor?.activityVendorRates ?? [], {
+                bookingReference: qtRefNo || booking.bookingNumber || '',
+                tripCode: booking.bookingFileName?.trim() || booking.bookingNumber || '',
+                serviceProvider: vendorInfo.name?.trim() || lines[0]?.vendorName?.trim() || '',
+                tourLeaderName: voucherLeader?.name || '',
+                paxCount: Math.max(0, Number(booking.paxSize) || 0),
+                agentCompany,
+              })
+            : null,
       replyTo: thread ? { sentAt: new Date(thread.last.sentAt).toISOString(), subject: thread.last.subject } : null,
       previous: previous.map((p) => ({ kind: p.kind, sentAt: new Date(p.sentAt).toISOString(), sentByName: p.sentByName })),
     };
+  }
+
+  /** Adds the guests of the Pre / Post night vouchers to the stay voucher pre-fill. */
+  private withNightRows(booking: Booking, lines: VendorEmailLine[], prefill: StayServiceVoucherPrefill): StayServiceVoucherPrefill {
+    const ctx = {
+      membersByRoomType: this.roomingOf(booking).members,
+      paxNameById: new Map((booking.paxDetails ?? []).map((p) => [p.id, p.paxName?.trim() || (p.label ? `Pax ${p.label}` : '')] as [string, string])),
+    };
+    return { ...prefill, preNightRows: buildNightVoucherRows(lines, 'pre', ctx), postNightRows: buildNightVoucherRows(lines, 'post', ctx) };
+  }
+
+  /** Stamp "airline emailed" on the Ticketing records of this airline's STOL / International lines. Best effort. */
+  private async markTicketingEmailed(booking: Booking, vendorId: string, vendorName: string, sentByName: string | null): Promise<void> {
+    const name = (vendorName ?? '').trim().toLowerCase();
+    const keys = collectAirlineLines(booking)
+      .filter((l) => isEmailedSectorClass(l.sectorClass) && (l.airlineId === vendorId || (!!name && l.airlineName.trim().toLowerCase() === name)))
+      .map((l) => l.lineKey);
+    if (!keys.length) return;
+    const recs = await this.ticketingRepo.find({ where: { bookingId: booking.id, lineKey: In(keys) } });
+    const now = new Date();
+    for (const rec of recs) {
+      rec.emailSentAt = now;
+      rec.emailSentByName = sentByName;
+    }
+    if (recs.length) await this.ticketingRepo.save(recs);
   }
 
   // ── Send ────────────────────────────────────────────────────────────────
@@ -828,7 +886,8 @@ export class BookingVendorEmailService {
 
     // 1) Vouchers (final booking of a hotel / transport vendor) — made BEFORE sending; if a PDF cannot
     //    be produced nothing is sent, so a "final" email never goes out without its voucher.
-    const wantsVouchers = dto.kind === VendorEmailKind.FINAL && dto.attachVouchers !== false;
+    // Flights (ticketing) have no service voucher.
+    const wantsVouchers = dto.kind === VendorEmailKind.FINAL && dto.section !== 'flight' && dto.attachVouchers !== false;
     const vouchers = wantsVouchers
       ? await this.voucherService.ensureForVendor(booking, dto.vendorId, dto.section, user?.id)
       : [];
@@ -846,7 +905,7 @@ export class BookingVendorEmailService {
 
     // Final booking of a HOTEL: files built in the browser and sent along with this request — the Rooming List (Excel) that the
     // booking page's "Guest Lists" menu produces, and PDFs (the Service Order Voucher, invoices). Only a real .xlsx or .pdf is accepted.
-    if (dto.kind === VendorEmailKind.FINAL && dto.section === 'stay') {
+    if (dto.kind === VendorEmailKind.FINAL && (dto.section === 'stay' || dto.section === 'suppliers')) {
       for (const f of dto.extraAttachments ?? []) {
         const filename = (f.filename ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 120);
         const content = Buffer.from(f.contentBase64 ?? '', 'base64');
@@ -867,6 +926,23 @@ export class BookingVendorEmailService {
           content,
           contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         });
+      }
+    }
+
+    // Final booking of a FLIGHT: the files the sender attached by hand in the dialog (tickets and the like). The type is
+    // checked from the file's first bytes, not just its name.
+    if (dto.kind === VendorEmailKind.FINAL && dto.section === 'flight') {
+      let total = 0;
+      for (const f of dto.extraAttachments ?? []) {
+        const filename = (f.filename ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 120);
+        const content = Buffer.from(f.contentBase64 ?? '', 'base64');
+        total += content.length;
+        const kind = flightAttachmentKind(filename, content);
+        if (!kind) throw new BadRequestException(`The attachment ${filename || 'file'} is not a supported file (PDF, image, Word or Excel) — nothing was sent.`);
+        if (content.length > 5 * 1024 * 1024 || total > 8 * 1024 * 1024) {
+          throw new BadRequestException('The attachments are too large (max 5 MB each, 8 MB in total) — nothing was sent.');
+        }
+        attachments.push({ filename, content, contentType: kind });
       }
     }
 
@@ -933,6 +1009,9 @@ export class BookingVendorEmailService {
     };
     const logBase = {
       sourceType: 'booking_vendor',
+      bookingId: booking.id,
+      // stay / transport / flight / suppliers — the section the vendor belongs to.
+      department: dto.section as string,
       sourceTitle: `${booking.bookingNumber} · ${vendorInfo.name} · ${VENDOR_EMAIL_KIND_LABEL[dto.kind]}`,
       templateId: template?.id ?? null,
       templateName: template?.name ?? null,
@@ -942,6 +1021,8 @@ export class BookingVendorEmailService {
       subject,
       bodyHtml: signature ? signature.forLog(html) : html,
       attachmentFilename: attachments.map((a) => a.filename).join(', ') || null,
+      // The real files (vouchers, rooming list, tickets ...) — kept on the log so they can be opened / deleted there.
+      attachments: attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })),
       sentByUserId: user?.id ?? null,
       sentByName,
       recipientType: 'other' as const,
@@ -999,6 +1080,12 @@ export class BookingVendorEmailService {
     }
     for (const v of vouchers) {
       await this.voucherService.markSent(booking.id, v.id).catch(() => undefined);
+    }
+    // The final email of an airline also counts as "Airline emailed" on the Ticketing tab for its STOL / International sectors.
+    if (dto.kind === VendorEmailKind.FINAL && dto.section === 'flight') {
+      await this.markTicketingEmailed(booking, dto.vendorId, vendorInfo.name, sentByName).catch((err) =>
+        this.logger.warn(`Could not mark the ticketing lines as emailed for ${booking.bookingNumber}: ${(err as Error)?.message}`),
+      );
     }
     // The Reservation "Final booking due" task for this hotel is done once its final email is out.
     if (dto.kind === VendorEmailKind.FINAL && dto.section === 'stay') {

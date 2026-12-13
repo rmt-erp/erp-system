@@ -13,7 +13,7 @@
  * Sans the screenshots were rendered with, so text widths match.
  */
 
-import type { VendorEmailVoucherPrefill } from "@/lib/api/BookingVendorEmailApi";
+import type { VendorEmailVoucherPrefill, VoucherNightRow } from "@/lib/api/BookingVendorEmailApi";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -22,6 +22,12 @@ export type VoucherCompanyKey = "royal" | "rm";
 /** Everything on the voucher that the sender can edit (all plain text). */
 export interface ServiceOrderVoucherData {
   company: VoucherCompanyKey;
+  /** "service" = the Activity Supplier voucher; unset = the hotel (stay) voucher. */
+  variant?: "service" | "pre" | "post";
+  /** Pre / Post night vouchers only. */
+  nightRows?: VoucherNightRow[];
+  serviceRequired: string;
+  dateOfService: string;
   referenceNumber: string;
   tripCode: string;
   serviceProvider: string;
@@ -49,7 +55,8 @@ export type VoucherFieldKey =
   | "totalPax"
   | "roomRequired"
   | "roomType"
-  | "roomPlan";
+  | "roomPlan"
+  | "dateOfService";
 
 export type VoucherDateKey = "visit1CheckIn" | "visit1CheckOut" | "visit2CheckIn" | "visit2CheckOut";
 
@@ -107,8 +114,13 @@ export interface VoucherDesign {
   cardTitleBase: number;
   noteSize: number;
   noteGap: number;
-  cards: [CardSpec, CardSpec];
-  remarks: { labelX: number; labelBase: number; box: Rect };
+  cards: CardSpec[];
+  /** Large "Service Required" box (service voucher only). */
+  service?: { labelX: number; labelBase: number; box: Rect };
+  remarks?: { labelX: number; labelBase: number; box: Rect };
+  title?: string;
+  /** Guest table (Pre / Post night vouchers). */
+  table?: Rect;
   signature: { line: Rect; x: number; size: number; bases: [number, number, number] };
   footer: { rect: Rect; text: string; size: number; base: number };
 }
@@ -145,6 +157,7 @@ const FIELD_LABEL: Record<VoucherFieldKey, string> = {
   roomRequired: "Room Required",
   roomType: "Room Type",
   roomPlan: "Room Plan",
+  dateOfService: "Date of Service",
 };
 
 function fieldSpecs(o: {
@@ -284,6 +297,45 @@ const RM: VoucherDesign = {
 
 export const VOUCHER_DESIGNS: Record<VoucherCompanyKey, VoucherDesign> = { royal: ROYAL, rm: RM };
 
+/** Activity Supplier voucher: same header / signature / footer, no room or visit fields, one large Service Required box. */
+function serviceDesign(base: VoucherDesign, service: NonNullable<VoucherDesign["service"]>): VoucherDesign {
+  const room = base.fields.find((f) => f.key === "roomRequired")!;
+  const fields = base.fields.filter((f) => !["roomRequired", "roomType", "roomPlan"].includes(f.key));
+  return { ...base, cards: [], service, fields: [...fields, { ...room, key: "dateOfService", label: FIELD_LABEL.dateOfService }] };
+}
+
+const SERVICE_DESIGNS: Record<VoucherCompanyKey, VoucherDesign> = {
+  royal: serviceDesign(ROYAL, { labelX: 36.7, labelBase: 229, box: [34, 233, 621, 88] }),
+  rm: serviceDesign(RM, { labelX: 56.5, labelBase: 397, box: [52, 404, 1069, 150] }),
+};
+
+function nightDesign(base: VoucherDesign, title: string, table: Rect): VoucherDesign {
+  const fields = base.fields
+    .filter((f) => ["referenceNumber", "tripCode", "serviceProvider", "tourLeader"].includes(f.key))
+    .map((f) => (f.key === "tourLeader" ? { ...f, label: "Name of CEO" } : f));
+  return { ...base, title, table, fields, cards: [], remarks: undefined };
+}
+
+/** Table columns: title, share of the width, row key. */
+export const NIGHT_COLUMNS: Array<[string, number, keyof VoucherNightRow]> = [
+  ["Name of Client", 0.34, "name"],
+  ["Check In Date", 0.16, "checkIn"],
+  ["Check Out Date", 0.16, "checkOut"],
+  ["No. of Nights", 0.12, "nights"],
+  ["Room Type", 0.22, "roomType"],
+];
+/** Table row height, as a multiple of the design's label size. */
+export const NIGHT_ROW = 2.3;
+
+export const voucherDesign = (d: Pick<ServiceOrderVoucherData, "company" | "variant">): VoucherDesign =>
+  d.variant === "pre" || d.variant === "post"
+    ? nightDesign(
+        VOUCHER_DESIGNS[d.company],
+        `SERVICE ORDER VOUCHER - ${d.variant === "pre" ? "PRE" : "POST"} NIGHT ACCOMMODATION`,
+        d.company === "royal" ? [34, 192, 621, 165] : [52, 338, 1069, 285],
+      )
+    : (d.variant === "service" ? SERVICE_DESIGNS : VOUCHER_DESIGNS)[d.company];
+
 /** Points per design pixel (the design is scaled to the full width of an A4 landscape page). */
 export const PAGE_W_PT = 841.89;
 export const PAGE_H_PT = 595.276;
@@ -324,6 +376,9 @@ export function voucherDataFromPrefill(p: VendorEmailVoucherPrefill, company?: V
   const v2 = p.visits?.[1];
   return {
     company: company ?? guessVoucherCompany(p.agentCompany),
+    variant: p.variant,
+    serviceRequired: p.serviceRequired ?? "",
+    dateOfService: p.dateOfService ?? "",
     referenceNumber: p.referenceNumber ?? "",
     tripCode: p.tripCode ?? "",
     serviceProvider: p.serviceProvider ?? "",
@@ -344,8 +399,9 @@ export function voucherDataFromPrefill(p: VendorEmailVoucherPrefill, company?: V
 
 /** Attachment name — letters, digits, dot, dash, underscore only (the server strips anything else). */
 export function voucherFileName(d: ServiceOrderVoucherData): string {
+  const night = d.variant === "pre" ? "-Pre-Night" : d.variant === "post" ? "-Post-Night" : "";
   const ref = (d.referenceNumber || d.tripCode || "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-  return `Service-Order-Voucher${ref ? `-${ref}` : ""}.pdf`;
+  return `Service-Order-Voucher${night}${ref ? `-${ref}` : ""}.pdf`;
 }
 
 // ── Text metrics (Helvetica == Arial widths, per 1000 units, WinAnsi codes 32..255) ──
@@ -468,7 +524,7 @@ export function fitMultiLine(text: string, widthPt: number, heightPt: number, ma
 
 /** Labels of the voucher parts whose text does not fit its box at the smallest readable size (shown as a warning). */
 export function voucherOverflow(d: ServiceOrderVoucherData): string[] {
-  const design = VOUCHER_DESIGNS[d.company];
+  const design = voucherDesign(d);
   const s = designScale(design);
   const out: string[] = [];
   for (const f of design.fields) {
@@ -479,8 +535,10 @@ export function voucherOverflow(d: ServiceOrderVoucherData): string[] {
       if (fitSingleLine(d[k], c.inBox[2] * s - 2 * PAD_X_PT).cut) out.push(c.title);
     }
   }
-  const rb = design.remarks.box;
-  if (fitMultiLine(d.remarks, rb[2] * s - 2 * PAD_X_PT, rb[3] * s - 2 * PAD_Y_PT).cut) out.push("Remarks");
+  const rb = design.remarks?.box;
+  if (rb && fitMultiLine(d.remarks, rb[2] * s - 2 * PAD_X_PT, rb[3] * s - 2 * PAD_Y_PT).cut) out.push("Remarks");
+  const sb = design.service?.box;
+  if (sb && fitMultiLine(d.serviceRequired, sb[2] * s - 2 * PAD_X_PT, sb[3] * s - 2 * PAD_Y_PT).cut) out.push("Service Required");
   return [...new Set(out)];
 }
 
@@ -568,7 +626,7 @@ function rgbOps(hex: string): string {
 const inset = (r: Rect, by: number): Rect => [r[0] + by, r[1] + by, r[2] - 2 * by, r[3] - 2 * by];
 
 export async function buildServiceOrderVoucherPdf(data: ServiceOrderVoucherData): Promise<Uint8Array> {
-  const d = VOUCHER_DESIGNS[data.company];
+  const d = voucherDesign(data);
   const s = designScale(d);
   const ops: string[] = [];
 
@@ -602,7 +660,7 @@ export async function buildServiceOrderVoucherPdf(data: ServiceOrderVoucherData)
   text(d.tpin.text, d.tpin.rect[0] + d.tpin.rect[2] / 2, d.tpin.base, d.tpin.size, true, "#FFFFFF", "c");
 
   // Title
-  text("SERVICE ORDER VOUCHER", d.heading.x, d.heading.base, d.heading.size, true, HEADING_COLOR);
+  text(d.title ?? "SERVICE ORDER VOUCHER", d.heading.x, d.heading.base, d.heading.size, true, HEADING_COLOR);
   fillRect(d.heading.underline, d.accent);
 
   // Fields
@@ -632,12 +690,43 @@ export async function buildServiceOrderVoucherPdf(data: ServiceOrderVoucherData)
     }
   }
 
-  // Remarks
-  text("REMARKS", d.remarks.labelX, d.remarks.labelBase, d.cardLabelSize, true, LABEL_COLOR);
-  boxRect(d.remarks.box, VOUCHER_FILL);
-  {
-    const b = d.remarks.box;
-    const fit = fitMultiLine(data.remarks, px(b[2]) - 2 * PAD_X_PT, px(b[3]) - 2 * PAD_Y_PT);
+  // Guest table (Pre / Post night). Rows that do not fit page 1 continue on further pages.
+  const extraPages: string[] = [];
+  if (d.table) {
+    const [tx, ty, tw, th] = d.table;
+    const rowH = d.labelSize * NIGHT_ROW;
+    const rows = data.nightRows ?? [];
+    const drawRows = (top: number, slice: VoucherNightRow[]) => {
+      [null, ...slice].forEach((row, r) => {
+        const y = top + r * rowH;
+        let x = tx;
+        for (const [title, share, key] of NIGHT_COLUMNS) {
+          const w = tw * share;
+          boxRect([x, y, w, rowH], row ? "#FFFFFF" : d.accent);
+          const fit = fitSingleLine(row ? row[key] : title, px(w) - 2 * PAD_X_PT, d.labelSize * 1.15 * s);
+          text(fit.text, x + PAD_X_PT / s, y + rowH / 2 + (0.34 * fit.size) / s, fit.size, !row, row ? VALUE_COLOR : "#FFFFFF", "l", true);
+          x += w;
+        }
+      });
+    };
+    const first = Math.max(1, Math.floor(th / rowH) - 1);
+    drawRows(ty, rows.slice(0, first));
+    const perPage = Math.max(1, Math.floor((d.H - 80) / rowH) - 1);
+    for (let i = first; i < rows.length; i += perPage) {
+      const start = ops.length;
+      drawRows(40, rows.slice(i, i + perPage));
+      extraPages.push(ops.splice(start).join("\n"));
+    }
+  }
+
+  // Large text boxes: Remarks, plus Service Required on the service voucher
+  const areas = d.remarks ? [{ label: "REMARKS", spec: d.remarks, value: data.remarks }] : [];
+  if (d.service) areas.push({ label: "Service Required", spec: d.service, value: data.serviceRequired });
+  for (const { label, spec, value } of areas) {
+    text(label, spec.labelX, spec.labelBase, d.cardLabelSize, true, LABEL_COLOR);
+    const b = spec.box;
+    boxRect(b, VOUCHER_FILL);
+    const fit = fitMultiLine(value, px(b[2]) - 2 * PAD_X_PT, px(b[3]) - 2 * PAD_Y_PT);
     fit.lines.forEach((line, i) => {
       if (!line) return;
       const base = b[1] + (PAD_Y_PT + fit.size * 0.92 + i * fit.lineHeight) / s;
@@ -692,7 +781,9 @@ export async function buildServiceOrderVoucherPdf(data: ServiceOrderVoucherData)
   str("%PDF-1.4\n");
   push(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
   object(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  const pageBase = hasMask ? 9 : 8;
+  const kids = [3, ...extraPages.map((_, i) => pageBase + i * 2)];
+  object(2, `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`);
   object(
     3,
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n3(PAGE_W_PT)} ${n3(PAGE_H_PT)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> /XObject << /Im0 ${imgNum} 0 R >> >> /Contents 6 0 R >>`,
@@ -715,7 +806,14 @@ export async function buildServiceOrderVoucherPdf(data: ServiceOrderVoucherData)
     await imageStream(raster.alpha, `/Type /XObject /Subtype /Image /Width ${raster.w} /Height ${raster.h} /ColorSpace /DeviceGray /BitsPerComponent 8`, maskNum);
   }
 
-  const count = hasMask ? 9 : 8;
+  extraPages.forEach((page, i) => {
+    const num = pageBase + i * 2;
+    const body = enc.encode(page);
+    object(num, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n3(PAGE_W_PT)} ${n3(PAGE_H_PT)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents ${num + 1} 0 R >>`);
+    object(num + 1, `<< /Length ${body.length} >>`, body);
+  });
+
+  const count = pageBase + extraPages.length * 2;
   const xrefAt = len;
   let xref = `xref\n0 ${count}\n0000000000 65535 f \n`;
   for (let i = 1; i < count; i++) xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
