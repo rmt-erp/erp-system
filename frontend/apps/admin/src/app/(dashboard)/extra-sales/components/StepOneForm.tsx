@@ -204,7 +204,7 @@ export function StepOneForm({
             companyFromAgent
               ? companyLocked
                 ? `Taken from the agent's company${booking?.agentCompanyName ? ` (${booking.agentCompanyName})` : ""}.`
-                : `From the agent's company${booking?.agentCompanyName ? ` (${booking.agentCompanyName})` : ""} — choose the brand.`
+                : `From the agent's company${booking?.agentCompanyName ? ` (${booking.agentCompanyName})` : ""} — change to one of its brands if needed.`
               : booking
                 ? "The booking's agent has no company set — choose one."
                 : undefined

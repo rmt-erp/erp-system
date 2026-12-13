@@ -65,7 +65,7 @@ function PaymentSection({
     setForm((f) => ({ ...f, commissionTourLeader: value, commissionTourLeaderTouched: true }));
 
   // The selected tour leader must always be one of the options, even when Inventory does not list that person as a leader.
-  const tlOptions = [...new Set([...tourLeaders, form.commissionTourLeader].map((n) => (n ?? "").trim()).filter(Boolean))];
+  const tlOptions = [...new Set([...(form.booking?.tourLeaderNames ?? []), ...tourLeaders, form.commissionTourLeader].map((n) => (n ?? "").trim()).filter(Boolean))];
 
   return (
     <section className="mt-6 border-t border-slate-100 pt-5">

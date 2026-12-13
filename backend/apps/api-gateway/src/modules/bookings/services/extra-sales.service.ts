@@ -49,9 +49,9 @@ export interface ExtraSaleBookingDetail extends ExtraSaleBookingHit {
   /** The company the booking's agent belongs to (the agent's "Invoicing Company"), or null. */
   agentCompanyId: string | null;
   agentCompanyName: string | null;
-  /** Active brands of that company (the form's Company dropdown is a list of brands). */
+  /** The Company dropdown choices of that company: the company itself, then its active brands. */
   agentBrandIds: string[];
-  /** The brand the form selects for that company: its only brand, else the one named like the company, else the first. */
+  /** The choice the form selects: the company itself (or the brand with the same name). */
   agentBrandId: string | null;
 }
 
@@ -193,7 +193,7 @@ export class ExtraSalesService {
   async create(dto: CreateExtraSaleDto, user: { id?: string; roles?: string[]; firstName?: string; lastName?: string; email?: string } | null | undefined): Promise<ExtraSale> {
     await this.assertMayCreate(user);
 
-    const brand = await this.brandRepo.findOne({ where: { id: dto.brandId } });
+    const brand = await this.companyChoice(dto.brandId);
     if (!brand || !brand.isActive) throw new BadRequestException('Choose an active company');
 
     let qtNumber: string | null = null;
@@ -314,6 +314,40 @@ export class ExtraSalesService {
     // fails (or rolls back) the save the user just made.
     await this.requestVerification(created, user);
     return created;
+  }
+
+  /**
+   * What was picked in the form's Company dropdown: a brand, or a legal company itself (Settings → Company / Brands).
+   * The two share the dropdown, so the id sent as `brandId` may be either one. A company has no on/off switch, so it
+   * always counts as active.
+   */
+  async companyChoice(id: string): Promise<{ id: string; name: string; isActive: boolean } | null> {
+    const brand = await this.brandRepo.findOne({ where: { id } });
+    if (brand) return { id: brand.id, name: brand.name, isActive: brand.isActive };
+    const company = await this.companyRepo.findOne({ where: { id } });
+    return company ? { id: company.id, name: company.legalName, isActive: true } : null;
+  }
+
+  /**
+   * The Company dropdown's choices: every legal company itself plus every active brand, each company listed first in
+   * its own group. A company that has a brand of the same name is listed once (as that brand).
+   */
+  private companyChoices(companies: Company[], brands: Brand[]) {
+    const key = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+    const legalName = new Map(companies.map((c) => [c.id, c.legalName]));
+    const choices = brands.map((b) => ({ id: b.id, name: b.name, companyId: b.companyId, companyName: legalName.get(b.companyId) ?? null }));
+    for (const c of companies) {
+      if (!key(c.legalName)) continue;
+      if (brands.some((b) => b.companyId === c.id && key(b.name) === key(c.legalName))) continue;
+      choices.push({ id: c.id, name: c.legalName, companyId: c.id, companyName: c.legalName });
+    }
+    const isCompanyItself = (x: { name: string; companyName: string | null }) => (key(x.name) === key(x.companyName) ? 0 : 1);
+    return choices.sort(
+      (a, b) =>
+        (a.companyName ?? '').localeCompare(b.companyName ?? '') ||
+        isCompanyItself(a) - isCompanyItself(b) ||
+        a.name.localeCompare(b.name),
+    );
   }
 
   // ── Verification (Super Admin) ─────────────────────────────────────────────
@@ -777,7 +811,7 @@ export class ExtraSalesService {
   // ── Create-form lookups (Phase 2) ──────────────────────────────────────────
 
   /**
-   * Company dropdown (active brands from Settings → Company / Brands, grouped under their legal company)
+   * Company dropdown (the legal companies and their active brands from Settings → Company / Brands)
    * and the Group / Tour Leader dropdown (guides from Inventory). Served from here so a Sales user needs no
    * Settings or Inventory permission just to fill in the form.
    */
@@ -787,15 +821,9 @@ export class ExtraSalesService {
       this.companyRepo.find(),
       this.guideRepo.find({ where: { isActive: true }, order: { guideName: 'ASC' } }).catch(() => [] as GuideStaffMember[]),
     ]);
-    const companyName = new Map(companies.map((c) => [c.id, c.legalName]));
     const guideNames = [...new Set(guides.map((g) => (g.guideName ?? '').trim()).filter(Boolean))];
     return {
-      brands: brands.map((b) => ({
-        id: b.id,
-        name: b.name,
-        companyId: b.companyId,
-        companyName: companyName.get(b.companyId) ?? null,
-      })),
+      brands: this.companyChoices(companies, brands),
       guides: guideNames,
       // For "Commission payable TL": only the guides whose role is a leader role (same rule as tourLeaderFor).
       tourLeaders: [
@@ -855,8 +883,9 @@ export class ExtraSalesService {
 
   /**
    * The company of the booking's agent: agent → its "Invoicing Company" (stored as the company's legal name, same as
-   * the invoice letterhead) → that company's active brands. Everything is null / empty when the booking has no agent,
-   * the agent has no company, or the company is not found. Never throws.
+   * the invoice letterhead) → that company itself and its active brands. A value that is a brand's name instead selects
+   * that brand. Everything is null / empty when the booking has no agent, the agent has no company, or neither a company
+   * nor a brand of that name is found. Never throws.
    */
   private async agentCompanyFor(booking: Booking): Promise<{
     agentCompanyId: string | null;
@@ -879,16 +908,26 @@ export class ExtraSalesService {
       if (!wanted) return none;
 
       const companies = await this.companyRepo.find();
+      const brands = await this.brandRepo.find({ where: { isActive: true }, order: { name: 'ASC' } });
       const company = companies.find((c) => (c.legalName ?? '').trim().toLowerCase() === wanted) ?? null;
-      if (!company) return none;
+      if (!company) {
+        const brand = brands.find((b) => (b.name ?? '').trim().toLowerCase() === wanted);
+        if (!brand) return none;
+        return {
+          agentCompanyId: brand.companyId,
+          agentCompanyName: companies.find((c) => c.id === brand.companyId)?.legalName ?? null,
+          agentBrandIds: [brand.id],
+          agentBrandId: brand.id,
+        };
+      }
 
-      const brands = await this.brandRepo.find({ where: { companyId: company.id, isActive: true }, order: { name: 'ASC' } });
-      const byName = brands.find((b) => (b.name ?? '').trim().toLowerCase() === wanted);
+      // The company itself comes first, so it is the one the form selects.
+      const ids = this.companyChoices([company], brands.filter((b) => b.companyId === company.id)).map((c) => c.id);
       return {
         agentCompanyId: company.id,
         agentCompanyName: company.legalName ?? null,
-        agentBrandIds: brands.map((b) => b.id),
-        agentBrandId: brands.length === 1 ? brands[0].id : (byName ?? brands[0])?.id ?? null,
+        agentBrandIds: ids,
+        agentBrandId: ids[0] ?? null,
       };
     } catch {
       return none;
@@ -908,15 +947,15 @@ export class ExtraSalesService {
   }
 
   /**
-   * Does the booking have a tour leader, and who is it? Same rule the Final vendor e-mail uses: the booking's
-   * itinerary says whether a leader is included, and the person is the guide assigned to a leader / CEO / escort
-   * guide line (Itinerary table → Guide). Never throws — a lookup problem simply reads as "no leader".
+   * Does the booking have a tour leader, and who is it? The booking's itinerary says whether a leader is included; the
+   * people are the names typed into the tour leader fields (Itinerary table → Guide column), then the guides assigned
+   * to a leader / CEO / escort guide line. Never throws — a lookup problem simply reads as "no leader".
    */
   private async tourLeaderFor(booking: Booking): Promise<{ has: boolean; name: string; names: string[] }> {
     try {
       const ids = [...new Set([...(booking.itineraryIds ?? []), ...(booking.itineraryId ? [booking.itineraryId] : [])])];
       if (ids.length === 0) return { has: false, name: '', names: [] };
-      const itineraries = await this.itineraryRepo.find({ where: { id: In(ids) }, select: ['id', 'hasTourLeader'] });
+      const itineraries = await this.itineraryRepo.find({ where: { id: In(ids) }, select: ['id', 'hasTourLeader', 'tourLeaderCount'] });
       if (!itineraries.some((i) => i.hasTourLeader)) return { has: false, name: '', names: [] };
 
       const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
@@ -937,11 +976,23 @@ export class ExtraSalesService {
       // Every distinct person assigned to a leader / CEO / escort line (a booking can have several tour leaders).
       const seen = new Set<string>();
       const leaders: string[] = [];
-      for (const p of picks) {
-        if (!isLeaderRole(p) || !p.assigned || seen.has(norm(p.assigned))) continue;
-        seen.add(norm(p.assigned));
-        leaders.push(p.assigned);
+      const addLeader = (name: string) => {
+        if (!name || seen.has(norm(name))) return;
+        seen.add(norm(name));
+        leaders.push(name);
+      };
+      // Names typed into the Itinerary table's tour leader fields come first: Tour Leader 1 (all days), then 2, …
+      const slotCount = Math.max(
+        1,
+        itineraries.filter((i) => i.hasTourLeader).reduce((sum, i) => sum + (Number(i.tourLeaderCount) || 0), 0),
+      );
+      for (let slot = 0; slot < slotCount; slot++) {
+        days.forEach((day, idx) => {
+          const names = booking.tourLeaderAssignments?.[String(Number(day?.dayNumber) || idx + 1)];
+          addLeader(String(names?.[slot] ?? '').trim());
+        });
       }
+      for (const p of picks) if (isLeaderRole(p)) addLeader(p.assigned);
       // No leader line assigned yet: same fallback as before — the first assigned guide of any role.
       const fallback = picks.find((p) => p.assigned)?.assigned ?? '';
       const names = leaders.length ? leaders : fallback ? [fallback] : [];
