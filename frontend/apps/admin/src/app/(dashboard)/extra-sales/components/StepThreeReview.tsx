@@ -183,7 +183,7 @@ export function StepThreeReview({
         <dl>
           <Row label="Year" value={form.year} />
           <Row label="QT No" value={form.booking?.bookingNumber} />
-          <Row label="Company" value={brand ? `${brand.name}${brand.companyName ? ` (${brand.companyName})` : ""}` : ""} />
+          <Row label="Company" value={brand ? `${brand.name}${brand.companyName && brand.companyName !== brand.name ? ` (${brand.companyName})` : ""}` : ""} />
           <Row label="Service date" value={fmtDate(form.serviceDate)} />
           <Row label="Pax / group member" value={form.paxGroupName} />
           <Row label="File" value={form.fileNumber} />

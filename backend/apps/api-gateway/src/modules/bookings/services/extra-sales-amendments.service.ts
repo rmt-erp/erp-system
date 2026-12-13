@@ -387,7 +387,7 @@ export class ExtraSaleAmendmentsService {
     if ((dto.bookingId ?? null) !== (sale.bookingId ?? null)) {
       throw new BadRequestException('The QT booking of an extra sale cannot be changed in an amendment');
     }
-    const brand = await this.brandRepo.findOne({ where: { id: dto.brandId } });
+    const brand = await this.extraSales.companyChoice(dto.brandId);
     if (!brand || (!brand.isActive && brand.id !== sale.brandId)) throw new BadRequestException('Choose an active company');
 
     let fileNumber = (dto.fileNumber ?? '').trim() || null;
