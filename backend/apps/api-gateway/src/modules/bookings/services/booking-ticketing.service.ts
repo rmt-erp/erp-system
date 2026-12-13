@@ -87,6 +87,16 @@ export const kathmanduDay = (d: Date | string): string =>
 /** Whole calendar days from today to the time limit, Kathmandu time. Negative = already past. */
 export const daysToTtl = (ttl: Date | string, now = new Date()): number => daysBetween(kathmanduDay(now), kathmanduDay(ttl));
 
+/**
+ * Flight statuses (set in the Itinerary table's Flight "Booking Status" column) that stop the ticketing time limit:
+ * once the flight is Confirmed or Issued there is nothing left to ticket, so no timer, no reminder, no dashboard alert.
+ */
+export const TTL_STOPPING_FLIGHT_STATUSES: readonly string[] = ['confirmed', 'issued'];
+
+/** Does this flight status stop the ticketing time-limit timer? */
+export const flightStatusStopsTtl = (status: string | null | undefined): boolean =>
+  !!status && TTL_STOPPING_FLIGHT_STATUSES.includes(status);
+
 export type TicketingStatus = 'not_started' | 'pnr_added' | 'emailed' | 'ticketed';
 
 export interface TicketingLineView {
@@ -132,6 +142,11 @@ export interface TicketingLineView {
    * wait_listed / not_available / pending), or null when none is set. Only filled by list().
    */
   flightStatus: string | null;
+  /**
+   * True when the time-limit timer is stopped: the flight is Confirmed / Issued in the Itinerary table (or, on older
+   * records, was marked ticketed by hand). Only filled by list().
+   */
+  ttlStopped: boolean;
   /** Arrival / Departure details typed in by the Sales department (flight number + 24-hour "HH:mm" time). */
   arrivalFlightNumber: string | null;
   arrivalTime: string | null;
@@ -198,6 +213,10 @@ export interface TicketingLineState {
   emailSentAt: string | null;
   ticketedAt: string | null;
   status: TicketingStatus;
+  /** The flight's booking status from the Itinerary table's Flight column (null when none is set). */
+  flightStatus: string | null;
+  /** The time-limit timer is stopped (flight Confirmed / Issued, or marked ticketed by hand). */
+  ttlStopped: boolean;
 }
 
 @Injectable()
@@ -288,6 +307,7 @@ export class BookingTicketingService {
       ticketUploadedAt: rec?.ticketFiles?.length ? (rec.ticketFiles[rec.ticketFiles.length - 1].uploadedAt ?? null) : null,
       ticketUploadedByName: rec?.ticketFiles?.length ? (rec.ticketFiles[rec.ticketFiles.length - 1].uploadedByName ?? null) : null,
       flightStatus: null,
+      ttlStopped: !!rec?.ticketedAt,
       arrivalFlightNumber: rec?.arrivalFlightNumber ?? null,
       arrivalTime: rec?.arrivalTime ?? null,
       departureFlightNumber: rec?.departureFlightNumber ?? null,
@@ -333,36 +353,60 @@ export class BookingTicketingService {
   }
 
   /**
-   * Fill `flightStatus` with the same value the Itinerary table's Flight "Booking Status" column shows (mirrors
-   * `flightStatusOf` in BookingItineraryTable.tsx): a Confirmed / Cancelled itinerary row wins, then the row's own
-   * status on the booking, then the booking's overall status. Best effort — a failure leaves the status empty.
+   * The flight status of every given flight line, exactly as the Itinerary table's Flight "Booking Status" column
+   * shows it (mirrors `flightStatusOf` in BookingItineraryTable.tsx): a Confirmed / Cancelled itinerary row wins, then
+   * the row's own status on the booking (Issued, Waitlisted, Not available, Pending), then the booking's overall status.
+   *
+   * `keysByBooking` maps a booking id to the line keys ("<day>:<index>") to resolve. The result is keyed
+   * `<bookingId>|<lineKey>`; a line with no status is null. Best effort — a failure leaves the statuses empty.
    */
-  private async attachFlightStatus(booking: Booking, views: TicketingLineView[]): Promise<void> {
+  async flightStatusMap(
+    bookings: Pick<Booking, 'id' | 'status' | 'lineStatuses'>[],
+    keysByBooking: Map<string, string[]>,
+  ): Promise<Map<string, string | null>> {
+    const out = new Map<string, string | null>();
+    if (bookings.length === 0) return out;
     let rows: BookingSupplierStatus[] = [];
     try {
       rows = await this.supplierRepo.find({
-        where: { bookingId: booking.id, supplierType: SupplierType.FLIGHT },
+        where: { bookingId: In(bookings.map((b) => b.id)), supplierType: SupplierType.FLIGHT },
         order: { createdAt: 'ASC', id: 'ASC' },
       });
     } catch (err) {
-      this.logger.warn(`Could not read flight statuses of booking ${booking.id}: ${(err as Error).message}`);
+      this.logger.warn(`Could not read flight statuses: ${(err as Error).message}`);
     }
-    const byDay = new Map<number, BookingSupplierStatus[]>();
-    rows.forEach((r) => byDay.set(Number(r.dayNumber), [...(byDay.get(Number(r.dayNumber)) ?? []), r]));
+    const byBookingDay = new Map<string, BookingSupplierStatus[]>();
+    rows.forEach((r) => {
+      const k = `${r.bookingId}|${Number(r.dayNumber)}`;
+      byBookingDay.set(k, [...(byBookingDay.get(k) ?? []), r]);
+    });
     const known = ['confirmed', 'issued', 'wait_listed', 'cancelled', 'not_available'];
-    const bookingStatus = String((booking as any).status ?? '');
+    for (const b of bookings) {
+      const bookingStatus = String((b as any).status ?? '');
+      for (const lineKey of keysByBooking.get(b.id) ?? []) {
+        const [day, idx] = lineKey.split(':');
+        const index = Number(idx);
+        const sup = byBookingDay.get(`${b.id}|${Number(day)}`)?.[index];
+        const stored = (b.lineStatuses ?? {})[`TICKETING:${Number(day)}:${index}`];
+        let status: string | null = null;
+        if (sup?.status === 'confirmed') status = 'confirmed';
+        else if (sup?.status === 'cancelled') status = 'cancelled';
+        else if (stored === 'pending') status = 'pending';
+        else if (stored && known.includes(stored)) status = stored;
+        else if (['confirmed', 'partially_paid', 'fully_paid', 'in_progress', 'completed'].includes(bookingStatus)) status = 'confirmed';
+        else if (bookingStatus === 'cancelled') status = 'cancelled';
+        out.set(`${b.id}|${lineKey}`, status);
+      }
+    }
+    return out;
+  }
+
+  /** Fill `flightStatus` (and `ttlStopped`) of one booking's views. Best effort — a failure leaves the status empty. */
+  private async attachFlightStatus(booking: Booking, views: TicketingLineView[]): Promise<void> {
+    const map = await this.flightStatusMap([booking], new Map([[booking.id, views.map((v) => v.lineKey)]]));
     for (const v of views) {
-      const index = Number(v.lineKey.split(':')[1]);
-      const sup = byDay.get(Number(v.dayNumber))?.[index];
-      const stored = (booking.lineStatuses ?? {})[`TICKETING:${v.dayNumber}:${index}`];
-      let status: string | null = null;
-      if (sup?.status === 'confirmed') status = 'confirmed';
-      else if (sup?.status === 'cancelled') status = 'cancelled';
-      else if (stored === 'pending') status = 'pending';
-      else if (stored && known.includes(stored)) status = stored;
-      else if (['confirmed', 'partially_paid', 'fully_paid', 'in_progress', 'completed'].includes(bookingStatus)) status = 'confirmed';
-      else if (bookingStatus === 'cancelled') status = 'cancelled';
-      v.flightStatus = status;
+      v.flightStatus = map.get(`${booking.id}|${v.lineKey}`) ?? null;
+      v.ttlStopped = !!v.ticketedAt || flightStatusStopsTtl(v.flightStatus);
     }
   }
 
@@ -409,17 +453,26 @@ export class BookingTicketingService {
     const ids = [...new Set(bookingIds)].slice(0, 200);
     if (ids.length === 0) return [];
     const [bookings, recs] = await Promise.all([
-      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate'] }),
+      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate', 'status', 'lineStatuses'] }),
       this.repo.find({ where: { bookingId: In(ids) } }),
     ]);
     const now = new Date();
-    return bookings.map((b) => {
+    const perBooking = bookings.map((b) => {
       const lines = collectAirlineLines(b);
       const byKey = new Map(recs.filter((r) => r.bookingId === b.id).map((r) => [r.lineKey, r]));
-      const views = lines.map((l) => this.toView(l, byKey.get(l.lineKey) ?? null, now));
-      const open = views.filter((v) => v.ticketingTimeLimit && !v.ticketedAt).sort((a, c) => a.ticketingTimeLimit!.localeCompare(c.ticketingTimeLimit!));
+      return { b, views: lines.map((l) => this.toView(l, byKey.get(l.lineKey) ?? null, now)) };
+    });
+    const flightStatuses = await this.flightStatusMap(bookings, new Map(perBooking.map(({ b, views }) => [b.id, views.map((v) => v.lineKey)])));
+    return perBooking.map(({ b, views }) => {
+      views.forEach((v) => {
+        v.flightStatus = flightStatuses.get(`${b.id}|${v.lineKey}`) ?? null;
+        v.ttlStopped = !!v.ticketedAt || flightStatusStopsTtl(v.flightStatus);
+      });
+      // A flight whose status is Confirmed / Issued has its timer stopped, so it never counts as an open time limit.
+      const open = views.filter((v) => v.ticketingTimeLimit && !v.ttlStopped).sort((a, c) => a.ticketingTimeLimit!.localeCompare(c.ticketingTimeLimit!));
       const emailLines = views.filter((v) => v.requiresEmail);
-      const ticketed = views.filter((v) => v.ticketedAt).length;
+      // "Ticketed" = ticket issued: marked ticketed by hand (older records) or the flight's status is Issued.
+      const ticketed = views.filter((v) => v.ticketedAt || v.flightStatus === 'issued').length;
       const emailsSent = emailLines.filter((v) => v.emailSentAt).length;
       const withPnr = views.filter((v) => v.pnr).length;
       const status: TicketingStatus =
@@ -447,15 +500,18 @@ export class BookingTicketingService {
     const ids = [...new Set(bookingIds)].slice(0, 300);
     if (ids.length === 0) return [];
     const [bookings, recs] = await Promise.all([
-      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate'] }),
+      this.bookingRepo.find({ where: { id: In(ids) }, select: ['id', 'itinerarySnapshot', 'departureDate', 'status', 'lineStatuses'] }),
       this.repo.find({ where: { bookingId: In(ids) } }),
     ]);
     const now = new Date();
+    const perBooking = bookings.map((b) => ({ b, lines: collectAirlineLines(b) }));
+    const flightStatuses = await this.flightStatusMap(bookings, new Map(perBooking.map(({ b, lines }) => [b.id, lines.map((l) => l.lineKey)])));
     const out: TicketingLineState[] = [];
-    for (const b of bookings) {
+    for (const { b, lines } of perBooking) {
       const byKey = new Map(recs.filter((r) => r.bookingId === b.id).map((r) => [r.lineKey, r]));
-      for (const l of collectAirlineLines(b)) {
+      for (const l of lines) {
         const v = this.toView(l, byKey.get(l.lineKey) ?? null, now);
+        const flightStatus = flightStatuses.get(`${b.id}|${v.lineKey}`) ?? null;
         out.push({
           bookingId: b.id,
           lineKey: v.lineKey,
@@ -467,6 +523,8 @@ export class BookingTicketingService {
           emailSentAt: v.emailSentAt,
           ticketedAt: v.ticketedAt,
           status: v.status,
+          flightStatus,
+          ttlStopped: !!v.ticketedAt || flightStatusStopsTtl(flightStatus),
         });
       }
     }
@@ -872,6 +930,7 @@ export class BookingTicketingService {
 
     const logBase = {
       sourceType: 'booking_ticketing',
+      bookingId: booking.id,
       department: 'flight',
       sourceTitle: `${booking.bookingNumber} · ${airlineName} · Ticketing`,
       templateId: null,

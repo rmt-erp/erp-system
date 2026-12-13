@@ -21,6 +21,7 @@ import { expandHotelPackageDays } from "@/lib/package-days";
 import { DateRangeCalendar } from "./[itineraryId]/components/DateRangeCalendar";
 import { BookingDayAccordion } from "./[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./[itineraryId]/components/PaxDetailsForm";
+import { collectItineraryFlights, pruneAssignedFlights } from "@/lib/booking-pax-flights";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "./[itineraryId]/components/RoomAssignmentSection";
 import { ServiceItemsBuilder } from "./components/ServiceItemsBuilder";
 import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from "../[id]/edit/components/BookingAddedServicesAccordion";
@@ -911,6 +912,10 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // the create payload both reflect it.
   const baseItinerary = itemMode === "service" ? serviceItinerary : effectiveItinerary;
 
+  // The booking's airline items (itinerary + anything added on this page) — each pax card lists them so the office
+  // can tick which flights that pax is on. Nothing is assigned automatically.
+  const itineraryFlights = collectItineraryFlights((baseItinerary as any)?.days);
+
   const originalGroupSize = baseItinerary?.groupSize ?? 1;
   const pricingTierChanged =
     !!baseItinerary && (paxSize > 6) !== (originalGroupSize > 6);
@@ -1020,7 +1025,7 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
       // Block bookings capture no individual pax / room sharing.
       const paxDetailsWithRooms = isBlock
         ? []
-        : paxList.map((pax) => {
+        : pruneAssignedFlights(paxList, itineraryFlights).map((pax) => {
             const room = rooms.find((r) => r.paxIds.includes(pax.id));
             return { ...pax, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
           });
@@ -1421,7 +1426,7 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
                 <>
                   <div style={cardStyle}>
                     <StepLabel icon={Users} title="Pax Details" subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"}`} />
-                    <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
+                    <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} itineraryFlights={itineraryFlights} />
                   </div>
                   <div style={cardStyle}>
                     <StepLabel icon={BedDouble} title="Room Sharing" subtitle="Connect pax to share a room" />

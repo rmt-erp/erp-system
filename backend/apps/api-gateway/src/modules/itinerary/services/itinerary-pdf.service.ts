@@ -135,7 +135,8 @@ function resolveWeatherImageForRender(html: string): string {
   return html.split(FRONTEND_WEATHER_IMAGE_SRC).join(WEATHER_GRAPHIC());
 }
 
-/** "Services Excluded" always starts a new page (see h2.chn-excluded-title). Bodies saved before that class
+/** "Services Excluded" shares the page where "Services Included" ends only when that page is less than half full
+ *  and the section fits there, else it starts a new page (see h2.chn-excluded-title). Bodies saved before that class
  *  existed, or rewritten by AI, get it here at render time. */
 function markServicesExcludedTitle(html: string): string {
   if (!html || !/excluded/i.test(html)) return html;
@@ -3252,10 +3253,34 @@ export class ItineraryPdfService {
        table (one row per person in the group) it is what left the title
        alone on a page with the table pushed to the next one. The table itself
        still splits row by row and repeats its header. */
-    /* "Services Excluded" always starts on a new page, never straight after "Services Included". */
+    /* "Services Excluded" is no longer forced onto a new page. It stays on the page where "Services Included"
+       ends ONLY when that page is still less than half full at that point AND the whole Excluded section
+       (title + list) fits in the rest of that page; otherwise it starts a fresh page. Plain CSS, so the live
+       preview (Paged.js) and the downloaded PDF (Chromium) paginate it the same way:
+       - the title is unbreakable and carries ~half a page of padding-bottom (pulled straight back by the
+         equal negative margin-bottom, so nothing moves visibly). It can therefore only be placed where about
+         half a page is still free; if less is left it moves, together with its list (title keeps-with-next),
+         to the next page. Tuned for the 874px content area (1122 - 130 top - 118 bottom): one 37px title line +
+         350px padding + the ~50px that trails the Included table = ~half a page. (No margin-top is set here, so the
+         spacing above the title stays whatever the existing table / "p + h2" rules give it.)
+       - the list is unbreakable too, so it also moves to the next page when it does not fit in what is left. */
     h2.chn-excluded-title {
-      break-before: page;
-      page-break-before: always;
+      break-before: auto;
+      page-break-before: auto;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      padding-bottom: 350px;
+      margin-bottom: -324px;
+    }
+    h2.chn-excluded-title + ul,
+    h2.chn-excluded-title + ol {
+      break-inside: avoid;
+      page-break-inside: avoid;
+      /* The usual 14px under the list becomes padding (6px last-item margin + 8px = the same 14px), so it is part
+         of the unbreakable box: a list that would end right at the page bottom moves to the next page instead of
+         leaving a trailing margin that spills onto an empty page. */
+      margin-bottom: 0;
+      padding-bottom: 8px;
     }
     h2.chn-quotes-title {
       break-before: page;

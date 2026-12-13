@@ -1543,3 +1543,130 @@ export function buildVendorPayload({
 }
 
 import { Trash2 } from 'lucide-react';
+
+// ── Hotel rate validities ─────────────────────────────────────────────────────
+/** One additional validity period on a hotel vendor (client-side editing shape). */
+export interface HotelValidityState {
+  id: string;
+  validFrom: string;
+  validTo: string;
+  checkInTime: string;
+  checkOutTime: string;
+  isTrekkingLodge: boolean;
+  /** Room types + seasonal rates, meals/extra services, packages (agent pricing is not per-validity). */
+  data: S4Hotel;
+}
+
+/** Serialises room rates / meals / packages exactly like buildVendorPayload does for the base rates. */
+export function serializeHotelProducts(s4Hotel: S4Hotel) {
+  const roomTypeRates = s4Hotel.roomTypes
+    .filter(r => r.roomTypeName.trim() && r.seasons.some(s => Object.values(s.nettPayable).some(v => Number(v) > 0)))
+    .map(r => {
+      const seasons = r.seasons
+        .filter(s => Object.values(s.nettPayable).some(v => Number(v) > 0))
+        .map(s => ({ id: s.id, name: s.name, dateFrom: s.dateFrom, dateTo: s.dateTo, nettPayable: s.nettPayable, fit: s.fit, git: s.git, tiers: s.tiers }));
+      const firstSeason = seasons[0] ?? r.seasons[0];
+      return { roomTypeName: r.roomTypeName.trim(), description: r.description || undefined, nettPayable: firstSeason?.nettPayable ?? {}, fit: firstSeason?.fit ?? {}, git: firstSeason?.git ?? {}, seasons };
+    });
+  const mealExtraServices = s4Hotel.mealServices
+    .filter(m => m.name.trim() && !isRoomInclusionMeal(m.name) && (m.nettRate > 0 || m.fitRate > 0 || m.gitRate > 0))
+    .map(m => ({ name: m.name.trim(), emoji: m.emoji, unit: m.unit, nettRate: m.nettRate, fitRate: m.fitRate, gitRate: m.gitRate, mandatory: m.mandatory }));
+  const additionalProducts = s4Hotel.packages.filter(p => p.name.trim() && p.days.length > 0)
+    .map(p => ({
+      name: p.name.trim(), unit: '__package__', currency: 'MULTI', fitRate: 0, gitRate: 0,
+      duration: p.duration || '', description: p.description || '',
+      inclusions: p.inclusions ?? [],
+      pricing: p.pricing.map(({ id: _, ...r }) => r),
+      days: p.days,
+      validFrom: p.validFrom || null, validUntil: p.validUntil || null,
+    }));
+  return { roomTypeRates, mealExtraServices, additionalProducts };
+}
+
+/** Serialises one validity for the API (stored in vendors.rate_validities). */
+export function serializeHotelValidity(v: HotelValidityState) {
+  return {
+    id: v.id,
+    validFrom: v.validFrom,
+    validTo: v.validTo,
+    checkInTime: v.checkInTime || null,
+    checkOutTime: v.checkOutTime || null,
+    isTrekkingLodge: !!v.isTrekkingLodge,
+    ...serializeHotelProducts(v.data),
+  };
+}
+
+/**
+ * Builds a brand-new validity as a deep copy of `source` (check-in/out, accommodation
+ * type, room types + seasonal rates, meals/extra services, packages + itineraries).
+ * Every id is regenerated so the copy is fully independent from the original.
+ */
+export function cloneHotelValidity(
+  source: { checkInTime: string; checkOutTime: string; isTrekkingLodge: boolean; data: S4Hotel },
+  validFrom: string,
+  validTo: string,
+): HotelValidityState {
+  const d = source.data;
+  return {
+    id: uid(),
+    validFrom, validTo,
+    checkInTime: source.checkInTime || '',
+    checkOutTime: source.checkOutTime || '',
+    isTrekkingLodge: !!source.isTrekkingLodge,
+    data: {
+      roomTypes: d.roomTypes.map(r => ({
+        ...r, id: uid(),
+        detectedInclusions: r.detectedInclusions.map(x => ({ ...x, meals: [...x.meals] })),
+        seasons: r.seasons.map(s => ({
+          ...s, id: uid(),
+          nettPayable: { ...s.nettPayable }, fit: { ...s.fit }, git: { ...s.git },
+          tiers: [...(s.tiers ?? [])],
+        })),
+      })),
+      mealServices: d.mealServices.map(m => ({ ...m, id: uid() })),
+      packages: d.packages.map(p => ({
+        ...p, id: uid(),
+        inclusions: [...(p.inclusions ?? [])],
+        pricing: p.pricing.map(r => ({ ...r, id: uid() })),
+        days: p.days.map(day => ({ ...day, id: uid(), activities: [...day.activities] })),
+        // package validity follows the new validity window (only if the source package had one)
+        validFrom: p.validFrom ? validFrom : p.validFrom,
+        validUntil: p.validUntil ? validTo : p.validUntil,
+      })),
+      agentPricingEnabled: false,
+      agentPricing: [],
+    },
+  };
+}
+
+// ── Validity date helpers (shared by the edit page and the vendor detail page) ─
+export type ValidityStatus = 'current' | 'upcoming' | 'expired' | 'unset';
+
+export function todayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** current = today is inside the range, upcoming = starts later, expired = ended. */
+export function getValidityStatus(from?: string | null, to?: string | null, today: string = todayISO()): ValidityStatus {
+  const f = (from || '').slice(0, 10);
+  const t = (to || '').slice(0, 10);
+  if (!f && !t) return 'unset';
+  if (f && today < f) return 'upcoming';
+  if (t && today > t) return 'expired';
+  return 'current';
+}
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function formatValidityDate(iso?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  if (!m) return '';
+  return `${m[3]} ${MONTHS_SHORT[Number(m[2]) - 1] ?? ''} ${m[1]}`;
+}
+export function formatValidityRange(from?: string | null, to?: string | null): string {
+  const f = formatValidityDate(from), t = formatValidityDate(to);
+  if (f && t) return `${f} → ${t}`;
+  if (f) return `From ${f}`;
+  if (t) return `Until ${t}`;
+  return '';
+}

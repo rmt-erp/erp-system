@@ -163,6 +163,7 @@ export class BookingGuideEmailService {
 
     const logBase = {
       sourceType: 'booking_guide',
+      bookingId: booking.id,
       department: 'guide',
       sourceTitle: `${booking.bookingNumber} · ${a.staff.guideName} · Guide email`,
       templateId: null,

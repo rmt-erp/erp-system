@@ -15,6 +15,7 @@ import {
   localManualSummaryLabel,
 } from "../../../components/ResolvePricing";
 import { uniqueSeasons } from "../../../components/HotelSeasons";
+import { applyRateValidity, pickValidityIdForDate, itineraryDayDate } from "../../../components/vendorValidity";
 import {
   LocalDayItem,
   AddItemType,
@@ -499,7 +500,14 @@ export function DayAccordion({
     if (addingType === "hotel") {
       try {
         const vRes = await apiClient.get<any>(`/vendors/${opt.id}`);
-        const v = vRes.data;
+        // Hotels with several rate validities: price off the validity that covers
+        // this day's date (falls back to the base rates — the old behaviour — when
+        // the itinerary has no start date or no validity covers it).
+        const validityId = pickValidityIdForDate(
+          vRes.data,
+          itineraryDayDate((itinerary as any)?.startDate, day.dayNumber),
+        );
+        const v = applyRateValidity(vRes.data, validityId);
 
         const vendorPackages = extractVendorPackages(v);
         const hasPackages = vendorPackages.length > 0;
@@ -515,6 +523,7 @@ export function DayAccordion({
             vendorId: opt.id,
             vendorName: opt.label,
             _instanceKey: genInstanceKey(),
+            _rateValidityId: validityId,
             packages: vendorPackages,
             _assignedPackages: [], // user will select packages from PackageSelectionEditor
             rooms: [],
@@ -680,6 +689,7 @@ export function DayAccordion({
           vendorId: opt.id,
           vendorName: opt.label,
           _instanceKey: genInstanceKey(),
+          _rateValidityId: validityId,
           rooms: flatRooms,
           hotelInventory,
           selectedInventoryName,

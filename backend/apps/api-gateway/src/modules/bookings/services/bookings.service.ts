@@ -983,6 +983,10 @@ export class BookingsService {
           departureFlightDate: p.departureFlightDate ?? null,
           departureFlightTime: p.departureFlightTime ?? null,
           departureFlightNumber: p.departureFlightNumber ?? null,
+          // Only present when the office assigned at least one itinerary flight, so every other pax keeps its old shape.
+          ...(Array.isArray(p.assignedFlights) && p.assignedFlights.length
+            ? { assignedFlights: Array.from(new Set(p.assignedFlights.map((k) => String(k).trim()).filter(Boolean))) }
+            : {}),
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1143,6 +1147,10 @@ export class BookingsService {
           departureFlightDate: p.departureFlightDate ?? null,
           departureFlightTime: p.departureFlightTime ?? null,
           departureFlightNumber: p.departureFlightNumber ?? null,
+          // Only present when the office assigned at least one itinerary flight, so every other pax keeps its old shape.
+          ...(Array.isArray(p.assignedFlights) && p.assignedFlights.length
+            ? { assignedFlights: Array.from(new Set(p.assignedFlights.map((k) => String(k).trim()).filter(Boolean))) }
+            : {}),
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1976,6 +1984,7 @@ export class BookingsService {
     const pdfFilename = `${booking.bookingNumber || 'block-booking'}-itinerary.pdf`;
     const logBase = {
       sourceType: 'booking_customer',
+      bookingId: booking.id,
       department: 'customer',
       sourceTitle: `${booking.bookingNumber || 'Booking'} · ${booking.customerName ?? 'Customer'} · Itinerary PDF`,
       design: 'classic',

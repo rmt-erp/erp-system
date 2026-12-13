@@ -1009,6 +1009,7 @@ export class BookingVendorEmailService {
     };
     const logBase = {
       sourceType: 'booking_vendor',
+      bookingId: booking.id,
       // stay / transport / flight / suppliers — the section the vendor belongs to.
       department: dto.section as string,
       sourceTitle: `${booking.bookingNumber} · ${vendorInfo.name} · ${VENDOR_EMAIL_KIND_LABEL[dto.kind]}`,

@@ -153,6 +153,7 @@ export class BookingAgentEmailService {
     const sentByName = [currentUser?.firstName, currentUser?.lastName].filter(Boolean).join(' ') || null;
     const logBase = {
       sourceType: 'booking_agent',
+      bookingId: booking.id,
       department: 'agent',
       sourceTitle: `${booking.bookingNumber} · ${contact.agentName ?? 'Agent'} · Itinerary & price`,
       design: 'classic',

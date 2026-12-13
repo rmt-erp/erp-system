@@ -18,6 +18,8 @@ export interface RecordEmailLogInput {
   /** Department the email is filed under (stay / transport / flight / guide / suppliers / itinerary / agent / customer / vendor / other). */
   department?: string;
   itineraryId?: string | null;
+  /** The booking the email was sent from, when it is a booking email. */
+  bookingId?: string | null;
   sourceTitle?: string | null;
   templateId?: string | null;
   templateName?: string | null;
@@ -97,6 +99,7 @@ export class EmailLogService {
       sourceType: input.sourceType ?? 'itinerary',
       department: input.department ?? 'other',
       itineraryId: input.itineraryId ?? null,
+      bookingId: input.bookingId ?? null,
       sourceTitle: input.sourceTitle ?? null,
       templateId: input.templateId ?? null,
       templateName: input.templateName ?? null,
@@ -185,6 +188,7 @@ export class EmailLogService {
     if (query.status) qb.andWhere('log.status = :status', { status: query.status });
     if (query.department) qb.andWhere('log.department = :department', { department: query.department });
     if (query.itineraryId) qb.andWhere('log.itineraryId = :itineraryId', { itineraryId: query.itineraryId });
+    if (query.bookingId) qb.andWhere('log.bookingId = :bookingId', { bookingId: query.bookingId });
     if (query.recipientType) qb.andWhere('log.recipientType = :recipientType', { recipientType: query.recipientType });
     if (query.customerId) qb.andWhere('log.customerId = :customerId', { customerId: query.customerId });
     if (query.leadId) qb.andWhere('log.leadId = :leadId', { leadId: query.leadId });

@@ -7,7 +7,7 @@ import { Ban, Clock, FilePenLine, Loader2, PencilLine, ShieldAlert, X } from 'lu
 import { useAuthStore } from '@/store/auth.store';
 import { useCanCreateExtraSale } from '@/hooks/use-can-create-extra-sale';
 import { useIsSuperAdmin } from '@/hooks/use-is-super-admin';
-import { approvalStatusOf, type ExtraSale } from '@/lib/api/extraSalesApi';
+import { approvalStatusOf, extraSalesApi, type ExtraSale } from '@/lib/api/extraSalesApi';
 import { extraSaleAmendmentsApi, isOpenAmendment, type ExtraSaleAmendment } from '@/lib/api/extraSaleAmendmentsApi';
 
 const errorText = (e: any): string => {
@@ -16,8 +16,9 @@ const errorText = (e: any): string => {
 };
 
 /**
- * Amendment control of ONE extra sale — shown in the header of its itinerary (QT "Extra itinerary" tab) and in the banner of
- * its own booking page (extra sales with no QT booking).
+ * Amendment control of ONE extra sale — shown in the toolbar of its itinerary table, right next to the Re-sync button: on the
+ * QT booking's "Extra itinerary" tab, and on the extra sale's own booking page (see ExtraSaleOwnAmendControl). It is no longer
+ * part of the orange extra-sale banner.
  *
  *   nothing open  → "Request amend extra sales" (asks why, then sends a task + notification to the Super Admin)
  *   pending       → "Waiting for the Super Admin" (+ Withdraw)
@@ -199,4 +200,21 @@ export function ExtraSaleAmendControl({
       )}
     </div>
   );
+}
+
+/**
+ * The amend control for the booking page of an extra sale itself (its EX number): looks the extra sale up by this booking id
+ * and renders its ExtraSaleAmendControl. Renders nothing for every ordinary booking. Meant for the `toolbarExtra` slot of that
+ * booking's itinerary table. Shares its query with the extra-sale banner, so it costs no extra request.
+ */
+export function ExtraSaleOwnAmendControl({ bookingId, enabled = true }: { bookingId: string; enabled?: boolean }) {
+  const { data: sale } = useQuery({
+    queryKey: ['extra-sales', 'by-extra-booking', bookingId],
+    queryFn: () => extraSalesApi.byExtraBooking(bookingId),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+  if (!sale) return null;
+  return <ExtraSaleAmendControl sale={sale} />;
 }

@@ -4,12 +4,12 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { ShoppingBag } from 'lucide-react';
 import { extraSalesApi } from '@/lib/api/extraSalesApi';
-import { ExtraSaleAmendControl } from './ExtraSaleAmendControl';
 
 /**
  * Shown at the top of a booking page that is really an EXTRA SALE (its number is the EX number): who it was sold to,
  * the company, the service date, the price and the review note — plus a link back to the QT booking when it has one.
- * Renders nothing for every ordinary booking.
+ * Renders nothing for every ordinary booking. (The amend buttons are NOT here — they sit in the itinerary table's toolbar,
+ * next to Re-sync; see ExtraSaleAmendControl.)
  */
 export function ExtraSaleBanner({ bookingId }: { bookingId: string }) {
   const { data: sale } = useQuery({
@@ -41,7 +41,6 @@ export function ExtraSaleBanner({ bookingId }: { bookingId: string }) {
           </Link>
         )}
         {sale.review && <span className="basis-full text-xs text-orange-800">Review: {sale.review}</span>}
-        <ExtraSaleAmendControl sale={sale} tone="banner" className="basis-full" />
       </div>
     </div>
   );

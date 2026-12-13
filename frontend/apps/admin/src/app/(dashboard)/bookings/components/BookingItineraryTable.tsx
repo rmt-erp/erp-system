@@ -7,6 +7,7 @@ import { dayDateOffset } from "@/lib/booking-nights";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Eye, Loader2, PlaneLanding, PlaneTakeoff, ExternalLink } from "lucide-react";
 import { paxFlightLeg, type PaxFlightKind } from "@/lib/booking-pax";
+import { collectItineraryFlights, paxOfFlight } from "@/lib/booking-pax-flights";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -96,6 +97,8 @@ interface RowItem {
   flightDate?: string | null;
   flightArrivalDate?: string | null;
   flightTime?: string | null;
+  /** Airline items only — the key pax carry in `assignedFlights` (see lib/booking-pax-flights.ts); feeds the "View more" of the Flight band. */
+  flightKey?: string;
   /** Transport items only — the vendor, the vehicle type booked and how many of that vehicle. */
   vendorId?: string | null;
   /** Transport items only — the transport service's name (used to spot "International" / "Mountain" services). */
@@ -655,6 +658,9 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
 
   const sorted = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
 
+  // Each airline item's key (the one pax carry in `assignedFlights`), found by the item itself so day order never matters.
+  const flightKeyOf = new Map<any, string>(collectItineraryFlights(sorted).map((f) => [f.selection, f.key]));
+
   return sorted.map((day) => {
     const custom = (day?.activities ?? [])
       .filter((a: any) => a.type === "custom")
@@ -741,6 +747,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         flightDate: a.flightDate ?? null,
         flightArrivalDate: a.flightArrivalDate ?? null,
         flightTime: a.flightTime ?? null,
+        flightKey: flightKeyOf.get(a),
       })),
       guide: (day?.guideSelections ?? []).map((g: any, i: number) => ({
         name: g.serviceName,
@@ -2163,6 +2170,83 @@ function StayRoomPaxViewMore({
 }
 
 /**
+ * Flight → Sector cell → "View more": which pax are on this flight. One modal per airline line.
+ * Read-only — worked out from the `assignedFlights` the office ticked on each pax (Edit / Amend → Pax details),
+ * nothing is fetched or saved. Renders nothing when the booking has no pax or the line has no key.
+ */
+function FlightPaxViewMore({
+  item,
+  paxDetails,
+  dayLabel,
+}: {
+  item: RowItem;
+  paxDetails: BookingPaxDetail[];
+  dayLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!item.flightKey || paxDetails.length === 0) return null;
+
+  const onFlight = paxOfFlight(item.flightKey, paxDetails);
+  const notOnFlight = paxDetails.filter((p) => !onFlight.some((q) => q.id === p.id));
+  const nameOf = (p: BookingPaxDetail) => {
+    const name = (p.paxName ?? "").trim();
+    return name ? `${name} (Pax ${p.label})` : `Pax ${p.label}`;
+  };
+  const when = [item.flightDate ? flightDay(item.flightDate) : "", item.flightTime ?? ""].filter(Boolean).join(" · ");
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-1 inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
+      >
+        View more
+        <ExternalLink className="h-3 w-3" />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Pax on this flight — {item.name || "Flight"}</DialogTitle>
+            <DialogDescription>
+              {[dayLabel, item.sector, item.flightNumber, when].filter(Boolean).join(" · ")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+              {onFlight.length} of {paxDetails.length} pax
+            </span>
+          </div>
+
+          {onFlight.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+              No pax is assigned to this flight yet. Assign it from Edit / Amend → Pax details.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {onFlight.map((p) => (
+                <li key={p.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+                  <span className="font-semibold text-slate-800">{nameOf(p)}</span>
+                  {p.nationality ? <span className="text-slate-400"> · {p.nationality}</span> : null}
+                  {p.passportNo ? <span className="text-slate-400"> · Passport {p.passportNo}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {notOnFlight.length > 0 && onFlight.length > 0 && (
+            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-[11px] text-slate-500">
+              Not on this flight: {notOnFlight.map(nameOf).join(", ")}
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/**
  * Stay → "No. of Rooms" / "Room Category" cell. One block per hotel of the day, in the same order as the
  * Accommodation cell next to it. Read-only. The "No. of Rooms" cell also carries the "View more" button that shows
  * which room each pax sleeps in.
@@ -2410,6 +2494,11 @@ interface BookingItineraryTableProps {
   /** The table shows the additional booking itinerary (pre / post nights, airport transfers): no "Email vendor" on its Stay band. */
   hideStayVendorEmail?: boolean;
   /**
+   * Extra controls for the table's toolbar, shown right next to the Re-sync button (and kept even when that button is
+   * hidden — e.g. for Sales). Used by extra sales for their "Request amend / Amend extra sales" control.
+   */
+  toolbarExtra?: ReactNode;
+  /**
    * Which half of the Itinerary tab this table is: the "main" itinerary (default) or the "additional" booking itinerary.
    * Tasks assigned from this table are tagged with it, and only tasks of the same half are counted, listed,
    * highlighted or granted edit rights here.
@@ -2517,7 +2606,7 @@ function DualScrollbar({ children }: { children: ReactNode }) {
   );
 }
 
-export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails, hideStayVendorEmail = false, itineraryScope = "main" }: BookingItineraryTableProps) {
+export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false, roomAssignments, paxDetails, hideStayVendorEmail = false, toolbarExtra, itineraryScope = "main" }: BookingItineraryTableProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
@@ -3874,6 +3963,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               {suppliers.length === 0 ? "Sync statuses from itinerary" : "Re-sync"}
             </Button>
           )}
+
+          {toolbarExtra}
         </div>
       </div>
 
@@ -4328,6 +4419,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             <div className="leading-tight">
                               <div className="font-medium text-slate-700">{a.sector || "—"}</div>
                               {a.name && <div className="text-[11px] text-slate-400">{a.name}</div>}
+                              <FlightPaxViewMore item={a} paxDetails={paxDetails ?? []} dayLabel={`Day ${row.dayNumber}`} />
                             </div>
                           </div>
                         ))}

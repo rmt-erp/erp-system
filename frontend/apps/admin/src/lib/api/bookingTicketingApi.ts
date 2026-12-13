@@ -37,6 +37,20 @@ export const TICKETING_STATUS_CHIP: Record<TicketingStatus, string> = {
   ticketed: 'border-emerald-200 bg-emerald-50 text-emerald-700',
 };
 
+/**
+ * Flight statuses (the Itinerary table's Flight "Booking Status") that stop the ticketing time-limit timer.
+ * Mirrors TTL_STOPPING_FLIGHT_STATUSES in the backend's booking-ticketing.service.ts.
+ */
+export const TTL_STOPPING_FLIGHT_STATUSES = ['confirmed', 'issued'] as const;
+
+/**
+ * Is this flight's time-limit timer stopped? True once the flight is Confirmed / Issued in the Itinerary table (or, on
+ * older records, was marked ticketed by hand). Uses the server's `ttlStopped` when present so an older API response
+ * still works.
+ */
+export const isTtlStopped = (line: Pick<TicketingLine, 'ticketedAt' | 'flightStatus' | 'ttlStopped'>): boolean =>
+  line.ttlStopped ?? (!!line.ticketedAt || (!!line.flightStatus && (TTL_STOPPING_FLIGHT_STATUSES as readonly string[]).includes(line.flightStatus)));
+
 /** The reminder goes out this many days before the ticketing time limit (server-side cron, 08:00 Kathmandu). */
 export const TTL_REMINDER_DAYS = 5;
 
@@ -97,6 +111,11 @@ export interface TicketingLine {
    * wait_listed / not_available / pending). null when none is set. Optional so an older API response still type-checks.
    */
   flightStatus?: string | null;
+  /**
+   * The time-limit timer is stopped: the flight is Confirmed / Issued in the Itinerary table (or was marked ticketed
+   * by hand on an older record). Optional so an older API response still type-checks — use `isTtlStopped(line)`.
+   */
+  ttlStopped?: boolean;
   /**
    * Arrival / Departure details typed in by the SALES department (flight number + 24-hour "HH:mm" time).
    * Optional so an older API response without them still type-checks.
@@ -222,6 +241,10 @@ export interface TicketingLineState {
   emailSentAt: string | null;
   ticketedAt: string | null;
   status: TicketingStatus;
+  /** The flight's booking status from the Itinerary table's Flight column (null when none is set). */
+  flightStatus?: string | null;
+  /** The time-limit timer is stopped (flight Confirmed / Issued, or marked ticketed by hand). */
+  ttlStopped?: boolean;
 }
 
 const base = (bookingId: string) => `/bookings/${bookingId}/ticketing`;

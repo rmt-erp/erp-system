@@ -35,6 +35,22 @@ export interface PartnerGroup {
   code: string | null; sortOrder: number;
 }
 
+/** One hotel rate-validity period (a full copy of check-in/out, accommodation type,
+ *  room rates, meals/services and packages). The vendor's top-level rate fields
+ *  are the "base" validity; these are the additional ones. */
+export interface HotelValidity {
+  id: string;
+  validFrom: string;
+  validTo: string;
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
+  isTrekkingLodge?: boolean;
+  roomTypeRates?: any[];
+  mealExtraServices?: any[];
+  additionalProducts?: any[];
+  activityVendorRates?: any[];
+}
+
 export interface Vendor {
   id: string; categoryId: string; category: VendorCategory; code: string;
   partnerGroupId: string | null; partnerGroupName: string | null;
@@ -61,6 +77,10 @@ export interface Vendor {
   // costing sheet. Defaults to false.
   isTrekkingLodge: boolean;
   additionalProducts: AdditionalProduct[] | null;
+  // Hotel rate validities: dates of the base rates + additional validity copies
+  rateValidityFrom?: string | null;
+  rateValidityTo?: string | null;
+  rateValidities?: HotelValidity[] | null;
   docPanVat: string | null; docCompanyReg: string | null; docTaxClearance: string | null;
   docMasterAgreement: string | null; docBusinessLicense: string | null;
   status: 'active' | 'inactive' | 'pending'; tier: 'Primary' | 'Secondary' | 'Tertiary';

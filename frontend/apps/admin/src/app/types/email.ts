@@ -95,6 +95,8 @@ export interface EmailLog {
   /** The files that were attached — can be downloaded or deleted from the log. */
   attachments: EmailLogAttachment[];
   itineraryId: string | null;
+  /** The booking the email was sent from (booking emails only). */
+  bookingId?: string | null;
   sourceTitle: string | null;
   templateId: string | null;
   templateName: string | null;
@@ -132,6 +134,8 @@ export interface EmailLogFilters {
   status?: EmailLogStatus | "";
   search?: string;
   itineraryId?: string;
+  /** Only the emails sent from this booking. */
+  bookingId?: string;
   /** Department filter (reservation/stay, transport, flight, ...). */
   department?: EmailDepartment | "";
   recipientType?: EmailRecipientType | "";

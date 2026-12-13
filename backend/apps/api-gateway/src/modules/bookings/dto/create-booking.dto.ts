@@ -11,6 +11,7 @@ import {
   IsInt,
   Min,
   MaxLength,
+  ArrayMaxSize,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -209,6 +210,19 @@ export class BookingPaxDetailDto {
   @MaxLength(30)
   @IsOptional()
   departureFlightNumber?: string | null;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Keys of the itinerary airline items (domestic / international flights on the day accordion) this traveller is on. ' +
+      'Chosen by the office per traveller — never auto-assigned. Absent / empty = no itinerary flight assigned.',
+  })
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  @MaxLength(400, { each: true })
+  @IsOptional()
+  assignedFlights?: string[];
 
   @ApiPropertyOptional({ type: () => BookingNightStayDto, description: 'Pre-night stay (block booking)' })
   @IsOptional()

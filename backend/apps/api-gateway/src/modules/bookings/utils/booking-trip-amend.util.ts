@@ -37,6 +37,8 @@ export interface TripPax {
   departureFlightDate?: string | null;
   departureFlightTime?: string | null;
   departureFlightNumber?: string | null;
+  /** Keys of the itinerary airline items this pax is on (office-picked). Only present when at least one is assigned. */
+  assignedFlights?: string[];
   roomTypeId: string | null;
   roomTypeName: string | null;
   /** Block bookings only (QT Generate). Left out entirely when the pax has none, so other bookings are unchanged. */
@@ -175,6 +177,15 @@ function normalizeNight(raw: any): TripNightStay | null {
 const nightEqual = (a?: TripNightStay | null, b?: TripNightStay | null): boolean =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/** Itinerary-flight keys of a pax: trimmed, de-duplicated, order kept. Anything that is not a list gives []. */
+function cleanFlightKeys(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return Array.from(new Set(v.map((k) => String(k ?? '').trim()).filter(Boolean)));
+}
+
+const sameFlightKeys = (a?: string[], b?: string[]): boolean =>
+  JSON.stringify(cleanFlightKeys(a)) === JSON.stringify(cleanFlightKeys(b));
+
 function normalizePax(raw: any, fallbackLabel: string): TripPax {
   const preNight = normalizeNight(raw?.preNight);
   const postNight = normalizeNight(raw?.postNight);
@@ -201,6 +212,7 @@ function normalizePax(raw: any, fallbackLabel: string): TripPax {
     ...(str(raw?.departureFlightDate) ? { departureFlightDate: str(raw?.departureFlightDate) } : {}),
     ...(str(raw?.departureFlightTime) ? { departureFlightTime: str(raw?.departureFlightTime) } : {}),
     ...(str(raw?.departureFlightNumber) ? { departureFlightNumber: str(raw?.departureFlightNumber) } : {}),
+    ...(cleanFlightKeys(raw?.assignedFlights).length ? { assignedFlights: cleanFlightKeys(raw?.assignedFlights) } : {}),
     ...(preNight ? { preNight } : {}),
     ...(postNight ? { postNight } : {}),
   };
@@ -217,6 +229,7 @@ function paxEqual(a: TripPax, b: TripPax): boolean {
     (a.departureFlightDate ?? null) === (b.departureFlightDate ?? null) &&
     (a.departureFlightTime ?? null) === (b.departureFlightTime ?? null) &&
     (a.departureFlightNumber ?? null) === (b.departureFlightNumber ?? null) &&
+    sameFlightKeys(a.assignedFlights, b.assignedFlights) &&
     nightEqual(a.preNight, b.preNight) && nightEqual(a.postNight, b.postNight)
   );
 }
@@ -300,6 +313,9 @@ export function planPaxEdits(currentPax: any[] | null | undefined, inputPax: any
       if ((edit as any)[f]) merged[f] = (edit as any)[f];
       else delete merged[f];
     }
+    // Which itinerary flights the pax is on — kept when at least one is assigned, removed when none is.
+    if (edit.assignedFlights?.length) merged.assignedFlights = edit.assignedFlights;
+    else delete merged.assignedFlights;
     // Both sides go through normalizePax, so a field that is missing on an older pax equals an empty one.
     if (paxEqual(normalizePax(old, String(old?.label ?? '')), normalizePax(merged, String(old?.label ?? '')))) return old as TripPax;
     changed = true;

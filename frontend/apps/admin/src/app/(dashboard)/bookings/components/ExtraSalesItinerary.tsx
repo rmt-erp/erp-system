@@ -47,9 +47,6 @@ function ExtraSaleSection({ sale }: { sale: ExtraSale }) {
         </Link>
       </div>
 
-      {/* Request amend → (Super Admin confirms) → Amend extra sales. Renders nothing for people who may not amend. */}
-      <ExtraSaleAmendControl sale={sale} className="border-b border-slate-100 px-5 py-2.5" />
-
       <div className="p-5">
         {isLoading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-slate-500">
@@ -62,6 +59,8 @@ function ExtraSaleSection({ sale }: { sale: ExtraSale }) {
         ) : (
           <BookingItineraryTable
             itineraryScope="main"
+            // Request amend → (Super Admin confirms) → Amend extra sales, next to Re-sync. Renders nothing for people who may not amend.
+            toolbarExtra={<ExtraSaleAmendControl sale={sale} />}
             bookingId={extra.id}
             days={extra.itinerarySnapshot ?? []}
             departureDate={extra.departureDate ?? null}

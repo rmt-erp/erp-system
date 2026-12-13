@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -37,6 +37,8 @@ import { isBookingLocked } from '@/lib/booking-lock';
 import { hasBookingRef } from '@/lib/booking-ref';
 import { getBookingReturn } from '@/lib/booking-return';
 import { roomTypeCounts, unassignedPaxIds, paxArrivalFlight, paxDepartureFlight } from '@/lib/booking-pax';
+import { bookingItineraryFlights } from '@/lib/booking-flight-days';
+import { describeFlight, flightsOfPax, type ItineraryFlight } from '@/lib/booking-pax-flights';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -738,6 +740,8 @@ function Panel({ title, icon, children }: {
 
 function PaxDetailsPanel({ booking }: { booking: import('@/lib/api/bookingApi').Booking }) {
   const pax = booking.paxDetails ?? [];
+  // The itinerary's airline items — each traveller card shows the ones that traveller was assigned to.
+  const itineraryFlights = useMemo(() => bookingItineraryFlights(booking), [booking]);
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -761,7 +765,7 @@ function PaxDetailsPanel({ booking }: { booking: import('@/lib/api/bookingApi').
       ) : (
         <div className="p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
           {pax.map((p, i) => (
-            <PaxCard key={p.id ?? i} pax={p} />
+            <PaxCard key={p.id ?? i} pax={p} itineraryFlights={itineraryFlights} />
           ))}
         </div>
       )}
@@ -874,7 +878,7 @@ function nightStayText(n: import('@/lib/api/bookingApi').BookingNightStay): stri
   return [n.roomNo ? `Room ${n.roomNo}` : null, n.roomTypeName || null].filter(Boolean).join(' · ') || 'Staying';
 }
 
-function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail }) {
+function PaxCard({ pax, itineraryFlights = [] }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail; itineraryFlights?: ItineraryFlight[] }) {
   type DetailRow = { icon: React.ReactNode; label: string; value: string };
 
   // Personal details, shown first.
@@ -948,6 +952,29 @@ function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail
             {b.rows.map(renderRow)}
           </div>
         ))}
+        {itineraryFlights.length > 0 && (() => {
+          // Only shown when the itinerary has flights at all, so a booking without any looks exactly as before.
+          const mine = flightsOfPax(pax, itineraryFlights);
+          return (
+            <div className="mt-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 space-y-1.5">
+              <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-sky-700">
+                <Plane className="w-3 h-3" />Itinerary flights{mine.length > 0 ? ` (${mine.length})` : ''}
+              </p>
+              {mine.length === 0 ? (
+                <p className="text-[11px] text-slate-300">Not assigned to any flight</p>
+              ) : (
+                <ul className="space-y-1">
+                  {mine.map((f) => (
+                    <li key={f.key} className="text-[11px] text-slate-700">
+                      <span className="font-semibold">Day {f.dayNumber}</span>
+                      <span className="text-slate-500"> · {describeFlight(f)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
         <div className="pt-1 space-y-1.5">{stayRows.map(renderRow)}</div>
       </div>
     </div>
