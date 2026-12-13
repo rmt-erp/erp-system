@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   BedDouble,
   CheckCircle2,
+  Download,
   Eye,
   Layers,
   Loader2,
@@ -302,6 +303,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const [attachVouchers, setAttachVouchers] = useState(true);
   const [attachRooming, setAttachRooming] = useState(true);
   const [roomingPreviewBusy, setRoomingPreviewBusy] = useState(false);
+  // The guest list PDF shown in the preview popup (null = closed).
+  const [roomingPreview, setRoomingPreview] = useState<{ url: string; filename: string } | null>(null);
   // Final hotel email: the Service Order Voucher (PDF). `voucherSaved` = what the sender saved in the Preview / Edit dialog
   // (null until then → the booking's pre-filled voucher is attached as it is).
   const [voucherOpen, setVoucherOpen] = useState(false);
@@ -457,25 +460,32 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const voucherToggleVisible = serviceOrderVoucher ? !!voucherSaved : !!compose?.vouchers.supported;
   const voucherWillAttach = serviceOrderVoucher ? !!voucherSaved && attachVouchers : attachVouchers;
 
+  // Release the preview's blob URL when the popup closes / the button unmounts.
+  useEffect(() => {
+    return () => {
+      if (roomingPreview) URL.revokeObjectURL(roomingPreview.url);
+    };
+  }, [roomingPreview]);
+
+  // Closing the email dialog closes the preview too, so it never pops up again on the next open.
+  useEffect(() => {
+    if (!open && roomingPreview) setRoomingPreview(null);
+  }, [open, roomingPreview]);
+
   /**
-   * Final hotel email: opens the Rooming List PDF in a new tab — exactly what is attached on send (same latest booking
-   * data, same tour leader), so the sender can check it first.
+   * Final email: shows the Rooming List / Guest Activity List PDF in a popup on this page — exactly what is attached on
+   * send (same latest booking data, same tour leader), so the sender can check it first.
    */
   async function previewRoomingList() {
-    // Opened first (still inside the click) so the browser's pop-up blocker lets it through.
-    const win = window.open("", "_blank");
     setRoomingPreviewBusy(true);
     try {
       const latest = await bookingApi.getOne(bookingId);
       if ((latest.paxDetails ?? []).length === 0) throw new Error("This booking has no pax details yet.");
       const tourLeader = await bookingVendorEmailApi.tourLeader(bookingId).catch(() => null);
-      const { bytes } = buildGuestListAttachment(latest, tourLeader);
+      const { filename, bytes } = buildGuestListAttachment(latest, tourLeader);
       const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }));
-      if (win) win.location.href = url;
-      else window.open(url, "_blank");
-      setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+      setRoomingPreview({ url, filename });
     } catch (e: any) {
-      win?.close();
       toast({ title: `Could not build the ${guestListName} PDF`, description: e?.message, variant: "destructive" });
     } finally {
       setRoomingPreviewBusy(false);
@@ -1187,6 +1197,44 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                 : `Send ${VENDOR_EMAIL_KIND_LABEL[kind].toLowerCase()} email`}
             </Button>
           </DialogFooter>
+
+          {/* Guest list preview, on top of the email dialog */}
+          <Dialog
+            open={!!roomingPreview}
+            onOpenChange={(v) => {
+              if (!v) setRoomingPreview(null);
+            }}
+          >
+            <DialogContent className="flex max-h-[92vh] flex-col sm:max-w-5xl">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-base">
+                  <Eye className="h-4 w-4 text-primary" />
+                  {guestListName} preview
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  {roomingPreview?.filename} — this is the file that will be attached to the email.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="h-[72vh] min-h-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                {roomingPreview && <iframe src={roomingPreview.url} title={`${guestListName} preview`} className="h-full w-full" />}
+              </div>
+              <div className="flex justify-end gap-2">
+                {roomingPreview && (
+                  <a
+                    href={roomingPreview.url}
+                    download={roomingPreview.filename}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium hover:bg-accent"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download
+                  </a>
+                )}
+                <Button size="sm" variant="outline" onClick={() => setRoomingPreview(null)}>
+                  Close
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
         </DialogContent>
       </Dialog>
     </>
