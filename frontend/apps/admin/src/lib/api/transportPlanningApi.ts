@@ -40,7 +40,9 @@ export interface TransportPlanningRow {
   vehicleNumber: TransportPlanningCell;
   /** Sales team member = the booking's creator. */
   salesTeam: string | null;
-  /** Invoice tracking status of the booking. */
+  /** Status of each transport line on this row (Itinerary table → Transport → Status). Only Booked / Confirmed lines are listed. */
+  transportStatus: { status: 'booked' | 'confirmed'; count: number }[];
+  /** Invoice tracking status of the booking (no longer shown on the sheet). */
   invoiceStatus: InvoiceTrackingStatus | null;
   /** The booking's own status (draft / confirmed / …). */
   bookingStatus: string;

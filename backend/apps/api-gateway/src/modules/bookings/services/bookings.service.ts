@@ -4,8 +4,15 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingPaxDetail, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
-import { BookingSupplierStatus, SupplierBookingStatusValue } from '../entities/booking-supplier-status.entity';
-import { pendingOverridesForAllLines } from '../utils/booking-amend-lines.util';
+import { BookingSupplierStatus, SupplierBookingStatusValue, SupplierType } from '../entities/booking-supplier-status.entity';
+import {
+  alignRowsToItems,
+  findUpdatedLines,
+  pendingOverridesForAllLines,
+  pendingOverridesForLines,
+  seedFieldsFor,
+  UpdatedLine,
+} from '../utils/booking-amend-lines.util';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
@@ -1277,6 +1284,9 @@ export class BookingsService {
       ...restDto
     } = dto as any;
 
+    // Lines (hotel / transport / flight / guide / permit) whose details this save edits in place — they go back to Pending.
+    let updatedLines: UpdatedLine[] = [];
+
     if (Array.isArray(newSnapshot)) {
       // Never overwrite stored days with something that isn't a list of day objects.
       if (newSnapshot.some((d: any) => !d || typeof d !== 'object' || Array.isArray(d))) {
@@ -1308,6 +1318,7 @@ export class BookingsService {
       }
 
       const snapshotChanged = JSON.stringify(booking.itinerarySnapshot ?? []) !== JSON.stringify(newSnapshot);
+      if (snapshotChanged) updatedLines = findUpdatedLines(booking.itinerarySnapshot, newSnapshot);
       booking.itinerarySnapshot = newSnapshot;
       // The snapshot already IS the final list, so nothing is hidden on top of it.
       booking.deletedDayNumbers = restDto.deletedDayNumbers ?? [];
@@ -1405,7 +1416,65 @@ export class BookingsService {
     if (BookingsService.paxRoomChanged(paxRoomBefore, BookingsService.paxRoomSnapshot(saved))) {
       await this.resetConfirmedStatusesAfterPaxChange(saved, currentUser?.id ?? null);
     }
+    if (updatedLines.length) {
+      await this.markEditedLinesPending(saved, updatedLines, currentUser?.id ?? null);
+    }
     return arrangementRebuilt ? this.regeneratePdfHtml(saved.id, currentUser) : saved;
+  }
+
+  /**
+   * A line edited on the Edit page (a room, dates, a flight number …) has to be confirmed again, so ONLY that line
+   * goes back to Pending — its Department Dashboard override and its Itinerary-table status row. Lines deliberately
+   * Cancelled / Not available / Wait listed keep that. Best effort and AFTER the booking was saved: it never undoes
+   * or fails the save. `booking` gets the refreshed lineStatuses so the response is already up to date.
+   */
+  private async markEditedLinesPending(booking: Booking, lines: UpdatedLine[], userId: string | null): Promise<void> {
+    try {
+      await this.bookingRepository.manager.transaction(async (em) => {
+        const fresh = await em.findOne(Booking, { where: { id: booking.id }, lock: { mode: 'pessimistic_write' } });
+        if (!fresh) return;
+
+        const next = pendingOverridesForLines(fresh.lineStatuses, lines);
+        if (next) {
+          await em.update(Booking, { id: booking.id }, { lineStatuses: next });
+          booking.lineStatuses = next;
+        }
+
+        const repo = em.getRepository(BookingSupplierStatus);
+        const groups = new Map<string, UpdatedLine[]>();
+        for (const l of lines) {
+          if (!l.spec.supplierType) continue; // permits have no status rows
+          const k = `${l.spec.supplierType}:${l.dayNumber}`;
+          groups.set(k, [...(groups.get(k) ?? []), l]);
+        }
+        for (const group of groups.values()) {
+          const { spec, dayNumber, oldItems } = group[0];
+          const supplierType = spec.supplierType as unknown as SupplierType;
+          const rows = await repo.find({
+            where: { bookingId: booking.id, supplierType, dayNumber },
+            order: { createdAt: 'ASC', id: 'ASC' },
+          });
+          if (!rows.length) continue;
+          const aligned = alignRowsToItems(spec, oldItems, rows);
+          for (const l of group) {
+            const row = aligned[oldItems.indexOf(l.oldItem)];
+            if (!row || row.status === SupplierBookingStatusValue.CANCELLED) continue;
+            const fields = seedFieldsFor(spec, l.item);
+            row.status = SupplierBookingStatusValue.PENDING;
+            row.confirmedAt = null;
+            row.updatedBy = userId ?? row.updatedBy;
+            if (supplierType !== SupplierType.GUIDE) {
+              row.supplierName = fields.supplierName;
+              row.vendorId = fields.vendorId;
+            }
+            if (supplierType === SupplierType.HOTEL && fields.date) row.date = fields.date;
+            await repo.save(row);
+          }
+        }
+      });
+    } catch (e: any) {
+      this.logger.warn(`Could not set edited lines to Pending on ${booking.id}: ${e?.message ?? e}`);
+    }
   }
 
   // ── Edit Logs ───────────────────────────────────────────────────────────────

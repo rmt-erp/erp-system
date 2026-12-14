@@ -46,7 +46,12 @@ export interface TransportPlanningRow {
   vehicleNumber: TransportPlanningCell;
   /** Sales team member = the booking's creator. */
   salesTeam: string | null;
-  /** Invoice tracking status of the booking, or null. */
+  /**
+   * Status of each transport line shown on this row, as set in the booking's Itinerary table (Transport → Status).
+   * Only 'booked' and 'confirmed' lines are on the sheet. `count` = how many transport lines have that status.
+   */
+  transportStatus: { status: 'booked' | 'confirmed'; count: number }[];
+  /** Invoice tracking status of the booking, or null (no longer shown on the sheet; kept for API compatibility). */
   invoiceStatus: Booking['invoiceStatus'];
   /** The booking's own status (draft / confirmed / …). */
   bookingStatus: string;
@@ -63,6 +68,9 @@ const emptyCell = (): TransportPlanningCell => ({ slots: 0, items: [], unassigne
  * booked vehicle and vehicle number planned on it.
  *
  * READ-ONLY. Nothing here writes to the database.
+ *
+ * Only transport lines whose Itinerary-table status is Booked or Confirmed are on the sheet — Pending ones (and
+ * bookings that have no Booked / Confirmed transport line at all) are left out.
  *
  * Bookings: every booking except cancelled and trashed ones (all booking types), for every user — like the Guide
  * Planning sheet, it is NOT narrowed to "my bookings" the way the All Bookings list is. Vehicles are worked
@@ -134,9 +142,12 @@ export class TransportPlanningService {
         String(a.id).localeCompare(String(b.id))
       );
     });
-    return ordered.map((b) => {
-      const { roadCaptain, vehicle, vehicleNumber } = this.vehiclesOf(b, rowsByBooking.get(b.id) ?? [], captainNameById);
-      return {
+    const out: TransportPlanningRow[] = [];
+    for (const b of ordered) {
+      const { roadCaptain, vehicle, vehicleNumber, transportStatus } = this.vehiclesOf(b, rowsByBooking.get(b.id) ?? [], captainNameById);
+      // No Booked / Confirmed transport line → nothing to plan for this booking.
+      if (transportStatus.length === 0) continue;
+      out.push({
         bookingId: b.id,
         bookingNumber: b.bookingNumber || null,
         bookingFileName: b.bookingFileName || null,
@@ -148,17 +159,25 @@ export class TransportPlanningService {
         vehicle,
         vehicleNumber,
         salesTeam: b.createdByName || null,
+        transportStatus,
         invoiceStatus: b.invoiceStatus ?? null,
         bookingStatus: String(b.status),
-      };
-    });
+      });
+    }
+    return out;
   }
 
   private vehiclesOf(
     booking: any,
     transportRows: BookingSupplierStatus[],
     captainNameById: Map<string, string>,
-  ): { roadCaptain: TransportPlanningCell; vehicle: TransportPlanningCell; vehicleNumber: TransportPlanningCell } {
+  ): {
+    roadCaptain: TransportPlanningCell;
+    vehicle: TransportPlanningCell;
+    vehicleNumber: TransportPlanningCell;
+    transportStatus: { status: 'booked' | 'confirmed'; count: number }[];
+  } {
+    const lineStatuses = new Map<'booked' | 'confirmed', number>();
     const roadCaptain = emptyCell();
     const vehicle = emptyCell();
     const vehicleNumber = emptyCell();
@@ -201,7 +220,10 @@ export class TransportPlanningService {
       (day?.transportSelections ?? []).forEach((t: any, i: number) => {
         // Pairing is positional: the Nth selection of the day ↔ the Nth transport row of the day.
         const row = rowsForDay[i];
-        if (String(row?.status) === 'cancelled') return;
+        // Only lines the office has Booked or Confirmed in the Itinerary table (Pending / Cancelled / no row yet are left out).
+        const status = String(row?.status);
+        if (status !== 'booked' && status !== 'confirmed') return;
+        lineStatuses.set(status, (lineStatuses.get(status) ?? 0) + 1);
 
         const assignments = Array.isArray(row?.vehicleAssignments) ? row!.vehicleAssignments! : [];
         const qty = Math.max(vehicleQty(t?._vehicleQty), assignments.length);
@@ -220,6 +242,10 @@ export class TransportPlanningService {
       });
     });
 
-    return { roadCaptain, vehicle, vehicleNumber };
+    const transportStatus = (['booked', 'confirmed'] as const)
+      .filter((s) => lineStatuses.has(s))
+      .map((s) => ({ status: s, count: lineStatuses.get(s)! }));
+
+    return { roadCaptain, vehicle, vehicleNumber, transportStatus };
   }
 }

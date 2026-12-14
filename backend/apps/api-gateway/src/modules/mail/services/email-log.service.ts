@@ -44,7 +44,11 @@ export interface RecordEmailLogInput {
   agentId?: string | null;
 }
 
-/** Who is looking at the logs. Super admin sees everything; everyone else sees only what they sent. */
+/**
+ * Who is looking at the logs. Every signed-in user may VIEW every email log (read-only); only the sender of an email,
+ * or a Super Admin, may delete a stored attachment. The CRM per-customer / lead / agent timelines stay limited to
+ * what the viewer sent themselves (see `scope`).
+ */
 export interface EmailLogViewer {
   id: string;
   roles?: string[];
@@ -148,9 +152,17 @@ export class EmailLogService {
     return hasSuperAdminRole(viewer.roles);
   }
 
-  /** Non-super-admins are pinned to their own emails — whatever filters they send cannot widen that. */
-  private scope(qb: SelectQueryBuilder<EmailLog>, viewer: EmailLogViewer, requestedUserId?: string) {
-    if (this.seesAll(viewer)) {
+  /**
+   * Everyone sees every email log (view only). The one exception is the CRM timelines (a customer / lead / agent
+   * filter): they keep showing a non-super-admin only the emails that user sent, as before.
+   */
+  private scope(
+    qb: SelectQueryBuilder<EmailLog>,
+    viewer: EmailLogViewer,
+    requestedUserId?: string,
+    ownOnly = false,
+  ) {
+    if (this.seesAll(viewer) || !ownOnly) {
       if (requestedUserId) qb.andWhere('log.sentByUserId = :scopeUserId', { scopeUserId: requestedUserId });
       return;
     }
@@ -183,7 +195,7 @@ export class EmailLogService {
       .skip(skip)
       .take(limit);
 
-    this.scope(qb, viewer, query.sentByUserId);
+    this.scope(qb, viewer, query.sentByUserId, !!(query.customerId || query.leadId || query.agentId));
 
     if (query.status) qb.andWhere('log.status = :status', { status: query.status });
     if (query.department) qb.andWhere('log.department = :department', { department: query.department });
@@ -220,12 +232,10 @@ export class EmailLogService {
     return { data, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
-  /** The viewer's own log (or any log, for a super admin). A log someone else sent is reported as "not found". */
-  private async findScoped(id: string, viewer: EmailLogViewer): Promise<EmailLog> {
+  /** Any email log, for any signed-in user (view only — deleting stays with the sender / a Super Admin). */
+  private async findScoped(id: string, _viewer: EmailLogViewer): Promise<EmailLog> {
     const log = await this.repo.findOne({ where: { id } });
-    if (!log || (!this.seesAll(viewer) && log.sentByUserId !== viewer.id)) {
-      throw new NotFoundException('Email log not found');
-    }
+    if (!log) throw new NotFoundException('Email log not found');
     return log;
   }
 

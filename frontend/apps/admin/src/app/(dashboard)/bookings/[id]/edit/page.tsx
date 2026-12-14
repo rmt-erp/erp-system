@@ -976,7 +976,8 @@ function EditBookingPage() {
     void queryClient.invalidateQueries({
       predicate: (q) => {
         const k = q.queryKey?.[0];
-        return k === "booking" || k === "bookings";
+        // "booking-suppliers" / "department-dashboard" hold the per-item statuses, which a save can set back to Pending.
+        return k === "booking" || k === "bookings" || k === "booking-suppliers" || k === "department-dashboard";
       },
     });
   }, [queryClient]);
