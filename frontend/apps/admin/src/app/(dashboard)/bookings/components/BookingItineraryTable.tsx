@@ -23,7 +23,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { Modal } from "@/components/ui/modal";
 import { apiClient } from "@/lib/api/client";
-import { vendorApi } from "@/lib/api/vendorApi";
+import { vendorApi, fetchVendorCategories } from "@/lib/api/vendorApi";
 import { serviceApi } from "@/lib/api/serviceApi";
 import {
   bookingApi,
@@ -198,6 +198,9 @@ interface InhouseVehicleOpt {
   id: string;
   vehicleNumber: string;
   vehicleName: string | null;
+  /** Inventory → Vehicle Types entry this vehicle is (null for legacy free-text vehicles). */
+  vehicleTypeId: string | null;
+  vehicleTypeName: string | null;
   roadCaptainId: string | null;
   roadCaptainName: string | null;
   condition: "working" | "in_repair" | "damaged" | null;
@@ -214,6 +217,8 @@ interface PickerOption {
   id: string;
   label: string;
   sub?: string | null;
+  /** Optional section heading (e.g. "Vendors"): shown once above the first option of each group. */
+  group?: string | null;
 }
 
 /** A guide / staff member from the inventory (GET /inventory/guide-staff). */
@@ -451,7 +456,7 @@ function sectionForDepartment(dept: { code?: string | null; name?: string | null
 const SECTION_MIN_WIDTH: Record<"day" | SectionKey, number> = {
   day: 340,
   stay: 720,
-  transport: 700,
+  transport: 960,
   flight: 1180,
   guide: 430,
   permit: 120,
@@ -951,6 +956,8 @@ async function fetchInhouseVehicles(): Promise<InhouseVehicleOpt[]> {
         id: String(v.id),
         vehicleNumber: String(v.vehicleNumber ?? "").trim(),
         vehicleName: v.vehicleName ? String(v.vehicleName) : null,
+        vehicleTypeId: v.vehicleTypeId ? String(v.vehicleTypeId) : null,
+        vehicleTypeName: v.vehicleTypeName ? String(v.vehicleTypeName) : null,
         roadCaptainId: v.roadCaptainId ? String(v.roadCaptainId) : null,
         roadCaptainName: v.roadCaptainName ? String(v.roadCaptainName) : null,
         condition: v.condition === "working" || v.condition === "in_repair" || v.condition === "damaged" ? v.condition : null,
@@ -1796,6 +1803,271 @@ function TicketCell({
 /** "yyyy-MM-dd" of an instant on the Nepal calendar. */
 const nptDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kathmandu" });
 /** "HH:mm" of an instant in Nepal time. */
+// ── Transport vendor / route assignment (itinerary table ONLY) ─────────────────────────
+// The vendor, the service / route and the typed road captain picked here are saved ONLY on the line's
+// `vehicleAssignments` (the Itinerary table's own record). They never touch the itinerary's transport selections, so
+// the costing sheet, pricing and invoices are NOT affected.
+
+/** Prefix on a Vehicle Number option id that marks a transport VENDOR (so it can't be mistaken for a vehicle number). */
+const VENDOR_OPTION_PREFIX = "vendor:";
+
+interface TransportVendorOpt {
+  id: string;
+  name: string;
+}
+
+/** Every vendor of the "Transport" category, A→Z. Never throws: on failure the dropdown simply has no "Vendors" section. */
+async function fetchTransportVendorList(): Promise<TransportVendorOpt[]> {
+  try {
+    const cats: any = await fetchVendorCategories();
+    const transport = (Array.isArray(cats) ? cats : []).find((c: any) => looseKey(c?.name) === "transport");
+    if (!transport?.id) return [];
+    const out = new Map<string, TransportVendorOpt>();
+    for (let page = 1; page <= 10; page++) {
+      const res: any = await vendorApi.list({ categoryId: String(transport.id), page, limit: 200 } as any);
+      const rows: any[] = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      for (const v of rows) {
+        const id = v?.id ? String(v.id) : "";
+        const name = String(v?.name ?? v?.businessName ?? "").trim();
+        if (id && name && !out.has(id)) out.set(id, { id, name });
+      }
+      const total = Number(res?.total ?? 0);
+      if (rows.length === 0 || !total || out.size >= total) break;
+    }
+    return Array.from(out.values()).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+/** One service / route a transport vendor offers. */
+interface VendorRouteOpt {
+  id: string;
+  name: string;
+  /** The vehicle types the vendor prices this route for. */
+  sub: string | null;
+}
+
+/**
+ * The services / routes of one transport vendor: its own Transport pricing rows, else those of the inventory service
+ * it is linked to. Read-only; never throws (an unreadable vendor just has an empty list).
+ */
+async function fetchVendorRoutes(vendorId: string): Promise<VendorRouteOpt[]> {
+  try {
+    const raw: any = await vendorApi.get(vendorId);
+    const v: any = raw && raw.data && typeof raw.data === "object" && !Array.isArray(raw.transportVendorRates) ? raw.data : raw;
+    let rates: any[] = Array.isArray(v?.transportVendorRates) ? [...v.transportVendorRates] : [];
+    if (rates.length === 0 && v?.selectedInventoryVendorId) {
+      let ids: string[];
+      try {
+        const parsed = JSON.parse(String(v.selectedInventoryVendorId));
+        ids = Array.isArray(parsed) ? parsed.map(String) : [String(v.selectedInventoryVendorId)];
+      } catch {
+        ids = [String(v.selectedInventoryVendorId)];
+      }
+      const linked = await Promise.allSettled(ids.map((sid) => serviceApi.get(sid)));
+      for (const r of linked) {
+        if (r.status === "fulfilled" && Array.isArray((r.value as any)?.transportVendorRates)) rates.push(...(r.value as any).transportVendorRates);
+      }
+    }
+    const byKey = new Map<string, { id: string; name: string; types: Set<string> }>();
+    for (const r of rates) {
+      const name = String(r?.serviceName ?? r?.routeType ?? "").trim();
+      if (!name) continue;
+      const key = r?.serviceId ? String(r.serviceId) : `name:${normName(name)}`;
+      if (!byKey.has(key)) byKey.set(key, { id: key, name, types: new Set() });
+      const type = String(r?.vehicleTypeName ?? r?.vehicleType ?? "").trim();
+      if (type) byKey.get(key)!.types.add(type);
+    }
+    // Older vendors kept their routes as "meals & extras" rows carrying a routeType.
+    if (byKey.size === 0 && Array.isArray(v?.mealExtraServices)) {
+      for (const m of v.mealExtraServices) {
+        const name = String(m?.routeType ?? "").trim();
+        if (!name) continue;
+        const key = `name:${normName(name)}`;
+        if (!byKey.has(key)) byKey.set(key, { id: key, name, types: new Set() });
+        const type = String(m?.vehicleType ?? "").trim();
+        if (type) byKey.get(key)!.types.add(type);
+      }
+    }
+    return Array.from(byKey.values())
+      .map((r) => ({ id: r.id, name: r.name, sub: r.types.size ? Array.from(r.types).slice(0, 4).join(" · ") : null }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A plain typeable text field (used for the Road Captain once a vendor route is picked). Saves on blur / Enter,
+ * Esc reverts. Nothing is saved while typing, so every keystroke does not hit the API.
+ */
+function TypedCaptainInput({
+  value,
+  onCommit,
+  disabled,
+  placeholder = "Type road captain name",
+}: {
+  value: string;
+  onCommit: (next: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    const next = draft.trim();
+    if (next !== value.trim()) onCommit(next);
+  };
+  return (
+    <input
+      type="text"
+      value={draft}
+      disabled={disabled}
+      placeholder={placeholder}
+      title={value || undefined}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") {
+          setDraft(value);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      className="h-8 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 shadow-xs outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
+    />
+  );
+}
+
+/**
+ * "View more" of a vehicle line that has a vendor picked: the vendor's services / routes as a selectable list;
+ * once one is picked, the Road Captain is typed in (not picked from a list).
+ */
+function VendorRouteDialog({
+  vendorId,
+  vendorName,
+  title,
+  selectedServiceId,
+  captainName,
+  disabled,
+  onSelectRoute,
+  onClearRoute,
+  onCommitCaptain,
+  onRemoveVendor,
+  onClose,
+}: {
+  vendorId: string;
+  vendorName: string;
+  title: string;
+  selectedServiceId: string | null;
+  captainName: string;
+  disabled?: boolean;
+  onSelectRoute: (route: VendorRouteOpt) => void;
+  onClearRoute: () => void;
+  onCommitCaptain: (name: string) => void;
+  onRemoveVendor: () => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const { data: routes = [], isLoading } = useQuery({
+    queryKey: ["booking-itinerary-vendor-routes", vendorId],
+    queryFn: () => fetchVendorRoutes(vendorId),
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  const q = query.trim().toLowerCase();
+  const shown = q ? routes.filter((r) => r.name.toLowerCase().includes(q) || (r.sub ?? "").toLowerCase().includes(q)) : routes;
+  const selected = selectedServiceId ? routes.find((r) => r.id === selectedServiceId) : undefined;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{vendorName}</DialogTitle>
+          <DialogDescription>
+            {title} — pick the service / route, then type the road captain. This only updates the itinerary table; costing and invoices are not changed.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Service / Route</span>
+            {selectedServiceId && !disabled && (
+              <button type="button" onClick={onClearRoute} className="text-[11px] font-medium text-rose-500 hover:underline">
+                Clear route
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 rounded-md border border-slate-200 px-2.5 py-1.5">
+            <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search services / routes…"
+              className="w-full bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
+            />
+          </div>
+          <div className="mt-2 max-h-64 overflow-y-auto rounded-md border border-slate-100 p-1" onWheel={(e) => e.stopPropagation()}>
+            {isLoading ? (
+              <div className="px-2 py-4 text-center text-xs text-slate-400">Loading services / routes…</div>
+            ) : shown.length === 0 ? (
+              <div className="px-2 py-4 text-center text-xs text-slate-400">
+                {routes.length === 0 ? "This vendor has no services / routes set up" : "No results match your search"}
+              </div>
+            ) : (
+              shown.map((r) => {
+                const isSel = r.id === selectedServiceId;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onSelectRoute(r)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 ${
+                      isSel ? "bg-sky-50 font-semibold text-slate-800" : "text-slate-700"
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate">{r.name}</span>
+                      {r.sub && <span className="block truncate text-[10px] font-normal text-slate-400">{r.sub}</span>}
+                    </span>
+                    {isSel && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {selectedServiceId && (
+          <div>
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Road Captain</div>
+            <TypedCaptainInput value={captainName} onCommit={onCommitCaptain} disabled={disabled} />
+            <p className="mt-1 text-[10px] text-slate-400">
+              Type the name — it saves when you leave the field or press Enter.
+              {selected ? ` Route: ${selected.name}.` : ""}
+            </p>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between pt-1">
+          {!disabled ? (
+            <button type="button" onClick={onRemoveVendor} className="text-xs font-medium text-rose-500 hover:underline">
+              Remove vendor
+            </button>
+          ) : (
+            <span />
+          )}
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            Done
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** A vehicle type of the inventory (Settings → Inventory → Vehicle Types) — the choices of "Vehicle Booked". */
 interface VehicleTypeOpt {
   id: string;
@@ -1884,6 +2156,7 @@ function PickerCell({
       <PopoverTrigger asChild>
         <button
           type="button"
+          title={valueLabel || undefined}
           disabled={disabled || loading}
           className="flex h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-slate-200 bg-white px-2 text-left text-xs shadow-xs transition-colors hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -1943,27 +2216,32 @@ function PickerCell({
               </div>
             )
           ) : (
-            shown.map((o) => {
+            shown.map((o, idx) => {
               const selected = selectedId === o.id;
+              const showHeading = !!o.group && (idx === 0 || shown[idx - 1].group !== o.group);
               return (
-                <button
-                  key={o.id}
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    setQuery("");
-                    onSelect(o.id);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-100 ${
-                    selected ? "bg-slate-50 font-semibold text-slate-800" : "text-slate-700"
-                  }`}
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate">{o.label}</span>
-                    {o.sub && <span className="block truncate text-[10px] text-slate-400">{o.sub}</span>}
-                  </span>
-                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
-                </button>
+                <Fragment key={o.id}>
+                  {showHeading && (
+                    <div className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{o.group}</div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      setQuery("");
+                      onSelect(o.id);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-100 ${
+                      selected ? "bg-slate-50 font-semibold text-slate-800" : "text-slate-700"
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate">{o.label}</span>
+                      {o.sub && <span className="block truncate text-[10px] text-slate-400">{o.sub}</span>}
+                    </span>
+                    {selected && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+                  </button>
+                </Fragment>
               );
             })
           )}
@@ -2962,6 +3240,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
 
+  // Every transport vendor (Transport → Vehicle Number dropdown → "Vendors" section). Failures are swallowed in the fetcher.
+  const { data: transportVendorList = [] } = useQuery({
+    queryKey: ["booking-itinerary-transport-vendor-list"],
+    queryFn: fetchTransportVendorList,
+    enabled: workSections.transport,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  // The vehicle line whose vendor "View more" window is open (day · transport line · vehicle slot).
+  const [vendorModal, setVendorModal] = useState<{ day: number; i: number; k: number } | null>(null);
+
   // Every active vehicle type (International / Mountain "View more" panel → Vehicle Booked). Failures are swallowed in the fetcher.
   const { data: vehicleTypes = [], isLoading: vehicleTypesQueryLoading } = useQuery({
     queryKey: ["booking-itinerary-vehicle-types"],
@@ -3607,6 +3896,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       tourOfficerId: a?.tourOfficerId ?? null,
       tourOfficerName: a?.tourOfficerName ?? null,
       flightTime: a?.flightTime ?? null,
+      vendorId: a?.vendorId ?? null,
+      vendorName: a?.vendorName ?? null,
+      serviceId: a?.serviceId ?? null,
+      serviceName: a?.serviceName ?? null,
     };
   }
 
@@ -3678,10 +3971,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   }
 
   /**
-   * Vehicle Number options for one slot: the vehicles registered under this
-   * selection's transport vendor, narrowed to the booked vehicle type when the
-   * vendor has any of that type (otherwise all of the vendor's vehicles, with a
-   * heads-up), minus numbers already picked in other slots on the same date.
+   * Vehicle Number options for one slot: ONLY vehicles of the booked vehicle type (e.g. a booked 4WD Jeep lists
+   * only 4WD Jeep numbers) — the transport vendor's registered vehicles plus the in-house vehicles of that type —
+   * minus numbers already picked in other slots on the same date. When no vehicle type is booked there is nothing
+   * to match against, so every vehicle is listed as before. A number already saved on the slot stays selectable.
    */
   function vehicleOptionsFor(dayNumber: number, index: number, k: number, item: RowItem) {
     const registered = item.vendorId ? vehiclesByVendor[item.vendorId] : undefined;
@@ -3689,47 +3982,87 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const all = registered ?? [];
     const booked = bookedTypeFor(dayNumber, index, k, item);
     const wantsType = !!(booked.id || booked.name);
-    const typed = wantsType
-      ? all.filter(
-          (v) =>
-            (!!booked.id && v.vehicleTypeId === booked.id) ||
-            (!!booked.name && looseKey(v.vehicleTypeName) === looseKey(booked.name)),
-        )
-      : all;
-    const fallback = wantsType && typed.length === 0 && all.length > 0;
-    const pool = fallback ? all : typed;
+    const sameType = (typeId: string | null | undefined, ...typeNames: Array<string | null | undefined>) =>
+      (!!booked.id && !!typeId && typeId === booked.id) ||
+      (!!booked.name && typeNames.some((n) => !!n && looseKey(n) === looseKey(booked.name)));
+    const pool = wantsType ? all.filter((v) => sameType(v.vehicleTypeId, v.vehicleTypeName)) : all;
+    // In-house vehicles: matched by their vehicle type (legacy vehicles without one by their typed name).
+    const inhousePool = wantsType
+      ? inhouseVehicles.filter((v) => sameType(v.vehicleTypeId, v.vehicleTypeName, v.vehicleName))
+      : inhouseVehicles;
 
     const used = takenElsewhere("vehicles", dayNumber, index, k);
     const options: PickerOption[] = pool
       .filter((v) => !used.has(normName(v.vehicleNumber)))
       .map((v) => ({ id: v.vehicleNumber, label: v.vehicleNumber, sub: v.vehicleTypeName }));
 
-    // In-house vehicles are offered on every transport selection, after the
-    // vendor's own vehicles (a number already listed above isn't repeated).
+    // In-house vehicles are offered after the vendor's own vehicles (a number already listed above isn't repeated).
     const listed = new Set(options.map((o) => normName(o.id)));
-    const inhouseOptions: PickerOption[] = inhouseVehicles
+    const inhouseOptions: PickerOption[] = inhousePool
       .filter((v) => !used.has(normName(v.vehicleNumber)) && !listed.has(normName(v.vehicleNumber)))
       .map((v) => ({
         id: v.vehicleNumber,
         label: v.vehicleNumber,
-        sub: ["In-house", v.vehicleName, v.condition ? INHOUSE_CONDITION_LABEL[v.condition] : null]
+        sub: ["In-house", v.vehicleTypeName ?? v.vehicleName, v.condition ? INHOUSE_CONDITION_LABEL[v.condition] : null]
           .filter(Boolean)
           .join(" · "),
       }));
-    const hasPool = pool.length > 0 || inhouseVehicles.length > 0;
+    const hasPool = pool.length > 0 || inhousePool.length > 0;
 
     return {
       options: [...options, ...inhouseOptions],
       failed,
-      notice: fallback
-        ? `No “${booked.name ?? "matching"}” vehicle is registered under ${item.name || "this vendor"} — showing all its vehicles.`
-        : undefined,
+      notice: undefined as string | undefined,
       emptyText: hasPool
         ? "Every matching vehicle is already assigned on this date"
-        : failed
-          ? "Couldn’t load this vendor’s vehicles"
-          : "No vehicles are registered under this transport vendor",
+        : wantsType
+          ? `No “${booked.name ?? "matching"}” vehicle numbers found${failed ? " (couldn’t load this vendor’s vehicles)" : ""}`
+          : failed
+            ? "Couldn’t load this vendor’s vehicles"
+            : "No vehicles are registered under this transport vendor",
     };
+  }
+
+  /**
+   * Vehicle Number options of the TABLE cell: the vehicle numbers (as in vehicleOptionsFor) followed by a "Vendors"
+   * section with every transport vendor. Picking a vendor never sets a vehicle number.
+   */
+  function vehicleCellOptionsFor(dayNumber: number, index: number, k: number, item: RowItem) {
+    const vo = vehicleOptionsFor(dayNumber, index, k, item);
+    const vendorOptions: PickerOption[] = transportVendorList.map((v) => ({
+      id: `${VENDOR_OPTION_PREFIX}${v.id}`,
+      label: v.name,
+      group: "Vendors",
+    }));
+    return { ...vo, options: [...vo.options, ...vendorOptions] };
+  }
+
+  /** A pick in the Vehicle Number dropdown: a vendor (saved on the assignment only) or a vehicle number. */
+  function handlePickVehicleOrVendor(dayNumber: number, index: number, k: number, item: RowItem, id: string) {
+    if (!id.startsWith(VENDOR_OPTION_PREFIX)) {
+      handlePickVehicle(dayNumber, index, k, item, id);
+      return;
+    }
+    const vendorId = id.slice(VENDOR_OPTION_PREFIX.length);
+    const vendor = transportVendorList.find((v) => v.id === vendorId);
+    if (!vendor) return;
+    const cur = assignmentFor(dayNumber, index, k);
+    if (cur.vendorId === vendor.id) return;
+    // A different vendor has different routes, so the route picked for the old one is dropped.
+    saveVehicleSlot(dayNumber, index, k, { vendorId: vendor.id, vendorName: vendor.name, serviceId: null, serviceName: null });
+  }
+
+  /** Types a road captain (free text, no inventory id) onto a vehicle slot. */
+  function saveTypedCaptain(dayNumber: number, index: number, k: number, name: string) {
+    saveVehicleSlot(dayNumber, index, k, { roadCaptainId: null, roadCaptainName: name || null });
+  }
+
+  /** What a selected road captain shows in the table: the name and their contact number, e.g. "Pemba Sherpa · 9841234567". */
+  function captainLabelFor(a: VehicleAssignment): string {
+    const rc = a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId) : undefined;
+    const name = a.roadCaptainName || rc?.name || "";
+    if (!name) return "";
+    return rc?.phone ? `${name} · ${rc.phone}` : name;
   }
 
   /** Road Captain options: every active captain in the inventory, minus those already picked on the same date. */
@@ -3777,6 +4110,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       tourOfficerId: a?.tourOfficerId ?? null,
       tourOfficerName: a?.tourOfficerName ?? null,
       flightTime: a?.flightTime ?? null,
+      vendorId: a?.vendorId ?? null,
+      vendorName: a?.vendorName ?? null,
+      serviceId: a?.serviceId ?? null,
+      serviceName: a?.serviceName ?? null,
     }));
     while (next.length <= k) next.push({ ...EMPTY_ASSIGNMENT });
     next[k] = { ...next[k], ...patch };
@@ -3879,7 +4216,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const visibleColumnCount =
     2 +
     (sections.stay ? 5 : 0) +
-    (sections.transport ? 5 : 0) +
+    (sections.transport ? 6 : 0) +
     (sections.flight ? 9 : 0) +
     (sections.guide ? 3 : 0) +
     (sections.permit ? 1 : 0) +
@@ -4036,7 +4373,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
               {sections.stay && !stayAtEnd && stayBannerTh}
               {sections.transport && (
-                <th colSpan={5} data-task-section="transport" className={`sec-transport px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>
+                <th colSpan={6} data-task-section="transport" className={`sec-transport px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>
                   <BannerContent label="Transport" action={bandActions("transport", "transport")} />
                 </th>
               )}
@@ -4077,6 +4414,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("transport")}>Vehicle Booked</th>
               <th className={thc("transport")}>Vehicle Number</th>
               <th className={thc("transport")}>Road Captain</th>
+              <th className={thc("transport")}>Tour Officer</th>
               <th className={thc("transport")}>Transport Status</th>
                 </>
               )}
@@ -4171,7 +4509,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
                   {sections.transport && (
                     <>
-                  {/* Transport: Transport · Vehicle Booked · Vehicle Number · Road Captain · Status.
+                  {/* Transport: Transport · Vehicle Booked · Vehicle Number · Road Captain · Tour Officer · Status.
                       One aligned line per booked vehicle (a selection with quantity 2 has two). */}
                   {(() => {
                     // International / Mountain transport: Vehicle Number · Road Captain stay behind "View more", which
@@ -4306,7 +4644,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             </div>
                           )}
                         </td>
-                        <td className={tdc("transport", odd, "min-w-[180px]")}>
+                        <td className={tdc("transport", odd, "min-w-[260px]")}>
                           {slots.length === 0 ? empty : (
                             <div className="flex flex-col gap-2">
                               {slots.map(({ item, i, k }, n) => {
@@ -4327,23 +4665,41 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     </div>
                                   );
                                 }
+                                const cellVo = vehicleCellOptionsFor(row.dayNumber, i, k, item);
                                 return (
-                                  <div key={n} className={SLOT}>
-                                    <PickerCell
-                                      valueLabel={a.vehicleNumber}
-                                      selectedId={a.vehicleNumber || null}
-                                      options={vo.options}
-                                      placeholder="Select vehicle"
-                                      searchPlaceholder="Search vehicle number…"
-                                      notice={vo.notice}
-                                      emptyText={vo.emptyText}
-                                      onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
-                                      onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
-                                      loading={vehiclesLoading}
-                                      disabled={isLocked || transportViewOnly}
-                                      allowCustom
-                                      loadingText="Loading vehicles…"
-                                    />
+                                  <div key={n} className={`${SLOT} gap-1.5`}>
+                                    <div className="min-w-0 flex-1">
+                                      <PickerCell
+                                        valueLabel={a.vehicleNumber || a.vendorName || ""}
+                                        selectedId={a.vehicleNumber || (a.vendorId ? `${VENDOR_OPTION_PREFIX}${a.vendorId}` : null)}
+                                        options={cellVo.options}
+                                        placeholder="Select vehicle / vendor"
+                                        searchPlaceholder="Search vehicle number or vendor…"
+                                        notice={cellVo.notice}
+                                        emptyText={cellVo.emptyText}
+                                        onSelect={(id) => handlePickVehicleOrVendor(row.dayNumber, i, k, item, id)}
+                                        onClear={() =>
+                                          a.vehicleNumber
+                                            ? saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })
+                                            : saveVehicleSlot(row.dayNumber, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null })
+                                        }
+                                        loading={vehiclesLoading}
+                                        disabled={isLocked || transportViewOnly}
+                                        allowCustom
+                                        loadingText="Loading vehicles…"
+                                      />
+                                    </div>
+                                    {a.vendorId && (
+                                      <button
+                                        type="button"
+                                        title={`Vendor: ${a.vendorName ?? ""}${a.serviceName ? ` · ${a.serviceName}` : ""}`}
+                                        onClick={() => setVendorModal({ day: row.dayNumber, i, k })}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
+                                      >
+                                        View more
+                                        <ExternalLink className="h-3 w-3" />
+                                      </button>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -4357,14 +4713,24 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 if (collapsedFor(item, i)) return <div key={n} className={SLOT} />;
                                 const a = assignmentFor(row.dayNumber, i, k);
                                 const co = captainOptionsFor(row.dayNumber, i, k);
-                                const rcLabel =
-                                  a.roadCaptainName ||
-                                  (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "");
+                                const rcLabel = captainLabelFor(a);
                                 // Expanded International / Mountain line: the road captain is edited in the View more panel below.
                                 if (isFlightTransport(item)) {
                                   return (
                                     <div key={n} className={`${SLOT} font-medium text-slate-700`}>
                                       {rcLabel || <span className="text-slate-300">—</span>}
+                                    </div>
+                                  );
+                                }
+                                // A vendor route is picked: the road captain is TYPED in, not chosen from the inventory list.
+                                if (a.vendorId && a.serviceId) {
+                                  return (
+                                    <div key={n} className={SLOT}>
+                                      <TypedCaptainInput
+                                        value={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
+                                        onCommit={(name) => saveTypedCaptain(row.dayNumber, i, k, name)}
+                                        disabled={isLocked || transportViewOnly}
+                                      />
                                     </div>
                                   );
                                 }
@@ -4388,6 +4754,42 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       loading={roadCaptainsLoading}
                                       disabled={isLocked || transportViewOnly}
                                       loadingText="Loading captains…"
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        <td className={tdc("transport", odd, "min-w-[180px]")}>
+                          {slots.length === 0 ? empty : (
+                            <div className="flex flex-col gap-2">
+                              {slots.map(({ item, i, k }, n) => {
+                                // International / Mountain lines: the tour officer is edited per pax in the View more modal.
+                                if (collapsedFor(item, i)) return <div key={n} className={SLOT} />;
+                                const a = assignmentFor(row.dayNumber, i, k);
+                                const to = tourOfficerOptions();
+                                const toLabel =
+                                  a.tourOfficerName ||
+                                  (a.tourOfficerId ? tourOfficers.find((t) => t.id === a.tourOfficerId)?.name ?? "" : "");
+                                return (
+                                  <div key={n} className={SLOT}>
+                                    <PickerCell
+                                      valueLabel={toLabel}
+                                      selectedId={a.tourOfficerId ?? null}
+                                      options={to.options}
+                                      placeholder="Select tour officer"
+                                      searchPlaceholder="Search tour officers…"
+                                      emptyText={to.emptyText}
+                                      onSelect={(id) => {
+                                        const t = tourOfficers.find((x) => x.id === id);
+                                        if (!t) return;
+                                        saveVehicleSlot(row.dayNumber, i, k, { tourOfficerId: t.id, tourOfficerName: t.name });
+                                      }}
+                                      onClear={() => saveVehicleSlot(row.dayNumber, i, k, { tourOfficerId: null, tourOfficerName: null })}
+                                      loading={tourOfficersLoading}
+                                      disabled={isLocked || transportViewOnly}
+                                      loadingText="Loading tour officers…"
                                     />
                                   </div>
                                 );
@@ -4837,9 +5239,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       const toLabel =
                                         a.tourOfficerName ||
                                         (a.tourOfficerId ? tourOfficers.find((t) => t.id === a.tourOfficerId)?.name ?? "" : "");
-                                      const rcLabel =
-                                        a.roadCaptainName ||
-                                        (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "");
+                                      const rcLabel = captainLabelFor(a);
                                       // The saved type is matched by id, or by name when only the name is known (older itinerary lines).
                                       const typeId =
                                         booked.id ?? (booked.name ? vehicleTypes.find((t) => looseKey(t.name) === looseKey(booked.name))?.id ?? null : null);
@@ -4985,6 +5385,32 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
           </tbody>
         </table>
       </DualScrollbar>
+
+      {vendorModal &&
+        (() => {
+          const { day, i, k } = vendorModal;
+          const line = rows.find((r) => r.dayNumber === day)?.transport[i];
+          const a = assignmentFor(day, i, k);
+          if (!line || !a.vendorId) return null;
+          return (
+            <VendorRouteDialog
+              vendorId={a.vendorId}
+              vendorName={a.vendorName || "Vendor"}
+              title={`Day ${day}${line.name ? ` · ${line.name}` : ""}`}
+              selectedServiceId={a.serviceId ?? null}
+              captainName={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
+              disabled={isLocked || transportViewOnly}
+              onSelectRoute={(r) => saveVehicleSlot(day, i, k, { serviceId: r.id, serviceName: r.name })}
+              onClearRoute={() => saveVehicleSlot(day, i, k, { serviceId: null, serviceName: null })}
+              onCommitCaptain={(name) => saveTypedCaptain(day, i, k, name)}
+              onRemoveVendor={() => {
+                saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null });
+                setVendorModal(null);
+              }}
+              onClose={() => setVendorModal(null)}
+            />
+          );
+        })()}
 
       {tourLeaderCount > 0 && <TourLeaderDatalist bookingId={bookingId} guides={guides} />}
 

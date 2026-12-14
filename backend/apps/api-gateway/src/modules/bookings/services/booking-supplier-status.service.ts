@@ -328,6 +328,10 @@ export class BookingSupplierStatusService {
             tourOfficerId: a.tourOfficerId ?? null,
             tourOfficerName: a.tourOfficerName?.trim() || null,
             flightTime: a.flightTime?.trim() || null,
+            vendorId: a.vendorId ?? null,
+            vendorName: a.vendorName?.trim() || null,
+            serviceId: a.serviceId ?? null,
+            serviceName: a.serviceName?.trim() || null,
           }))
         : null;
     }

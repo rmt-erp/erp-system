@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, BadgeCheck, CalendarClock, CheckCircle2, ClipboardList, MessageCircle, RotateCcw } from 'lucide-react';
+import { ArrowRightLeft, BadgeCheck, CalendarClock, CheckCircle2, ClipboardList, MessageCircle, RotateCcw, Truck } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { notificationsApi, type AppNotification } from '@/lib/api/notificationsApi';
 import { isTaskNotificationType } from '@/lib/notifications/categories';
@@ -22,6 +22,8 @@ function TaskTypeIcon({ type }: { type: string }) {
   switch (type) {
     case 'booking_task_hotel_final_due':
       return <CalendarClock className="h-3.5 w-3.5 text-amber-600" />;
+    case 'booking_task_transport_allocation_reminder':
+      return <Truck className="h-3.5 w-3.5 text-amber-600" />;
     case 'booking_task_status_changed':
       return <ArrowRightLeft className="h-3.5 w-3.5 text-orange-500" />;
     case 'booking_task_vendor_response':

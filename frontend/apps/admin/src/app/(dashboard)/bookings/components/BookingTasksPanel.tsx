@@ -773,8 +773,8 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
             {summary.done}/{summary.total} resolved
           </span>
         )}
+        {/* Every user who can open the booking may create a task, assign it to other people and (as its creator) resolve it. */}
         {!readOnly && (
-        <Can permission="bookings.edit">
           <button
             onClick={() => setShowComposer((v) => !v)}
             className="ml-auto flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white"
@@ -782,7 +782,6 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
             {showComposer ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
             {showComposer ? 'Cancel' : 'New task'}
           </button>
-        </Can>
         )}
       </div>
 
