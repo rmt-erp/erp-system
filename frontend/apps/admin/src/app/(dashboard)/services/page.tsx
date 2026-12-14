@@ -216,6 +216,12 @@ export default function ServiceMasterPage() {
     return () => clearTimeout(t);
   }, [search]);
 
+  // ── Airline category selected? (airlines are listed A–Z) ──────────────────
+  const isAirlineActive = useMemo(
+    () => categories.some(c => c.id === activeCategoryId && c.name === 'Airline'),
+    [categories, activeCategoryId],
+  );
+
   // ── Build query params ────────────────────────────────────────────────────
   const buildQuery = useCallback((page: number, fyId?: string | null) => ({
     page,
@@ -223,7 +229,8 @@ export default function ServiceMasterPage() {
     ...(fyId             ? { fiscalYearId: fyId }             : {}),
     ...(activeCategoryId ? { categoryId: activeCategoryId }   : {}),
     ...(debouncedSearch  ? { search: debouncedSearch }        : {}),
-  }), [activeCategoryId, debouncedSearch]);
+    ...(isAirlineActive  ? { sort: 'name' }                   : {}),
+  }), [activeCategoryId, debouncedSearch, isAirlineActive]);
 
   // ── Initial / filter-change load ──────────────────────────────────────────
   const loadPage1 = useCallback(async (fyId?: string | null) => {

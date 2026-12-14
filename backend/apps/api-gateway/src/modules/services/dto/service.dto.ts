@@ -67,6 +67,9 @@ export class ServiceQueryDto {
   // never via partnerGroupId.
   @IsOptional() @IsEnum(['local', 'foreigner', 'international', 'charter']) airlineType?: string;
 
+  // Optional ordering. Omitted → default (newest first). `name` → A–Z by service name.
+  @IsOptional() @IsEnum(['name']) sort?: string;
+
   @IsOptional() @Type(() => Number) @IsNumber() page?: number;
   @IsOptional() @Type(() => Number) @IsNumber() limit?: number;
 }
