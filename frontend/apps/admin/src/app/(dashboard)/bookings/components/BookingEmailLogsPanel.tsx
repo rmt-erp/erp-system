@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import { Mail, RefreshCw, Search } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEmailLogs } from '@/hooks/use-email-logs';
-import { useIsSuperAdmin } from '@/hooks/use-is-super-admin';
 import { EmailLogTable } from '@/app/(dashboard)/itinerary/sent-email/components/EmailLogTable';
 import { EmailLogStatus, type EmailLogFilters } from '@/app/types/email';
 
@@ -15,12 +14,11 @@ const PAGE_SIZE = 10;
  * vendor / reservation, ticketing, guide), newest first, with the exact content, recipients and attachments.
  *
  * It reuses the itinerary Email Logs list + detail drawer, so attachments can be downloaded and deleted here too.
- * Visibility is enforced by the API (GET /email-logs?bookingId=...): a normal user only ever gets the emails THEY sent;
- * a Super Admin gets everyone's, and each card / the opened email then shows who sent it.
+ * Every user sees every email sent from the booking (view only); each card / the opened email shows who sent it.
+ * Only the sender (or a Super Admin) can delete an attachment.
  */
 export function BookingEmailLogsPanel({ bookingId }: { bookingId: string }) {
   const qc = useQueryClient();
-  const isSuperAdmin = useIsSuperAdmin();
 
   const [filters, setFilters] = useState<EmailLogFilters>({ page: 1, limit: PAGE_SIZE, bookingId });
   const [searchText, setSearchText] = useState('');
@@ -49,7 +47,7 @@ export function BookingEmailLogsPanel({ bookingId }: { bookingId: string }) {
             type="text"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            placeholder={isSuperAdmin ? 'Search subject, recipient, file name, sender…' : 'Search subject, recipient, file name…'}
+            placeholder="Search subject, recipient, file name, sender…"
             className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-sm text-slate-800 outline-none focus:border-slate-400"
           />
         </div>
@@ -78,7 +76,7 @@ export function BookingEmailLogsPanel({ bookingId }: { bookingId: string }) {
       <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
         <Mail className="h-3 w-3" />
         {data
-          ? `${data.total.toLocaleString()} ${isSuperAdmin ? 'emails sent from this booking by everyone' : 'emails you sent from this booking'}`
+          ? `${data.total.toLocaleString()} emails sent from this booking by everyone`
           : 'Loading emails…'}
       </p>
 
@@ -87,7 +85,7 @@ export function BookingEmailLogsPanel({ bookingId }: { bookingId: string }) {
         isLoading={isLoading}
         filters={filters}
         onPageChange={(page) => setFilters((f) => ({ ...f, page }))}
-        showSender={isSuperAdmin}
+        showSender
       />
     </div>
   );

@@ -4,6 +4,7 @@ import { In, Repository } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingSupplierStatus, SupplierType } from '../entities/booking-supplier-status.entity';
 import { BookingsService } from './bookings.service';
+import { BookingTourLeaderService } from './booking-tour-leader.service';
 import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
@@ -95,6 +96,7 @@ const emptyCell = (): GuidePlanningCell => ({ slots: 0, people: [], unassigned: 
 export class GuidePlanningService {
   constructor(
     private readonly bookingsService: BookingsService,
+    private readonly tourLeaders: BookingTourLeaderService,
     @InjectRepository(Booking)
     private readonly bookingRepo: Repository<Booking>,
     @InjectRepository(BookingSupplierStatus)
@@ -145,6 +147,20 @@ export class GuidePlanningService {
       }
     }
 
+    // 2b. Tour leader names typed into the Itinerary table's Guide column (day number → one name per tour leader).
+    //     Only bookings that have any are looked up; a booking whose itinerary no longer has a tour leader gets none.
+    const tourLeadersByBooking = new Map<string, Record<string, string[]>>();
+    for (const b of live) {
+      const raw = b.tourLeaderAssignments;
+      if (!raw || typeof raw !== 'object' || Object.keys(raw).length === 0) continue;
+      try {
+        const { assignments } = await this.tourLeaders.get(b);
+        if (Object.keys(assignments).length) tourLeadersByBooking.set(b.id, assignments);
+      } catch {
+        /* never break the sheet over a tour leader lookup */
+      }
+    }
+
     // 3. One row per booking — never merged: two agencies using the same guide on the same date are two bookings,
     //    so they are two rows. Same-date rows are ordered by agency, then file name, so the order never jumps around.
     const ordered = [...live].sort((a, b) => {
@@ -158,7 +174,12 @@ export class GuidePlanningService {
       );
     });
     return ordered.map((b) => {
-      const { guide, assistantGuide } = this.guidesOf(b, rowsByBooking.get(b.id) ?? [], staffRoleByName);
+      const { guide, assistantGuide } = this.guidesOf(
+        b,
+        rowsByBooking.get(b.id) ?? [],
+        staffRoleByName,
+        tourLeadersByBooking.get(b.id) ?? {},
+      );
       return {
         bookingId: b.id,
         bookingNumber: b.bookingNumber || null,
@@ -180,6 +201,7 @@ export class GuidePlanningService {
     booking: any,
     guideRows: BookingSupplierStatus[],
     staffRoleByName: Map<string, string>,
+    tourLeaderNames: Record<string, string[]> = {},
   ): { guide: GuidePlanningCell; assistantGuide: GuidePlanningCell } {
     const guide = emptyCell();
     const assistantGuide = emptyCell();
@@ -233,6 +255,33 @@ export class GuidePlanningService {
         }
       });
     });
+
+    // Tour leaders typed on the Itinerary table (free text, per day). They are not guide selections, so they have no
+    // supplier-status row: every typed name counts as a filled slot of the guide column, on the day it was typed for.
+    // Empty fields are not slots (nothing to show, nothing "not assigned").
+    // Day numbers are those the Itinerary table saved them under (the stored snapshot) plus the working days shown here.
+    const dayNumbers = new Set<number>(days.map((d, idx) => Number(d?.dayNumber ?? idx + 1)));
+    (Array.isArray(booking?.itinerarySnapshot) ? booking.itinerarySnapshot : []).forEach((d: any, idx: number) =>
+      dayNumbers.add(Number(d?.dayNumber) || idx + 1),
+    );
+    for (const [dayKey, names] of Object.entries(tourLeaderNames)) {
+      const dayNumber = Number(dayKey);
+      if (!Number.isInteger(dayNumber) || !dayNumbers.has(dayNumber) || !Array.isArray(names)) continue;
+      for (const raw of names) {
+        const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
+        if (!name) continue;
+        guide.slots += 1;
+        const key = norm(name);
+        const person = seen.guide.get(key);
+        if (person) {
+          if (!person.dayNumbers.includes(dayNumber)) person.dayNumbers.push(dayNumber);
+        } else {
+          const created = { name, dayNumbers: [dayNumber] };
+          seen.guide.set(key, created);
+          guide.people.push(created);
+        }
+      }
+    }
 
     return { guide, assistantGuide };
   }

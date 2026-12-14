@@ -10,6 +10,10 @@ export enum SupplierType {
 
 export enum SupplierBookingStatusValue {
     PENDING = 'pending',
+    /** Transport only: booked, vehicle details still to come (picked in the Itinerary table's Status cell). */
+    BOOKED = 'booked',
+    /** Guide only: planned, not yet confirmed (picked in the Itinerary table's Status cell). */
+    PLANNED = 'planned',
     CONFIRMED = 'confirmed',
     CANCELLED = 'cancelled',
 }

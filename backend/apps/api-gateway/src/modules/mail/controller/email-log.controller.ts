@@ -11,10 +11,10 @@ interface RequestUserLike {
 }
 
 /**
- * Email Logs. Every route is scoped to the CALLER: a user sees only the emails they sent themselves,
- * a Super Admin sees everyone's. No extra permission is needed (like the Profile → Gmail / Signature
- * routes) because the scoping is what protects the data — a user can never read someone else's log,
- * whatever filters or ids they send.
+ * Email Logs. Every signed-in user may VIEW every email log (list, stats, one email, download an attachment) — read only.
+ * Deleting a stored attachment is limited to the sender of the email and a Super Admin. The CRM timelines (customer /
+ * lead / agent filters) still list only the caller's own emails. No extra permission is needed (like the Profile →
+ * Gmail / Signature routes).
  */
 @ApiTags('Email Logs')
 @ApiBearerAuth()
@@ -28,7 +28,7 @@ export class EmailLogController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List the emails you sent (Super Admin: everyone\'s), filterable by department, status, recipient, date' })
+  @ApiOperation({ summary: 'List sent emails (everyone\'s, view only), filterable by department, status, recipient, date' })
   findAll(@Query() query: EmailLogQueryDto, @CurrentUser() user: RequestUserLike | null) {
     return this.service.findAll(query, this.viewer(user));
   }
