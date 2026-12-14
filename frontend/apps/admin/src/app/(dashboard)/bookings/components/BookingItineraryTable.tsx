@@ -1154,8 +1154,14 @@ const THEME: Record<
   },
 };
 
-/** The locked Date column: a thin edge so scrolled columns visibly slide under it. */
-const STICKY_DATE_SHADOW = "shadow-[2px_0_0_0_rgba(148,163,184,0.6)]";
+/**
+ * The locked Day columns (Date + Program / Activity of the Day) stay on the left while the table scrolls sideways. The Date
+ * column has a fixed width so the Program column knows how far from the left edge to lock; the Program column carries a thin
+ * edge so scrolled columns visibly slide under the pair.
+ */
+const STICKY_DATE_WIDTH = 150;
+const STICKY_DATE_STYLE = { width: STICKY_DATE_WIDTH, minWidth: STICKY_DATE_WIDTH, maxWidth: STICKY_DATE_WIDTH } as const;
+const STICKY_PROGRAM_EDGE = "shadow-[2px_0_0_0_rgba(148,163,184,0.6)]";
 
 const TH_BASE = "px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap border-b";
 const TD_BASE = "px-3 py-3 text-xs align-top border-b";
@@ -4528,8 +4534,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         <table ref={tableRef} className={`w-full border-collapse${flashSection ? ` flash-${flashSection}` : ""}`} style={{ minWidth: tableMinWidth }}>
           <thead>
             <tr>
-              <th className={`sticky left-0 z-[6] px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
-              <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`} />
+              <th className={`sticky left-0 z-[6] px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`} style={STICKY_DATE_STYLE}>Day</th>
+              <th className={`sticky z-[6] px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${STICKY_PROGRAM_EDGE} ${THEME.day.banner}`} style={{ left: STICKY_DATE_WIDTH }} />
               {sections.stay && !stayAtEnd && stayBannerTh}
               {sections.transport && (
                 <th colSpan={6} data-task-section="transport" className={`sec-transport px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>
@@ -4564,8 +4570,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               {sections.stay && stayAtEnd && stayBannerTh}
             </tr>
             <tr>
-              <th className={`${thc("day")} ${STICKY_DATE_SHADOW} sticky left-0 z-[6]`}>Date</th>
-              <th className={thc("day")}>Program / Activity of the Day</th>
+              <th className={`${thc("day")} sticky left-0 z-[6]`} style={STICKY_DATE_STYLE}>Date</th>
+              <th className={`${thc("day")} ${STICKY_PROGRAM_EDGE} sticky z-[6]`} style={{ left: STICKY_DATE_WIDTH }}>Program / Activity of the Day</th>
               {sections.stay && !stayAtEnd && stayHeadThs}
               {sections.transport && (
                 <>
@@ -4648,12 +4654,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 <Fragment key={row.dayNumber}>
                 <tr>
                   <td
-                    className={tdc("day", odd, `font-medium text-slate-700 whitespace-nowrap sticky left-0 z-[5] ${STICKY_DATE_SHADOW}`)}
-                    style={{ backgroundColor: odd ? "#f4f7fa" : "#f8fafc" }}
+                    className={tdc("day", odd, "font-medium text-slate-700 whitespace-nowrap sticky left-0 z-[5]")}
+                    style={{ ...STICKY_DATE_STYLE, backgroundColor: odd ? "#f4f7fa" : "#f8fafc" }}
                   >
                     {date ? format(date, "d MMMM yyyy") : `Day ${row.dayNumber}`}
                   </td>
-                  <td className={tdc("day", odd, "min-w-[220px] text-slate-600")}>
+                  <td
+                    className={tdc("day", odd, `min-w-[220px] text-slate-600 sticky z-[5] ${STICKY_PROGRAM_EDGE}`)}
+                    style={{ left: STICKY_DATE_WIDTH, backgroundColor: odd ? "#f4f7fa" : "#f8fafc" }}
+                  >
                     <div>{row.title}</div>
                     {row.programActivities.length > 0 && (
                       <div className="mt-1 text-[11px] leading-snug text-slate-500">
