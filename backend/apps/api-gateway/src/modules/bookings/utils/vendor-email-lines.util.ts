@@ -2,6 +2,7 @@ import type { Booking } from '../entities/booking.entity';
 import type { VendorEmailSection } from '../entities/booking-vendor-email.entity';
 import { packageSpanDays, parsePackageDuration } from './package-days.util';
 import { activeStayFinalization, finalizedNightRooms } from './stay-finalize.util';
+import { vehicleQty } from './booking-vehicle.util';
 
 /**
  * Turns a booking's frozen itinerarySnapshot into the "services" lines that go into an email to
@@ -61,6 +62,23 @@ export interface VendorEmailLine {
    * Pre / Post nights (they never carry the package).
    */
   packageServices?: VendorPackageService[];
+  /**
+   * Transport only: the vehicles of this line — Vehicle Booked / Vehicle Number / Road Captain, as filled in on the
+   * booking's itinerary table. Feeds the {{transportDetails}} block of the transport preliminary email.
+   */
+  vehicles?: VendorVehicleInfo[];
+  /**
+   * Transport only: true when this vendor was picked in the itinerary table's Vehicle Number column (it is not the
+   * itinerary's own transport service). The email dialog lists such vendors under "Which vendor?".
+   */
+  viaVehicle?: boolean;
+}
+
+/** One vehicle of a transport line (empty text = not filled in yet). */
+export interface VendorVehicleInfo {
+  vehicleBooked: string;
+  vehicleNumber: string;
+  roadCaptain: string;
 }
 
 /** One selected hotel package, as listed under "Services:" in the stay preliminary email. */
@@ -580,4 +598,114 @@ export function itineraryIdsOf(lines: VendorEmailLine[]): string[] {
     if (l.overlapItineraryId) ids.add(l.overlapItineraryId);
   }
   return [...ids];
+}
+
+// ── Transport: vehicles + vendors picked in the Vehicle Number column ──────────
+
+/** What the email needs of one transport supplier-status row of the itinerary table (BookingSupplierStatus). */
+export interface TransportAssignmentRow {
+  dayNumber: number | null;
+  vehicleAssignments?:
+    | {
+        vehicleNumber?: string | null;
+        roadCaptainName?: string | null;
+        vehicleTypeName?: string | null;
+        vendorId?: string | null;
+        vendorName?: string | null;
+      }[]
+    | null;
+}
+
+/**
+ * The transport lines of the booking for the email dialog:
+ *   - every transport service of the itinerary (exactly collectVendorLines(booking, 'transport')), each now carrying its
+ *     `vehicles` (Vehicle Booked / Vehicle Number / Road Captain from the itinerary table), and
+ *   - one extra line per vendor that was picked in the Vehicle Number column of the table (`viaVehicle`), with the
+ *     vehicle(s) that vendor was given.
+ * `rows` = the booking's transport supplier-status rows, in the order BookingSupplierStatusService.list returns them
+ * (the Nth transport selection of a day pairs with the Nth row of that day, like the itinerary table does).
+ */
+export function collectTransportEmailLines(booking: Booking, rows: TransportAssignmentRow[]): VendorEmailLine[] {
+  const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+  const base = collectVendorLines(booking, 'transport');
+  const departure = toIsoDate(booking.departureDate);
+  const distinctPackages = new Set(days.map(dayPackageId).filter((id): id is string => !!id));
+  const isMulti = distinctPackages.size > 1;
+
+  const rowsByDay = new Map<number, TransportAssignmentRow[]>();
+  for (const r of rows ?? []) {
+    if (r.dayNumber == null) continue;
+    if (!rowsByDay.has(r.dayNumber)) rowsByDay.set(r.dayNumber, []);
+    rowsByDay.get(r.dayNumber)!.push(r);
+  }
+  const trim = (v: unknown) => String(v ?? '').trim();
+  /** The slots (vehicles) of one transport selection: at least its quantity, more when the table holds more. */
+  const slotsOf = (t: any, row: TransportAssignmentRow | undefined) => {
+    const list = row?.vehicleAssignments ?? [];
+    return Array.from({ length: Math.max(vehicleQty(t?._vehicleQty), list.length) }, (_, k) => list[k] ?? null);
+  };
+  const infoOf = (t: any, a: ReturnType<typeof slotsOf>[number]): VendorVehicleInfo => ({
+    vehicleBooked: trim(a?.vehicleTypeName) || trim(t?.vehicleTypeName),
+    vehicleNumber: trim(a?.vehicleNumber),
+    roadCaptain: trim(a?.roadCaptainName),
+  });
+
+  // 1) The itinerary's own transport lines: attach their vehicles. collectVendorLines skips selections without a vendor,
+  //    so the Nth line of a day is the Nth selection of that day that has a vendor.
+  const linesByDay = new Map<number, VendorEmailLine[]>();
+  for (const l of base) {
+    if (!linesByDay.has(l.dayNumber)) linesByDay.set(l.dayNumber, []);
+    linesByDay.get(l.dayNumber)!.push(l);
+  }
+  const extra: VendorEmailLine[] = [];
+  days.forEach((day, idx) => {
+    const dayNumber: number = day?.dayNumber ?? idx + 1;
+    const selections: any[] = Array.isArray(day?.transportSelections) ? day.transportSelections : [];
+    const withVendor = selections.map((t, i) => ({ t, i })).filter(({ t }) => !!t?.vendorId);
+    const dayLines = linesByDay.get(dayNumber) ?? [];
+    const dayRows = rowsByDay.get(dayNumber) ?? [];
+
+    dayLines.forEach((line, n) => {
+      const sel = withVendor[n];
+      if (!sel) return;
+      // A slot given to ANOTHER vendor belongs to that vendor's email, not to this service's.
+      line.vehicles = slotsOf(sel.t, dayRows[sel.i])
+        .filter((a) => !a?.vendorId || a.vendorId === line.vendorId)
+        .map((a) => infoOf(sel.t, a));
+    });
+
+    // 2) Vendors picked in the Vehicle Number column: one line per (transport line, vendor).
+    const chosenDate = toIsoDate(day?._additionalDate);
+    const dayDate = chosenDate ?? (departure ? addDaysIso(departure, dayDateOffset(day, dayNumber)) : null);
+    selections.forEach((t, i) => {
+      const byVendor = new Map<string, { name: string; vehicles: VendorVehicleInfo[] }>();
+      for (const a of slotsOf(t, dayRows[i])) {
+        const vendorId = trim(a?.vendorId);
+        if (!a || !vendorId || vendorId === trim(t?.vendorId)) continue;
+        if (!byVendor.has(vendorId)) byVendor.set(vendorId, { name: trim(a.vendorName) || 'Transport', vehicles: [] });
+        byVendor.get(vendorId)!.vehicles.push(infoOf(t, a));
+      }
+      for (const [vendorId, v] of byVendor) {
+        const booked = [...new Set(v.vehicles.map((x) => x.vehicleBooked).filter(Boolean))];
+        extra.push({
+          section: 'transport',
+          dayNumber,
+          date: dayDate,
+          endDate: null,
+          itineraryId: isMulti ? dayPackageId(day) : null,
+          itineraryTitle: isMulti ? (day?.packageTitle ?? null) : null,
+          overlapItineraryId: isMulti ? (day?._overlapPackageItineraryId ?? null) : null,
+          vendorId,
+          vendorName: v.name,
+          service: trim(t?.serviceName) || trim(t?.vendorName) || 'Transport',
+          details: booked.length ? [`Vehicle: ${booked.join(', ')}${v.vehicles.length > 1 ? ` × ${v.vehicles.length}` : ''}`] : [],
+          notes: null,
+          vehicles: v.vehicles,
+          viaVehicle: true,
+        });
+      }
+    });
+  });
+
+  return [...base, ...extra];
 }
