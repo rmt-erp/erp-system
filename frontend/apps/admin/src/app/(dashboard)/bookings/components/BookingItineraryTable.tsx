@@ -1846,6 +1846,8 @@ interface VendorRouteOpt {
   name: string;
   /** The vehicle types the vendor prices this route for. */
   sub: string | null;
+  /** The same vehicle types as structured data (id is null when the vendor's row has none). */
+  vehicleTypes: Array<{ id: string | null; name: string }>;
 }
 
 /**
@@ -1870,14 +1872,18 @@ async function fetchVendorRoutes(vendorId: string): Promise<VendorRouteOpt[]> {
         if (r.status === "fulfilled" && Array.isArray((r.value as any)?.transportVendorRates)) rates.push(...(r.value as any).transportVendorRates);
       }
     }
-    const byKey = new Map<string, { id: string; name: string; types: Set<string> }>();
+    const byKey = new Map<string, { id: string; name: string; types: Set<string>; typeOpts: Map<string, { id: string | null; name: string }> }>();
     for (const r of rates) {
       const name = String(r?.serviceName ?? r?.routeType ?? "").trim();
       if (!name) continue;
       const key = r?.serviceId ? String(r.serviceId) : `name:${normName(name)}`;
-      if (!byKey.has(key)) byKey.set(key, { id: key, name, types: new Set() });
+      if (!byKey.has(key)) byKey.set(key, { id: key, name, types: new Set(), typeOpts: new Map() });
       const type = String(r?.vehicleTypeName ?? r?.vehicleType ?? "").trim();
-      if (type) byKey.get(key)!.types.add(type);
+      if (type) {
+        byKey.get(key)!.types.add(type);
+        const typeOpts = byKey.get(key)!.typeOpts;
+        if (!typeOpts.has(looseKey(type))) typeOpts.set(looseKey(type), { id: r?.vehicleTypeId ? String(r.vehicleTypeId) : null, name: type });
+      }
     }
     // Older vendors kept their routes as "meals & extras" rows carrying a routeType.
     if (byKey.size === 0 && Array.isArray(v?.mealExtraServices)) {
@@ -1885,13 +1891,22 @@ async function fetchVendorRoutes(vendorId: string): Promise<VendorRouteOpt[]> {
         const name = String(m?.routeType ?? "").trim();
         if (!name) continue;
         const key = `name:${normName(name)}`;
-        if (!byKey.has(key)) byKey.set(key, { id: key, name, types: new Set() });
+        if (!byKey.has(key)) byKey.set(key, { id: key, name, types: new Set(), typeOpts: new Map() });
         const type = String(m?.vehicleType ?? "").trim();
-        if (type) byKey.get(key)!.types.add(type);
+        if (type) {
+          byKey.get(key)!.types.add(type);
+          const typeOpts = byKey.get(key)!.typeOpts;
+          if (!typeOpts.has(looseKey(type))) typeOpts.set(looseKey(type), { id: null, name: type });
+        }
       }
     }
     return Array.from(byKey.values())
-      .map((r) => ({ id: r.id, name: r.name, sub: r.types.size ? Array.from(r.types).slice(0, 4).join(" · ") : null }))
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        sub: r.types.size ? Array.from(r.types).slice(0, 4).join(" · ") : null,
+        vehicleTypes: Array.from(r.typeOpts.values()),
+      }))
       .sort((a, b) => a.name.localeCompare(b.name));
   } catch {
     return [];
@@ -4079,6 +4094,31 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return { ...vo, options: [...vo.options, ...vendorOptions] };
   }
 
+  /**
+   * Vehicle Booked from a picked vendor route. On a normal transport line the vehicle type of the route picked in the
+   * vendor window becomes the slot's Vehicle Booked (a route offered in several vehicle types keeps the itinerary's own
+   * type if the route has it, otherwise the line falls back to the itinerary's type). International / Mountain lines
+   * keep their own Vehicle Booked picker, so they are never touched here.
+   */
+  function routeVehicleTypePatch(line: RowItem, route: VendorRouteOpt): Partial<VehicleAssignment> {
+    if (isFlightTransport(line)) return {};
+    let pick = route.vehicleTypes.length === 1 ? route.vehicleTypes[0] : undefined;
+    if (!pick && route.vehicleTypes.length > 1) {
+      pick = route.vehicleTypes.find(
+        (t) => (!!line.vehicleTypeId && t.id === line.vehicleTypeId) || (!!line.vehicleTypeName && looseKey(t.name) === looseKey(line.vehicleTypeName)),
+      );
+    }
+    if (!pick) return { vehicleTypeId: null, vehicleTypeName: null };
+    const id = pick.id ?? vehicleTypes.find((t) => looseKey(t.name) === looseKey(pick!.name))?.id ?? null;
+    return { vehicleTypeId: id, vehicleTypeName: pick.name };
+  }
+
+  /** Undoes routeVehicleTypePatch when the vendor / route it came from is cleared or replaced (normal transport lines only). */
+  function routeVehicleTypeReset(dayNumber: number, index: number): Partial<VehicleAssignment> {
+    const line = rows.find((r) => r.dayNumber === dayNumber)?.transport[index];
+    return line && isFlightTransport(line) ? {} : { vehicleTypeId: null, vehicleTypeName: null };
+  }
+
   /** A pick in the Vehicle Number dropdown: a vendor (saved on the assignment only) or a vehicle number. */
   function handlePickVehicleOrVendor(dayNumber: number, index: number, k: number, item: RowItem, id: string) {
     if (!id.startsWith(VENDOR_OPTION_PREFIX)) {
@@ -4101,6 +4141,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       serviceName: null,
       roadCaptainId: null,
       roadCaptainName: null,
+      ...routeVehicleTypeReset(dayNumber, index),
     });
   }
 
@@ -4175,11 +4216,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         selectedServiceId={a.serviceId ?? null}
         captainName={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
         disabled={isLocked || transportViewOnly}
-        onSelectRoute={(r) => saveVehicleSlot(day, i, k, { serviceId: r.id, serviceName: r.name })}
-        onClearRoute={() => saveVehicleSlot(day, i, k, { serviceId: null, serviceName: null })}
+        onSelectRoute={(r) => saveVehicleSlot(day, i, k, { serviceId: r.id, serviceName: r.name, ...routeVehicleTypePatch(line, r) })}
+        onClearRoute={() => saveVehicleSlot(day, i, k, { serviceId: null, serviceName: null, ...routeVehicleTypeReset(day, i) })}
         onCommitCaptain={(name) => saveTypedCaptain(day, i, k, name)}
         onRemoveVendor={() => {
-          saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null });
+          saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null, ...routeVehicleTypeReset(day, i) });
           setVendorModal(null);
         }}
         onClose={() => setVendorModal(null)}
@@ -4271,7 +4312,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     // road captain typed for it, so the captain below is filled in from the vehicle itself.
     const hadVendor = !!assignmentFor(dayNumber, index, k).vendorId;
     if (hadVendor) {
-      Object.assign(patch, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null });
+      Object.assign(patch, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null, ...routeVehicleTypeReset(dayNumber, index) });
     }
 
     const inhouse = inhouseVehicles.find((v) => looseKey(v.vehicleNumber) === looseKey(vehicleNumber));
@@ -4818,7 +4859,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         onClear={() =>
                                           a.vehicleNumber
                                             ? saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })
-                                            : saveVehicleSlot(row.dayNumber, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null })
+                                            : saveVehicleSlot(row.dayNumber, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null, ...routeVehicleTypeReset(row.dayNumber, i) })
                                         }
                                         loading={vehiclesLoading}
                                         disabled={isLocked || transportViewOnly}
