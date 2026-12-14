@@ -24,6 +24,7 @@ import { addDaysIso, nightsBetween, stayCheckOutOf, type VendorEmailLine, type V
  *   the sales members assigned to the booking's agent (the stay Final email uses the same two fields)
  *   Flight (ticketing) fields: {{flightSectors}} {{flightDates}} {{pnr}} {{agentCompanyPan}}
  *   {{flightPaxTable}}  Name of the Client / Nationality  ·  {{flightPaxDetailsTable}}  the full pax list with passport details
+ *   Transport fields: {{transportDetails}}  Vehicle Booked / Vehicle Number / Road Captain of every vehicle (empty for other sections)
  */
 
 export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
@@ -77,6 +78,7 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{agentCompanyPan}}',
   '{{flightPaxTable}}',
   '{{flightPaxDetailsTable}}',
+  '{{transportDetails}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -291,8 +293,34 @@ const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 {{senderSignature}}`,
 };
 
+/**
+ * Transport variant of the PRELIMINARY booking email: asks to reserve and confirm "transport and services", and lists the
+ * vehicles right after the services — {{transportDetails}} = Vehicle Booked / Vehicle Number / Road Captain of each vehicle.
+ */
+const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
+  ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY],
+  name: 'Preliminary booking – transport (standard)',
+  bodyHtml: `<p>Dear Sir/ Madam</p>
+<p>We would like to request you to reserve and confirm transport and services for our clients as per details given below:</p>
+<p>
+  File Name - {{bookingFileName}}<br/>
+  Pax Name - {{paxNames}}<br/>
+  Services type: {{servicesList}}
+</p>
+{{transportDetails}}
+<p>
+  Service Required Date:<br/>
+  {{preNightLine}}Date of Arrival: {{serviceArrivalDate}}<br/>
+  Date of Departure: {{serviceDepartureDate}}{{postNightLine}}
+</p>
+<p>Your confirmation on the requested booking at your earliest convenience would be highly appreciated.</p>
+<p>We will keep you updated with any changes to the booking on a timely basis. Service Voucher and billing information shall be shared with you nearer to service date.</p>
+<p>With Best Regards,<br/>{{senderName}}<br/>{{senderEmail}}<br/>{{companyName}}</p>`,
+};
+
 /** The built-in email text for this kind — the stay / flight / activity-supplier variants for those sections. */
 export function defaultVendorTemplate(kind: VendorEmailKind, section: VendorEmailSection): BuiltInVendorTemplate {
+  if (section === 'transport' && kind === VendorEmailKind.PRELIMINARY) return TRANSPORT_PRELIMINARY_TEMPLATE;
   if (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) return STAY_PRELIMINARY_TEMPLATE;
   if (section === 'stay' && kind === VendorEmailKind.FINAL) return STAY_FINAL_TEMPLATE;
   if (section === 'stay' && kind === VendorEmailKind.AMENDMENT) return STAY_AMENDMENT_TEMPLATE;
@@ -374,6 +402,8 @@ export interface VendorEmailMergeFields {
   flightPaxTableHtml: string;
   /** Raw HTML (already safe) — pax name / date of birth / nationality / passport table of the final flight email. */
   flightPaxDetailsTableHtml: string;
+  /** Raw HTML (already safe) — transport emails: Vehicle Booked / Vehicle Number / Road Captain of each vehicle (buildTransportDetailsHtml). */
+  transportDetailsHtml: string;
 }
 
 /** Subject line: plain text, so values are NOT html-escaped and the table placeholder is dropped. */
@@ -418,6 +448,7 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     agentCompanyPan: f.agentCompanyPan,
     flightPaxTable: '',
     flightPaxDetailsTable: '',
+    transportDetails: '',
   };
   return subject.replace(PLACEHOLDER_RE, (m, k) => (k in plain ? plain[k] : m)).replace(/\s{2,}/g, ' ').trim();
 }
@@ -468,6 +499,7 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     agentCompanyPan: escapeHtml(f.agentCompanyPan),
     flightPaxTable: f.flightPaxTableHtml,
     flightPaxDetailsTable: f.flightPaxDetailsTableHtml,
+    transportDetails: f.transportDetailsHtml,
     amendmentNote:
       kind === VendorEmailKind.AMENDMENT
         ? `<span style="background:#FEF3C7;">${escapeHtml(AMENDMENT_NOTE_MARKER)}</span>`
@@ -517,6 +549,28 @@ export function buildServicesListText(lines: VendorEmailLine[]): string {
     }
   }
   return out.join('\n');
+}
+
+/**
+ * Transport preliminary email: one block per vehicle — "<date> – <service>" then Vehicle Booked / Vehicle Number / Road
+ * Captain. Anything not filled in yet on the itinerary table reads "To be Advised". '' when no line carries a vehicle.
+ */
+export function buildTransportDetailsHtml(lines: VendorEmailLine[]): string {
+  const tba = 'To be Advised';
+  const blocks: string[] = [];
+  for (const l of lines) {
+    for (const v of l.vehicles ?? []) {
+      const date = l.date ? fmtDate(l.date) : '';
+      const head = [date, l.service].filter(Boolean).join(' – ');
+      blocks.push(
+        `<p>${head ? `<strong>${escapeHtml(head)}</strong><br/>` : ''}` +
+          `Vehicle Booked: ${escapeHtml(v.vehicleBooked || tba)}<br/>` +
+          `Vehicle Number: ${escapeHtml(v.vehicleNumber || tba)}<br/>` +
+          `Road Captain: ${escapeHtml(v.roadCaptain || tba)}</p>`,
+      );
+    }
+  }
+  return blocks.length ? `<p><strong>Vehicle details:</strong></p>\n${blocks.join('\n')}` : '';
 }
 
 /** Email-safe table of the lines this email is about. */

@@ -34,7 +34,7 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
-import { collectVendorLines, itineraryIdsOf, mainItineraryDates, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { collectTransportEmailLines, collectVendorLines, itineraryIdsOf, mainItineraryDates, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
 import {
@@ -45,6 +45,7 @@ import {
   buildFlightPaxDetailsTableHtml,
   buildFlightPaxTableHtml,
   buildServicesListText,
+  buildTransportDetailsHtml,
   buildSalesContactsHtml,
   buildServicesTableHtml,
   buildStayDetailsHtml,
@@ -134,6 +135,11 @@ export interface VendorEmailVendorRow {
   finalDueDate: string | null;
   /** Days from today until the first service (negative = already started). */
   daysToService: number | null;
+  /**
+   * Transport only. 'service' = a transport service of the itinerary ("Which transport?"); 'vehicle' = a vendor that was
+   * only picked in the itinerary table's Vehicle Number column ("Which vendor?").
+   */
+  group?: 'service' | 'vehicle';
   /** True when this vendor's invoice is approved: the service is locked, so no Amendment email can be sent. */
   serviceBlocked: boolean;
   /** Latest successful send per kind, so the UI can show "Preliminary sent 3 Oct". */
@@ -251,7 +257,7 @@ export class BookingVendorEmailService {
     const ctx = await this.senderContext(user);
     if (!this.canEmailSection(ctx, section)) return { canSend: false, vendors: [] };
 
-    const lines = collectVendorLines(booking, section);
+    const lines = section === 'transport' ? await this.transportLines(booking) : collectVendorLines(booking, section);
     if (lines.length === 0) return { canSend: true, vendors: [] };
 
     const vendorIds = [...new Set(lines.map((l) => l.vendorId))];
@@ -280,6 +286,7 @@ export class BookingVendorEmailService {
         contactPerson: v?.contactPerson ?? null,
         phone: v?.phone ?? null,
         lineCount: mine.length,
+        group: mine.every((l) => l.viaVehicle) ? 'vehicle' : 'service',
         dayNumbers: [...new Set(mine.map((l) => l.dayNumber))].sort((a, b) => a - b),
         itineraryIds: itineraryIdsOf(mine),
         itineraryTitles: [...new Set(mine.map((l) => l.itineraryTitle).filter((t): t is string => !!t))],
@@ -297,11 +304,21 @@ export class BookingVendorEmailService {
   // ── Compose ─────────────────────────────────────────────────────────────
 
   /** Lines of one vendor, optionally limited to one itinerary (costing package) of a multi-package booking. */
-  private linesFor(booking: Booking, section: VendorEmailSection, vendorId: string, itineraryId?: string): VendorEmailLine[] {
+  /**
+   * The booking's transport lines: the itinerary's transport services, each with its vehicles (Vehicle Booked / Vehicle
+   * Number / Road Captain of the itinerary table), plus the vendors picked in the table's Vehicle Number column.
+   */
+  private async transportLines(booking: Booking): Promise<VendorEmailLine[]> {
+    const rows = (await this.supplierStatus.list(booking.id).catch((): any[] => [])).filter((r) => r.supplierType === SupplierType.TRANSPORT);
+    return collectTransportEmailLines(booking, rows);
+  }
+
+  private async linesFor(booking: Booking, section: VendorEmailSection, vendorId: string, itineraryId?: string): Promise<VendorEmailLine[]> {
     if (itineraryId && !(booking.packages ?? []).some((p) => p.itineraryId === itineraryId)) {
       throw new BadRequestException('That itinerary is not part of this booking');
     }
-    const lines = collectVendorLines(booking, section).filter(
+    const all = section === 'transport' ? await this.transportLines(booking) : collectVendorLines(booking, section);
+    const lines = all.filter(
       (l) =>
         l.vendorId === vendorId &&
         (!itineraryId || !l.itineraryId || l.itineraryId === itineraryId || l.overlapItineraryId === itineraryId),
@@ -693,6 +710,7 @@ export class BookingVendorEmailService {
       agentCompanyPan: isFlight ? flight.agentCompanyPan || '—' : '',
       flightPaxTableHtml: isFlight ? buildFlightPaxTableHtml(booking.paxDetails ?? []) : '',
       flightPaxDetailsTableHtml: isFlight ? buildFlightPaxDetailsTableHtml(booking.paxDetails ?? []) : '',
+      transportDetailsHtml: section === 'transport' ? buildTransportDetailsHtml(lines) : '',
     };
   }
 
@@ -720,7 +738,7 @@ export class BookingVendorEmailService {
     user?: RequestUser | null,
   ): Promise<VendorEmailCompose> {
     await this.assertMayEmail(user, q.section);
-    const lines = this.linesFor(booking, q.section, q.vendorId, q.itineraryId);
+    const lines = await this.linesFor(booking, q.section, q.vendorId, q.itineraryId);
     // Preliminary and final emails still go out after approval (they change nothing); an amendment does.
     if (q.kind === VendorEmailKind.AMENDMENT) {
       await this.invoices.assertVendorUnlocked(booking.id, q.section, q.vendorId, lines[0].vendorName, user);
@@ -871,7 +889,7 @@ export class BookingVendorEmailService {
     requestsMovedToOngoing: number;
   }> {
     await this.assertMayEmail(user, dto.section);
-    const lines = this.linesFor(booking, dto.section, dto.vendorId, dto.itineraryId);
+    const lines = await this.linesFor(booking, dto.section, dto.vendorId, dto.itineraryId);
     if (dto.kind === VendorEmailKind.AMENDMENT) {
       await this.invoices.assertVendorUnlocked(booking.id, dto.section, dto.vendorId, lines[0].vendorName, user);
     }

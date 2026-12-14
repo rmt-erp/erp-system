@@ -314,6 +314,28 @@ const uniqStrings = (vals: Array<string | null | undefined>): string[] =>
 const normName = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
 /**
+ * The vehicle types named in a Vehicle Booked text, case-insensitive: "Car / SUVs" → ["car", "suv"]. Splits on / , & + | and
+ * the words "and" / "or", drops spaces / punctuation, and ignores a plural "s" (SUVs = SUV, Cars = Car).
+ */
+const vehicleTypeTokens = (s: string | null | undefined): string[] =>
+  (s ?? "")
+    .split(/[\/,&+|]|\band\b|\bor\b/i)
+    .map((part) => looseKey(part).replace(/^([a-z0-9]{3,})s$/, "$1"))
+    .filter(Boolean);
+
+/**
+ * Does a vehicle's type name belong to the booked vehicle type? True when the two are the same text (ignoring case /
+ * spaces / punctuation) or share at least one of the types they name — so a booked "Car / SUVs" matches vehicles typed
+ * "Car", "car", "SUV" or "suvs" (and a "Car" booking also matches a vehicle typed "Car / SUV").
+ */
+const vehicleTypeNameMatches = (vehicleType: string | null | undefined, booked: string | null | undefined): boolean => {
+  if (!vehicleType || !booked) return false;
+  if (looseKey(vehicleType) === looseKey(booked)) return true;
+  const wanted = new Set(vehicleTypeTokens(booked));
+  return vehicleTypeTokens(vehicleType).some((t) => wanted.has(t));
+};
+
+/**
  * Transport services whose name contains one of these words (case-insensitive) are flight-linked
  * (e.g. "International Transfer", "Mountain Flight"). For them the Vehicle Number / Road Captain /
  * Transport Status cells are collapsed behind a "View more" button, which opens a modal with one row per pax
@@ -1131,6 +1153,9 @@ const THEME: Record<
     edge: "border-l-fuchsia-300",
   },
 };
+
+/** The locked Date column: a thin edge so scrolled columns visibly slide under it. */
+const STICKY_DATE_SHADOW = "shadow-[2px_0_0_0_rgba(148,163,184,0.6)]";
 
 const TH_BASE = "px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap border-b";
 const TD_BASE = "px-3 py-3 text-xs align-top border-b";
@@ -3266,8 +3291,6 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     staleTime: 10 * 60_000,
     retry: false,
   });
-  // The vehicle line whose vendor "View more" window is open (day · transport line · vehicle slot).
-  const [vendorModal, setVendorModal] = useState<{ day: number; i: number; k: number } | null>(null);
 
   // Transport lines are drawn as one stack of slots per column. A line whose Transport cell is taller than the others
   // (a long name such as "International Airport Departure Transfer", the pickup-time editor) would push every later
@@ -4029,7 +4052,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   /**
    * Vehicle Number options for one slot: ONLY vehicles of the booked vehicle type (e.g. a booked 4WD Jeep lists
-   * only 4WD Jeep numbers) — the transport vendor's registered vehicles plus the in-house vehicles of that type —
+   * only 4WD Jeep numbers; a booked "Car / SUVs" lists the Car numbers AND the SUV numbers, whatever their case) — the
+   * transport vendor's registered vehicles plus the in-house vehicles of that type —
    * minus numbers already picked in other slots on the same date. When no vehicle type is booked there is nothing
    * to match against, so every vehicle is listed as before. A number already saved on the slot stays selectable.
    */
@@ -4041,7 +4065,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const wantsType = !!(booked.id || booked.name);
     const sameType = (typeId: string | null | undefined, ...typeNames: Array<string | null | undefined>) =>
       (!!booked.id && !!typeId && typeId === booked.id) ||
-      (!!booked.name && typeNames.some((n) => !!n && looseKey(n) === looseKey(booked.name)));
+      (!!booked.name && typeNames.some((n) => !!n && vehicleTypeNameMatches(n, booked.name)));
     const pool = wantsType ? all.filter((v) => sameType(v.vehicleTypeId, v.vehicleTypeName)) : all;
     // In-house vehicles: matched by their vehicle type (legacy vehicles without one by their typed name).
     const inhousePool = wantsType
@@ -4180,51 +4204,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             loadingText="Loading vehicles…"
           />
         </div>
-        {a.vendorId && (
-          <button
-            type="button"
-            title={`Vendor: ${a.vendorName ?? ""}${a.serviceName ? ` · ${a.serviceName}` : ""}`}
-            onClick={() => setVendorModal({ day: dayNumber, i: index, k })}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
-          >
-            View more
-            <ExternalLink className="h-3 w-3" />
-          </button>
-        )}
       </div>
-    );
-  }
-
-  /**
-   * The vendor "View more" window of the open vehicle line. `inFlightModal` = it belongs to an International / Mountain
-   * line, whose window is rendered INSIDE that line's own "View more" modal (so the two dialogs nest properly);
-   * every other line renders it once, after the table.
-   */
-  function renderVendorDialog(inFlightModal: boolean, onlyDay?: number, onlyIndex?: number) {
-    if (!vendorModal) return null;
-    const { day, i, k } = vendorModal;
-    if (inFlightModal && (day !== onlyDay || i !== onlyIndex)) return null;
-    const line = rows.find((r) => r.dayNumber === day)?.transport[i];
-    if (!line || isFlightTransport(line) !== inFlightModal) return null;
-    const a = assignmentFor(day, i, k);
-    if (!a.vendorId) return null;
-    return (
-      <VendorRouteDialog
-        vendorId={a.vendorId}
-        vendorName={a.vendorName || "Vendor"}
-        title={`Day ${day}${line.name ? ` · ${line.name}` : ""}`}
-        selectedServiceId={a.serviceId ?? null}
-        captainName={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
-        disabled={isLocked || transportViewOnly}
-        onSelectRoute={(r) => saveVehicleSlot(day, i, k, { serviceId: r.id, serviceName: r.name, ...routeVehicleTypePatch(line, r) })}
-        onClearRoute={() => saveVehicleSlot(day, i, k, { serviceId: null, serviceName: null, ...routeVehicleTypeReset(day, i) })}
-        onCommitCaptain={(name) => saveTypedCaptain(day, i, k, name)}
-        onRemoveVendor={() => {
-          saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null, ...routeVehicleTypeReset(day, i) });
-          setVendorModal(null);
-        }}
-        onClose={() => setVendorModal(null)}
-      />
     );
   }
 
@@ -4548,7 +4528,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         <table ref={tableRef} className={`w-full border-collapse${flashSection ? ` flash-${flashSection}` : ""}`} style={{ minWidth: tableMinWidth }}>
           <thead>
             <tr>
-              <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
+              <th className={`sticky left-0 z-[6] px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
+              <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`} />
               {sections.stay && !stayAtEnd && stayBannerTh}
               {sections.transport && (
                 <th colSpan={6} data-task-section="transport" className={`sec-transport px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>
@@ -4583,7 +4564,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               {sections.stay && stayAtEnd && stayBannerTh}
             </tr>
             <tr>
-              <th className={thc("day")}>Date</th>
+              <th className={`${thc("day")} ${STICKY_DATE_SHADOW} sticky left-0 z-[6]`}>Date</th>
               <th className={thc("day")}>Program / Activity of the Day</th>
               {sections.stay && !stayAtEnd && stayHeadThs}
               {sections.transport && (
@@ -4666,7 +4647,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               return (
                 <Fragment key={row.dayNumber}>
                 <tr>
-                  <td className={tdc("day", odd, "font-medium text-slate-700 whitespace-nowrap")}>
+                  <td
+                    className={tdc("day", odd, `font-medium text-slate-700 whitespace-nowrap sticky left-0 z-[5] ${STICKY_DATE_SHADOW}`)}
+                    style={{ backgroundColor: odd ? "#f4f7fa" : "#f8fafc" }}
+                  >
                     {date ? format(date, "d MMMM yyyy") : `Day ${row.dayNumber}`}
                   </td>
                   <td className={tdc("day", odd, "min-w-[220px] text-slate-600")}>
@@ -4867,17 +4851,6 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         loadingText="Loading vehicles…"
                                       />
                                     </div>
-                                    {a.vendorId && (
-                                      <button
-                                        type="button"
-                                        title={`Vendor: ${a.vendorName ?? ""}${a.serviceName ? ` · ${a.serviceName}` : ""}`}
-                                        onClick={() => setVendorModal({ day: row.dayNumber, i, k })}
-                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
-                                      >
-                                        View more
-                                        <ExternalLink className="h-3 w-3" />
-                                      </button>
-                                    )}
                                   </div>
                                 );
                               })}
@@ -4900,8 +4873,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     </div>
                                   );
                                 }
-                                // A vendor route is picked: the road captain is TYPED in, not chosen from the inventory list.
-                                if (a.vendorId && a.serviceId) {
+                                // A vendor is picked: the road captain is TYPED in, not chosen from the inventory list.
+                                if (a.vendorId) {
                                   return (
                                     <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT}>
                                       <TypedCaptainInput
@@ -5484,8 +5457,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                             {renderVehicleVendorPicker(row.dayNumber, i, k, item, cannotEdit)}
                                           </td>
                                           <td className="py-1.5 pr-3 min-w-[180px]">
-                                            {a.vendorId && a.serviceId ? (
-                                              // A vendor route is picked: the road captain is TYPED in, not chosen from the inventory list.
+                                            {a.vendorId ? (
+                                              // A vendor is picked: the road captain is TYPED in, not chosen from the inventory list.
                                               <TypedCaptainInput
                                                 value={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
                                                 onCommit={(name) => saveTypedCaptain(row.dayNumber, i, k, name)}
@@ -5541,7 +5514,6 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         })()}
                         <p className="mb-2 text-[11px] text-slate-500">Transport status is changed in the Status column of the table.</p>
                       </div>
-                      {renderVendorDialog(true, row.dayNumber, i)}
                     </DialogContent>
                   </Dialog>
                 ))}
@@ -5558,8 +5530,6 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
           </tbody>
         </table>
       </DualScrollbar>
-
-      {renderVendorDialog(false)}
 
       {tourLeaderCount > 0 && <TourLeaderDatalist bookingId={bookingId} guides={guides} />}
 
