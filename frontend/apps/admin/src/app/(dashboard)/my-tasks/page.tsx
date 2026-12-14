@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
 import { extraSaleAmendHref, extraSaleVerifyHref, isExtraSaleAmendRequestTask, isExtraSaleAmendTask, isExtraSaleVerifyTask } from "@/lib/extra-sales-verification";
 import { MarginRequestsPanel } from "./MarginRequestsPanel";
+import { TransportReminderPanel } from "./TransportReminderPanel";
 import {
   DEFAULT_TASK_DATE_FILTER, HISTORY_TAB_STATUS_OPTIONS, TASKS_TAB_STATUS_OPTIONS, TASK_DATE_PRESETS,
   isDateFilterActive, isTasksTabStatusFilter, taskDateMatches, taskStatusMatches,
@@ -681,6 +682,9 @@ export default function MyTasksPage() {
 
       {/* Partner Inbound margin-change requests (renders nothing when there are none). */}
       <MarginRequestsPanel />
+
+      {/* Transport department's monthly "Transport allocation reminder" (renders nothing for everyone else / when resolved). */}
+      <TransportReminderPanel />
 
       {/* Tasks (unresolved only) / History (every task) */}
       <div className="flex gap-1 self-start rounded-lg bg-muted p-1 w-fit">

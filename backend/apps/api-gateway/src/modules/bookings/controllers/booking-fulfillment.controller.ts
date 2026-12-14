@@ -508,7 +508,9 @@ export class BookingFulfillmentController {
 
   @Post('tasks')
   @ApiOperation({ summary: 'Create a task routed to one or more departments and assigned to one or more users' })
-  @RequirePermission('bookings.edit')
+  // Any user who can open the booking may create a task (same convention as reply / resolve / reopen below);
+  // BookingTaskService still decides who can see and work on it.
+  @RequirePermission('bookings.view')
   async createTask(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
     @Body() dto: CreateTaskDto,

@@ -80,7 +80,7 @@ export class BookingSupplierStatus {
      */
     @Column({ name: 'vehicle_assignments', type: 'jsonb', nullable: true })
     vehicleAssignments:
-        | { vehicleNumber: string; roadCaptainId: string | null; roadCaptainName: string | null; vehicleTypeId?: string | null; vehicleTypeName?: string | null; tourOfficerId?: string | null; tourOfficerName?: string | null; flightTime?: string | null }[]
+        | { vehicleNumber: string; roadCaptainId: string | null; roadCaptainName: string | null; vehicleTypeId?: string | null; vehicleTypeName?: string | null; tourOfficerId?: string | null; tourOfficerName?: string | null; flightTime?: string | null; vendorId?: string | null; vendorName?: string | null; serviceId?: string | null; serviceName?: string | null }[]
         | null;
 
     /**

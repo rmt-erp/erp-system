@@ -71,6 +71,28 @@ export class VehicleAssignmentDto {
   @IsOptional()
   @IsString()
   flightTime?: string | null;
+
+  /** The transport vendor picked from the Vehicle Number dropdown's "Vendors" list. Optional. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  vendorId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  vendorName?: string | null;
+
+  /** The vendor's service / route picked in the "View more" panel. Optional. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  serviceId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  serviceName?: string | null;
 }
 
 export class UpdateSupplierStatusDto {

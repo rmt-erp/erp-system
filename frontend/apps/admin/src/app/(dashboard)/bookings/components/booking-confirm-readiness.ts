@@ -87,7 +87,8 @@ export function getConfirmBlockers(days: any[] | null | undefined, suppliers: Bo
           const tag = qty > 1 ? `Vehicle ${k + 1} of ${qty}: ` : '';
           // A vehicle number is required for every booked vehicle.
           if (!(a?.vehicleNumber ?? '').trim()) issues.push(`${tag}vehicle number not selected`);
-          if (!a?.roadCaptainId) issues.push(`${tag}road captain not selected`);
+          // A road captain is either picked from the inventory (id) or typed in (name only, vendor route lines).
+          if (!a?.roadCaptainId && !(a?.roadCaptainName ?? '').trim()) issues.push(`${tag}road captain not selected`);
         }
         const st = statusIssue(s);
         if (st) issues.push(st);
