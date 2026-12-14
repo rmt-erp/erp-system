@@ -64,6 +64,11 @@ export interface VendorEmailVendorRow {
    * sent (Admin and Super Admin are never blocked). Preliminary and final emails still go out.
    */
   serviceBlocked?: boolean;
+  /**
+   * Transport only. "service" = a transport service of the itinerary ("Which transport?"); "vehicle" = a vendor picked
+   * only in the itinerary table's Vehicle Number column ("Which vendor?").
+   */
+  group?: "service" | "vehicle";
 }
 
 /** A vendor that is due its final booking email + vouchers (15 days before the first service). */

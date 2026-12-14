@@ -333,6 +333,17 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     return all.filter((v) => v.itineraryIds.length === 0 || v.itineraryIds.includes(itineraryId));
   }, [vendorsQuery.data, itineraryId]);
 
+  // Transport: the itinerary's transport services ("Which transport?") and the vendors that were only picked in the
+  // itinerary table's Vehicle Number column ("Which vendor?") are listed apart. Every other section: one list.
+  const serviceVendors = useMemo(
+    () => (section === "transport" ? vendors.filter((v) => v.group !== "vehicle") : vendors),
+    [vendors, section],
+  );
+  const vehicleVendors = useMemo(
+    () => (section === "transport" ? vendors.filter((v) => v.group === "vehicle") : []),
+    [vendors, section],
+  );
+
   const selectedVendor = vendors.find((v) => v.vendorId === vendorId) ?? null;
 
   // Opened from outside (Ticketing tab): start on the requested email kind, then pick the requested vendor once the list is in.
@@ -621,6 +632,88 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     !amendmentLocked &&
     !(kind === "final" && section === "stay" && invoice.blocking);
 
+  const renderVendorCard = (v: VendorEmailVendorRow) => {
+      const on = v.vendorId === vendorId;
+      const hasEmail = !!(v.email || v.salesEmail);
+      return (
+        <button
+          key={v.vendorId}
+          type="button"
+          onClick={() => {
+            setVendorId(v.vendorId);
+            setTemplateId(null);
+            // An approved invoice blocks Amendment — fall back to the preliminary email.
+            if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
+          }}
+          className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+            on ? "border-primary bg-primary/5" : "border-slate-200 bg-white hover:bg-slate-50"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-800">{v.vendorName}</span>
+            <span className="shrink-0 text-[10px] text-slate-400">
+              {v.lineCount} service{v.lineCount === 1 ? "" : "s"}
+            </span>
+          </div>
+          <p className="mt-0.5 truncate text-[11px] text-slate-500">
+            {hasEmail ? v.salesEmail || v.email : "No email on file"}
+            {v.dayNumbers.length > 0 && ` · Day ${v.dayNumbers.join(", ")}`}
+          </p>
+          {(() => {
+            // Reservation sends the final booking (with vouchers) ~15 days before the first service.
+            if (!v.sent.preliminary || v.sent.final || v.daysToService == null || v.daysToService < 0) return null;
+            const due = v.daysToService <= FINAL_EMAIL_LEAD_DAYS;
+            const urgent = v.daysToService <= 7;
+            const [y, m, d] = (v.finalDueDate ?? "").split("-").map(Number);
+            return (
+              <span
+                title={`The final booking email is due 15 days before the first service (${v.firstServiceDate ?? ""})`}
+                className={`mt-1.5 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
+                  urgent
+                    ? "border-rose-200 bg-rose-50 text-rose-700"
+                    : due
+                      ? "border-amber-200 bg-amber-50 text-amber-700"
+                      : "border-slate-200 bg-slate-50 text-slate-500"
+                }`}
+              >
+                {due
+                  ? `Send final booking now · service ${v.daysToService === 0 ? "starts today" : `in ${v.daysToService} day${v.daysToService === 1 ? "" : "s"}`}`
+                  : y
+                    ? `Final booking due ${format(new Date(y, m - 1, d), "d MMM")}`
+                    : "Final booking due 15 days before"}
+              </span>
+            );
+          })()}
+          {v.serviceBlocked && (
+            <span
+              title="The invoice is approved — this vendor's services are blocked, so no Amendment email can be sent."
+              className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+            >
+              <Lock className="h-2.5 w-2.5" />
+              Invoice approved · Amendment locked
+            </span>
+          )}
+          {Object.keys(v.sent).length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {KINDS.filter((k) => v.sent[k]).map((k) => (
+                <span
+                  key={k}
+                  title={`${VENDOR_EMAIL_KIND_LABEL[k]} — last sent ${fmtWhen(v.sent[k]!.sentAt)}${
+                    v.sent[k]!.sentByName ? ` by ${v.sent[k]!.sentByName}` : ""
+                  }`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${KIND_CHIP[k]}`}
+                >
+                  <CheckCircle2 className="h-2.5 w-2.5" />
+                  {VENDOR_EMAIL_KIND_LABEL[k]} · {format(new Date(v.sent[k]!.sentAt), "d MMM")}
+                  {v.sent[k]!.count > 1 && ` ×${v.sent[k]!.count}`}
+                </span>
+              ))}
+            </div>
+          )}
+        </button>
+      );
+  };
+
   return (
     <>
       {!controlled && (
@@ -736,7 +829,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
               )}
 
               <div className="space-y-1.5">
-                <Label className="text-xs">2 · Which vendor?</Label>
+                <Label className="text-xs">{section === "transport" ? "2 · Which transport?" : "2 · Which vendor?"}</Label>
                 {vendorsQuery.isLoading && (
                   <div className="space-y-2">
                     <Skeleton className="h-16 w-full" />
@@ -757,94 +850,20 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                 )}
                 {vendorsQuery.data?.canSend && vendors.length === 0 && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600">
-                    No {sectionLabel.toLowerCase()} vendor is selected on this booking
+                    {section === "transport" ? "No transport service is selected on this booking" : `No ${sectionLabel.toLowerCase()} vendor is selected on this booking`}
                     {itineraryId ? " for that itinerary" : ""} yet.
                   </div>
                 )}
                 <div className="space-y-1.5">
-                  {vendors.map((v) => {
-                    const on = v.vendorId === vendorId;
-                    const hasEmail = !!(v.email || v.salesEmail);
-                    return (
-                      <button
-                        key={v.vendorId}
-                        type="button"
-                        onClick={() => {
-                          setVendorId(v.vendorId);
-                          setTemplateId(null);
-                          // An approved invoice blocks Amendment — fall back to the preliminary email.
-                          if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
-                        }}
-                        className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
-                          on ? "border-primary bg-primary/5" : "border-slate-200 bg-white hover:bg-slate-50"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-800">{v.vendorName}</span>
-                          <span className="shrink-0 text-[10px] text-slate-400">
-                            {v.lineCount} service{v.lineCount === 1 ? "" : "s"}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                          {hasEmail ? v.salesEmail || v.email : "No email on file"}
-                          {v.dayNumbers.length > 0 && ` · Day ${v.dayNumbers.join(", ")}`}
-                        </p>
-                        {(() => {
-                          // Reservation sends the final booking (with vouchers) ~15 days before the first service.
-                          if (!v.sent.preliminary || v.sent.final || v.daysToService == null || v.daysToService < 0) return null;
-                          const due = v.daysToService <= FINAL_EMAIL_LEAD_DAYS;
-                          const urgent = v.daysToService <= 7;
-                          const [y, m, d] = (v.finalDueDate ?? "").split("-").map(Number);
-                          return (
-                            <span
-                              title={`The final booking email is due 15 days before the first service (${v.firstServiceDate ?? ""})`}
-                              className={`mt-1.5 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
-                                urgent
-                                  ? "border-rose-200 bg-rose-50 text-rose-700"
-                                  : due
-                                    ? "border-amber-200 bg-amber-50 text-amber-700"
-                                    : "border-slate-200 bg-slate-50 text-slate-500"
-                              }`}
-                            >
-                              {due
-                                ? `Send final booking now · service ${v.daysToService === 0 ? "starts today" : `in ${v.daysToService} day${v.daysToService === 1 ? "" : "s"}`}`
-                                : y
-                                  ? `Final booking due ${format(new Date(y, m - 1, d), "d MMM")}`
-                                  : "Final booking due 15 days before"}
-                            </span>
-                          );
-                        })()}
-                        {v.serviceBlocked && (
-                          <span
-                            title="The invoice is approved — this vendor's services are blocked, so no Amendment email can be sent."
-                            className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
-                          >
-                            <Lock className="h-2.5 w-2.5" />
-                            Invoice approved · Amendment locked
-                          </span>
-                        )}
-                        {Object.keys(v.sent).length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1">
-                            {KINDS.filter((k) => v.sent[k]).map((k) => (
-                              <span
-                                key={k}
-                                title={`${VENDOR_EMAIL_KIND_LABEL[k]} — last sent ${fmtWhen(v.sent[k]!.sentAt)}${
-                                  v.sent[k]!.sentByName ? ` by ${v.sent[k]!.sentByName}` : ""
-                                }`}
-                                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${KIND_CHIP[k]}`}
-                              >
-                                <CheckCircle2 className="h-2.5 w-2.5" />
-                                {VENDOR_EMAIL_KIND_LABEL[k]} · {format(new Date(v.sent[k]!.sentAt), "d MMM")}
-                                {v.sent[k]!.count > 1 && ` ×${v.sent[k]!.count}`}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
+                  {serviceVendors.map((v) => renderVendorCard(v))}
                 </div>
               </div>
+              {vehicleVendors.length > 0 && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs">3 · Which vendor?</Label>
+                  <div className="space-y-1.5">{vehicleVendors.map((v) => renderVendorCard(v))}</div>
+                </div>
+              )}
             </div>
 
             {/* ── Right: the draft ───────────────────────────────────────────── */}
