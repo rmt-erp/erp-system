@@ -17,15 +17,18 @@ export function vehicleQty(raw: unknown): number {
 
 export interface VehicleAssignmentLike {
   vehicleNumber?: string | null;
+  /** A vehicle slot holds EITHER a vehicle number OR a transport vendor (picked from the same dropdown). */
+  vendorId?: string | null;
 }
 
-/** 1-based slot numbers (Vehicle 1, 2 …) that still have no vehicle number. */
+/** 1-based slot numbers (Vehicle 1, 2 …) that still have neither a vehicle number nor a vendor. */
 export function missingVehicleSlots(qty: number, assignments: VehicleAssignmentLike[] | null | undefined): number[] {
   const out: number[] = [];
   // International / Mountain lines can hold more vehicles than the itinerary quantity (one per pax flight time).
   const total = Math.max(qty, assignments?.length ?? 0);
   for (let k = 0; k < total; k++) {
-    if (!String(assignments?.[k]?.vehicleNumber ?? '').trim()) out.push(k + 1);
+    const a = assignments?.[k];
+    if (!String(a?.vehicleNumber ?? '').trim() && !String(a?.vendorId ?? '').trim()) out.push(k + 1);
   }
   return out;
 }
@@ -77,5 +80,5 @@ export function findMissingVehicleNumbers(days: any[] | null | undefined, suppli
 export function describeMissingVehicle(m: MissingVehicle): string {
   if (!m.synced) return `Day ${m.dayNumber} – ${m.label}: not synced yet, so no vehicle number can be saved`;
   const which = m.qty > 1 ? `vehicle ${m.slots.join(', ')} of ${m.qty}` : 'vehicle';
-  return `Day ${m.dayNumber} – ${m.label}: select a number for ${which}`;
+  return `Day ${m.dayNumber} – ${m.label}: select a vehicle number or vendor for ${which}`;
 }

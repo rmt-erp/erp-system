@@ -468,6 +468,12 @@ export interface VehicleAssignment {
   tourOfficerName?: string | null;
   /** International / Mountain transport: the pax flight time ("HH:mm") this vehicle was assigned for. One vehicle per distinct flight time on a date. */
   flightTime?: string | null;
+  /** The transport vendor picked from the Vehicle Number dropdown's "Vendors" list (optional). */
+  vendorId?: string | null;
+  vendorName?: string | null;
+  /** The vendor's service / route picked in the "View more" panel (optional). */
+  serviceId?: string | null;
+  serviceName?: string | null;
 }
 
 export interface BookingSupplierStatus {

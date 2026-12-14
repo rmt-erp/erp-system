@@ -456,6 +456,21 @@ export function DayAccordion({
     onUpdateDay(updatedDay);
   };
 
+  // Guides / porters: the collapsed row's "N×" must match what the expanded
+  // editor (GuideAssignmentEditor) computes — ceil(pax / role max capacity).
+  // The count stored on the selection (_guideQty) can lag behind (it is only
+  // re-synced once the row is expanded), so the row summary is derived live
+  // from the current group size instead. Display only: nothing is written to
+  // the selection here, and rows without a role capacity keep the stored qty.
+  const withLiveGuideQty = (item: LocalDayItem): LocalDayItem => {
+    if (item.type !== "guide") return item;
+    const g: any = item.selectionData;
+    const maxCap = Number(g?._guideRole?.maxCapacity);
+    if (!(maxCap > 0) || !(groupSize > 0)) return item;
+    const qty = Math.max(1, Math.ceil(groupSize / maxCap));
+    return { ...item, summary: `${qty}× ${g?.roleName ?? "Guide"}` };
+  };
+
   // Item drag handlers
   const handleItemDragStart = useCallback(
     (itemId: string) => {
@@ -1313,7 +1328,7 @@ export function DayAccordion({
             {localItems.map((item) => (
               <DayItemRow
                 key={item.id}
-                item={item}
+                item={withLiveGuideQty(item)}
                 groupSize={groupSize}
                 gitFitType={gitFitType}
                 onDelete={() => handleDeleteItem(item.id)}

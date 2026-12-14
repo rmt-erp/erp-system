@@ -72,9 +72,32 @@ export interface MyTasksSummary {
   unseen: number;
 }
 
+/**
+ * Department reminder that is not tied to a booking — today the Transport department's monthly
+ * "Transport allocation reminder" (created on the 10th of every month). Any Transport member can resolve it.
+ */
+export interface TransportReminder {
+  id: string;
+  kind: string;
+  /** 'YYYY-MM' */
+  period: string;
+  /** e.g. "December 2026" */
+  periodLabel: string;
+  title: string;
+  message: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  resolvedByName: string | null;
+}
+
+export const TRANSPORT_REMINDERS_KEY = ['my-tasks', 'reminders'] as const;
+
 export const myTasksApi = {
   list: () => apiClient.get<MyTask[]>('/my-tasks').then((r) => r.data),
   summary: () => apiClient.get<MyTasksSummary>('/my-tasks/summary').then((r) => r.data),
+  reminders: () => apiClient.get<TransportReminder[]>('/my-tasks/reminders').then((r) => r.data),
+  resolveReminder: (id: string) =>
+    apiClient.patch<TransportReminder>(`/my-tasks/reminders/${id}/resolve`).then((r) => r.data),
 };
 
 /**

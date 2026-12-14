@@ -34,6 +34,7 @@ import { BookingVendorEmailService } from './services/booking-vendor-email.servi
 import { BookingGuideEmailService } from './services/booking-guide-email.service';
 import { BookingVendorReminderService } from './services/booking-vendor-reminder.service';
 import { BookingHotelFinalTaskService } from './services/booking-hotel-final-task.service';
+import { TransportAllocationReminderService } from './services/transport-allocation-reminder.service';
 import { BookingAutoConfirmService } from './services/booking-auto-confirm.service';
 import { BookingVendorInvoiceService } from './services/booking-vendor-invoice.service';
 import { BookingTicketingService } from './services/booking-ticketing.service';
@@ -73,6 +74,7 @@ import { ExtraSaleAmendment } from './entities/extra-sale-amendment.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
+import { DepartmentReminder } from './entities/department-reminder.entity';
 import { Department } from '../departments/entities/department.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import { GuideStaffMember, Agent, SalesPerson, RoadCaptain } from '../inventory/entities/inventory.entity';
@@ -104,6 +106,7 @@ import { NotificationsModule } from '@app/notification';
             BookingTask,
             BookingTaskReply,
             BookingTaskView,
+            DepartmentReminder,
             BookingVendorEmail,
             BookingVendorEmailReminder,
             BookingVendorInvoice,
@@ -168,6 +171,8 @@ import { NotificationsModule } from '@app/notification';
         BookingGuideEmailService,
         BookingVendorReminderService,
         BookingHotelFinalTaskService,
+        // Transport department's monthly "Transport allocation reminder" (10th of every month) + its My Tasks card.
+        TransportAllocationReminderService,
         BookingAutoConfirmService,
         BookingVendorInvoiceService,
         BookingTicketingService,

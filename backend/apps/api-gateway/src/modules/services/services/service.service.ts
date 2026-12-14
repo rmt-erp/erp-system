@@ -39,9 +39,15 @@ export class ServiceService {
       .createQueryBuilder('s')
       .select('s.id', 'id')
       .where('s.deleted_at IS NULL')
-      .orderBy('s.created_at', 'DESC')
       .offset((page - 1) * limit)
       .limit(limit);
+
+    // Ordering is applied in the paginated ID query so it stays correct across pages.
+    if (query.sort === 'name') {
+      idQb.orderBy('LOWER(s.name)', 'ASC').addOrderBy('s.created_at', 'DESC');
+    } else {
+      idQb.orderBy('s.created_at', 'DESC');
+    }
 
     if (query.fiscalYearId) idQb.andWhere('s.fiscal_year_id = :fyId',       { fyId: query.fiscalYearId });
     if (query.categoryId)   idQb.andWhere('s.category_id = :categoryId',    { categoryId: query.categoryId });
@@ -86,6 +92,13 @@ export class ServiceService {
       .where('s.id IN (:...ids)', { ids })
       .orderBy('s.created_at', 'DESC')
       .getMany();
+
+    // Keep the A–Z order established by the ID query (the entity fetch above
+    // has no guaranteed name ordering).
+    if (query.sort === 'name') {
+      const pos = new Map<string, number>(ids.map((id: string, i: number): [string, number] => [id, i]));
+      data.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+    }
 
     return { data, total, page, limit };
   }

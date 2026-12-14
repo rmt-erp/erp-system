@@ -28,6 +28,8 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
       'booking_vendor_final_due',
       // Automatic Reservation task: send the hotel's final booking email + voucher (15 days before check-in).
       'booking_task_hotel_final_due',
+      // Transport department: monthly allocation reminder (10th of every month).
+      'booking_task_transport_allocation_reminder',
       // Vendor invoice verification: awaiting the Manager's approval, change requests for the Admin and their outcome.
       'booking_invoice_pending',
       'booking_invoice_approved',
@@ -119,6 +121,7 @@ export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
   booking_task_completed: 'bg-emerald-500',
   booking_task_vendor_response: 'bg-orange-500',
   booking_task_status_changed: 'bg-orange-500',
+  booking_task_transport_allocation_reminder: 'bg-amber-500',
   booking_vendor_final_due: 'bg-amber-500',
   booking_invoice_pending: 'bg-amber-500',
   booking_invoice_approved: 'bg-emerald-500',
