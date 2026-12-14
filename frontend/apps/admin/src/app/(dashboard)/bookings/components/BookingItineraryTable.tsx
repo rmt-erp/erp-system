@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
 import { dayDateOffset } from "@/lib/booking-nights";
@@ -2864,6 +2864,9 @@ const DUAL_SCROLL_CSS = `
 .dual-scroll-bar::-webkit-scrollbar-thumb:active { background-color: #64748b; }
 `;
 
+/** useLayoutEffect on the client (no flicker); useEffect during server rendering (avoids the SSR warning). */
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 function DualScrollbar({ children }: { children: ReactNode }) {
   const topRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -3250,6 +3253,44 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   });
   // The vehicle line whose vendor "View more" window is open (day · transport line · vehicle slot).
   const [vendorModal, setVendorModal] = useState<{ day: number; i: number; k: number } | null>(null);
+
+  // Transport lines are drawn as one stack of slots per column. A line whose Transport cell is taller than the others
+  // (a long name such as "International Airport Departure Transfer", the pickup-time editor) would push every later
+  // line of that column out of line with the rest of the row. So the n-th slot of a day is given the height of the
+  // tallest n-th slot across the transport columns (`data-tslot`), which keeps every line level. Display only.
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  useIsoLayoutEffect(() => {
+    const table = tableRef.current;
+    if (!table) return;
+    const sync = () => {
+      const slots = Array.from(table.querySelectorAll<HTMLElement>("[data-tslot]"));
+      for (const el of slots) el.style.minHeight = "";
+      const tallest = new Map<string, number>();
+      for (const el of slots) {
+        const key = el.dataset.tslot ?? "";
+        tallest.set(key, Math.max(tallest.get(key) ?? 0, el.offsetHeight));
+      }
+      for (const el of slots) {
+        const h = tallest.get(el.dataset.tslot ?? "") ?? 0;
+        if (h > el.offsetHeight) el.style.minHeight = `${h}px`;
+      }
+    };
+    sync();
+    // Column widths change with the window (names wrap differently) — line the slots up again.
+    let frame = 0;
+    const onResize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(sync);
+    };
+    window.addEventListener("resize", onResize);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    observer?.observe(table);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  });
 
   // Every active vehicle type (International / Mountain "View more" panel → Vehicle Booked). Failures are swallowed in the fetcher.
   const { data: vehicleTypes = [], isLoading: vehicleTypesQueryLoading } = useQuery({
@@ -4068,6 +4109,84 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     saveVehicleSlot(dayNumber, index, k, { roadCaptainId: null, roadCaptainName: name || null });
   }
 
+  /**
+   * The Vehicle Number dropdown (vehicle numbers, then a "Vendors" section) with the "View more" button that appears
+   * once a vendor is picked. Used by the International / Mountain "View more" modal; the table cell uses the same logic.
+   */
+  function renderVehicleVendorPicker(dayNumber: number, index: number, k: number, item: RowItem, disabled: boolean) {
+    const a = assignmentFor(dayNumber, index, k);
+    const cellVo = vehicleCellOptionsFor(dayNumber, index, k, item);
+    return (
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <PickerCell
+            valueLabel={a.vehicleNumber || a.vendorName || ""}
+            selectedId={a.vehicleNumber || (a.vendorId ? `${VENDOR_OPTION_PREFIX}${a.vendorId}` : null)}
+            options={cellVo.options}
+            placeholder="Select vehicle / vendor"
+            searchPlaceholder="Search vehicle number or vendor…"
+            notice={cellVo.notice}
+            emptyText={cellVo.emptyText}
+            onSelect={(id) => handlePickVehicleOrVendor(dayNumber, index, k, item, id)}
+            onClear={() =>
+              a.vehicleNumber
+                ? saveVehicleSlot(dayNumber, index, k, { vehicleNumber: "" })
+                : saveVehicleSlot(dayNumber, index, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null })
+            }
+            loading={vehiclesLoading}
+            disabled={disabled}
+            allowCustom
+            loadingText="Loading vehicles…"
+          />
+        </div>
+        {a.vendorId && (
+          <button
+            type="button"
+            title={`Vendor: ${a.vendorName ?? ""}${a.serviceName ? ` · ${a.serviceName}` : ""}`}
+            onClick={() => setVendorModal({ day: dayNumber, i: index, k })}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] font-medium text-sky-700 transition-colors hover:bg-sky-50"
+          >
+            View more
+            <ExternalLink className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  /**
+   * The vendor "View more" window of the open vehicle line. `inFlightModal` = it belongs to an International / Mountain
+   * line, whose window is rendered INSIDE that line's own "View more" modal (so the two dialogs nest properly);
+   * every other line renders it once, after the table.
+   */
+  function renderVendorDialog(inFlightModal: boolean, onlyDay?: number, onlyIndex?: number) {
+    if (!vendorModal) return null;
+    const { day, i, k } = vendorModal;
+    if (inFlightModal && (day !== onlyDay || i !== onlyIndex)) return null;
+    const line = rows.find((r) => r.dayNumber === day)?.transport[i];
+    if (!line || isFlightTransport(line) !== inFlightModal) return null;
+    const a = assignmentFor(day, i, k);
+    if (!a.vendorId) return null;
+    return (
+      <VendorRouteDialog
+        vendorId={a.vendorId}
+        vendorName={a.vendorName || "Vendor"}
+        title={`Day ${day}${line.name ? ` · ${line.name}` : ""}`}
+        selectedServiceId={a.serviceId ?? null}
+        captainName={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
+        disabled={isLocked || transportViewOnly}
+        onSelectRoute={(r) => saveVehicleSlot(day, i, k, { serviceId: r.id, serviceName: r.name })}
+        onClearRoute={() => saveVehicleSlot(day, i, k, { serviceId: null, serviceName: null })}
+        onCommitCaptain={(name) => saveTypedCaptain(day, i, k, name)}
+        onRemoveVendor={() => {
+          saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null });
+          setVendorModal(null);
+        }}
+        onClose={() => setVendorModal(null)}
+      />
+    );
+  }
+
   /** What a selected road captain shows in the table: the name and their contact number, e.g. "Pemba Sherpa · 9841234567". */
   function captainLabelFor(a: VehicleAssignment): string {
     const rc = a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId) : undefined;
@@ -4137,7 +4256,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       const total = slotCountFor(dayNumber, item, index);
       while (next.length < total) next.push({ ...EMPTY_ASSIGNMENT });
       // Drop leftover EMPTY entries beyond the slots still needed (e.g. a pax's flight was changed or removed).
-      while (next.length > total && !next[next.length - 1].vehicleNumber && !next[next.length - 1].roadCaptainId && !next[next.length - 1].tourOfficerId) next.pop();
+      while (next.length > total && !next[next.length - 1].vehicleNumber && !next[next.length - 1].vendorId && !next[next.length - 1].roadCaptainId && !next[next.length - 1].roadCaptainName && !next[next.length - 1].tourOfficerId) next.pop();
       next.forEach((a, n) => {
         if (n === k || !a.flightTime) a.flightTime = flights[n]?.flightTime || a.flightTime || null;
       });
@@ -4385,7 +4504,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
       <style>{SECTION_FLASH_CSS}</style>
       <DualScrollbar>
-        <table className={`w-full border-collapse${flashSection ? ` flash-${flashSection}` : ""}`} style={{ minWidth: tableMinWidth }}>
+        <table ref={tableRef} className={`w-full border-collapse${flashSection ? ` flash-${flashSection}` : ""}`} style={{ minWidth: tableMinWidth }}>
           <thead>
             <tr>
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
@@ -4561,7 +4680,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 const serviceDefault = k === 0 && item.pickupServiceId ? pickupTimeByService[item.pickupServiceId] ?? "" : "";
                                 const pickupTime = k === 0 ? override || (item.pickupServiceId ? pickupTimeByService[item.pickupServiceId] ?? "" : "") : "";
                                 return (
-                                  <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                  <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={`${SLOT} font-medium text-slate-700`}>
                                     {k === 0 ? (
                                       <div>
                                         <div>{item.name || "—"}</div>
@@ -4645,7 +4764,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                               {slots.map(({ item, i, k }, n) => {
                                 const bookedName = bookedTypeFor(row.dayNumber, i, k, item).name;
                                 return (
-                                  <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                  <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={`${SLOT} font-medium text-slate-700`}>
                                     {bookedName ? (
                                       <>
                                         {bookedName}
@@ -4670,7 +4789,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 const vo = vehicleOptionsFor(row.dayNumber, i, k, item);
                                 if (collapsedFor(item, i)) {
                                   return (
-                                    <div key={n} className={SLOT}>
+                                    <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT}>
                                       {k === 0 ? viewMoreBtn(i) : null}
                                     </div>
                                   );
@@ -4678,14 +4797,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 // Expanded International / Mountain line: the vehicle is edited in the View more panel below.
                                 if (isFlightTransport(item)) {
                                   return (
-                                    <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                    <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={`${SLOT} font-medium text-slate-700`}>
                                       {a.vehicleNumber || <span className="text-slate-300">—</span>}
                                     </div>
                                   );
                                 }
                                 const cellVo = vehicleCellOptionsFor(row.dayNumber, i, k, item);
                                 return (
-                                  <div key={n} className={`${SLOT} gap-1.5`}>
+                                  <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={`${SLOT} gap-1.5`}>
                                     <div className="min-w-0 flex-1">
                                       <PickerCell
                                         valueLabel={a.vehicleNumber || a.vendorName || ""}
@@ -4728,14 +4847,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                           {slots.length === 0 ? empty : (
                             <div className="flex flex-col gap-2">
                               {slots.map(({ item, i, k }, n) => {
-                                if (collapsedFor(item, i)) return <div key={n} className={SLOT} />;
+                                if (collapsedFor(item, i)) return <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT} />;
                                 const a = assignmentFor(row.dayNumber, i, k);
                                 const co = captainOptionsFor(row.dayNumber, i, k);
                                 const rcLabel = captainLabelFor(a);
                                 // Expanded International / Mountain line: the road captain is edited in the View more panel below.
                                 if (isFlightTransport(item)) {
                                   return (
-                                    <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                    <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={`${SLOT} font-medium text-slate-700`}>
                                       {rcLabel || <span className="text-slate-300">—</span>}
                                     </div>
                                   );
@@ -4743,7 +4862,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                 // A vendor route is picked: the road captain is TYPED in, not chosen from the inventory list.
                                 if (a.vendorId && a.serviceId) {
                                   return (
-                                    <div key={n} className={SLOT}>
+                                    <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT}>
                                       <TypedCaptainInput
                                         value={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
                                         onCommit={(name) => saveTypedCaptain(row.dayNumber, i, k, name)}
@@ -4753,7 +4872,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                   );
                                 }
                                 return (
-                                  <div key={n} className={SLOT}>
+                                  <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT}>
                                     <PickerCell
                                       valueLabel={rcLabel}
                                       selectedId={a.roadCaptainId}
@@ -4784,14 +4903,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                             <div className="flex flex-col gap-2">
                               {slots.map(({ item, i, k }, n) => {
                                 // International / Mountain lines: the tour officer is edited per pax in the View more modal.
-                                if (collapsedFor(item, i)) return <div key={n} className={SLOT} />;
+                                if (collapsedFor(item, i)) return <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT} />;
                                 const a = assignmentFor(row.dayNumber, i, k);
                                 const to = tourOfficerOptions();
                                 const toLabel =
                                   a.tourOfficerName ||
                                   (a.tourOfficerId ? tourOfficers.find((t) => t.id === a.tourOfficerId)?.name ?? "" : "");
                                 return (
-                                  <div key={n} className={SLOT}>
+                                  <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT}>
                                     <PickerCell
                                       valueLabel={toLabel}
                                       selectedId={a.tourOfficerId ?? null}
@@ -4819,7 +4938,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                           {slots.length === 0 ? empty : (
                             <div className="flex flex-col gap-2">
                               {slots.map(({ item, i, k }, n) => (
-                                <div key={n} className={SLOT}>
+                                <div key={n} data-tslot={`${row.dayNumber}-${n}`} className={SLOT}>
                                   {k === 0 ? (
                                     <StatusCell
                                       supplier={supplierFor("transport" as SupplierType, row.dayNumber, i)}
@@ -5251,7 +5370,6 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       const a = assignmentFor(row.dayNumber, i, k);
                                       const f = flights[k];
                                       const booked = bookedTypeFor(row.dayNumber, i, k, item);
-                                      const vo = vehicleOptionsFor(row.dayNumber, i, k, item);
                                       const co = captainOptionsFor(row.dayNumber, i, k);
                                       const to = tourOfficerOptions();
                                       const toLabel =
@@ -5321,41 +5439,36 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                               loadingText="Loading vehicle types…"
                                             />
                                           </td>
-                                          <td className="py-1.5 pr-3 min-w-[180px]">
-                                            <PickerCell
-                                              valueLabel={a.vehicleNumber}
-                                              selectedId={a.vehicleNumber || null}
-                                              options={vo.options}
-                                              placeholder="Select vehicle"
-                                              searchPlaceholder="Search vehicle number…"
-                                              notice={vo.notice}
-                                              emptyText={vo.emptyText}
-                                              onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
-                                              onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
-                                              loading={vehiclesLoading}
-                                              disabled={cannotEdit}
-                                              allowCustom
-                                              loadingText="Loading vehicles…"
-                                            />
+                                          <td className="py-1.5 pr-3 min-w-[260px]">
+                                            {renderVehicleVendorPicker(row.dayNumber, i, k, item, cannotEdit)}
                                           </td>
                                           <td className="py-1.5 pr-3 min-w-[180px]">
-                                            <PickerCell
-                                              valueLabel={rcLabel}
-                                              selectedId={a.roadCaptainId}
-                                              options={co.options}
-                                              placeholder="Select captain"
-                                              searchPlaceholder="Search road captains…"
-                                              emptyText={co.emptyText}
-                                              onSelect={(id) => {
-                                                const rc = roadCaptains.find((r) => r.id === id);
-                                                if (!rc) return;
-                                                saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: rc.id, roadCaptainName: rc.name });
-                                              }}
-                                              onClear={() => saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })}
-                                              loading={roadCaptainsLoading}
-                                              disabled={cannotEdit}
-                                              loadingText="Loading captains…"
-                                            />
+                                            {a.vendorId && a.serviceId ? (
+                                              // A vendor route is picked: the road captain is TYPED in, not chosen from the inventory list.
+                                              <TypedCaptainInput
+                                                value={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
+                                                onCommit={(name) => saveTypedCaptain(row.dayNumber, i, k, name)}
+                                                disabled={cannotEdit}
+                                              />
+                                            ) : (
+                                              <PickerCell
+                                                valueLabel={rcLabel}
+                                                selectedId={a.roadCaptainId}
+                                                options={co.options}
+                                                placeholder="Select captain"
+                                                searchPlaceholder="Search road captains…"
+                                                emptyText={co.emptyText}
+                                                onSelect={(id) => {
+                                                  const rc = roadCaptains.find((r) => r.id === id);
+                                                  if (!rc) return;
+                                                  saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: rc.id, roadCaptainName: rc.name });
+                                                }}
+                                                onClear={() => saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })}
+                                                loading={roadCaptainsLoading}
+                                                disabled={cannotEdit}
+                                                loadingText="Loading captains…"
+                                              />
+                                            )}
                                           </td>
                                           <td className="py-1.5 min-w-[180px]">
                                             <PickerCell
@@ -5387,6 +5500,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         })()}
                         <p className="mb-2 text-[11px] text-slate-500">Transport status is changed in the Status column of the table.</p>
                       </div>
+                      {renderVendorDialog(true, row.dayNumber, i)}
                     </DialogContent>
                   </Dialog>
                 ))}
@@ -5404,31 +5518,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         </table>
       </DualScrollbar>
 
-      {vendorModal &&
-        (() => {
-          const { day, i, k } = vendorModal;
-          const line = rows.find((r) => r.dayNumber === day)?.transport[i];
-          const a = assignmentFor(day, i, k);
-          if (!line || !a.vendorId) return null;
-          return (
-            <VendorRouteDialog
-              vendorId={a.vendorId}
-              vendorName={a.vendorName || "Vendor"}
-              title={`Day ${day}${line.name ? ` · ${line.name}` : ""}`}
-              selectedServiceId={a.serviceId ?? null}
-              captainName={a.roadCaptainName || (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "")}
-              disabled={isLocked || transportViewOnly}
-              onSelectRoute={(r) => saveVehicleSlot(day, i, k, { serviceId: r.id, serviceName: r.name })}
-              onClearRoute={() => saveVehicleSlot(day, i, k, { serviceId: null, serviceName: null })}
-              onCommitCaptain={(name) => saveTypedCaptain(day, i, k, name)}
-              onRemoveVendor={() => {
-                saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null });
-                setVendorModal(null);
-              }}
-              onClose={() => setVendorModal(null)}
-            />
-          );
-        })()}
+      {renderVendorDialog(false)}
 
       {tourLeaderCount > 0 && <TourLeaderDatalist bookingId={bookingId} guides={guides} />}
 
