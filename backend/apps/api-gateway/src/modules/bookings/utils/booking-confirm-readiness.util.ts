@@ -19,7 +19,7 @@ export interface ReadinessRow {
   supplierName?: string | null;
   confirmationNumber?: string | null;
   ttlDate?: string | null;
-  vehicleAssignments?: { vehicleNumber?: string | null; roadCaptainId?: string | null; roadCaptainName?: string | null }[] | null;
+  vehicleAssignments?: { vehicleNumber?: string | null; vendorId?: string | null; roadCaptainId?: string | null; roadCaptainName?: string | null }[] | null;
 }
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
@@ -64,7 +64,9 @@ export function isReadyToConfirm(days: any[] | null | undefined, rows: Readiness
         const a = s.vehicleAssignments?.[k];
         // A road captain is either picked from the inventory (id) or typed in (name only, vendor route lines).
         // KEEP IN SYNC with the frontend booking-confirm-readiness.ts.
-        if (!String(a?.vehicleNumber ?? '').trim() || (!a?.roadCaptainId && !String(a?.roadCaptainName ?? '').trim())) return false;
+        // Every vehicle needs a vehicle number OR a vendor.
+        if (!String(a?.vehicleNumber ?? '').trim() && !String(a?.vendorId ?? '').trim()) return false;
+        if (!a?.roadCaptainId && !String(a?.roadCaptainName ?? '').trim()) return false;
       }
     }
 

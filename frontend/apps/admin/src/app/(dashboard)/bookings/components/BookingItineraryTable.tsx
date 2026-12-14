@@ -2262,7 +2262,7 @@ function StatusCell({
   supplier: BookingSupplierStatus | undefined;
   onChange: (id: string, status: SupplierBookingStatusValue) => void;
   disabled: boolean;
-  /** When set, "Confirmed" cannot be picked and this says why (e.g. a vehicle number is missing). */
+  /** When set, "Confirmed" cannot be picked and this says why (e.g. a vehicle number / vendor is missing). */
   confirmBlockedReason?: string | null;
   /** Only the department that owns this supplier type, a Super Admin or an Admin may change a status. */
   canEdit: boolean;
@@ -2311,7 +2311,7 @@ function StatusCell({
           return (
             <SelectItem key={s} value={s} className="text-xs" disabled={blocked} title={blocked ? confirmBlockedReason ?? undefined : undefined}>
               {STATUS_LABEL[s]}
-              {blocked ? " — select vehicle number first" : ""}
+              {blocked ? " — select vehicle number or vendor first" : ""}
             </SelectItem>
           );
         })}
@@ -3914,18 +3914,19 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   }
 
   /**
-   * Why a transport line cannot be set to Confirmed yet: every booked vehicle needs a vehicle number.
+   * Why a transport line cannot be set to Confirmed yet: every booked vehicle needs a vehicle number OR a vendor.
    * null when all of them are picked.
    */
   function transportConfirmBlock(dayNumber: number, index: number, qty: number): string | null {
     const missing: number[] = [];
     for (let k = 0; k < qty; k++) {
-      if (!assignmentFor(dayNumber, index, k).vehicleNumber) missing.push(k + 1);
+      const a = assignmentFor(dayNumber, index, k);
+      if (!a.vehicleNumber && !a.vendorId) missing.push(k + 1);
     }
     if (missing.length === 0) return null;
     return qty > 1
-      ? `Select a vehicle number for vehicle ${missing.join(", ")} of ${qty} before confirming`
-      : "Select a vehicle number before confirming";
+      ? `Select a vehicle number or vendor for vehicle ${missing.join(", ")} of ${qty} before confirming`
+      : "Select a vehicle number or vendor before confirming";
   }
 
   // date → (slot → value) for every vehicle number / road captain already picked,
@@ -4047,9 +4048,19 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const vendor = transportVendorList.find((v) => v.id === vendorId);
     if (!vendor) return;
     const cur = assignmentFor(dayNumber, index, k);
-    if (cur.vendorId === vendor.id) return;
-    // A different vendor has different routes, so the route picked for the old one is dropped.
-    saveVehicleSlot(dayNumber, index, k, { vendorId: vendor.id, vendorName: vendor.name, serviceId: null, serviceName: null });
+    if (cur.vendorId === vendor.id && !cur.vehicleNumber) return;
+    // The slot holds EITHER a vehicle number OR a vendor: picking a vendor drops the vehicle number, and the road
+    // captain that came with it (it is typed in for a vendor). A different vendor has different routes too, so the
+    // route picked for the old one is dropped.
+    saveVehicleSlot(dayNumber, index, k, {
+      vehicleNumber: "",
+      vendorId: vendor.id,
+      vendorName: vendor.name,
+      serviceId: null,
+      serviceName: null,
+      roadCaptainId: null,
+      roadCaptainName: null,
+    });
   }
 
   /** Types a road captain (free text, no inventory id) onto a vehicle slot. */
@@ -4137,6 +4148,13 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   function handlePickVehicle(dayNumber: number, index: number, k: number, item: RowItem, vehicleNumber: string) {
     const patch: Partial<VehicleAssignment> = { vehicleNumber };
 
+    // The slot holds EITHER a vehicle number OR a vendor: picking a vehicle number drops the vendor / route and the
+    // road captain typed for it, so the captain below is filled in from the vehicle itself.
+    const hadVendor = !!assignmentFor(dayNumber, index, k).vendorId;
+    if (hadVendor) {
+      Object.assign(patch, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null });
+    }
+
     const inhouse = inhouseVehicles.find((v) => looseKey(v.vehicleNumber) === looseKey(vehicleNumber));
     if (inhouse) {
       // In-house vehicle: its assigned road captain is filled in automatically
@@ -4157,7 +4175,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
           }
         }
       }
-    } else if (!assignmentFor(dayNumber, index, k).roadCaptainId) {
+    } else if (hadVendor || !assignmentFor(dayNumber, index, k).roadCaptainId) {
       // Convenience: if this slot has no road captain yet and the vendor's record
       // names one for this vehicle, pre-fill it (still changeable afterwards).
       const reg = item.vendorId ? vehiclesByVendor[item.vendorId] : null;
@@ -4681,7 +4699,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         onClear={() =>
                                           a.vehicleNumber
                                             ? saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })
-                                            : saveVehicleSlot(row.dayNumber, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null })
+                                            : saveVehicleSlot(row.dayNumber, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null })
                                         }
                                         loading={vehiclesLoading}
                                         disabled={isLocked || transportViewOnly}
@@ -4811,7 +4829,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         if (status === "confirmed") {
                                           const why = transportConfirmBlock(row.dayNumber, i, slotCountFor(row.dayNumber, item, i));
                                           if (why) {
-                                            toast({ title: "Vehicle number needed", description: why, variant: "destructive" });
+                                            toast({ title: "Vehicle number or vendor needed", description: why, variant: "destructive" });
                                             return;
                                           }
                                         }
@@ -5404,7 +5422,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               onClearRoute={() => saveVehicleSlot(day, i, k, { serviceId: null, serviceName: null })}
               onCommitCaptain={(name) => saveTypedCaptain(day, i, k, name)}
               onRemoveVendor={() => {
-                saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null });
+                saveVehicleSlot(day, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null });
                 setVendorModal(null);
               }}
               onClose={() => setVendorModal(null)}

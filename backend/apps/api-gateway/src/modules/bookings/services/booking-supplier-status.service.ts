@@ -344,10 +344,10 @@ export class BookingSupplierStatusService {
     return this.repo.save(row);
   }
 
-  /** Throws unless every vehicle booked on this transport selection has a vehicle number. */
+  /** Throws unless every vehicle booked on this transport selection has a vehicle number or a vendor. */
   private async assertRowHasVehicleNumbers(
     row: BookingSupplierStatus,
-    assignments: { vehicleNumber?: string | null }[] | null | undefined,
+    assignments: { vehicleNumber?: string | null; vendorId?: string | null }[] | null | undefined,
   ): Promise<void> {
     const booking = await this.bookingRepo.findOne({ where: { id: row.bookingId } });
     const days: any[] = Array.isArray(booking?.itinerarySnapshot) ? (booking!.itinerarySnapshot as any[]) : [];
@@ -370,8 +370,8 @@ export class BookingSupplierStatusService {
     if (missing.length) {
       throw new BadRequestException(
         qty > 1
-          ? `Select a vehicle number for vehicle ${missing.join(', ')} of ${qty} before confirming this transport.`
-          : 'Select a vehicle number before confirming this transport.',
+          ? `Select a vehicle number or vendor for vehicle ${missing.join(', ')} of ${qty} before confirming this transport.`
+          : 'Select a vehicle number or vendor before confirming this transport.',
       );
     }
   }
