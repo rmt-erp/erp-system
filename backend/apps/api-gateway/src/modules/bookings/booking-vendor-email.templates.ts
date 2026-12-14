@@ -24,7 +24,9 @@ import { addDaysIso, nightsBetween, stayCheckOutOf, type VendorEmailLine, type V
  *   the sales members assigned to the booking's agent (the stay Final email uses the same two fields)
  *   Flight (ticketing) fields: {{flightSectors}} {{flightDates}} {{pnr}} {{agentCompanyPan}}
  *   {{flightPaxTable}}  Name of the Client / Nationality  ·  {{flightPaxDetailsTable}}  the full pax list with passport details
- *   Transport fields: {{transportDetails}}  Vehicle Booked / Vehicle Number / Road Captain of every vehicle (empty for other sections)
+ *   Transport fields: {{vehicleNumbers}} {{roadCaptains}}  the vehicle number(s) / road captain(s) selected on the itinerary table
+ *   ("To be Advised" until selected)  ·  {{transportDetails}}  Vehicle Booked / Number / Road Captain of every vehicle, day by day
+ *   (all empty for other sections)
  */
 
 export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
@@ -79,6 +81,8 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{flightPaxTable}}',
   '{{flightPaxDetailsTable}}',
   '{{transportDetails}}',
+  '{{vehicleNumbers}}',
+  '{{roadCaptains}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -294,20 +298,25 @@ const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 };
 
 /**
- * Transport variant of the PRELIMINARY booking email: asks to reserve and confirm "transport and services", and lists the
- * vehicles right after the services — {{transportDetails}} = Vehicle Booked / Vehicle Number / Road Captain of each vehicle.
+ * Transport variants of the three vendor emails. The subject names the email ("Preliminary Booking - (…)", "Amendment
+ * Booking - (…)", "Final Booking - (…)"), and the body lists the vehicle number(s) and road captain(s) selected on the
+ * booking's itinerary table right below the services type:
+ *   {{vehicleNumbers}} {{roadCaptains}}   "To be Advised" until they are selected
  */
+const TRANSPORT_VEHICLE_LINES = `  Vehicle Number: {{vehicleNumbers}}<br/>\n  Road Captain: {{roadCaptains}}`;
+
 const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY],
   name: 'Preliminary booking – transport (standard)',
+  subject: 'Preliminary Booking - ({{fileRef}})',
   bodyHtml: `<p>Dear Sir/ Madam</p>
 <p>We would like to request you to reserve and confirm transport and services for our clients as per details given below:</p>
 <p>
   File Name - {{bookingFileName}}<br/>
   Pax Name - {{paxNames}}<br/>
-  Services type: {{servicesList}}
+  Services type: {{servicesList}}<br/>
+${TRANSPORT_VEHICLE_LINES}
 </p>
-{{transportDetails}}
 <p>
   Service Required Date:<br/>
   {{preNightLine}}Date of Arrival: {{serviceArrivalDate}}<br/>
@@ -318,9 +327,32 @@ const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
 <p>With Best Regards,<br/>{{senderName}}<br/>{{senderEmail}}<br/>{{companyName}}</p>`,
 };
 
+const TRANSPORT_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
+  ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT],
+  name: 'Amendment – transport (standard)',
+  subject: 'Amendment Booking - ({{fileRef}})',
+  // The amendment text has no "Services type" line, so the vehicle lines go right under the services table.
+  bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT].bodyHtml.replace(
+    '{{servicesTable}}\n',
+    `{{servicesTable}}\n<p>\n${TRANSPORT_VEHICLE_LINES}\n</p>\n`,
+  ),
+};
+
+const TRANSPORT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
+  ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL],
+  name: 'Final booking + voucher – transport (standard)',
+  subject: 'Final Booking - ({{fileRef}})',
+  bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].bodyHtml.replace(
+    '  Services type: {{servicesList}}\n</p>',
+    `  Services type: {{servicesList}}<br/>\n${TRANSPORT_VEHICLE_LINES}\n</p>`,
+  ),
+};
+
 /** The built-in email text for this kind — the stay / flight / activity-supplier variants for those sections. */
 export function defaultVendorTemplate(kind: VendorEmailKind, section: VendorEmailSection): BuiltInVendorTemplate {
   if (section === 'transport' && kind === VendorEmailKind.PRELIMINARY) return TRANSPORT_PRELIMINARY_TEMPLATE;
+  if (section === 'transport' && kind === VendorEmailKind.AMENDMENT) return TRANSPORT_AMENDMENT_TEMPLATE;
+  if (section === 'transport' && kind === VendorEmailKind.FINAL) return TRANSPORT_FINAL_TEMPLATE;
   if (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) return STAY_PRELIMINARY_TEMPLATE;
   if (section === 'stay' && kind === VendorEmailKind.FINAL) return STAY_FINAL_TEMPLATE;
   if (section === 'stay' && kind === VendorEmailKind.AMENDMENT) return STAY_AMENDMENT_TEMPLATE;
@@ -404,6 +436,10 @@ export interface VendorEmailMergeFields {
   flightPaxDetailsTableHtml: string;
   /** Raw HTML (already safe) — transport emails: Vehicle Booked / Vehicle Number / Road Captain of each vehicle (buildTransportDetailsHtml). */
   transportDetailsHtml: string;
+  /** Transport emails: the vehicle number(s) selected on the itinerary table, comma-separated ("To be Advised" when none). */
+  vehicleNumbers: string;
+  /** Transport emails: the road captain(s) selected on the itinerary table, comma-separated ("To be Advised" when none). */
+  roadCaptains: string;
 }
 
 /** Subject line: plain text, so values are NOT html-escaped and the table placeholder is dropped. */
@@ -449,6 +485,8 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     flightPaxTable: '',
     flightPaxDetailsTable: '',
     transportDetails: '',
+    vehicleNumbers: f.vehicleNumbers,
+    roadCaptains: f.roadCaptains,
   };
   return subject.replace(PLACEHOLDER_RE, (m, k) => (k in plain ? plain[k] : m)).replace(/\s{2,}/g, ' ').trim();
 }
@@ -500,6 +538,8 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     flightPaxTable: f.flightPaxTableHtml,
     flightPaxDetailsTable: f.flightPaxDetailsTableHtml,
     transportDetails: f.transportDetailsHtml,
+    vehicleNumbers: escapeHtml(f.vehicleNumbers),
+    roadCaptains: escapeHtml(f.roadCaptains),
     amendmentNote:
       kind === VendorEmailKind.AMENDMENT
         ? `<span style="background:#FEF3C7;">${escapeHtml(AMENDMENT_NOTE_MARKER)}</span>`
@@ -549,6 +589,15 @@ export function buildServicesListText(lines: VendorEmailLine[]): string {
     }
   }
   return out.join('\n');
+}
+
+/**
+ * Transport emails: the vehicle numbers (or road captains) selected on the itinerary table for this vendor's lines, each
+ * listed once, comma-separated. "To be Advised" while none is selected; '' for other sections is handled by the caller.
+ */
+export function buildTransportVehicleText(lines: VendorEmailLine[], field: 'vehicleNumber' | 'roadCaptain'): string {
+  const values = [...new Set(lines.flatMap((l) => (l.vehicles ?? []).map((v) => v[field].trim())).filter(Boolean))];
+  return values.join(', ') || 'To be Advised';
 }
 
 /**

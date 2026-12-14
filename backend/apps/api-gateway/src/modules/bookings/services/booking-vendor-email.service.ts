@@ -46,6 +46,7 @@ import {
   buildFlightPaxTableHtml,
   buildServicesListText,
   buildTransportDetailsHtml,
+  buildTransportVehicleText,
   buildSalesContactsHtml,
   buildServicesTableHtml,
   buildStayDetailsHtml,
@@ -711,6 +712,8 @@ export class BookingVendorEmailService {
       flightPaxTableHtml: isFlight ? buildFlightPaxTableHtml(booking.paxDetails ?? []) : '',
       flightPaxDetailsTableHtml: isFlight ? buildFlightPaxDetailsTableHtml(booking.paxDetails ?? []) : '',
       transportDetailsHtml: section === 'transport' ? buildTransportDetailsHtml(lines) : '',
+      vehicleNumbers: section === 'transport' ? buildTransportVehicleText(lines, 'vehicleNumber') : '',
+      roadCaptains: section === 'transport' ? buildTransportVehicleText(lines, 'roadCaptain') : '',
     };
   }
 
@@ -795,7 +798,8 @@ export class BookingVendorEmailService {
     const thread = await this.vendorThread(booking.id, q.vendorId, q.section);
     // The Stay amendment has its own subject ("Amended Booking …") instead of the thread's first subject. Whatever the
     // subject is, the sender can edit it in the dialog and the edited text is what goes out (see send()).
-    const keepOwnSubject = q.section === 'stay' && q.kind === VendorEmailKind.AMENDMENT;
+    // Transport emails always carry their own subject ("Preliminary / Amendment / Final Booking - (…)") instead of the thread's first one.
+    const keepOwnSubject = (q.section === 'stay' && q.kind === VendorEmailKind.AMENDMENT) || q.section === 'transport';
     const subject = thread && !keepOwnSubject ? withRe(thread.first.subject) : mergeVendorSubject(subjectSrc, fields);
 
     return {
