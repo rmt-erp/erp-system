@@ -11,8 +11,8 @@ import { transportPlanningApi, type TransportPlanningCell, type TransportPlannin
 //
 // One row per booking (grouped by the month the trip starts), pulled from every booking's
 // itinerary through GET /transport-planning. Nothing on this page can be edited: the booked vehicle,
-// vehicle number and road captain are chosen on the booking's Itinerary table, the invoice status is
-// set on the Bookings list — this page only shows them.
+// vehicle number and road captain are chosen on the booking's Itinerary table, and so is each transport's status
+// (Booked / Confirmed) — this page only shows them. Transports that are still Pending are not listed.
 //
 // Order: the NEW / UPCOMING trips come first (this month onward, soonest first), then trips that have
 // already started (most recent first), then bookings with no travel date.
@@ -48,14 +48,9 @@ function currentMonthKey(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-const INVOICE_LABEL: Record<string, string> = {
-  bank: "BANK",
-  invoice_prepared: "INVOICE PREPARED",
-  invoice_sent: "INVOICE SENT",
-  invoice_not_prepared: "INVOICE NOT PREPARED",
-  payment_received: "PAYMENT RECEIVED",
-  locally_paid: "LOCALLY PAID",
-  sent: "INVOICE SENT", // saved before the new options existed
+const TRANSPORT_STATUS_STYLE: Record<"booked" | "confirmed", { label: string; bg: string; color: string }> = {
+  booked: { label: "Booked", bg: "#E0F2FE", color: "#0369A1" },
+  confirmed: { label: "Confirmed", bg: "#D1FAE5", color: "#047857" },
 };
 
 /** "Day 2", "Days 2–5", "Days 1, 3, 4" */
@@ -152,6 +147,25 @@ const band = (bg: string): React.CSSProperties => ({
   textAlign: "center",
   textTransform: "uppercase",
 });
+
+/** The transport status of a booking: one pill per status, with how many transport lines have it when there is more than one. */
+function TransportStatusCell({ items }: { items: TransportPlanningRow["transportStatus"] }) {
+  if (!items || items.length === 0) return <span style={{ color: "#9CA3AF" }}>—</span>;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      {items.map((s) => {
+        const style = TRANSPORT_STATUS_STYLE[s.status];
+        if (!style) return null;
+        return (
+          <span key={s.status} style={{ ...pillBase, background: style.bg, color: style.color }}>
+            {style.label}
+            {s.count > 1 ? ` × ${s.count}` : ""}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 /** One column: the values planned (road captain / vehicle / vehicle number), or a muted note when nothing is picked yet. */
 function PlanCellView({ cell, emptyLabel }: { cell: TransportPlanningCell; emptyLabel: string }) {
@@ -333,7 +347,7 @@ export default function TransportPlanningPage() {
           <div>
             <h1 className="text-lg font-bold text-slate-900">Transport Planning</h1>
             <p className="text-xs text-slate-500">
-              Every booking&apos;s road captain and vehicle by month, upcoming trips first — view only. Vehicles are chosen on each booking&apos;s Itinerary table.
+              Road captain and vehicle of every Booked or Confirmed transport, by month, upcoming trips first — view only. Vehicles and statuses are set on each booking&apos;s Itinerary table.
             </p>
           </div>
         </div>
@@ -447,7 +461,7 @@ export default function TransportPlanningPage() {
                 <th style={th}>Booked Vehicle</th>
                 <th style={th}>Vehicle Number</th>
                 <th style={th}>Sales Team</th>
-                <th style={th}>Invoice Status</th>
+                <th style={th}>Booking Status</th>
               </tr>
             </thead>
 
@@ -493,13 +507,7 @@ export default function TransportPlanningPage() {
                       <td style={td}>
                         {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
                       </td>
-                      <td style={td}>
-                        {r.invoiceStatus ? (
-                          <span style={pillBase}>{INVOICE_LABEL[r.invoiceStatus] ?? r.invoiceStatus}</span>
-                        ) : (
-                          <span style={{ color: "#9CA3AF" }}>—</span>
-                        )}
-                      </td>
+                      <td style={td}><TransportStatusCell items={r.transportStatus} /></td>
                     </tr>
                   ))}
 

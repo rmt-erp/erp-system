@@ -9,6 +9,8 @@ import { ConfirmDialog } from "@/components/confirm-model";
 import { emailLogApi } from "@/lib/api/emailApi";
 import { useDeleteEmailLogAttachment } from "@/hooks/use-email-logs";
 import type { EmailLog, EmailLogAttachment } from "@/app/types/email";
+import { useAuthStore } from "@/store/auth.store";
+import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
 
 export function formatBytes(bytes: number): string {
   if (!bytes) return "0 B";
@@ -77,6 +79,10 @@ interface ManagerProps {
 /** Full attachment list for the opened email: download and delete each file. */
 export function AttachmentManager({ log, onChanged }: ManagerProps) {
   const del = useDeleteEmailLogAttachment();
+  // Everyone may view and download; only the sender of the email (or a Super Admin) may delete its files.
+  const myId = useAuthStore((s) => s.user?.id);
+  const isSuperAdmin = useIsSuperAdmin();
+  const canDelete = isSuperAdmin || (!!myId && log.sentByUserId === myId);
   const [target, setTarget] = useState<EmailLogAttachment | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -135,15 +141,17 @@ export function AttachmentManager({ log, onChanged }: ManagerProps) {
             >
               {busyId === f.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-destructive hover:text-destructive"
-              title="Delete from log"
-              onClick={() => setTarget(f)}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+            {canDelete && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 text-destructive hover:text-destructive"
+                title="Delete from log"
+                onClick={() => setTarget(f)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
           </div>
         ))}
       </div>

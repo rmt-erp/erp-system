@@ -9,12 +9,9 @@ import { EmailLogStatCards } from "./components/EmailLogStatCards";
 import { EmailLogFiltersBar } from "./components/EmailLogFiltersBar";
 import { EmailLogTable } from "./components/EmailLogTable";
 import type { EmailLogFilters } from "@/app/types/email";
-import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
 
 export default function SentEmailsPage() {
   const qc = useQueryClient();
-  // Everyone sees the emails THEY sent; only a Super Admin sees everyone's (the API enforces this too).
-  const isSuperAdmin = useIsSuperAdmin();
 
   const [filters, setFilters] = useState<EmailLogFilters>({ page: 1, limit: 20 });
 
@@ -37,7 +34,7 @@ export default function SentEmailsPage() {
               <h1 className="text-base font-bold tracking-tight text-foreground">Email Logs</h1>
               <p className="text-xs text-muted-foreground/80">
                 {data
-                  ? `${data.total.toLocaleString()} ${isSuperAdmin ? "emails sent by everyone" : "emails sent by you"}`
+                  ? `${data.total.toLocaleString()} emails sent by everyone`
                   : "Loading activity…"}
               </p>
             </div>
@@ -64,7 +61,7 @@ export default function SentEmailsPage() {
           isLoading={isLoading}
           filters={filters}
           onPageChange={(page) => setFilters((f) => ({ ...f, page }))}
-          showSender={isSuperAdmin}
+          showSender
         />
       </main>
     </div>

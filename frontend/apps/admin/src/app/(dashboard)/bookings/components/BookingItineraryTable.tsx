@@ -81,6 +81,11 @@ interface RowItem {
   detail?: string;
   /** Key used to positionally pair this item with its seeded supplier-status row. */
   matchKey: string;
+  /**
+   * Place of this item in the day accordion's order (the day's `_itemOrder`, i.e. the order items were added or dragged).
+   * DISPLAY ONLY — the item keeps its original position in the day's list (status rows, line keys and guide slots all use that).
+   */
+  pos?: number;
   /** Guide items only — the role picked for this guide on the itinerary. */
   roleId?: string | null;
   roleName?: string | null;
@@ -633,6 +638,45 @@ function mealExtrasOf(h: any): MealExtraLine[] {
   return out;
 }
 
+/**
+ * The id the day accordion gives a selection (DayAccordion's item loop) — the ids `_itemOrder` is made of. Keep the id rules
+ * in step with DayAccordion.tsx / ScheduleHelpers.tsx.
+ */
+function accordionItemId(kind: "h" | "t" | "a" | "g" | "p" | "ac" | "as", sel: any): string {
+  const key = sel?._instanceKey;
+  if (key) return `${kind}-${key}`;
+  if (kind === "ac") return `ac-${sel?.activityId}`;
+  if (kind === "g" || kind === "p") return `${kind}-${sel?.serviceId}`;
+  if (kind === "as") return sel?._rateKey != null ? `as-${sel?.vendorId}-${sel._rateKey}` : `as-${sel?.vendorId}`;
+  return `${kind}-${sel?.vendorId}`;
+}
+
+/** The order the day accordion shows a day's items in: `pos` of an item = its place in the day's `_itemOrder` (unlisted items come last, in list order). */
+function itemPositioner(day: any) {
+  const saved: unknown = day?._itemOrder;
+  const map = new Map<string, number>();
+  if (Array.isArray(saved)) saved.forEach((id, idx) => typeof id === "string" && !map.has(id) && map.set(id, idx));
+  return (kind: "h" | "t" | "a" | "g" | "p" | "ac" | "as", sel: any): number => {
+    const at = map.get(accordionItemId(kind, sel));
+    return at === undefined ? 9999 : at;
+  };
+}
+
+/** Indexes of `items` in display order (the day accordion's order). Ties keep the list order. */
+function displayIdx(items: RowItem[]): number[] {
+  return items.map((_, i) => i).sort((a, b) => (items[a].pos ?? 9999) - (items[b].pos ?? 9999) || a - b);
+}
+
+/** `items` in display order — for cells that only show the items and never pair them with a status row by position. */
+function inDisplayOrder<T extends RowItem>(items: T[]): T[] {
+  return displayIdx(items).map((i) => items[i]);
+}
+
+/** Like `items.map(fn)`, but visits the items in display order. `i` is still the item's ORIGINAL position in the day's list. */
+function eachInOrder<T extends RowItem, R>(items: T[], fn: (item: T, i: number) => R): R[] {
+  return displayIdx(items).map((i) => fn(items[i], i));
+}
+
 /** Build the flattened per-day rows this table renders, from the raw itinerary days. */
 function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayRow[] {
   // Rooms the pax were actually put in (Edit / Amend → Room sharing). When there are any, every hotel stay of the
@@ -662,6 +706,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
   const flightKeyOf = new Map<any, string>(collectItineraryFlights(sorted).map((f) => [f.selection, f.key]));
 
   return sorted.map((day) => {
+    const posOf = itemPositioner(day);
     const custom = (day?.activities ?? [])
       .filter((a: any) => a.type === "custom")
       .map((a: any) => a.title)
@@ -716,6 +761,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
           name: h.vendorName,
           detail: useBooked ? bookedLabel : selectedRoomLabel(h),
           matchKey: `hotel:${day.dayNumber}:${i}`,
+          pos: posOf("h", h),
           listedRooms: listedRoomsOf(h),
           roomLines: useBooked ? bookedLinesFor(h) : selectedRoomLines(h),
           roomCategory: roomCategoryOf(h),
@@ -732,6 +778,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         name: t.vendorName,
         detail: t.vehicleTypeName ?? undefined,
         matchKey: `transport:${day.dayNumber}:${i}`,
+        pos: posOf("t", t),
         vendorId: t.vendorId ? String(t.vendorId) : null,
         serviceName: t.serviceName ?? null,
         pickupServiceId: t.serviceId ? String(t.serviceId) : null,
@@ -742,6 +789,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
       airline: (day?.airlineSelections ?? []).map((a: any, i: number) => ({
         name: a.vendorName,
         matchKey: `flight:${day.dayNumber}:${i}`,
+        pos: posOf("a", a),
         sector: a.sectorName ?? null,
         flightNumber: a.flightNumber ?? null,
         flightDate: a.flightDate ?? null,
@@ -753,6 +801,7 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         name: g.serviceName,
         detail: g.roleName ?? undefined,
         matchKey: `guide:${day.dayNumber}:${i}`,
+        pos: posOf("g", g),
         roleId: g.roleId ?? null,
         roleName: g.roleName ?? null,
         serviceId: g.serviceId ?? null,
@@ -765,16 +814,19 @@ function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayR
         name: p.serviceName,
         detail: p.permitName ?? undefined,
         matchKey: "",
+        pos: posOf("p", p),
       })),
       activities: (day?.activitySelections ?? []).map((ac: any) => ({
         name: ac.activityName,
         detail: ac.productName ?? undefined,
         matchKey: "",
+        pos: posOf("ac", ac),
       })),
       activitySuppliers: (day?.activitySupplierSelections ?? []).map((s: any) => ({
         name: s.vendorName,
         detail: s.activityName ?? undefined,
         matchKey: "",
+        pos: posOf("as", s),
       })),
     };
   });
@@ -3873,7 +3925,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // The guide lines of a day that are shown — porters are left out. `i` is the line's ORIGINAL position in the day's
   // guide list (its status row, guide pick and slot key all use it), so hiding a porter never moves the others.
   const shownGuides = (row: DayRow) =>
-    row.guide.map((item, i) => ({ item, i })).filter((g) => !g.item.isPorter);
+    eachInOrder(row.guide, (item, i) => ({ item, i })).filter((g) => !g.item.isPorter);
 
   // `indexes` = only these line positions get a cell (guide lines: everything but the porters). Positions never shift,
   // because the status rows are paired with the itinerary's lines by position.
@@ -4076,11 +4128,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               // table) or as the LAST columns (department view). See `stayLast`.
               const stayCells = (
                 <>
-                  <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} heldRooms={blockHeldRooms} /></td>
-                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="rooms" paxDetails={paxDetails ?? []} dayLabel={`Day ${row.dayNumber}`} bookingId={bookingId} readOnly={readOnly} /></td>
-                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={row.accommodation} field="category" /></td>
-                  <td className={tdc("stay", odd, "min-w-[160px]")}><StayMealsCell items={row.accommodation} /></td>
-                  <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
+                  <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={inDisplayOrder(row.accommodation)} heldRooms={blockHeldRooms} /></td>
+                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={inDisplayOrder(row.accommodation)} field="rooms" paxDetails={paxDetails ?? []} dayLabel={`Day ${row.dayNumber}`} bookingId={bookingId} readOnly={readOnly} /></td>
+                  <td className={tdc("stay", odd, "min-w-[120px]")}><StayRoomCell items={inDisplayOrder(row.accommodation)} field="category" /></td>
+                  <td className={tdc("stay", odd, "min-w-[160px]")}><StayMealsCell items={inDisplayOrder(row.accommodation)} /></td>
+                  <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length, false, displayIdx(row.accommodation))}</td>
                 </>
               );
               const paxFlights = sections.flight ? paxFlightsForDay(row.dayNumber) : [];
@@ -4125,9 +4177,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     // International / Mountain transport: Vehicle Number · Road Captain stay behind "View more", which
                     // opens a modal — so in the table the line is always a single line (just the button + the Status).
                     const collapsedFor = (it: RowItem, _i: number) => isFlightTransport(it);
-                    const slots = row.transport.flatMap((item, i) =>
+                    const slots = eachInOrder(row.transport, (item, i) =>
                       Array.from({ length: collapsedFor(item, i) ? 1 : slotCountFor(row.dayNumber, item, i) }, (_, k) => ({ item, i, k })),
-                    );
+                    ).flat();
                     const empty = <span className="text-slate-300">—</span>;
                     const viewMoreBtn = (i: number) => (
                       <button
@@ -4387,7 +4439,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((_, i) => {
+                        {eachInOrder(row.airline, (_, i) => {
                           const lineKey = `${row.dayNumber}:${i}`;
                           const line = flightLine(row.dayNumber, i);
                           return (
@@ -4414,7 +4466,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((a, i) => (
+                        {eachInOrder(row.airline, (a, i) => (
                           <div key={i} className={flightSlot}>
                             <div className="leading-tight">
                               <div className="font-medium text-slate-700">{a.sector || "—"}</div>
@@ -4431,7 +4483,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((_, i) => (
+                        {eachInOrder(row.airline, (_, i) => (
                           <div key={i} className={flightSlot}>
                             <PnrCell
                               saved={flightLine(row.dayNumber, i)?.pnr ?? supplierFor("flight" as SupplierType, row.dayNumber, i)?.confirmationNumber ?? ""}
@@ -4453,7 +4505,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       )
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((a, i) => (
+                        {eachInOrder(row.airline, (a, i) => (
                           <div key={i} className={`${flightSlot} font-medium text-slate-700`}>
                             {flightDay(a.flightDate) || (date ? format(date, "d MMM yyyy") : `Day ${row.dayNumber}`)}
                           </div>
@@ -4466,7 +4518,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((_, i) => (
+                        {eachInOrder(row.airline, (_, i) => (
                           <div key={i} className={flightSlot}>
                             <TtlDateCell
                               saved={
@@ -4488,7 +4540,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((_, i) => (
+                        {eachInOrder(row.airline, (_, i) => (
                           <div key={i} className={flightSlot}>
                             <FlightStatusCell
                               status={flightStatusOf(row.dayNumber, i)}
@@ -4516,7 +4568,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       )
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((a, i) => {
+                        {eachInOrder(row.airline, (a, i) => {
                           const flightNo = (a.flightNumber || flightLine(row.dayNumber, i)?.flightNumber || "").trim();
                           return (
                             <div key={i} className={`${flightSlot} font-medium text-slate-700`}>
@@ -4532,7 +4584,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       paxFlights.some((f) => f.kind === "departure") ? null : <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((a, i) => (
+                        {eachInOrder(row.airline, (a, i) => (
                           <div key={i} className={flightSlot}>
                             <div className="flex flex-col gap-0.5">
                             {[flightDay(a.flightDate), a.flightTime].filter(Boolean).join(" · ") && (
@@ -4573,7 +4625,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       paxFlights.some((f) => f.kind === "arrival") ? null : <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((a, i) => (
+                        {eachInOrder(row.airline, (a, i) => (
                           <div key={i} className={flightSlot}>
                             <div className="flex flex-col gap-0.5">
                             {flightDay(a.flightArrivalDate) && (
@@ -4680,13 +4732,13 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
                   {sections.permit && (
                     <>
-                  <td className={tdc("permit", odd, "min-w-[140px]", true)}><ItemCell items={row.permit} /></td>
+                  <td className={tdc("permit", odd, "min-w-[140px]", true)}><ItemCell items={inDisplayOrder(row.permit)} /></td>
                     </>
                   )}
                   {sections.activities && (
                     <>
-                  <td className={tdc("activities", odd, "min-w-[150px]", true)}><ItemCell items={row.activities} /></td>
-                  <td className={tdc("suppliers", odd, "min-w-[160px]", true)}><ItemCell items={row.activitySuppliers} /></td>
+                  <td className={tdc("activities", odd, "min-w-[150px]", true)}><ItemCell items={inDisplayOrder(row.activities)} /></td>
+                  <td className={tdc("suppliers", odd, "min-w-[160px]", true)}><ItemCell items={inDisplayOrder(row.activitySuppliers)} /></td>
                     </>
                   )}
                   {sections.stay && stayAtEnd && stayCells}

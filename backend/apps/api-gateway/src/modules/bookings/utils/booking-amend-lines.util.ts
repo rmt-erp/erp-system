@@ -367,6 +367,75 @@ export function remapLineStatuses(
   return same ? null : next;
 }
 
+// ── Edit page: lines whose details were edited in place ─────────────────────
+
+export interface UpdatedLine {
+  spec: AmendLineSpec;
+  dayNumber: number;
+  /** Position of the line in the day's list AFTER the edit (the `<CODE>:<day>:<index>` key). */
+  index: number;
+  /** The line as it was before the edit. */
+  oldItem: any;
+  /** All lines of that kind on that day BEFORE the edit (to find the matching status row). */
+  oldItems: any[];
+  /** The line as it is after the edit. */
+  item: any;
+}
+
+/**
+ * Edit page saves: which existing lines had their details changed (same vendor / service, other details — a room,
+ * dates, a flight number …) or were swapped for another vendor in the same place? Those have to be confirmed again.
+ *
+ * Deliberately conservative — brand-new lines, removed lines and untouched lines are not reported, and when the days
+ * themselves were added / removed / renumbered (so day numbers no longer point at the same day) nothing is reported.
+ */
+export function findUpdatedLines(beforeDays: any[] | null | undefined, afterDays: any[] | null | undefined): UpdatedLine[] {
+  const before = asList(beforeDays);
+  const after = asList(afterDays);
+  const nums = (days: any[]) => days.map((d) => Number(d?.dayNumber));
+  const sameNumbers = JSON.stringify(nums(before)) === JSON.stringify(nums(after));
+  if (!sameNumbers || nums(after).some((n) => !Number.isInteger(n))) return [];
+
+  const changedDayNumbers = after
+    .filter((d, i) => !daysEqual(before[i], d))
+    .map((d) => Number(d.dayNumber));
+  if (changedDayNumbers.length === 0) return [];
+
+  const out: UpdatedLine[] = [];
+  for (const plan of planAmendedLines(before, after, changedDayNumbers)) {
+    if (!PENDING_TRACKED_CODES.has(plan.spec.code)) continue;
+    // A line swapped for a different vendor shows up as one 'added' + one 'removed'; pair them in order.
+    const spareRemoved = plan.removed.map((r) => r.item);
+    for (const slot of plan.slots) {
+      if (slot.state === 'changed' && slot.oldIndex !== null) {
+        out.push({ spec: plan.spec, dayNumber: plan.dayNumber, index: slot.newIndex, oldItem: plan.oldItems[slot.oldIndex], oldItems: plan.oldItems, item: slot.item });
+      } else if (slot.state === 'added' && spareRemoved.length > 0) {
+        out.push({ spec: plan.spec, dayNumber: plan.dayNumber, index: slot.newIndex, oldItem: spareRemoved.shift(), oldItems: plan.oldItems, item: slot.item });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * `line_statuses` with the given updated lines set to 'pending' — except lines deliberately marked cancelled /
+ * not available / wait listed, which stay as they are. Returns null when nothing changes.
+ */
+export function pendingOverridesForLines(
+  current: Record<string, string> | null | undefined,
+  lines: UpdatedLine[],
+): Record<string, string> | null {
+  const next: Record<string, string> = { ...(current ?? {}) };
+  let changed = false;
+  for (const l of lines) {
+    const key = `${l.spec.code}:${l.dayNumber}:${l.index}`;
+    if (KEEP_OVERRIDES.has(next[key]) || next[key] === PENDING_LINE_STATUS) continue;
+    next[key] = PENDING_LINE_STATUS;
+    changed = true;
+  }
+  return changed ? next : null;
+}
+
 // ── Lining the existing status rows up with the old lines ───────────────────
 
 export interface SupplierRowLike {
