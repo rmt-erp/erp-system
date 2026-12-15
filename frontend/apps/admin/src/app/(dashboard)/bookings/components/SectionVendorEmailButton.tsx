@@ -341,32 +341,54 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     () => (section === "transport" ? vendors.filter((v) => v.group !== "vehicle") : vendors),
     [vendors, section],
   );
+  // A vehicle-group vendor whose every day already has a vehicle number is shown through the merged vehicle-number cards
+  // only; one card per vendor stays just for vendors that still have days without a number.
   const vehicleVendors = useMemo(
-    () => (section === "transport" ? vendors.filter((v) => v.group === "vehicle") : []),
+    () =>
+      section === "transport"
+        ? vendors.filter(
+            (v) => v.group === "vehicle" && ((v.vehicleDays ?? []).length === 0 || (v.vehicleDays ?? []).some((d) => d.numbers.length === 0)),
+          )
+        : [],
     [vendors, section],
   );
 
-  // Transport: every vehicle number selected on the itinerary table, with the vendor it is booked under and the dates it
-  // runs on — listed next to the vendors picked in the Vehicle Number column. Choosing one picks that vendor's email.
-  const vehicleNumberEntries = useMemo(() => {
-    if (section !== "transport") return [] as { key: string; number: string; vendor: VendorEmailVendorRow; dates: { date: string | null; dayNumber: number }[] }[];
-    const out: { key: string; number: string; vendor: VendorEmailVendorRow; dates: { date: string | null; dayNumber: number }[] }[] = [];
+  // Transport: every vehicle number selected on the itinerary table, merged into ONE entry per distinct number (spacing /
+  // case ignored) no matter how many vendor rows it appears under. The entry keeps all of its data: each vendor it is
+  // booked under, with the dates it runs on for that vendor. Choosing a vendor line picks that vendor's email.
+  type VehicleDate = { date: string | null; dayNumber: number };
+  type VehicleNumberEntry = {
+    norm: string;
+    number: string;
+    vendors: { vendor: VendorEmailVendorRow; dates: VehicleDate[] }[];
+  };
+  const vehicleNumberEntries = useMemo<VehicleNumberEntry[]>(() => {
+    if (section !== "transport") return [];
+    const byNumber = new Map<string, VehicleNumberEntry>();
     for (const v of vendors) {
-      // One entry per DISTINCT vehicle number (spacing / case ignored): the same number used on several days is ONE card
-      // listing all its dates, and different numbers of the same transport stay separate cards.
-      const byNumber = new Map<string, { number: string; dates: { date: string | null; dayNumber: number }[] }>();
       for (const d of v.vehicleDays ?? []) {
         for (const raw of d.numbers) {
           const no = raw.trim();
           if (!no) continue;
           const norm = no.replace(/\s+/g, "").toUpperCase();
-          if (!byNumber.has(norm)) byNumber.set(norm, { number: no, dates: [] });
-          const entry = byNumber.get(norm)!;
-          if (!entry.dates.some((x) => x.date === d.date && x.dayNumber === d.dayNumber)) entry.dates.push({ date: d.date, dayNumber: d.dayNumber });
+          let entry = byNumber.get(norm);
+          if (!entry) {
+            entry = { norm, number: no, vendors: [] };
+            byNumber.set(norm, entry);
+          }
+          let vr = entry.vendors.find((x) => x.vendor.vendorId === v.vendorId);
+          if (!vr) {
+            vr = { vendor: v, dates: [] };
+            entry.vendors.push(vr);
+          }
+          if (!vr.dates.some((x) => x.date === d.date && x.dayNumber === d.dayNumber)) vr.dates.push({ date: d.date, dayNumber: d.dayNumber });
         }
       }
-      byNumber.forEach((e, norm) => out.push({ key: `${v.vendorId}|${norm}`, number: e.number, vendor: v, dates: e.dates }));
     }
+    const out = Array.from(byNumber.values());
+    out.forEach((e) => {
+      e.vendors.forEach((vr) => vr.dates.sort((x, y) => (x.date ?? "").localeCompare(y.date ?? "") || x.dayNumber - y.dayNumber));
+    });
     return out;
   }, [vendors, section]);
 
@@ -663,46 +685,114 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     !amendmentLocked &&
     !(kind === "final" && section === "stay" && invoice.blocking);
 
-  /** One selected vehicle number: the number, the vendor it is booked under and a bulleted line per date it runs on. */
-  const renderVehicleNumberCard = (
-    key: string,
-    number: string,
-    v: VendorEmailVendorRow,
-    dates: { date: string | null; dayNumber: number }[],
-  ) => {
-    const on = v.vendorId === vendorId && vehicleKey === key;
+  /** Final-booking-due, invoice-approved and already-sent chips of one vendor. */
+  const renderVendorBadges = (v: VendorEmailVendorRow) => (
+    <>
+    {(() => {
+      // Reservation sends the final booking (with vouchers) ~15 days before the first service.
+      if (!v.sent.preliminary || v.sent.final || v.daysToService == null || v.daysToService < 0) return null;
+      const due = v.daysToService <= FINAL_EMAIL_LEAD_DAYS;
+      const urgent = v.daysToService <= 7;
+      const [y, m, d] = (v.finalDueDate ?? "").split("-").map(Number);
+      return (
+        <span
+          title={`The final booking email is due 15 days before the first service (${v.firstServiceDate ?? ""})`}
+          className={`mt-1.5 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
+            urgent
+              ? "border-rose-200 bg-rose-50 text-rose-700"
+              : due
+                ? "border-amber-200 bg-amber-50 text-amber-700"
+                : "border-slate-200 bg-slate-50 text-slate-500"
+          }`}
+        >
+          {due
+            ? `Send final booking now · service ${v.daysToService === 0 ? "starts today" : `in ${v.daysToService} day${v.daysToService === 1 ? "" : "s"}`}`
+            : y
+              ? `Final booking due ${format(new Date(y, m - 1, d), "d MMM")}`
+              : "Final booking due 15 days before"}
+        </span>
+      );
+    })()}
+    {v.serviceBlocked && (
+      <span
+        title="The invoice is approved — this vendor's services are blocked, so no Amendment email can be sent."
+        className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+      >
+        <Lock className="h-2.5 w-2.5" />
+        Invoice approved · Amendment locked
+      </span>
+    )}
+    {Object.keys(v.sent).length > 0 && (
+      <div className="mt-1.5 flex flex-wrap gap-1">
+        {KINDS.filter((k) => v.sent[k]).map((k) => (
+          <span
+            key={k}
+            title={`${VENDOR_EMAIL_KIND_LABEL[k]} — last sent ${fmtWhen(v.sent[k]!.sentAt)}${
+              v.sent[k]!.sentByName ? ` by ${v.sent[k]!.sentByName}` : ""
+            }`}
+            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${KIND_CHIP[k]}`}
+          >
+            <CheckCircle2 className="h-2.5 w-2.5" />
+            {VENDOR_EMAIL_KIND_LABEL[k]} · {format(new Date(v.sent[k]!.sentAt), "d MMM")}
+            {v.sent[k]!.count > 1 && ` ×${v.sent[k]!.count}`}
+          </span>
+        ))}
+      </div>
+    )}
+    </>
+  );
+
+  /** One vehicle number (all its vendors / dates merged): the number, then per vendor it is booked under a bulleted line per date. */
+  const renderVehicleNumberCard = (entry: VehicleNumberEntry) => {
+    const on = entry.vendors.some((vr) => vr.vendor.vendorId === vendorId) && !!vehicleKey && vehicleKey.endsWith(`|${entry.norm}`);
+    const pick = (v: VendorEmailVendorRow) => {
+      setVendorId(v.vendorId);
+      setVehicleKey(`${v.vendorId}|${entry.norm}`);
+      setTemplateId(null);
+      if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
+    };
+    const dateLabel = (d: VehicleDate) => {
+      const [y, m, dd] = (d.date ?? "").split("-").map(Number);
+      return y ? format(new Date(y, m - 1, dd), "d MMM yyyy") : `Day ${d.dayNumber}`;
+    };
     return (
-      <button
-        key={key}
-        type="button"
-        onClick={() => {
-          setVendorId(v.vendorId);
-          setVehicleKey(key);
-          setTemplateId(null);
-          if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
-        }}
+      <div
+        key={entry.norm}
         className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
-          on ? "border-primary bg-primary/5" : "border-slate-200 bg-white hover:bg-slate-50"
+          on ? "border-primary bg-primary/5" : "border-slate-200 bg-white"
         }`}
       >
         <div className="flex items-start justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-800">{number}</span>
+          <span className="text-xs font-semibold text-slate-800">{entry.number}</span>
           <span className="shrink-0 text-[10px] text-slate-400">Vehicle number</span>
         </div>
-        <p className="mt-0.5 truncate text-[11px] text-slate-500">{v.vendorName}</p>
-        <ul className="mt-1 space-y-0.5">
-          {dates.map((d) => {
-            const [y, m, dd] = (d.date ?? "").split("-").map(Number);
-            const label = y ? format(new Date(y, m - 1, dd), "d MMM yyyy") : `Day ${d.dayNumber}`;
+        <div className="mt-1 space-y-1">
+          {entry.vendors.map(({ vendor: v, dates }) => {
+            const vendorOn = on && v.vendorId === vendorId;
             return (
-              <li key={`${d.date ?? ""}-${d.dayNumber}`} className="flex gap-1.5 text-[11px] text-slate-600">
-                <span aria-hidden="true">•</span>
-                <span className="font-medium text-slate-700">{label}</span>
-              </li>
+              <button
+                key={v.vendorId}
+                type="button"
+                onClick={() => pick(v)}
+                className={`block w-full rounded-md px-2 py-1 text-left transition-colors ${
+                  vendorOn ? "bg-primary/10" : "hover:bg-slate-50"
+                }`}
+              >
+                <p className="truncate text-[11px] text-slate-500">{v.vendorName}</p>
+                <ul className="mt-0.5 space-y-0.5">
+                  {dates.map((d) => (
+                    <li key={`${d.date ?? ""}-${d.dayNumber}`} className="flex gap-1.5 text-[11px] text-slate-600">
+                      <span aria-hidden="true">•</span>
+                      <span className="font-medium text-slate-700">{dateLabel(d)}</span>
+                    </li>
+                  ))}
+                </ul>
+                {renderVendorBadges(v)}
+              </button>
             );
           })}
-        </ul>
-      </button>
+        </div>
+      </div>
     );
   };
 
@@ -735,9 +825,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
             {v.dayNumbers.length > 0 && ` · Day ${v.dayNumbers.join(", ")}`}
           </p>
           {/* Vendors / vehicle numbers picked in the itinerary table's Vehicle Number column: one bulleted line per service date. */}
-          {v.group === "vehicle" && (v.vehicleDays?.length ?? 0) > 0 && (
+          {v.group === "vehicle" && (v.vehicleDays ?? []).some((d) => d.numbers.length === 0) && (
             <ul className="mt-1 space-y-0.5">
-              {v.vehicleDays!.map((d) => {
+              {v.vehicleDays!.filter((d) => d.numbers.length === 0).map((d) => {
                 const [y, m, dd] = (d.date ?? "").split("-").map(Number);
                 const dateLabel = y ? format(new Date(y, m - 1, dd), "d MMM yyyy") : `Day ${d.dayNumber}`;
                 return (
@@ -745,7 +835,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                     <span aria-hidden="true">•</span>
                     <span className="min-w-0">
                       <span className="font-medium text-slate-700">{dateLabel}</span>
-                      {/* Vehicle numbers are NOT merged into this vendor line — each number has its own card below. */}
+                      {/* Days that already have a vehicle number are shown on that number's merged card below. */}
                       {d.numbers.length === 0 &&
                         (d.booked.length > 0 ? ` — ${d.booked.join(", ")} · no vehicle number yet` : " — no vehicle number yet")}
                     </span>
@@ -754,57 +844,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
               })}
             </ul>
           )}
-          {(() => {
-            // Reservation sends the final booking (with vouchers) ~15 days before the first service.
-            if (!v.sent.preliminary || v.sent.final || v.daysToService == null || v.daysToService < 0) return null;
-            const due = v.daysToService <= FINAL_EMAIL_LEAD_DAYS;
-            const urgent = v.daysToService <= 7;
-            const [y, m, d] = (v.finalDueDate ?? "").split("-").map(Number);
-            return (
-              <span
-                title={`The final booking email is due 15 days before the first service (${v.firstServiceDate ?? ""})`}
-                className={`mt-1.5 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
-                  urgent
-                    ? "border-rose-200 bg-rose-50 text-rose-700"
-                    : due
-                      ? "border-amber-200 bg-amber-50 text-amber-700"
-                      : "border-slate-200 bg-slate-50 text-slate-500"
-                }`}
-              >
-                {due
-                  ? `Send final booking now · service ${v.daysToService === 0 ? "starts today" : `in ${v.daysToService} day${v.daysToService === 1 ? "" : "s"}`}`
-                  : y
-                    ? `Final booking due ${format(new Date(y, m - 1, d), "d MMM")}`
-                    : "Final booking due 15 days before"}
-              </span>
-            );
-          })()}
-          {v.serviceBlocked && (
-            <span
-              title="The invoice is approved — this vendor's services are blocked, so no Amendment email can be sent."
-              className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
-            >
-              <Lock className="h-2.5 w-2.5" />
-              Invoice approved · Amendment locked
-            </span>
-          )}
-          {Object.keys(v.sent).length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {KINDS.filter((k) => v.sent[k]).map((k) => (
-                <span
-                  key={k}
-                  title={`${VENDOR_EMAIL_KIND_LABEL[k]} — last sent ${fmtWhen(v.sent[k]!.sentAt)}${
-                    v.sent[k]!.sentByName ? ` by ${v.sent[k]!.sentByName}` : ""
-                  }`}
-                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${KIND_CHIP[k]}`}
-                >
-                  <CheckCircle2 className="h-2.5 w-2.5" />
-                  {VENDOR_EMAIL_KIND_LABEL[k]} · {format(new Date(v.sent[k]!.sentAt), "d MMM")}
-                  {v.sent[k]!.count > 1 && ` ×${v.sent[k]!.count}`}
-                </span>
-              ))}
-            </div>
-          )}
+          {renderVendorBadges(v)}
         </button>
       );
   };
@@ -958,7 +998,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                   <Label className="text-xs">3 · Which vendor / vehicle number?</Label>
                   <div className="space-y-1.5">
                     {vehicleVendors.map((v) => renderVendorCard(v))}
-                    {vehicleNumberEntries.map((e) => renderVehicleNumberCard(e.key, e.number, e.vendor, e.dates))}
+                    {vehicleNumberEntries.map((e) => renderVehicleNumberCard(e))}
                   </div>
                 </div>
               )}
