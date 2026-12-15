@@ -659,6 +659,29 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
             {hasEmail ? v.salesEmail || v.email : "No email on file"}
             {v.dayNumbers.length > 0 && ` · Day ${v.dayNumbers.join(", ")}`}
           </p>
+          {/* Vendors / vehicle numbers picked in the itinerary table's Vehicle Number column: one bulleted line per service date. */}
+          {v.group === "vehicle" && (v.vehicleDays?.length ?? 0) > 0 && (
+            <ul className="mt-1 space-y-0.5">
+              {v.vehicleDays!.map((d) => {
+                const [y, m, dd] = (d.date ?? "").split("-").map(Number);
+                const dateLabel = y ? format(new Date(y, m - 1, dd), "d MMM yyyy") : `Day ${d.dayNumber}`;
+                return (
+                  <li key={`${d.date ?? ""}-${d.dayNumber}`} className="flex gap-1.5 text-[11px] text-slate-600">
+                    <span aria-hidden="true">•</span>
+                    <span className="min-w-0">
+                      <span className="font-medium text-slate-700">{dateLabel}</span>
+                      {" — "}
+                      {d.numbers.length > 0
+                        ? d.numbers.join(", ")
+                        : d.booked.length > 0
+                          ? `${d.booked.join(", ")} · no vehicle number yet`
+                          : "no vehicle number yet"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {(() => {
             // Reservation sends the final booking (with vouchers) ~15 days before the first service.
             if (!v.sent.preliminary || v.sent.final || v.daysToService == null || v.daysToService < 0) return null;
@@ -860,7 +883,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
               </div>
               {vehicleVendors.length > 0 && (
                 <div className="space-y-1.5">
-                  <Label className="text-xs">3 · Which vendor?</Label>
+                  <Label className="text-xs">3 · Which vendor / vehicle number?</Label>
                   <div className="space-y-1.5">{vehicleVendors.map((v) => renderVendorCard(v))}</div>
                 </div>
               )}

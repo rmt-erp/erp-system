@@ -119,6 +119,23 @@ const withRe = (subject: string) => (/^\s*re\s*:/i.test(subject) ? subject.trim(
 /** Shown in the compose draft until the vouchers exist — replaced with the real numbers when the email is sent. */
 const VOUCHER_TOKEN = '{{voucherNumbers}}';
 
+/** Transport: per service date, the vehicle numbers selected (and the vehicle types booked) on the given lines. */
+function vehicleDaysOf(lines: VendorEmailLine[]): NonNullable<VendorEmailVendorRow['vehicleDays']> {
+  const byKey = new Map<string, { date: string | null; dayNumber: number; numbers: string[]; booked: string[] }>();
+  for (const l of lines) {
+    const key = `${l.date ?? ''}|${l.dayNumber}`;
+    if (!byKey.has(key)) byKey.set(key, { date: l.date, dayNumber: l.dayNumber, numbers: [], booked: [] });
+    const day = byKey.get(key)!;
+    for (const v of l.vehicles ?? []) {
+      const no = v.vehicleNumber.trim();
+      if (no && !day.numbers.includes(no)) day.numbers.push(no);
+      const bk = v.vehicleBooked.trim();
+      if (bk && !day.booked.includes(bk)) day.booked.push(bk);
+    }
+  }
+  return [...byKey.values()].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.dayNumber - b.dayNumber);
+}
+
 export interface VendorEmailVendorRow {
   vendorId: string;
   vendorName: string;
@@ -141,6 +158,12 @@ export interface VendorEmailVendorRow {
    * only picked in the itinerary table's Vehicle Number column ("Which vendor?").
    */
   group?: 'service' | 'vehicle';
+  /**
+   * Transport only. The vehicle numbers selected on the itinerary table for this vendor's lines, one entry per service
+   * date (date order): `numbers` = the selected vehicle numbers, `booked` = the vehicle type(s) booked when no number is
+   * selected yet. Empty for other sections.
+   */
+  vehicleDays?: { date: string | null; dayNumber: number; numbers: string[]; booked: string[] }[];
   /** True when this vendor's invoice is approved: the service is locked, so no Amendment email can be sent. */
   serviceBlocked: boolean;
   /** Latest successful send per kind, so the UI can show "Preliminary sent 3 Oct". */
@@ -288,6 +311,7 @@ export class BookingVendorEmailService {
         phone: v?.phone ?? null,
         lineCount: mine.length,
         group: mine.every((l) => l.viaVehicle) ? 'vehicle' : 'service',
+        ...(section === 'transport' ? { vehicleDays: vehicleDaysOf(mine) } : {}),
         dayNumbers: [...new Set(mine.map((l) => l.dayNumber))].sort((a, b) => a - b),
         itineraryIds: itineraryIdsOf(mine),
         itineraryTitles: [...new Set(mine.map((l) => l.itineraryTitle).filter((t): t is string => !!t))],

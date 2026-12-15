@@ -68,6 +68,11 @@ export interface VendorEmailLine {
    */
   vehicles?: VendorVehicleInfo[];
   /**
+   * Transport only: the title of the itinerary day this line sits on (the text before the day's activities, e.g.
+   * "Arrival in Kathmandu"). '' / undefined when the day has no title of its own. Used by the transport emails.
+   */
+  dayTitle?: string;
+  /**
    * Transport only: true when this vendor was picked in the itinerary table's Vehicle Number column (it is not the
    * itinerary's own transport service). The email dialog lists such vendors under "Which vendor?".
    */
@@ -415,6 +420,12 @@ function nightRoomsForEmail(h: any): { roomNo: number; roomTypeName: string; pax
   return activeStayFinalization(h) ? finalizedNightRooms(rooms) : rooms;
 }
 
+/** The day's own title ("Arrival in Kathmandu") — a generic "Day 3" title counts as none. Activities are never included. */
+function dayTitleOf(day: any): string {
+  const t = typeof day?.title === 'string' ? day.title.trim() : '';
+  return t && !/^day\s*\d+$/i.test(t) ? t : '';
+}
+
 function pushLine(out: VendorEmailLine[], base: Omit<VendorEmailLine, 'details' | 'notes' | 'service'>, extra: Pick<VendorEmailLine, 'service' | 'details' | 'notes'> & { stay?: VendorStayInfo | null; packageServices?: VendorPackageService[] }) {
   out.push({ ...base, ...extra, notes: extra.notes?.toString().trim() || null });
 }
@@ -514,7 +525,7 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
         if (!t?.vendorId) continue;
         const qty = Math.max(1, Number(t._vehicleQty) || 1);
         const vehicle = t.vehicleTypeName ? `${t.vehicleTypeName}${qty > 1 ? ` × ${qty}` : ''}` : null;
-        pushLine(out, { ...ctx, date: dayDate, endDate: null, vendorId: t.vendorId, vendorName: t.vendorName ?? 'Transport' }, {
+        pushLine(out, { ...ctx, date: dayDate, endDate: null, vendorId: t.vendorId, vendorName: t.vendorName ?? 'Transport', dayTitle: dayTitleOf(day) }, {
           service: t.serviceName || 'Transport',
           details: [
             ...(vehicle ? [`Vehicle: ${vehicle}`] : []),
@@ -701,6 +712,7 @@ export function collectTransportEmailLines(booking: Booking, rows: TransportAssi
           details: booked.length ? [`Vehicle: ${booked.join(', ')}${v.vehicles.length > 1 ? ` × ${v.vehicles.length}` : ''}`] : [],
           notes: null,
           vehicles: v.vehicles,
+          dayTitle: dayTitleOf(day),
           viaVehicle: true,
         });
       }
