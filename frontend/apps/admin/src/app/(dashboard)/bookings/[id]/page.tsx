@@ -104,9 +104,10 @@ function bookingDisplayTitle(b: { bookingNumber?: string | null; bookingFileName
   return file || number || 'Block booking';
 }
 
-// Once QT Generate has run (ref number + pax details + room types saved) the Pax Detail tab comes back, like on
-// a normal booking. A block booking still has no costing, so the costing / invoice / ledger tabs stay hidden.
-const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>(['Cost Breakdown', VENDOR_INVOICES_TAB, FINANCE_TAB]);
+// Once QT Generate has run (ref number + pax details + room types saved) the Pax Detail tab AND the Cost Breakdown
+// tab come back, like on a normal booking (the Cost Breakdown is priced live from the booking's days and final pax,
+// so it needs no stored costing). Only the vendor-invoice / ledger tabs stay hidden.
+const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>([VENDOR_INVOICES_TAB, FINANCE_TAB]);
 // As soon as Sales confirms the departure date (before QT Generate) the Invoice tab appears; Pax Detail still
 // waits for QT Generate.
 const BLOCK_HIDDEN_TABS_AFTER_DEPARTURE: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', VENDOR_INVOICES_TAB, FINANCE_TAB]);
