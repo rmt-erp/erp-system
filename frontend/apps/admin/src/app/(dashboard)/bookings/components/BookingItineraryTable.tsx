@@ -1972,6 +1972,8 @@ function TypedCaptainInput({
       disabled={disabled}
       placeholder={placeholder}
       title={value || undefined}
+      // The field is exactly as wide as what is typed in it (the placeholder's width while empty), never wider than its cell.
+      style={{ width: `${Math.max(draft.length || placeholder.length, 6) + 3}ch`, maxWidth: "100%" }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -1981,7 +1983,7 @@ function TypedCaptainInput({
           (e.target as HTMLInputElement).blur();
         }
       }}
-      className="h-8 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 shadow-xs outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
+      className="h-8 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 shadow-xs outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
     />
   );
 }
@@ -4021,10 +4023,13 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const assignmentsTakenByDate = useMemo(() => {
     const vehicles = new Map<string, Map<string, string>>();
     const captains = new Map<string, Map<string, string>>();
+    // slot → its vehicle number: a road captain is only "taken" by a slot that runs a DIFFERENT vehicle.
+    const slotVehicles = new Map<string, Map<string, string>>();
     for (const row of rows) {
       const dk = dateKeyForDay(row.dayNumber);
       if (!vehicles.has(dk)) vehicles.set(dk, new Map());
       if (!captains.has(dk)) captains.set(dk, new Map());
+      if (!slotVehicles.has(dk)) slotVehicles.set(dk, new Map());
       row.transport.forEach((item, i) => {
         if (isFlightTransport(item)) return;
         const saved = supplierFor("transport" as SupplierType, row.dayNumber, i)?.vehicleAssignments ?? [];
@@ -4032,12 +4037,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         for (let k = 0; k < slots; k++) {
           const a = assignmentFor(row.dayNumber, i, k);
           const slot = `${row.dayNumber}:${i}:${k}`;
-          if (a.vehicleNumber) vehicles.get(dk)!.set(slot, normName(a.vehicleNumber));
+          if (a.vehicleNumber) {
+            vehicles.get(dk)!.set(slot, normName(a.vehicleNumber));
+            slotVehicles.get(dk)!.set(slot, normName(a.vehicleNumber));
+          }
           if (a.roadCaptainId) captains.get(dk)!.set(slot, a.roadCaptainId);
         }
       });
     }
-    return { vehicles, captains };
+    return { vehicles, captains, slotVehicles };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, suppliersByTypeDay, departureDate, returnDate, paxDetails]);
 
@@ -4045,13 +4053,21 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
    * Values picked in OTHER slots on the same date. Always empty for International / Mountain lines — the same
    * vehicle and the same road captain may be picked on as many of their rows (pax) as needed.
    */
-  function takenElsewhere(kind: "vehicles" | "captains", dayNumber: number, index: number, k: number): Set<string> {
+  function takenElsewhere(kind: "vehicles" | "captains", dayNumber: number, index: number, k: number, forVehicle?: string): Set<string> {
     const used = new Set<string>();
     const line = rows.find((r) => r.dayNumber === dayNumber)?.transport[index];
     if (line && isFlightTransport(line)) return used;
     const slot = `${dayNumber}:${index}:${k}`;
-    assignmentsTakenByDate[kind].get(dateKeyForDay(dayNumber))?.forEach((val, s) => {
-      if (s !== slot) used.add(val);
+    const dk = dateKeyForDay(dayNumber);
+    // The same vehicle number may serve several transport lines on a date (the server refuses two ITINERARIES at the
+    // same date and time), so vehicle numbers are never hidden. A road captain, however, stays with their vehicle: a
+    // slot running the SAME vehicle does not take them, only slots with a different vehicle do.
+    if (kind === "vehicles") return used;
+    const mine = normName(forVehicle ?? assignmentFor(dayNumber, index, k).vehicleNumber);
+    assignmentsTakenByDate.captains.get(dk)?.forEach((val, s) => {
+      if (s === slot) return;
+      if (mine && assignmentsTakenByDate.slotVehicles.get(dk)?.get(s) === mine) return;
+      used.add(val);
     });
     return used;
   }
@@ -4078,7 +4094,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       ? inhouseVehicles.filter((v) => sameType(v.vehicleTypeId, v.vehicleTypeName, v.vehicleName))
       : inhouseVehicles;
 
-    const used = takenElsewhere("vehicles", dayNumber, index, k);
+    const used = takenElsewhere("vehicles", dayNumber, index, k); // always empty: the same number may be reused on a date
     const options: PickerOption[] = pool
       .filter((v) => !used.has(normName(v.vehicleNumber)))
       .map((v) => ({ id: v.vehicleNumber, label: v.vehicleNumber, sub: v.vehicleTypeName }));
@@ -4201,7 +4217,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             onSelect={(id) => handlePickVehicleOrVendor(dayNumber, index, k, item, id)}
             onClear={() =>
               a.vehicleNumber
-                ? saveVehicleSlot(dayNumber, index, k, { vehicleNumber: "" })
+                ? saveVehicleSlot(dayNumber, index, k, { vehicleNumber: "", roadCaptainId: null, roadCaptainName: null })
                 : saveVehicleSlot(dayNumber, index, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null })
             }
             loading={vehiclesLoading}
@@ -4294,6 +4310,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   function handlePickVehicle(dayNumber: number, index: number, k: number, item: RowItem, vehicleNumber: string) {
     const patch: Partial<VehicleAssignment> = { vehicleNumber };
 
+    // A cleared vehicle number takes its road captain with it.
+    if (!vehicleNumber.trim()) {
+      patch.vehicleNumber = "";
+      patch.roadCaptainId = null;
+      patch.roadCaptainName = null;
+      saveVehicleSlot(dayNumber, index, k, patch);
+      return;
+    }
+
     // The slot holds EITHER a vehicle number OR a vendor: picking a vehicle number drops the vendor / route and the
     // road captain typed for it, so the captain below is filled in from the vehicle itself.
     const hadVendor = !!assignmentFor(dayNumber, index, k).vendorId;
@@ -4310,7 +4335,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         const rc = roadCaptains.find((r) => r.id === inhouse.roadCaptainId);
         const rcName = rc?.name ?? inhouse.roadCaptainName;
         if (rcName) {
-          if (takenElsewhere("captains", dayNumber, index, k).has(inhouse.roadCaptainId)) {
+          if (takenElsewhere("captains", dayNumber, index, k, vehicleNumber).has(inhouse.roadCaptainId)) {
             toast({
               title: "Road captain not filled in",
               description: `${rcName} is already assigned to another vehicle on this date. Pick a road captain manually.`,
@@ -4327,7 +4352,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       const reg = item.vendorId ? vehiclesByVendor[item.vendorId] : null;
       const rcId = reg?.find((v) => v.vehicleNumber === vehicleNumber)?.roadCaptainId;
       const rc = rcId ? roadCaptains.find((r) => r.id === rcId) : undefined;
-      if (rc && !takenElsewhere("captains", dayNumber, index, k).has(rc.id)) {
+      if (rc && !takenElsewhere("captains", dayNumber, index, k, vehicleNumber).has(rc.id)) {
         patch.roadCaptainId = rc.id;
         patch.roadCaptainName = rc.name;
       }
@@ -4851,7 +4876,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         onSelect={(id) => handlePickVehicleOrVendor(row.dayNumber, i, k, item, id)}
                                         onClear={() =>
                                           a.vehicleNumber
-                                            ? saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })
+                                            ? saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "", roadCaptainId: null, roadCaptainName: null })
                                             : saveVehicleSlot(row.dayNumber, i, k, { vendorId: null, vendorName: null, serviceId: null, serviceName: null, roadCaptainId: null, roadCaptainName: null, ...routeVehicleTypeReset(row.dayNumber, i) })
                                         }
                                         loading={vehiclesLoading}

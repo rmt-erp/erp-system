@@ -344,6 +344,24 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     [vendors, section],
   );
 
+  // Transport: every vehicle number selected on the itinerary table, with the vendor it is booked under and the dates it
+  // runs on — listed next to the vendors picked in the Vehicle Number column. Choosing one picks that vendor's email.
+  const vehicleNumberEntries = useMemo(() => {
+    if (section !== "transport") return [] as { key: string; number: string; vendor: VendorEmailVendorRow; dates: { date: string | null; dayNumber: number }[] }[];
+    const out: { key: string; number: string; vendor: VendorEmailVendorRow; dates: { date: string | null; dayNumber: number }[] }[] = [];
+    for (const v of vendors) {
+      const byNumber = new Map<string, { date: string | null; dayNumber: number }[]>();
+      for (const d of v.vehicleDays ?? []) {
+        for (const no of d.numbers) {
+          if (!byNumber.has(no)) byNumber.set(no, []);
+          byNumber.get(no)!.push({ date: d.date, dayNumber: d.dayNumber });
+        }
+      }
+      byNumber.forEach((dates, number) => out.push({ key: `${v.vendorId}|${number}`, number, vendor: v, dates }));
+    }
+    return out;
+  }, [vendors, section]);
+
   const selectedVendor = vendors.find((v) => v.vendorId === vendorId) ?? null;
 
   // Opened from outside (Ticketing tab): start on the requested email kind, then pick the requested vendor once the list is in.
@@ -632,6 +650,48 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     !amendmentLocked &&
     !(kind === "final" && section === "stay" && invoice.blocking);
 
+  /** One selected vehicle number: the number, the vendor it is booked under and a bulleted line per date it runs on. */
+  const renderVehicleNumberCard = (
+    key: string,
+    number: string,
+    v: VendorEmailVendorRow,
+    dates: { date: string | null; dayNumber: number }[],
+  ) => {
+    const on = v.vendorId === vendorId;
+    return (
+      <button
+        key={key}
+        type="button"
+        onClick={() => {
+          setVendorId(v.vendorId);
+          setTemplateId(null);
+          if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
+        }}
+        className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+          on ? "border-primary bg-primary/5" : "border-slate-200 bg-white hover:bg-slate-50"
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-800">{number}</span>
+          <span className="shrink-0 text-[10px] text-slate-400">Vehicle number</span>
+        </div>
+        <p className="mt-0.5 truncate text-[11px] text-slate-500">{v.vendorName}</p>
+        <ul className="mt-1 space-y-0.5">
+          {dates.map((d) => {
+            const [y, m, dd] = (d.date ?? "").split("-").map(Number);
+            const label = y ? format(new Date(y, m - 1, dd), "d MMM yyyy") : `Day ${d.dayNumber}`;
+            return (
+              <li key={`${d.date ?? ""}-${d.dayNumber}`} className="flex gap-1.5 text-[11px] text-slate-600">
+                <span aria-hidden="true">•</span>
+                <span className="font-medium text-slate-700">{label}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </button>
+    );
+  };
+
   const renderVendorCard = (v: VendorEmailVendorRow) => {
       const on = v.vendorId === vendorId;
       const hasEmail = !!(v.email || v.salesEmail);
@@ -659,6 +719,29 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
             {hasEmail ? v.salesEmail || v.email : "No email on file"}
             {v.dayNumbers.length > 0 && ` · Day ${v.dayNumbers.join(", ")}`}
           </p>
+          {/* Vendors / vehicle numbers picked in the itinerary table's Vehicle Number column: one bulleted line per service date. */}
+          {v.group === "vehicle" && (v.vehicleDays?.length ?? 0) > 0 && (
+            <ul className="mt-1 space-y-0.5">
+              {v.vehicleDays!.map((d) => {
+                const [y, m, dd] = (d.date ?? "").split("-").map(Number);
+                const dateLabel = y ? format(new Date(y, m - 1, dd), "d MMM yyyy") : `Day ${d.dayNumber}`;
+                return (
+                  <li key={`${d.date ?? ""}-${d.dayNumber}`} className="flex gap-1.5 text-[11px] text-slate-600">
+                    <span aria-hidden="true">•</span>
+                    <span className="min-w-0">
+                      <span className="font-medium text-slate-700">{dateLabel}</span>
+                      {" — "}
+                      {d.numbers.length > 0
+                        ? d.numbers.join(", ")
+                        : d.booked.length > 0
+                          ? `${d.booked.join(", ")} · no vehicle number yet`
+                          : "no vehicle number yet"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {(() => {
             // Reservation sends the final booking (with vouchers) ~15 days before the first service.
             if (!v.sent.preliminary || v.sent.final || v.daysToService == null || v.daysToService < 0) return null;
@@ -858,10 +941,13 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                   {serviceVendors.map((v) => renderVendorCard(v))}
                 </div>
               </div>
-              {vehicleVendors.length > 0 && (
+              {(vehicleVendors.length > 0 || vehicleNumberEntries.length > 0) && (
                 <div className="space-y-1.5">
-                  <Label className="text-xs">3 · Which vendor?</Label>
-                  <div className="space-y-1.5">{vehicleVendors.map((v) => renderVendorCard(v))}</div>
+                  <Label className="text-xs">3 · Which vendor / vehicle number?</Label>
+                  <div className="space-y-1.5">
+                    {vehicleVendors.map((v) => renderVendorCard(v))}
+                    {vehicleNumberEntries.map((e) => renderVehicleNumberCard(e.key, e.number, e.vendor, e.dates))}
+                  </div>
                 </div>
               )}
             </div>
