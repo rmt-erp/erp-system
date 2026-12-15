@@ -84,6 +84,7 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{vehicleNumbers}}',
   '{{roadCaptains}}',
   '{{qtNoLine}}',
+  '{{qtNoSubject}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -307,7 +308,7 @@ const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY],
   name: 'Preliminary booking – transport (standard)',
-  subject: 'Preliminary Booking - ({{fileRef}})',
+  subject: 'Preliminary Booking - ({{bookingFileName}}{{qtNoSubject}})',
   bodyHtml: `<p>Dear Sir/ Madam</p>
 <p>We would like to request you to reserve and confirm transport and services for our clients as per details given below:</p>
 {{qtNoLine}}<p>
@@ -323,7 +324,7 @@ const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
 const TRANSPORT_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT],
   name: 'Amendment – transport (standard)',
-  subject: 'Amendment Booking - ({{fileRef}})',
+  subject: 'Amendment Booking - ({{bookingFileName}}{{qtNoSubject}})',
   // The amendment text has no "Services type" line, so the service blocks go right under the services table.
   bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT].bodyHtml.replace(
     '{{servicesTable}}\n',
@@ -337,7 +338,7 @@ const TRANSPORT_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
 const TRANSPORT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL],
   name: 'Final booking + voucher – transport (standard)',
-  subject: 'Final Booking - ({{fileRef}})',
+  subject: 'Final Booking - ({{bookingFileName}}{{qtNoSubject}})',
   // "Services type" and the "Service Required Date" (arrival / departure) block are replaced by the day-by-day service blocks.
   bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].bodyHtml
     .replace('as per our previous conversation.</p>\n', 'as per our previous conversation.</p>\n{{qtNoLine}}')
@@ -478,6 +479,8 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     preNightLine: '',
     postNightLine: '',
     qtNoLine: '',
+    // " / QT No: <ref>" for the subject line — nothing when the booking has no quotation.
+    qtNoSubject: f.qtRefNo ? ` / QT No: ${f.qtRefNo}` : '',
     senderSignature: '',
     flightSectors: f.flightSectors,
     flightDates: f.flightDates,
@@ -532,6 +535,7 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     preNightLine: f.preNightDates ? `Pre-night: ${escapeHtml(f.preNightDates)}<br/>` : '',
     postNightLine: f.postNightDates ? `<br/>Post-night: ${escapeHtml(f.postNightDates)}` : '',
     // Own paragraph "QT No: <ref>" — dropped when the booking has no quotation.
+    qtNoSubject: f.qtRefNo ? ` / QT No: ${escapeHtml(f.qtRefNo)}` : '',
     qtNoLine: f.qtRefNo ? `<p>QT No: ${escapeHtml(f.qtRefNo)}</p>\n` : '',
     senderSignature: f.senderSignatureHtml,
     flightSectors: escapeHtml(f.flightSectors),
@@ -624,7 +628,7 @@ export function buildTransportDetailsHtml(lines: VendorEmailLine[]): string {
   for (const l of sorted) {
     const vehicles = l.vehicles ?? [];
     if (vehicles.length === 0) continue;
-    const rows: string[] = [`&bull;&nbsp;Date of service: ${l.date ? escapeHtml(fmtDate(l.date)) : tba}`];
+    const rows: string[] = [`<strong>&bull;&nbsp;Date of service: ${l.date ? escapeHtml(fmtDate(l.date)) : tba}</strong>`];
     if (l.service) rows.push(`<strong>${escapeHtml(l.service)}</strong>`);
     if (l.dayTitle) rows.push(escapeHtml(l.dayTitle));
     for (const v of vehicles) {
