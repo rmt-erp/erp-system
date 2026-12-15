@@ -120,6 +120,23 @@ const valueCell: React.CSSProperties = {
   padding: '4px 8px', color: '#0F172A',
 };
 
+/**
+ * An RMT margin the user switched on for an agent's invoice: a markup (percent) on the invoice's total. The margin
+ * amount = total of what is already in the invoice × percent, and it is added on top of that total
+ * (100 with a 12 % margin → 12 → new total 112). Several margins each take their percent of the same base.
+ */
+export interface InvoiceMargin {
+  label: string;
+  percent: number;
+}
+
+/** The margin amounts for a base total (2 decimals each). Margins with no / invalid percent are left out. */
+export function marginAmounts(base: number, margins: InvoiceMargin[] | undefined): { label: string; percent: number; amount: number }[] {
+  return (margins ?? [])
+    .filter((m) => Number.isFinite(m.percent) && m.percent > 0)
+    .map((m) => ({ label: m.label, percent: m.percent, amount: Math.round(Number(base || 0) * m.percent) / 100 }));
+}
+
 /** One invoice row. Matches both the saved booking costing lines and the latest pricing-sheet lines. */
 export interface InvoiceTableLine {
   category?: string;
@@ -159,6 +176,7 @@ export function BookingInvoiceTableView({
   totalAmount: totalAmountProp,
   currency: currencyProp,
   logoUrl: logoUrlProp,
+  margins,
 }: {
   booking: Booking;
   company?: InvoiceCompanyInfo;
@@ -170,6 +188,8 @@ export function BookingInvoiceTableView({
   currency?: string;
   /** Letterhead logo (the booking agent's company logo). Only this dynamic logo is shown; nothing static is used as a fallback. */
   logoUrl?: string;
+  /** RMT margins switched on for the agent: each is added as a row just above the Total Amount and counted in the total. */
+  margins?: InvoiceMargin[];
 }) {
   const logoSrc = logoUrlProp;
   const [logoFailed, setLogoFailed] = useState(false);
@@ -183,7 +203,9 @@ export function BookingInvoiceTableView({
   const invoiceDate = formatDate(booking.createdAt);
   const arrivalDate = formatDate(booking.departureDate);
   const departureDate = formatDate(booking.returnDate);
-  const totalAmount = totalAmountProp ?? booking.totalAmount ?? 0;
+  const baseAmount = totalAmountProp ?? booking.totalAmount ?? 0;
+  const marginRows = marginAmounts(baseAmount, margins);
+  const totalAmount = Math.round((baseAmount + marginRows.reduce((s, m) => s + m.amount, 0)) * 100) / 100;
   const amountInWords = `${currency} ${numberToWords(totalAmount)} Only`;
 
   const metaRows: [string, string][] = [
@@ -291,6 +313,17 @@ export function BookingInvoiceTableView({
                 </tr>
               ))
             )}
+            {marginRows.map((m, i) => (
+              <tr key={m.label}>
+                <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{Math.max(rows.length, 1) + i + 1}</td>
+                <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}></td>
+                <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>{m.label}</td>
+                <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11 }}>Markup {m.percent}%</td>
+                <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{paxCount}</td>
+                <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(m.amount / paxCount)}</td>
+                <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, textAlign: 'right' }}>{money(m.amount)}</td>
+              </tr>
+            ))}
             <tr>
               <td colSpan={6} style={{ border: BORDER, padding: '6px 8px', fontSize: 11, fontWeight: 700, textAlign: 'right' }}>Total Amount</td>
               <td style={{ border: BORDER, padding: '6px 8px', fontSize: 11, fontWeight: 700, textAlign: 'right' }}>{money(totalAmount)}</td>

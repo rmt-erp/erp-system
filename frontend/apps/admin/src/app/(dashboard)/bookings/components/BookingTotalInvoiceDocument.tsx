@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { buildSingleSupplementBreakdown } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 import type { GitFitType } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
-import type { InvoiceTableLine } from './BookingInvoiceTableView';
-import { numberToWords, formatDate } from './BookingInvoiceTableView';
+import type { InvoiceTableLine, InvoiceMargin } from './BookingInvoiceTableView';
+import { numberToWords, formatDate, marginAmounts } from './BookingInvoiceTableView';
 
 /**
  * "Total Invoice" document — shown under the Total Price / Pax Size card on the booking's
@@ -13,7 +13,7 @@ import { numberToWords, formatDate } from './BookingInvoiceTableView';
  *
  *   letterhead (agent's company logo + address) → red "Invoice" banner → client box + invoice meta →
  *   trip code / pax / group name → line items (Trip Cost, Single supplementary per single-room pax,
- *   Airport Arrival / Departure transfer) → Total Amount → In Words → vendor banking details.
+ *   then one row per Additional Costing item, if any) → Total Amount → In Words → vendor banking details.
  *
  * Everything is derived from the same latest pricing sheet the rest of the Invoice tab uses.
  * Nothing here writes anything.
@@ -61,22 +61,31 @@ export interface InvoiceRow {
 }
 
 /**
- * The pure maths behind the Total Invoice: Trip Cost, one "Single supplementary" row per single-room traveller, and
- * the Airport Arrival / Departure transfers. Shared by the on-screen document below and by the PDF the Email vendor
- * dialog attaches, so both always show the same figures.
+ * The pure maths behind the Total Invoice. Trip Cost already covers every priced item of the trip (hotels, transport,
+ * flights, guides …), so nothing of that is listed again. The only extra rows are:
+ *   • one "Single supplementary" row per single-room traveller, and
+ *   • one row per item of the Cost Breakdown's "Additional Costing" block (the pricing that sits after the total).
+ * Shared by the on-screen document below and by the PDF the Email vendor dialog attaches, so both show the same figures.
  */
 export function buildTotalInvoiceRows({
   booking,
   lines,
+  additionalLines,
   itinerary,
   nprPerUsd,
   agentNames,
+  margins,
 }: {
   booking: Booking;
+  /** Everything the Trip Total covers. Becomes the single "Trip Cost" row. */
   lines: InvoiceTableLine[];
+  /** Additional Costing items (after the total on the Cost Breakdown). Each becomes its own row. Omitted = none. */
+  additionalLines?: InvoiceTableLine[];
   itinerary?: any | null;
   nprPerUsd?: number;
   agentNames?: string[];
+  /** RMT margins (percent of the invoice's total) to add as rows right after Trip Cost. Omitted = none (e.g. vendor PDFs). */
+  margins?: InvoiceMargin[];
 }): { rows: InvoiceRow[]; grandTotal: number; paxSize: number } {
   const paxSize = Math.max(1, booking.paxSize ?? booking.adultsCount ?? 1);
 
@@ -106,12 +115,9 @@ export function buildTotalInvoiceRows({
   const singlePax = singleIds.map(nameOf);
 
   const out: InvoiceRow[] = [];
-  const isAirportTransfer = (l: InvoiceTableLine) => l.category === 'transport' && /airport/i.test(l.label);
-  const arrival = lines.filter((l) => isAirportTransfer(l) && /arriv/i.test(l.label));
-  const departure = lines.filter((l) => isAirportTransfer(l) && /depart/i.test(l.label) && !arrival.includes(l));
-  const transferSet = new Set<InvoiceTableLine>([...arrival, ...departure]);
 
-  const tripCost = round2(lines.filter((l) => !transferSet.has(l)).reduce((s, l) => s + (l.total || 0), 0));
+  // Trip Cost = every line of the trip, in one row.
+  const tripCost = round2(lines.reduce((s, l) => s + (l.total || 0), 0));
   out.push({
     description: '',
     particulars: 'Trip Cost',
@@ -134,16 +140,32 @@ export function buildTotalInvoiceRows({
     });
   }
 
-  const pushTransfer = (group: InvoiceTableLine[], particulars: string, invoiceDescription: string) => {
-    if (!group.length) return;
-    const total = round2(group.reduce((s, l) => s + (l.total || 0), 0));
-    const qty = Math.max(...group.map((l) => l.quantity || 0), 1);
-    out.push({ description: '', particulars, invoiceDescription, qty, unitPrice: round2(total / qty), total });
-  };
-  pushTransfer(arrival, 'Airport Arrival transfer', 'Group Arrival transfer');
-  pushTransfer(departure, 'Airport Departure transfer', 'Group Departure transfer');
+  // Additional Costing items — only when there are any; each with its own price.
+  for (const l of additionalLines ?? []) {
+    if (!l.total) continue;
+    out.push({
+      description: '',
+      particulars: l.label,
+      invoiceDescription: 'Additional',
+      qty: Math.max(1, l.quantity || 1),
+      unitPrice: round2(l.unitPrice || 0),
+      total: round2(l.total || 0),
+    });
+  }
 
-  return { rows: out, grandTotal: round2(out.reduce((s, r) => s + r.total, 0)), paxSize };
+  // RMT margins: a percent of everything already on the invoice, added as rows right after Trip Cost and on top of the total.
+  const base = round2(out.reduce((s, r) => s + r.total, 0));
+  const marginRows: InvoiceRow[] = marginAmounts(base, margins).map((m) => ({
+    description: '',
+    particulars: m.label,
+    invoiceDescription: `Markup ${m.percent}%`,
+    qty: 1,
+    unitPrice: m.amount,
+    total: m.amount,
+  }));
+  out.splice(1, 0, ...marginRows);
+
+  return { rows: out, grandTotal: round2(base + marginRows.reduce((s, r) => s + r.total, 0)), paxSize };
 }
 
 /** "One Thousand Dollars and 50/100 Only." — the In Words line of the Total Invoice. */
@@ -166,16 +188,20 @@ const bodyCell: React.CSSProperties = { border: THIN, padding: '5px 8px', fontSi
 export function BookingTotalInvoiceDocument({
   booking,
   lines,
+  additionalLines,
   currency,
   logoUrl,
   clientAddress,
   itinerary,
   nprPerUsd,
   agentNames,
+  margins,
 }: {
   booking: Booking;
   /** Group-total costing lines (latest pricing sheet, or the booking's stored costing on a saved version). */
   lines: InvoiceTableLine[];
+  /** Additional Costing items (shown after the total on the Cost Breakdown) — one extra row each. Omit when none. */
+  additionalLines?: InvoiceTableLine[];
   currency: string;
   /** Letterhead logo (the booking agent's company logo). Only this dynamic logo is shown; no static fallback. */
   logoUrl?: string;
@@ -185,13 +211,15 @@ export function BookingTotalInvoiceDocument({
   itinerary?: any | null;
   nprPerUsd?: number;
   agentNames?: string[];
+  /** RMT margins switched on for the agent (rows after Trip Cost, added to the total). */
+  margins?: InvoiceMargin[];
 }) {
   const [logoFailed, setLogoFailed] = useState(false);
   useEffect(() => setLogoFailed(false), [logoUrl]);
 
   const { rows, grandTotal, paxSize } = useMemo(
-    () => buildTotalInvoiceRows({ booking, lines, itinerary, nprPerUsd, agentNames }),
-    [booking, lines, itinerary, nprPerUsd, agentNames],
+    () => buildTotalInvoiceRows({ booking, lines, additionalLines, itinerary, nprPerUsd, agentNames, margins }),
+    [booking, lines, additionalLines, itinerary, nprPerUsd, agentNames, margins],
   );
   const amountInWords = totalInvoiceAmountInWords(grandTotal, currency);
 

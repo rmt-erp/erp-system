@@ -186,21 +186,34 @@ function PlanCellView({ cell, emptyLabel }: { cell: TransportPlanningCell; empty
   );
 }
 
-/** Lower-case, trimmed and with repeated spaces collapsed, so "Ram  Bahadur " matches "ram bahadur". */
-const norm = (v: string | null | undefined): string => (v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+/**
+ * Lower-case, accents removed, trimmed and with repeated spaces collapsed, so "Ram  Bahadur " matches "ram bahadur"
+ * and "Sâmir" matches "samir".
+ */
+const norm = (v: string | null | undefined): string =>
+  (v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
-/** True when any of the values contains the (already normalised) query. */
-const anyIncludes = (values: (string | null | undefined)[], q: string): boolean =>
-  values.some((v) => norm(v).includes(q));
+/** Letters and digits only — so vehicle numbers match however they are typed: "BA 1 KHA 2345", "ba-1-kha-2345", "ba1kha2345". */
+const compact = (v: string | null | undefined): string => norm(v).replace(/[^\p{L}\p{N}]/gu, "");
+
+/** True when the field contains the (already normalised) word, as typed or ignoring spaces / dashes / dots. */
+function fieldHasWord(field: string | null | undefined, word: string): boolean {
+  if (!field) return false;
+  if (norm(field).includes(word)) return true;
+  const w = compact(word);
+  return w.length > 0 && compact(field).includes(w);
+}
 
 /** Every name shown in a column (road captain / vehicle / vehicle number). */
-const namesOf = (cell: TransportPlanningCell): string[] => cell.items.map((p) => p.name);
+const namesOf = (cell: TransportPlanningCell | null | undefined): string[] => (cell?.items ?? []).map((p) => p.name);
 
 /**
- * The ONE search box of the page: trip code (booking file), QT ref no, agency, road captain, sales team, vehicle and
- * vehicle number.
+ * The ONE search box of the page: trip code (booking file), QT ref no, agency, road captain, sales team, booked
+ * vehicle and vehicle number.
  * Each word typed must be found in at least one of those fields, so "ram kathmandu" finds a booking whose
  * road captain is Ram and whose sales team is someone from Kathmandu, and word order does not matter.
+ * Spaces, dashes and dots are ignored when matching, so a vehicle number is found however it is typed
+ * ("ba1kha2345" finds "BA 1 KHA 2345"), and a whole phrase typed with other spacing still finds a single field.
  */
 function matchesSearch(r: TransportPlanningRow, q: string): boolean {
   if (!q) return true;
@@ -213,7 +226,9 @@ function matchesSearch(r: TransportPlanningRow, q: string): boolean {
     ...namesOf(r.vehicle),
     ...namesOf(r.vehicleNumber),
   ];
-  return q.split(" ").every((word) => anyIncludes(fields, word));
+  if (q.split(" ").every((word) => fields.some((f) => fieldHasWord(f, word)))) return true;
+  const whole = compact(q);
+  return whole.length > 0 && fields.some((f) => compact(f).includes(whole));
 }
 
 /** The booking's detail page, opened on the Itinerary tab and scrolled to (and highlighting) the Transport columns. */

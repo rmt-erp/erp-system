@@ -1,0 +1,101 @@
+'use client';
+
+import { useMemo } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import type { Booking } from '@/lib/api/bookingApi';
+import { serviceApi } from '@/lib/api/serviceApi';
+import { vendorApi } from '@/lib/api/vendorApi';
+import {
+  collectBudgetCandidates,
+  resolveBudgetItem,
+  type BudgetCandidate,
+  type BudgetItem,
+} from '@/lib/booking-budget';
+import { useBookingLatestPricing } from './useBookingLatestPricing';
+
+/**
+ * The booking's cost-breakdown lines, each priced at its BASE price:
+ *   • service lines (guide, permit, activity…) → read from the service module,
+ *   • vendor lines (hotel, supplier…)           → read from the vendor module,
+ *   • transport / flights                       → service module first, then the vendor module.
+ *
+ * Read-only: nothing is saved anywhere. The selling prices of the Cost Breakdown are never used.
+ */
+export function useBookingBudgetItems(booking: Booking | null | undefined) {
+  const pricing = useBookingLatestPricing(booking);
+  const { itinerary, ready, nprPerUsd, paxSize } = pricing;
+
+  const candidates: BudgetCandidate[] = useMemo(
+    () => (ready && itinerary ? collectBudgetCandidates(itinerary.days ?? [], paxSize) : []),
+    [ready, itinerary, paxSize],
+  );
+
+  // Unique ids to fetch, per module.
+  const { serviceIds, vendorIds } = useMemo(() => {
+    const s = new Set<string>();
+    const v = new Set<string>();
+    for (const c of candidates) {
+      if (!c.recordId) continue;
+      if (c.recordKind === 'service' || c.recordKind === 'either') s.add(c.recordId);
+      if (c.recordKind === 'vendor' || c.recordKind === 'either') v.add(c.recordId);
+    }
+    return { serviceIds: [...s], vendorIds: [...v] };
+  }, [candidates]);
+
+  // A record that cannot be loaded (deleted, or the id belongs to the other module) resolves to null — never throws.
+  const serviceQueries = useQueries({
+    queries: serviceIds.map((id) => ({
+      queryKey: ['budget-service', id],
+      queryFn: () => serviceApi.get(id).catch(() => null),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const vendorQueries = useQueries({
+    queries: vendorIds.map((id) => ({
+      queryKey: ['budget-vendor', id],
+      queryFn: () => vendorApi.get(id).catch(() => null),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+
+  const recordsLoading = serviceQueries.some((q) => q.isLoading) || vendorQueries.some((q) => q.isLoading);
+  const recordsKey =
+    serviceQueries.map((q) => q.dataUpdatedAt).join(',') + '|' + vendorQueries.map((q) => q.dataUpdatedAt).join(',');
+
+  const items: BudgetItem[] = useMemo(() => {
+    if (!ready || recordsLoading) return [];
+    const services = new Map<string, any>();
+    serviceIds.forEach((id, i) => services.set(id, serviceQueries[i]?.data ?? null));
+    const vendors = new Map<string, any>();
+    vendorIds.forEach((id, i) => vendors.set(id, vendorQueries[i]?.data ?? null));
+
+    const ctx = {
+      nprPerUsd,
+      paxSize,
+      tourLeaderCount: Math.max(0, Number((itinerary as any)?.tourLeaderCount ?? 0) || 0),
+    };
+    return candidates.map((c) =>
+      resolveBudgetItem(
+        c,
+        { service: c.recordId ? services.get(c.recordId) : null, vendor: c.recordId ? vendors.get(c.recordId) : null },
+        ctx,
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, recordsLoading, candidates, recordsKey, nprPerUsd, paxSize]);
+
+  return {
+    items,
+    isLoading: !ready || recordsLoading,
+    hasDays: pricing.hasDays,
+    /** Day number + title of each itinerary day (for the day-by-day table of the Excel file). */
+    days: ((itinerary?.days ?? []) as any[]).map((d: any, i: number) => ({
+      dayNumber: i + 1,
+      title: String(d?.title ?? d?.dayTitle ?? d?.name ?? ''),
+    })),
+    paxSize,
+    nprPerUsd,
+  };
+}
