@@ -107,6 +107,8 @@ export interface VendorEmailComposeParams {
   section: VendorEmailSection;
   vendorId: string;
   itineraryId?: string;
+  /** Transport only: one vehicle number — the email then covers every transport item (all dates) carrying that number. */
+  vehicleNumber?: string;
   templateId?: string;
 }
 
@@ -181,6 +183,8 @@ export interface SendVendorEmailPayload {
   section: VendorEmailSection;
   vendorId: string;
   itineraryId?: string;
+  /** Transport only: one vehicle number — the email covers every transport item (all dates) carrying that number. */
+  vehicleNumber?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];

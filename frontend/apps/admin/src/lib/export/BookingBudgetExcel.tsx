@@ -4,7 +4,9 @@
 // touches ExcelJS and the browser. The Preliminary and the Final budget are two separate files.
 //
 // Layout (from the company's budget workbook):
-//   header block → day-by-day table → A. Trip expense details → B. Permit & entrance fees → C. Special area permits
+//   [Final only: black "fill as per actuals" banner + blank row] → 6-row header block → column-header row
+//   (DAY · DATE · ITINERARY · CEO/TL/GUIDE · ASST. GUIDE/CLIMBING SHERPA · PORTER · TEAHOUSE · BREAKFAST · LUNCH · DINNER)
+//   → day-by-day rows → A. Trip expense details → B. Permit & entrance fees → C. Special area permits
 //   → Total A+B+C → prepared / payable / printed dates.
 // All amounts are NPR, at base prices. Values are real numbers with live formulas, so the sheet can be edited afterwards.
 
@@ -30,7 +32,11 @@ export interface BudgetExcelModel {
   pax: number;
   header: BudgetHeaderInput;
   departureDate: string;
-  days: { day: number; date: string; itinerary: string; guide: number; porter: number; teahouse: number; meal: number }[];
+  days: {
+    day: number; date: string; itinerary: string;
+    /** CEO / TL / GUIDE, ASST. GUIDE / CLIMBING SHERPA, PORTER, TEAHOUSE, BREAKFAST, LUNCH, DINNER — payable per day. */
+    guide: number; assistant: number; porter: number; teahouse: number; breakfast: number; lunch: number; dinner: number;
+  }[];
   sectionA: BudgetItem[];
   sectionB: BudgetItem[];
   sectionC: BudgetItem[];
@@ -40,6 +46,10 @@ export interface BudgetExcelModel {
 }
 
 const isPorter = (i: BudgetItem) => /porter/i.test(`${i.label} ${i.detail}`);
+const isAssistant = (i: BudgetItem) => /assist|\basst\b|sherpa|climbing/i.test(`${i.label} ${i.detail}`);
+/** Meal extras are named after the meal ("Hotel – Breakfast"); anything that is not breakfast / lunch is put under DINNER. */
+const isBreakfast = (i: BudgetItem) => /breakfast/i.test(`${i.label} ${i.detail}`);
+const isLunch = (i: BudgetItem) => /lunch/i.test(`${i.label} ${i.detail}`);
 
 function addDays(iso: string, n: number): string {
   const d = new Date(iso);
@@ -82,10 +92,13 @@ export function buildBudgetExcelModel(
       day: d.dayNumber,
       date: addDays(booking.departureDate, d.dayNumber - 1),
       itinerary: d.title,
-      guide: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i)),
+      guide: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && !isAssistant(i)),
+      assistant: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && isAssistant(i)),
       porter: perDay(d.dayNumber, (i) => i.category === 'guide' && isPorter(i)),
       teahouse: perDay(d.dayNumber, (i) => i.category === 'hotel'),
-      meal: perDay(d.dayNumber, (i) => i.category === 'meal'),
+      breakfast: perDay(d.dayNumber, (i) => i.category === 'meal' && isBreakfast(i)),
+      lunch: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && isLunch(i)),
+      dinner: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && !isLunch(i)),
     })),
     sectionA: inSection('A'),
     sectionB: inSection('B'),
@@ -155,6 +168,115 @@ export function computeSheet(model: BudgetExcelModel): BudgetSheet {
   return { sections, total };
 }
 
+// ── Header block (shared by the Excel file and the on-page preview) ──────────
+
+/** Width of each of the 10 grid columns (DAY … DINNER) in pixels, measured from the company's sheet. */
+export const GRID_PX = [50, 125, 293, 59, 58, 55, 105, 123, 62, 56];
+export const GRID_COLS = GRID_PX.length;
+
+export const DAY_COLUMNS = [
+  'DAY', 'DATE', 'ITINERARY', 'CEO/ TL/ GUIDE', 'ASST. GUIDE/ CLIMBING SHERPA', 'PORTER', 'TEAHOUSE', 'BREAKFAST', 'LUNCH', 'DINNER',
+];
+
+/** Label boxes are light yellow on the Preliminary budget and golden yellow on the Final; filled-in boxes are grey or white. */
+export const HEADER_FILL = { labelPre: 'FFF2CC', labelFinal: 'FFD966', gray: 'CCCCCC', white: 'FFFFFF', black: '000000' };
+
+export type HeaderTone = 'label' | 'gray' | 'white';
+export interface HeaderCell {
+  /** First / last grid column (1-based, merged when different). */
+  c1: number;
+  c2: number;
+  text: string | number;
+  tone: HeaderTone;
+  align: 'left' | 'center' | 'right';
+  /** Font size in points. */
+  size: number;
+}
+export interface HeaderRow { height: number; cells: HeaderCell[] }
+export interface HeaderLayout {
+  /** Final budget only: the black banner above the header block. */
+  banner: { lead: string; emphasis: string } | null;
+  /** The 6 header rows followed by the column-header row (DAY … DINNER). */
+  rows: HeaderRow[];
+}
+
+const up = (v: string | null | undefined) => (v ?? '').trim().toUpperCase();
+/** A plain whole number is written as a number (so it is a real cell value in the sheet); anything else stays text. */
+const numish = (v: string): string | number => (/^(0|[1-9]\d{0,8})$/.test(v.trim()) ? Number(v.trim()) : v.trim());
+
+export function budgetHeaderLayout(model: BudgetExcelModel): HeaderLayout {
+  const isFinal = model.kind === 'final';
+  const h = model.header;
+  const label = (c1: number, c2: number, text: string, align: HeaderCell['align'] = 'right', size = 10): HeaderCell =>
+    ({ c1, c2, text, tone: 'label', align, size });
+  const box = (c1: number, c2: number, text: string | number, tone: 'gray' | 'white', size = 10): HeaderCell =>
+    ({ c1, c2, text, tone, align: 'center', size });
+
+  const rows: HeaderRow[] = [
+    {
+      height: 26,
+      cells: [
+        label(1, 2, 'BUDGET FOR', 'right', 16), box(3, 3, up(model.agent), 'gray', 11),
+        label(4, 5, 'PAYMENT TERMS', 'center', 11), box(6, 7, up(h.paymentTerms), 'gray', 9),
+        label(8, 8, 'RECEIPT NO', 'center', 11),
+        box(9, 10, isFinal ? numish(h.receiptNo || '0') : numish(h.receiptNo), 'white', isFinal ? 16 : 11),
+      ],
+    },
+    {
+      height: 21,
+      cells: [
+        label(1, 2, 'BOOKING FILE NO/ TRIP CODE', 'right', 9), box(3, 3, model.tripCode, 'white', 12),
+        label(4, 5, 'ROOM REQUIRED'), box(6, 6, numish(h.roomRequired || '0'), 'gray'),
+        label(7, 8, 'BUDGET STATUS'), box(9, 10, model.statusLabel, 'white'),
+      ],
+    },
+    {
+      height: 21,
+      cells: [
+        label(1, 2, 'SUPPLIER AGENCY'), box(3, 3, up(h.supplierAgency), 'gray'),
+        label(4, 5, 'PORTER REQUIRED'), box(6, 6, numish(h.porterRequired || '0'), 'gray'),
+        label(7, 8, 'BUDGET PREPARED BY'), box(9, 10, up(h.preparedBy), 'white'),
+      ],
+    },
+    {
+      height: 24,
+      cells: [
+        label(1, 2, 'NO OF PAX BOOKED (INCLUDING FOREIGN TL)', 'right', 8), box(3, 3, model.pax || '', 'white'),
+        label(4, 5, 'QT REFERENCE NUMBER', 'right', 9), box(6, 6, h.qtNumber.trim(), 'gray'),
+        label(7, 8, 'BUDGET FINALIZED BY'), box(9, 10, up(h.finalizedBy), 'white'),
+      ],
+    },
+    {
+      height: 21,
+      cells: [
+        label(1, 2, 'NAME OF THE TOURLEADER', 'right', 9), box(3, 3, up(h.tourLeader), 'white'),
+        label(4, 7, 'NAME OF THE ASSISTANT GUIDE & PAN NO'), box(8, 10, up(h.assistantGuide) || 'NOT REQUIRED', 'white'),
+      ],
+    },
+    {
+      height: 32,
+      cells: [
+        label(1, 2, 'PAN NO / MOBILE NUMBER', 'right', 9), box(3, 3, h.tourLeaderPan.trim(), 'gray'),
+        label(4, 6, 'CEO/ LEADER/ GUIDE BANKING DETAILS', 'center'), box(7, 10, h.bankDetails.trim(), 'gray', 8),
+      ],
+    },
+    {
+      height: 38,
+      cells: DAY_COLUMNS.map((t, i) => label(i + 1, i + 1, t, 'center', i === 3 || i === 4 ? 8 : 10)),
+    },
+  ];
+
+  return {
+    banner: isFinal
+      ? {
+          lead: 'BELOW SHEET TO BE FILLED AS PER ACTUALS DURING FINAL BILLS PRESENTED BY CEOs/ TOURLEADERS & GUIDES - ',
+          emphasis: 'MUST BE DONE WITHIN THE DUE DATE MENTIONED IN PRELIMINARY BUDGET',
+        }
+      : null,
+    rows,
+  };
+}
+
 export function budgetFileName(model: BudgetExcelModel): string {
   const code = (model.tripCode || 'booking').replace(/[^\w.-]+/g, '_');
   return `${code}_${model.kind === 'final' ? 'Final' : 'Preliminary'}_Budget.xlsx`;
@@ -164,77 +286,100 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(model.statusLabel.slice(0, 31), { views: [{ showGridLines: false }] });
-  ws.columns = [
-    { width: 7 }, { width: 44 }, { width: 14 }, { width: 11 }, { width: 11 },
-    { width: 15 }, { width: 14 }, { width: 10 }, { width: 14 }, { width: 16 },
-  ];
   const isFinal = model.kind === 'final';
-  // Final budget adds two reconciliation columns: Preliminary payable (K) and Difference (L).
-  const LAST = isFinal ? 12 : 10;
-  if (isFinal) { ws.getColumn(11).width = 18; ws.getColumn(12).width = 16; }
-  const thin = { style: 'thin' as const, color: { argb: 'FF94A3B8' } };
+
+  // Columns A…J are the sheet's grid (DAY … DINNER). The A / B / C tables below it need one more column for
+  // "Payable" (K), and the Final budget two more for the reconciliation (L, M).
+  const LAST = isFinal ? 13 : 11;
+  ws.columns = [8, 18, 41, 11, 11, 12, 15, 17, 11, 12, 16, 18, 16].slice(0, LAST).map((width) => ({ width }));
+
+  const thin = { style: 'thin' as const, color: { argb: 'FF000000' } };
   const box = { top: thin, left: thin, bottom: thin, right: thin };
+  const black = { style: 'thin' as const, color: { argb: 'FF000000' } };
+  const blackBox = { top: black, left: black, bottom: black, right: black };
   const money = '#,##0.00';
-  const head = (row: any) => {
-    row.font = { bold: true };
-    row.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-    row.eachCell((c: any) => { c.border = box; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } }; });
-  };
+  const solid = (rgb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: `FF${rgb}` } });
+  const toneFill = (tone: HeaderCell['tone']) =>
+    solid(tone === 'label' ? (isFinal ? HEADER_FILL.labelFinal : HEADER_FILL.labelPre) : tone === 'gray' ? HEADER_FILL.gray : HEADER_FILL.white);
 
   let r = 1;
-  ws.mergeCells(r, 1, r, LAST);
-  const title = ws.getCell(r, 1);
-  title.value = model.statusLabel;
-  title.font = { bold: true, size: 15 };
-  title.alignment = { horizontal: 'center' };
-  r += 2;
 
-  // ── Header block ──
-  const info: [string, string, string, string][] = [
-    ['Budget for', model.agent, 'Trip code', model.tripCode],
-    ['Supplier agency', model.header.supplierAgency, 'Pax', String(model.pax)],
-    ['QT number', model.header.qtNumber, 'Tour leader', model.header.tourLeader],
-    ['Payment terms', model.header.paymentTerms, 'Departure', formatDateForDisplay(model.departureDate)],
-  ];
-  for (const [l1, v1, l2, v2] of info) {
-    ws.mergeCells(r, 3, r, 5); ws.mergeCells(r, 8, r, LAST);
-    ws.getCell(r, 1).value = l1; ws.mergeCells(r, 1, r, 2);
-    ws.getCell(r, 3).value = v1;
-    ws.getCell(r, 6).value = l2; ws.mergeCells(r, 6, r, 7);
-    ws.getCell(r, 8).value = v2;
-    ws.getCell(r, 1).font = { bold: true }; ws.getCell(r, 6).font = { bold: true };
-    for (let c = 1; c <= LAST; c++) ws.getCell(r, c).border = box;
+  // ── Final budget: black banner + one blank row ──
+  const layout = budgetHeaderLayout(model);
+  if (layout.banner) {
+    ws.mergeCells(r, 1, r, GRID_COLS);
+    const b = ws.getCell(r, 1);
+    const white = { name: 'Arial', size: 8, bold: true, color: { argb: 'FFFFFFFF' } };
+    b.value = { richText: [{ text: layout.banner.lead, font: white }, { text: layout.banner.emphasis, font: { ...white, italic: true } }] };
+    b.alignment = { horizontal: 'center', vertical: 'middle' };
+    for (let c = 1; c <= GRID_COLS; c++) ws.getCell(r, c).fill = solid(HEADER_FILL.black);
+    ws.getRow(r).height = 24;
+    r++;
+    ws.getRow(r).height = 22;
     r++;
   }
-  r++;
 
-  // ── Day-by-day ──
-  const dayHead = ws.getRow(r);
-  ['Day', 'Itinerary', 'Date', '', '', 'Guide', 'Porter', '', 'Teahouse', 'Meal'].forEach((v, i) => (dayHead.getCell(i + 1).value = v));
-  ws.mergeCells(r, 3, r, 5); ws.mergeCells(r, 7, r, 8);
-  head(dayHead); r++;
+  // ── Header block + column-header row ──
+  for (const row of layout.rows) {
+    ws.getRow(r).height = row.height;
+    for (const cell of row.cells) {
+      if (cell.c2 > cell.c1) ws.mergeCells(r, cell.c1, r, cell.c2);
+      ws.getCell(r, cell.c1).value = cell.text === '' ? null : cell.text;
+      for (let c = cell.c1; c <= cell.c2; c++) {
+        const x = ws.getCell(r, c);
+        x.border = blackBox;
+        x.fill = toneFill(cell.tone);
+        x.font = { name: 'Arial', size: cell.size, bold: true };
+        x.alignment = { horizontal: cell.align, vertical: 'middle', wrapText: true };
+      }
+    }
+    r++;
+  }
+
+  // ── Day-by-day rows (the grid columns DAY … DINNER) ──
   for (const d of model.days) {
     const row = ws.getRow(r);
-    row.getCell(1).value = d.day; row.getCell(2).value = d.itinerary; row.getCell(3).value = d.date;
-    ws.mergeCells(r, 3, r, 5); ws.mergeCells(r, 7, r, 8);
-    row.getCell(6).value = d.guide || null; row.getCell(7).value = d.porter || null;
-    row.getCell(9).value = d.teahouse || null; row.getCell(10).value = d.meal || null;
-    for (let c = 1; c <= LAST; c++) { row.getCell(c).border = box; if (c >= 6) row.getCell(c).numFmt = money; }
-    row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
+    row.getCell(1).value = d.day; row.getCell(2).value = d.date; row.getCell(3).value = d.itinerary;
+    [d.guide, d.assistant, d.porter, d.teahouse, d.breakfast, d.lunch, d.dinner].forEach((v, i) => {
+      row.getCell(4 + i).value = v || null;
+      row.getCell(4 + i).numFmt = money;
+    });
+    for (let c = 1; c <= GRID_COLS; c++) row.getCell(c).border = box;
+    row.getCell(1).alignment = { horizontal: 'center', vertical: 'top' };
+    row.getCell(2).alignment = { horizontal: 'center', vertical: 'top' };
+    row.getCell(3).alignment = { wrapText: true, vertical: 'top' };
+    for (let c = 4; c <= GRID_COLS; c++) row.getCell(c).alignment = { vertical: 'top' };
     r++;
   }
   r++;
 
   // ── Sections ──
-  const cols = ['S.N', 'Description', 'Quantity', 'Days', 'Rate (NPR)', 'Amount', 'TDS mode', 'TDS %', 'TDS', 'Payable'];
-  if (isFinal) cols.push('Preliminary payable', 'Difference (final − prelim.)');
-  const moneyCols = isFinal ? [5, 6, 9, 10, 11, 12] : [5, 6, 9, 10];
-  const sumCols = isFinal ? ['F', 'I', 'J', 'K', 'L'] : ['F', 'I', 'J'];
+  // Columns: A S.N · B:C Description · D Quantity · E Days · F Rate · G Amount · H TDS mode · I TDS % · J TDS · K Payable
+  //          (Final: L Preliminary payable · M Difference)
+  const head = (rowNo: number) => {
+    const row = ws.getRow(rowNo);
+    for (let c = 1; c <= LAST; c++) {
+      const x = row.getCell(c);
+      x.font = { bold: true };
+      x.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+      x.border = box;
+      x.fill = toneFill('label');
+    }
+  };
+  const cols: [number, string][] = [
+    [1, 'S.N'], [2, 'Description'], [4, 'Quantity'], [5, 'Days'], [6, 'Rate (NPR)'], [7, 'Amount'],
+    [8, 'TDS mode'], [9, 'TDS %'], [10, 'TDS'], [11, 'Payable'],
+  ];
+  if (isFinal) cols.push([12, 'Preliminary payable'], [13, 'Difference (final − prelim.)']);
+  const moneyCols = isFinal ? [6, 7, 10, 11, 12, 13] : [6, 7, 10, 11];
+  const sumCols = isFinal ? ['G', 'J', 'K', 'L', 'M'] : ['G', 'J', 'K'];
   const subtotalCells: string[] = [];
   const section = (heading: string, list: BudgetItem[]) => {
     ws.mergeCells(r, 1, r, LAST);
     const h = ws.getCell(r, 1); h.value = heading; h.font = { bold: true, size: 12 }; r++;
-    const hr = ws.getRow(r); cols.forEach((v, i) => (hr.getCell(i + 1).value = v)); head(hr); r++;
+    const hr = ws.getRow(r); cols.forEach(([c, v]) => (hr.getCell(c).value = v));
+    ws.mergeCells(r, 2, r, 3);
+    head(r); hr.height = 30; r++;
     const first = r;
     if (!list.length) {
       ws.mergeCells(r, 1, r, LAST);
@@ -244,29 +389,36 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     list.forEach((it, idx) => {
       const row = ws.getRow(r);
       const modeLabel = TDS_MODES.find((m) => m.mode === it.tdsMode)?.label ?? '';
+      const desc = itemDescription(it);
+      ws.mergeCells(r, 2, r, 3);
       row.getCell(1).value = idx + 1;
-      row.getCell(2).value = itemDescription(it);
-      row.getCell(3).value = it.quantity; row.getCell(4).value = it.days; row.getCell(5).value = it.rate;
-      row.getCell(6).value = { formula: `C${r}*D${r}*E${r}`, result: it.quantity * it.days * it.rate };
-      row.getCell(7).value = modeLabel; row.getCell(8).value = it.tdsMode === 'none' ? 0 : it.tdsRate;
+      row.getCell(2).value = desc;
+      row.getCell(4).value = it.quantity; row.getCell(5).value = it.days; row.getCell(6).value = it.rate;
+      row.getCell(7).value = { formula: `D${r}*E${r}*F${r}`, result: it.quantity * it.days * it.rate };
+      row.getCell(8).value = modeLabel; row.getCell(9).value = it.tdsMode === 'none' ? 0 : it.tdsRate;
       const amt = computeItem(it);
       // Mirrors computeItem(): "deduct" takes TDS out of the amount; "add on top" grosses the amount up.
       if (it.tdsMode === 'deduct') {
-        row.getCell(9).value = { formula: `ROUND(F${r}*H${r}/100,2)`, result: amt.tds };
-        row.getCell(10).value = { formula: `F${r}-I${r}`, result: amt.payable };
+        row.getCell(10).value = { formula: `ROUND(G${r}*I${r}/100,2)`, result: amt.tds };
+        row.getCell(11).value = { formula: `G${r}-J${r}`, result: amt.payable };
       } else if (it.tdsMode === 'add_on') {
-        row.getCell(9).value = { formula: `ROUND(F${r}/(1-H${r}/100)-F${r},2)`, result: amt.tds };
-        row.getCell(10).value = { formula: `F${r}`, result: amt.payable };
+        row.getCell(10).value = { formula: `ROUND(G${r}/(1-I${r}/100)-G${r},2)`, result: amt.tds };
+        row.getCell(11).value = { formula: `G${r}`, result: amt.payable };
       } else {
-        row.getCell(9).value = 0; row.getCell(10).value = { formula: `F${r}`, result: amt.payable };
+        row.getCell(10).value = 0; row.getCell(11).value = { formula: `G${r}`, result: amt.payable };
       }
       if (isFinal) {
-        row.getCell(11).value = model.prelim[it.key] ?? 0;
-        row.getCell(12).value = { formula: `J${r}-K${r}`, result: amt.payable - (model.prelim[it.key] ?? 0) };
+        row.getCell(12).value = model.prelim[it.key] ?? 0;
+        row.getCell(13).value = { formula: `K${r}-L${r}`, result: amt.payable - (model.prelim[it.key] ?? 0) };
       }
       for (let c = 1; c <= LAST; c++) row.getCell(c).border = box;
       for (const c of moneyCols) row.getCell(c).numFmt = money;
+      row.getCell(1).alignment = { horizontal: 'center', vertical: 'top' };
       row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
+      row.getCell(8).alignment = { wrapText: true, vertical: 'top' };
+      for (const c of [4, 5, 6, 7, 9, 10, 11, 12, 13]) row.getCell(c).alignment = { vertical: 'top' };
+      // Merged cells are not auto-fitted, so give long descriptions the height they need (≈ 68 characters per line).
+      row.height = Math.max(15, Math.ceil(desc.length / 68) * 15);
       r++;
     });
     const last = r - 1;
@@ -275,7 +427,7 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     const has = list.length > 0;
     for (const col of sumCols) sub.getCell(col.charCodeAt(0) - 64).value = has ? { formula: `SUM(${col}${first}:${col}${last})` } : 0;
     sub.font = { bold: true };
-    for (let c = 1; c <= LAST; c++) sub.getCell(c).border = box;
+    for (let c = 1; c <= LAST; c++) { sub.getCell(c).border = box; sub.getCell(c).fill = solid(HEADER_FILL.gray); }
     for (const c of moneyCols) sub.getCell(c).numFmt = money;
     subtotalCells.push(String(r));
     r += 2;
@@ -291,7 +443,7 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     tot.getCell(col.charCodeAt(0) - 64).value = { formula: subtotalCells.map((s) => `${col}${s}`).join('+') };
   }
   tot.font = { bold: true, size: 12 };
-  for (let c = 1; c <= LAST; c++) { tot.getCell(c).border = box; tot.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } }; }
+  for (let c = 1; c <= LAST; c++) { tot.getCell(c).border = box; tot.getCell(c).fill = toneFill('label'); }
   for (const c of moneyCols) tot.getCell(c).numFmt = money;
   const totalRow = r;
   r += 2;
@@ -301,14 +453,14 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     ws.mergeCells(r, 1, r, LAST);
     const rh = ws.getCell(r, 1); rh.value = 'Reconciliation'; rh.font = { bold: true, size: 12 }; r++;
     const lines: [string, string][] = [
-      ['Preliminary budget (payable)', `K${totalRow}`],
-      ['Final budget (payable)', `J${totalRow}`],
-      ['Difference (final − preliminary)', `J${totalRow}-K${totalRow}`],
+      ['Preliminary budget (payable)', `L${totalRow}`],
+      ['Final budget (payable)', `K${totalRow}`],
+      ['Difference (final − preliminary)', `K${totalRow}-L${totalRow}`],
     ];
     for (const [label, f] of lines) {
-      ws.mergeCells(r, 2, r, 5);
-      ws.getCell(r, 2).value = label; ws.getCell(r, 6).value = { formula: f }; ws.getCell(r, 6).numFmt = money;
-      for (let c = 2; c <= 6; c++) ws.getCell(r, c).border = box;
+      ws.mergeCells(r, 2, r, 6);
+      ws.getCell(r, 2).value = label; ws.getCell(r, 7).value = { formula: f }; ws.getCell(r, 7).numFmt = money;
+      for (let c = 2; c <= 7; c++) ws.getCell(r, c).border = box;
       ws.getCell(r, 2).font = { bold: true };
       r++;
     }
@@ -319,6 +471,9 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   ws.getCell(r, 2).value = 'Payable on'; ws.getCell(r, 3).value = ''; r++;
   ws.getCell(r, 2).value = 'Printed on'; ws.getCell(r, 3).value = formatDateForDisplay(new Date());
   for (let k = r - 2; k <= r; k++) ws.getCell(k, 2).font = { bold: true };
+
+  // One typeface for the whole sheet (the company's sheet is Arial); sizes / bold set above are kept.
+  ws.eachRow((row: any) => row.eachCell({ includeEmpty: false }, (c: any) => { c.font = { size: 10, ...(c.font ?? {}), name: 'Arial' }; }));
 
   ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
