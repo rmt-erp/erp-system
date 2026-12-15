@@ -60,6 +60,7 @@ import {
   leftoverPlaceholders,
   mergeVendorBody,
   mergeVendorSubject,
+  ensureBookingNoInSubject,
   nightExtensionText,
   roomCodeOf,
   styleBareTables,
@@ -824,7 +825,14 @@ export class BookingVendorEmailService {
     // subject is, the sender can edit it in the dialog and the edited text is what goes out (see send()).
     // Transport emails always carry their own subject ("Preliminary / Amendment / Final Booking - (…)") instead of the thread's first one.
     const keepOwnSubject = (q.section === 'stay' && q.kind === VendorEmailKind.AMENDMENT) || q.section === 'transport';
-    const subject = thread && !keepOwnSubject ? withRe(thread.first.subject) : mergeVendorSubject(subjectSrc, fields);
+    const mergedOwnSubject = mergeVendorSubject(subjectSrc, fields);
+    const subject =
+      thread && !keepOwnSubject
+        ? withRe(thread.first.subject)
+        : // Transport: the booking number (as in the modal title) always follows the file name, even when a saved template's subject does not carry it.
+          q.section === 'transport'
+          ? ensureBookingNoInSubject(mergedOwnSubject, fields.bookingFileName, fields.bookingNumber)
+          : mergedOwnSubject;
 
     return {
       kind: q.kind,

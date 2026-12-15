@@ -85,6 +85,7 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{roadCaptains}}',
   '{{qtNoLine}}',
   '{{qtNoSubject}}',
+  '{{bookingNoSubject}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -308,7 +309,7 @@ const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY],
   name: 'Preliminary booking – transport (standard)',
-  subject: 'Preliminary Booking - ({{bookingFileName}}{{qtNoSubject}})',
+  subject: 'Preliminary Booking - ({{bookingFileName}}{{bookingNoSubject}})',
   bodyHtml: `<p>Dear Sir/ Madam</p>
 <p>We would like to request you to reserve and confirm transport and services for our clients as per details given below:</p>
 {{qtNoLine}}<p>
@@ -324,7 +325,7 @@ const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
 const TRANSPORT_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT],
   name: 'Amendment – transport (standard)',
-  subject: 'Amendment Booking - ({{bookingFileName}}{{qtNoSubject}})',
+  subject: 'Amendment Booking - ({{bookingFileName}}{{bookingNoSubject}})',
   // The amendment text has no "Services type" line, so the service blocks go right under the services table.
   bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT].bodyHtml.replace(
     '{{servicesTable}}\n',
@@ -338,7 +339,7 @@ const TRANSPORT_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
 const TRANSPORT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL],
   name: 'Final booking + voucher – transport (standard)',
-  subject: 'Final Booking - ({{bookingFileName}}{{qtNoSubject}})',
+  subject: 'Final Booking - ({{bookingFileName}}{{bookingNoSubject}})',
   // "Services type" and the "Service Required Date" (arrival / departure) block are replaced by the day-by-day service blocks.
   bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].bodyHtml
     .replace('as per our previous conversation.</p>\n', 'as per our previous conversation.</p>\n{{qtNoLine}}')
@@ -480,6 +481,8 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     postNightLine: '',
     qtNoLine: '',
     // " / QT No: <ref>" for the subject line — nothing when the booking has no quotation.
+    // " / <booking number>" for the subject line — nothing when the booking number is the file name itself.
+    bookingNoSubject: f.bookingNumber && f.bookingNumber !== f.bookingFileName ? ` / ${f.bookingNumber}` : '',
     qtNoSubject: f.qtRefNo ? ` / QT No: ${f.qtRefNo}` : '',
     senderSignature: '',
     flightSectors: f.flightSectors,
@@ -493,6 +496,21 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     roadCaptains: f.roadCaptains,
   };
   return subject.replace(PLACEHOLDER_RE, (m, k) => (k in plain ? plain[k] : m)).replace(/\s{2,}/g, ' ').trim();
+}
+
+/**
+ * Transport emails: makes sure the booking's number (the one the "Email vendor" window shows in its title, e.g.
+ * "027QT0070") sits right after the file name in the subject — "File name / 027QT0070" — whatever template (built-in or
+ * saved) the subject came from. Skipped when the subject already shows it, or when it IS the file name. When the file name
+ * is not in the subject, the number is added at its end.
+ */
+export function ensureBookingNoInSubject(subject: string, fileName: string, bookingNumber: string): string {
+  const name = (fileName ?? '').trim();
+  const no = (bookingNumber ?? '').trim();
+  if (!no || no === name || subject.includes(no)) return subject;
+  const at = name ? subject.indexOf(name) : -1;
+  if (at >= 0) return subject.slice(0, at + name.length) + ` / ${no}` + subject.slice(at + name.length);
+  return `${subject.trim()} / ${no}`;
 }
 
 /** Body: values are escaped, the services table is inserted as HTML. */
@@ -535,6 +553,7 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     preNightLine: f.preNightDates ? `Pre-night: ${escapeHtml(f.preNightDates)}<br/>` : '',
     postNightLine: f.postNightDates ? `<br/>Post-night: ${escapeHtml(f.postNightDates)}` : '',
     // Own paragraph "QT No: <ref>" — dropped when the booking has no quotation.
+    bookingNoSubject: f.bookingNumber && f.bookingNumber !== f.bookingFileName ? ` / ${escapeHtml(f.bookingNumber)}` : '',
     qtNoSubject: f.qtRefNo ? ` / QT No: ${escapeHtml(f.qtRefNo)}` : '',
     qtNoLine: f.qtRefNo ? `<p>QT No: ${escapeHtml(f.qtRefNo)}</p>\n` : '',
     senderSignature: f.senderSignatureHtml,
