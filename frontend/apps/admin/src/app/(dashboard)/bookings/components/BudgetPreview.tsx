@@ -22,7 +22,8 @@ export function BudgetPreview({
   model, onBack, onDownload, downloading,
 }: {
   model: BudgetExcelModel;
-  onBack: () => void;
+  /** Omitted for a view-only user: there is no editor to go back to. */
+  onBack?: () => void;
   onDownload: () => void;
   downloading: boolean;
 }) {
@@ -53,12 +54,14 @@ export function BudgetPreview({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button" onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to editing
-        </button>
+        {onBack ? (
+          <button
+            type="button" onClick={onBack}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to editing
+          </button>
+        ) : <span />}
         <div className="flex items-center gap-3">
           <span className="text-[11px] text-slate-500">Preview of the Excel file — {model.statusLabel}</span>
           <button
