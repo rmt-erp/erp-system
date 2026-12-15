@@ -421,6 +421,17 @@ function fmtMoneyRounded(n: number, currency: string): string {
   return `${currency} ${Math.ceil(Number(n) || 0).toLocaleString()}`;
 }
 
+/**
+ * Land-package rows ("01 Paying Pax Group … per person"): the Pricing sheet's
+ * green "Total" row shows `Math.round(total)` (e.g. "$264"), and the PDF must
+ * print exactly that number — so this rounds to the nearest dollar like the
+ * sheet, instead of fmtMoneyRounded's round-up (which would show $265 for a
+ * sheet total of $264.4).
+ */
+function fmtMoneyWhole(n: number, currency: string): string {
+  return `${currency} ${Math.round(Number(n) || 0).toLocaleString()}`;
+}
+
 function fmtValidityDate(d: string | null | undefined): string {
   if (!d) return '';
   const dt = new Date(d);
@@ -3544,10 +3555,13 @@ export class ItineraryPdfService {
 
     // Rendered as the same table style as the Trip Overview / Accommodation
     // (table.chn-table — see bodyStyles()): GROUP SIZE | PRICE PER PERSON.
+    // PRICE PER PERSON = the Pricing sheet's green "Total" row for that pax column
+    // (see buildLandPackageQuotes) — the same number on the Descriptive and Client
+    // itineraries, for itineraries and for bookings.
     const landRows = quotes.paxList
       .map(
         (n, i) =>
-          `<tr><td>${String(n).padStart(2, '0')} Paying Pax Group</td><td>${fmtMoneyRounded(quotes.landPerPax[i], 'USD')} per person</td></tr>`,
+          `<tr><td>${String(n).padStart(2, '0')} Paying Pax Group</td><td>${fmtMoneyWhole(quotes.landPerPax[i], 'USD')} per person</td></tr>`,
       )
       .join('');
 

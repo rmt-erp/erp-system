@@ -197,6 +197,8 @@ export function resolveBookingWorkingDays(booking: BookingDaysInput, fallbackDay
 }
 
 export interface PricingMetaSource {
+  hasGitFitPricing?: boolean | null;
+  gitFitType?: 'git' | 'fit' | 'nett' | string | null;
   selectedAgentIds?: string[] | null;
   hasTourLeader?: boolean | null;
   tourLeaderCount?: number | null;
@@ -205,6 +207,8 @@ export interface PricingMetaSource {
 }
 
 export interface CombinedPricingMeta {
+  /** Explicit GIT/FIT/NETT override of the source itinerary(ies). Only present when one is set (otherwise the >6-pax rule applies). */
+  gitFitType?: string;
   selectedAgentIds: string[];
   hasTourLeader: boolean;
   tourLeaderCount: number;
@@ -224,7 +228,16 @@ export function combinePricingMeta(sources: PricingMetaSource[]): CombinedPricin
     for (const id of asArray(s.selectedAgentIds)) agentIds.add(id);
   }
   const hasTourLeader = sources.some((s) => !!s.hasTourLeader);
+  // Same rule as the frontend's combineItinerariesForBooking: a single source is handed back untouched (its own
+  // gitFitType); several sources take the first one that has GIT/FIT pricing switched on, else none.
+  const gitFitType: string | null =
+    sources.length === 1
+      ? (sources[0].gitFitType ?? null)
+      : sources.some((s) => !!s.hasGitFitPricing)
+        ? (sources.find((s) => !!s.hasGitFitPricing)?.gitFitType ?? null)
+        : null;
   return {
+    ...(gitFitType ? { gitFitType } : {}),
     selectedAgentIds: Array.from(agentIds),
     hasTourLeader,
     tourLeaderCount: hasTourLeader ? count : 0,

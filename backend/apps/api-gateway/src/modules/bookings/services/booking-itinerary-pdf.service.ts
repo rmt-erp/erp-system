@@ -147,6 +147,9 @@ export class BookingItineraryPdfService {
       createdAt: booking.createdAt,
       days,
       // Pricing extras — from the source itineraries (see combinePricingMeta).
+      // gitFitType: the explicit GIT/FIT/NETT override the Cost Breakdown's pricing sheet prices with, so the
+      // "Quotes for Land Package" figures match that sheet's green Total row.
+      gitFitType: meta.gitFitType,
       selectedAgentIds: meta.selectedAgentIds,
       hasTourLeader: meta.hasTourLeader,
       tourLeaderCount: meta.tourLeaderCount,
