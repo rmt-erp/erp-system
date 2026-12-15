@@ -15,6 +15,8 @@
 
 import { pickVehiclesForPax } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 import type { VehicleRate } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { isPorterGuideSelection } from '@/app/(dashboard)/bookings/components/booking-confirm-readiness';
+import type { Booking } from '@/lib/api/bookingApi';
 
 export type BudgetKind = 'preliminary' | 'final';
 
@@ -477,6 +479,8 @@ export interface BudgetHeaderFields {
   tourLeaderPan: string;
   /** "CEO/ LEADER/ GUIDE BANKING DETAILS". */
   bankDetails: string;
+  /** The CEO / leader / guide picked from the list (its name also starts the banking-details box). */
+  ceoLeader: string;
 }
 
 /**
@@ -502,8 +506,42 @@ export interface SavedBudget {
 export const EMPTY_HEADER: BudgetHeaderFields = {
   supplierAgency: '', qtNumber: '', tourLeader: '', paymentTerms: '',
   roomRequired: '', porterRequired: '', receiptNo: '', preparedBy: '', finalizedBy: '',
-  assistantGuide: '', tourLeaderPan: '', bankDetails: '',
+  assistantGuide: '', tourLeaderPan: '', bankDetails: '', ceoLeader: '',
 };
+
+// ── Header values taken from the booking ─────────────────────────────────────
+
+const toCount = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
+
+/**
+ * "ROOM REQUIRED": the booking's total rooms — the rooms its travellers are in (Edit / Amend → Room sharing).
+ * A block booking that has no room sharing yet uses the rooms it holds (single + double/twin + tour leader).
+ */
+export function countBookingRooms(
+  booking: Pick<Booking, 'roomAssignments' | 'blockSingleRooms' | 'blockDoubleTwinRooms' | 'blockTourLeaderRooms'>,
+): number {
+  const assigned = Array.isArray(booking.roomAssignments) ? booking.roomAssignments.length : 0;
+  if (assigned > 0) return assigned;
+  return toCount(booking.blockSingleRooms) + toCount(booking.blockDoubleTwinRooms) + toCount(booking.blockTourLeaderRooms);
+}
+
+/**
+ * "PORTER REQUIRED": the booking's total porters. Porters are stored as guide selections (same rule as the Guide
+ * Planning sheet). The same porter kept over several days is still one person, so this is the most porters needed on
+ * any one day (a line with a quantity counts that many).
+ */
+export function countBudgetPorters(days: any[] | null | undefined): number {
+  let most = 0;
+  for (const day of days ?? []) {
+    let n = 0;
+    for (const g of (day?.guideSelections ?? []) as any[]) {
+      if (!g || !isPorterGuideSelection(g)) continue;
+      n += Math.max(1, Math.floor(Number(g?._guideQty) || 1));
+    }
+    most = Math.max(most, n);
+  }
+  return most;
+}
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -530,6 +568,7 @@ export function normaliseSavedBudget(raw: unknown): SavedBudget {
       assistantGuide: String(header.assistantGuide ?? ''),
       tourLeaderPan: String(header.tourLeaderPan ?? ''),
       bankDetails: String(header.bankDetails ?? ''),
+      ceoLeader: String(header.ceoLeader ?? ''),
     },
     catTds: isObj(r.catTds) ? (r.catTds as SavedBudget['catTds']) : {},
     removed: strings(r.removed),

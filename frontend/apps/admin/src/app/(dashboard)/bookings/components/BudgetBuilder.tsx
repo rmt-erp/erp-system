@@ -5,9 +5,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, PlusCircle, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { bookingBudgetApi, type BookingBudgets } from '@/lib/api/bookingBudgetApi';
+import { extraSalesApi } from '@/lib/api/extraSalesApi';
 import {
   BUDGET_CATEGORIES, BUDGET_SECTIONS, TDS_MODES, DEFAULT_TDS_RATE, EMPTY_HEADER,
-  budgetSectionOfItem, categoryLabel, computeItem, computeTotals, defaultTdsFor, fmtNpr,
+  budgetSectionOfItem, categoryLabel, computeItem, computeTotals, countBookingRooms, defaultTdsFor, fmtNpr,
   normaliseSavedBudget, resolveSavedItems,
   type BudgetCategory, type BudgetItem, type BudgetSection, type SavedBudget, type TdsMode,
 } from '@/lib/booking-budget';
@@ -16,6 +17,8 @@ import { BudgetPreview } from './BudgetPreview';
 import { buildBudgetExcelModel, downloadBudgetExcel, type BudgetHeaderInput } from '@/lib/export/BookingBudgetExcel';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
+import { useIsAdmin } from '@/hooks/use-is-admin';
+import { useAuthStore } from '@/store/auth.store';
 
 const field =
   'w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:bg-slate-50 disabled:text-slate-400';
@@ -29,6 +32,54 @@ const SOURCE_STYLE: Record<BudgetItem['baseSource'], string> = {
 const SOURCE_LABEL: Record<BudgetItem['baseSource'], string> = {
   service: 'Service base', vendor: 'Vendor base', manual: 'Manual', missing: 'Enter price',
 };
+
+const uniqueNames = (list: (string | null | undefined)[]) => [
+  ...new Map(list.map((n) => (n ?? '').trim()).filter(Boolean).map((n) => [n.toLowerCase(), n])).values(),
+];
+
+/**
+ * Keeps the CEO / leader's name at the start of the banking-details box: it fills an empty box, or swaps the old name
+ * for the new one. Anything else the user typed in the box is left alone.
+ */
+function withLeaderInBank(bank: string, oldName: string, newName: string): string {
+  const b = bank.trim();
+  const o = oldName.trim();
+  const n = newName.trim();
+  if (!b || (o && b === o)) return n;
+  if (o && b.startsWith(o)) return n ? `${n}${b.slice(o.length)}` : b.slice(o.length).replace(/^[\s,–-]+/, '');
+  return b;
+}
+
+/** A drop-down of people: the ones on this booking first, then everyone else in the list. */
+function PersonSelect({
+  value, onChange, onBooking, others, placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onBooking: string[];
+  others: string[];
+  placeholder: string;
+}) {
+  const rest = others.filter((n) => !onBooking.some((b) => b.toLowerCase() === n.toLowerCase()));
+  // A value saved earlier (or typed before this list existed) must stay visible even when it is not in the list.
+  const known = !value || onBooking.includes(value) || rest.includes(value);
+  return (
+    <select className={field} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{placeholder}</option>
+      {!known && <option value={value}>{value}</option>}
+      {onBooking.length > 0 && (
+        <optgroup label="On this booking">
+          {onBooking.map((n) => <option key={`b:${n}`} value={n}>{n}</option>)}
+        </optgroup>
+      )}
+      {rest.length > 0 && (
+        <optgroup label="All tour leaders">
+          {rest.map((n) => <option key={`a:${n}`} value={n}>{n}</option>)}
+        </optgroup>
+      )}
+    </select>
+  );
+}
 
 type BudgetData = Omit<SavedBudget, 'savedAt' | 'savedBy'>;
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
@@ -55,9 +106,14 @@ function loadLocal(bookingId: string, kind: string): unknown | null {
  * downloads it.
  */
 export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'preliminary' | 'final' }) {
-  const { items: source, isLoading, hasDays, paxSize, days } = useBookingBudgetItems(booking);
+  const { items: source, isLoading, hasDays, paxSize, days, porterCount } = useBookingBudgetItems(booking);
   const { toast } = useToast();
   const { user } = useAuth();
+  // Only Super Admin / Admin may edit the budget (add / remove items, TDS, header boxes, save). Everyone else gets the
+  // preview only (and can download the Excel from it). `authReady` avoids showing the preview to an admin for a moment
+  // while the signed-in user is still loading.
+  const canEdit = useIsAdmin();
+  const authReady = useAuthStore((s) => s._hasHydrated);
   /** "Budget prepared by" falls back to the signed-in user while the box is empty (nothing is saved for it). */
   const userName = `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim();
   const qc = useQueryClient();
@@ -71,6 +127,33 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+
+  // ── Tour leaders: everyone assigned on this booking, and every tour leader / CEO in Inventory ──
+  // Both are only help for the drop-downs: when they cannot be loaded the budget works as before.
+  const leadersQ = useQuery({
+    queryKey: ['budget-tour-leaders'],
+    queryFn: () => extraSalesApi.formLookups(),
+    staleTime: 5 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const bookingPeopleQ = useQuery({
+    queryKey: ['budget-booking-people', booking.id],
+    queryFn: () => extraSalesApi.bookingDetail(booking.id),
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const allLeaders = useMemo(() => uniqueNames(leadersQ.data?.tourLeaders ?? []), [leadersQ.data]);
+  const bookingLeaders = useMemo(
+    () => uniqueNames([...(bookingPeopleQ.data?.tourLeaderNames ?? []), bookingPeopleQ.data?.tourLeaderName]),
+    [bookingPeopleQ.data],
+  );
+  /** For the CEO / leader / guide box: the leaders first, then any other guide assigned on the booking. */
+  const bookingPeople = useMemo(
+    () => uniqueNames([...bookingLeaders, ...(bookingPeopleQ.data?.guideNames ?? [])]),
+    [bookingLeaders, bookingPeopleQ.data],
+  );
 
   const [hydrated, setHydrated] = useState(false);
   const [header, setHeader] = useState<BudgetHeaderInput>(EMPTY_HEADER);
@@ -89,6 +172,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const lastSaved = useRef('');                                           // snapshot the server has
   const pending = useRef<{ snapshot: string; data: BudgetData } | null>(null);
   const chain = useRef<Promise<unknown>>(Promise.resolve());              // keeps saves in order
+  const touched = useRef<Set<string>>(new Set());                          // header boxes the user has edited by hand
 
   // Load once the server answered: the booking's saved budget, else (one time) the old browser-only copy.
   useEffect(() => {
@@ -112,6 +196,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const snapshot = useMemo(() => JSON.stringify(data), [data]);
 
   const persist = (snap: string, d: BudgetData) => {
+    if (!canEdit) return;
     chain.current = chain.current.then(async () => {
       if (snap === lastSaved.current) return;
       setSaveState('saving');
@@ -135,7 +220,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   // Save a moment after the last change.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !canEdit) return;
     if (snapshot === lastSaved.current) {
       pending.current = null;
       setSaveState((s) => (s === 'dirty' ? 'saved' : s));
@@ -146,7 +231,58 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     const t = setTimeout(() => persist(snapshot, data), 800);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshot, hydrated]);
+  }, [snapshot, hydrated, canEdit]);
+
+  // ── Header boxes taken from the booking ──
+  // Supplier agency ← booking agency · QT reference ← booking QT · Room required ← booking total rooms ·
+  // Porter required ← booking total porters · Tour leader / CEO ← the booking's tour leader.
+  const bookingDefaults = useMemo(() => {
+    const d: Partial<Record<keyof BudgetHeaderInput, string>> = {};
+    const agency = (booking.agentName ?? '').trim();
+    if (agency) d.supplierAgency = agency;
+    const qt = (booking.bookingNumber ?? '').trim();
+    if (qt) d.qtNumber = qt;
+    const rooms = countBookingRooms(booking);
+    if (rooms > 0) d.roomRequired = String(rooms);
+    if (!isLoading && porterCount > 0) d.porterRequired = String(porterCount);
+    if (bookingLeaders[0]) {
+      d.tourLeader = bookingLeaders[0];
+      d.ceoLeader = bookingLeaders[0];
+    }
+    return d;
+  }, [booking, isLoading, porterCount, bookingLeaders]);
+
+  // Fills a box only while it is empty and the user has not typed in it, so a saved or hand-typed value is never replaced.
+  useEffect(() => {
+    if (!hydrated) return;
+    const next = { ...header };
+    let changed = false;
+    for (const k of Object.keys(bookingDefaults) as (keyof BudgetHeaderInput)[]) {
+      const v = bookingDefaults[k];
+      if (!v || touched.current.has(k) || header[k].trim()) continue;
+      next[k] = v;
+      changed = true;
+    }
+    if (!changed) return;
+    if (next.ceoLeader !== header.ceoLeader && !touched.current.has('bankDetails')) {
+      next.bankDetails = withLeaderInBank(next.bankDetails, header.ceoLeader, next.ceoLeader);
+    }
+    // Filling the boxes is not a change to save: when nothing else is waiting, the server's copy counts as up to date
+    // (the boxes are filled again the same way next time), so just opening a budget never saves it.
+    if (snapshot === lastSaved.current) lastSaved.current = JSON.stringify({ ...data, header: next });
+    setHeader(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, bookingDefaults]);
+
+  const setField = (k: keyof BudgetHeaderInput, v: string) => {
+    touched.current.add(k);
+    setHeader((h) => ({ ...h, [k]: v }));
+  };
+  const pickCeo = (name: string) => {
+    touched.current.add('ceoLeader');
+    touched.current.add('bankDetails');
+    setHeader((h) => ({ ...h, ceoLeader: name, bankDetails: withLeaderInBank(h.bankDetails, h.ceoLeader, name) }));
+  };
 
   // Leaving the page with an unsaved change: send it now, and warn on a tab close / refresh.
   useEffect(() => {
@@ -251,7 +387,12 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     setCustom(prelimSaved.custom);
     setCatTds(prelimSaved.catTds);
     setRemoved([]);
-    setHeader((h) => (Object.values(h).some(Boolean) ? h : prelimSaved.header));
+    // The boxes filled from the booking are already there, so take the preliminary budget's value for every box still empty.
+    setHeader((h) => {
+      const merged = { ...prelimSaved.header };
+      for (const k of Object.keys(h) as (keyof BudgetHeaderInput)[]) if (h[k].trim()) merged[k] = h[k];
+      return merged;
+    });
   };
   const patch = (key: string, p: Partial<BudgetItem>) => {
     if (key.startsWith('custom:')) setCustom((cur) => cur.map((c) => (c.key === key ? { ...c, ...p } : c)));
@@ -282,10 +423,12 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       { ...header, preparedBy: header.preparedBy.trim() || userName },
       baselineItems, removedItems,
     );
+  /** Everyone but Super Admin / Admin only ever sees the preview. */
+  const effectiveView = canEdit ? view : 'preview';
   const previewModel = useMemo(
-    () => (view === 'preview' ? excelModel() : null),
+    () => (effectiveView === 'preview' ? excelModel() : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems],
+    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems],
   );
 
   async function handleExport() {
@@ -317,6 +460,9 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     return <span className="text-slate-400">Saved on the booking automatically as you work</span>;
   })();
 
+  if (!authReady) {
+    return <div className="p-10 text-sm text-slate-500">Loading…</div>;
+  }
   if (savedQ.isError) {
     return (
       <div className="space-y-3 p-10 text-sm text-slate-600">
@@ -439,14 +585,25 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   const kindLabel = kind === 'final' ? 'Final budget' : 'Preliminary budget';
 
-  if (view === 'preview' && previewModel) {
+  if (!canEdit && budgetItems.length === 0) {
+    return (
+      <div className="mx-auto max-w-[1500px] space-y-2 p-10 text-sm text-slate-500">
+        <h1 className="text-lg font-semibold text-slate-900">{kindLabel}</h1>
+        <p>No {kindLabel.toLowerCase()} has been prepared for this booking yet. Only an Admin or Super Admin can prepare it.</p>
+      </div>
+    );
+  }
+
+  if (effectiveView === 'preview' && previewModel) {
     return (
       <div className="mx-auto max-w-[1500px] space-y-3 p-4 md:p-6">
         <div>
           <h1 className="text-lg font-semibold text-slate-900">{kindLabel} — preview</h1>
-          <p className="text-[11px]">{saveBadge}</p>
+          <p className="text-[11px]">
+            {canEdit ? saveBadge : <span className="text-slate-500">View only — only an Admin or Super Admin can edit this budget.</span>}
+          </p>
         </div>
-        <BudgetPreview model={previewModel} onBack={() => setView('build')} onDownload={handleExport} downloading={exporting} />
+        <BudgetPreview model={previewModel} onBack={canEdit ? () => setView('build') : undefined} onDownload={handleExport} downloading={exporting} />
       </div>
     );
   }
@@ -508,14 +665,29 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           ['tourLeader', 'Name of the tour leader', ''],
           ['tourLeaderPan', 'PAN no / mobile number', ''],
           ['assistantGuide', 'Assistant guide & PAN no', 'NOT REQUIRED'],
+          ['ceoLeader', 'CEO / leader / guide', ''],
           ['bankDetails', 'CEO / leader / guide banking details', ''],
         ] as const).map(([k, label, hint]) => (
           <label key={k} className={`space-y-1 text-[11px] font-medium text-slate-500 ${k === 'bankDetails' ? 'sm:col-span-2' : ''}`}>
             {label}
-            <input
-              className={field} value={header[k]} placeholder={hint}
-              onChange={(e) => setHeader((h) => ({ ...h, [k]: e.target.value }))}
-            />
+            {k === 'tourLeader' ? (
+              <PersonSelect
+                value={header.tourLeader} onChange={(v) => setField('tourLeader', v)}
+                onBooking={bookingLeaders} others={allLeaders}
+                placeholder={leadersQ.isLoading || bookingPeopleQ.isLoading ? 'Loading tour leaders…' : '— Select tour leader —'}
+              />
+            ) : k === 'ceoLeader' ? (
+              <PersonSelect
+                value={header.ceoLeader} onChange={pickCeo}
+                onBooking={bookingPeople} others={allLeaders}
+                placeholder={leadersQ.isLoading || bookingPeopleQ.isLoading ? 'Loading tour leaders…' : '— Select CEO / leader —'}
+              />
+            ) : (
+              <input
+                className={field} value={header[k]} placeholder={hint}
+                onChange={(e) => setField(k, e.target.value)}
+              />
+            )}
           </label>
         ))}
       </div>

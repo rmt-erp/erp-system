@@ -7,6 +7,7 @@ import { serviceApi } from '@/lib/api/serviceApi';
 import { vendorApi } from '@/lib/api/vendorApi';
 import {
   collectBudgetCandidates,
+  countBudgetPorters,
   resolveBudgetItem,
   type BudgetCandidate,
   type BudgetItem,
@@ -97,5 +98,7 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     })),
     paxSize,
     nprPerUsd,
+    /** Total porters on the booking's itinerary (for the "Porter required" box). */
+    porterCount: countBudgetPorters((itinerary?.days ?? []) as any[]),
   };
 }
