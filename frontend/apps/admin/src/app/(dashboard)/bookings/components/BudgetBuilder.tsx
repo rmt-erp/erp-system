@@ -15,6 +15,7 @@ import { useBookingBudgetItems } from './useBookingBudgetItems';
 import { BudgetPreview } from './BudgetPreview';
 import { buildBudgetExcelModel, downloadBudgetExcel, type BudgetHeaderInput } from '@/lib/export/BookingBudgetExcel';
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/hooks/use-auth';
 
 const field =
   'w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:bg-slate-50 disabled:text-slate-400';
@@ -56,6 +57,9 @@ function loadLocal(bookingId: string, kind: string): unknown | null {
 export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'preliminary' | 'final' }) {
   const { items: source, isLoading, hasDays, paxSize, days } = useBookingBudgetItems(booking);
   const { toast } = useToast();
+  const { user } = useAuth();
+  /** "Budget prepared by" falls back to the signed-in user while the box is empty (nothing is saved for it). */
+  const userName = `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim();
   const qc = useQueryClient();
   const queryKey = ['booking-budget', booking.id];
 
@@ -272,11 +276,16 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   const num = (v: string) => (v === '' ? 0 : Math.max(0, Number(v) || 0));
 
-  const excelModel = () => buildBudgetExcelModel(kind, booking, budgetItems, days, header, baselineItems, removedItems);
+  const excelModel = () =>
+    buildBudgetExcelModel(
+      kind, booking, budgetItems, days,
+      { ...header, preparedBy: header.preparedBy.trim() || userName },
+      baselineItems, removedItems,
+    );
   const previewModel = useMemo(
     () => (view === 'preview' ? excelModel() : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, kind, booking, budgetItems, days, header, baselineItems, removedItems],
+    [view, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems],
   );
 
   async function handleExport() {
@@ -485,16 +494,28 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         </div>
       )}
 
+      {/* The boxes of the sheet's header block (BUDGET FOR / TRIP CODE / PAX / STATUS come from the booking). */}
       <div className="grid gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-2 xl:grid-cols-4">
         {([
-          ['supplierAgency', 'Supplier agency'],
-          ['qtNumber', 'QT number'],
-          ['tourLeader', 'Tour leader'],
-          ['paymentTerms', 'Payment terms'],
-        ] as const).map(([k, label]) => (
-          <label key={k} className="space-y-1 text-[11px] font-medium text-slate-500">
+          ['supplierAgency', 'Supplier agency', ''],
+          ['qtNumber', 'QT reference number', ''],
+          ['paymentTerms', 'Payment terms', '15 days after invoice date'],
+          ['receiptNo', 'Receipt no', kind === 'final' ? '0' : ''],
+          ['roomRequired', 'Room required', '0'],
+          ['porterRequired', 'Porter required', '0'],
+          ['preparedBy', 'Budget prepared by', userName],
+          ['finalizedBy', 'Budget finalized by', ''],
+          ['tourLeader', 'Name of the tour leader', ''],
+          ['tourLeaderPan', 'PAN no / mobile number', ''],
+          ['assistantGuide', 'Assistant guide & PAN no', 'NOT REQUIRED'],
+          ['bankDetails', 'CEO / leader / guide banking details', ''],
+        ] as const).map(([k, label, hint]) => (
+          <label key={k} className={`space-y-1 text-[11px] font-medium text-slate-500 ${k === 'bankDetails' ? 'sm:col-span-2' : ''}`}>
             {label}
-            <input className={field} value={header[k]} onChange={(e) => setHeader((h) => ({ ...h, [k]: e.target.value }))} />
+            <input
+              className={field} value={header[k]} placeholder={hint}
+              onChange={(e) => setHeader((h) => ({ ...h, [k]: e.target.value }))}
+            />
           </label>
         ))}
       </div>

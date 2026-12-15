@@ -3,13 +3,15 @@
 import { useMemo } from 'react';
 import { ArrowLeft, Download } from 'lucide-react';
 import { formatDateForDisplay } from '@/lib/date-format';
-import { computeSheet, type BudgetExcelModel } from '@/lib/export/BookingBudgetExcel';
+import {
+  computeSheet, budgetHeaderLayout, GRID_PX, HEADER_FILL, type BudgetExcelModel, type HeaderCell,
+} from '@/lib/export/BookingBudgetExcel';
 
 const money = (n: number) =>
   new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n || 0);
 
-const cell = 'border border-slate-400 px-2 py-1 text-xs text-slate-800 align-top';
-const headCell = `${cell} bg-slate-200 text-center font-semibold`;
+const cell = 'border border-black px-2 py-1 text-xs text-slate-900 align-top';
+const headCell = `${cell} text-center font-bold`;
 const num = `${cell} text-right tabular-nums`;
 
 /**
@@ -28,15 +30,15 @@ export function BudgetPreview({
   const isFinal = model.kind === 'final';
   const cols = isFinal ? 12 : 10;
 
-  const info: [string, string, string, string][] = [
-    ['Budget for', model.agent, 'Trip code', model.tripCode],
-    ['Supplier agency', model.header.supplierAgency, 'Pax', String(model.pax)],
-    ['QT number', model.header.qtNumber, 'Tour leader', model.header.tourLeader],
-    ['Payment terms', model.header.paymentTerms, 'Departure', formatDateForDisplay(model.departureDate)],
-  ];
+  const layout = useMemo(() => budgetHeaderLayout(model), [model]);
+  const toneBg = (tone: HeaderCell['tone']) =>
+    `#${tone === 'label' ? (isFinal ? HEADER_FILL.labelFinal : HEADER_FILL.labelPre) : tone === 'gray' ? HEADER_FILL.gray : HEADER_FILL.white}`;
+  // Same sizes as the file: points → CSS pixels.
+  const px = (pt: number) => Math.round(pt * 1.33);
+  const gridCell = 'border border-black px-1.5 font-bold leading-tight text-black';
 
   const totalLine = (label: string, t: { amount: number; tds: number; payable: number; prelim: number; diff: number }, strong = false) => (
-    <tr className={strong ? 'bg-amber-100 font-bold' : 'bg-slate-50 font-semibold'}>
+    <tr className={strong ? 'font-bold' : 'font-semibold'} style={{ backgroundColor: strong ? toneBg('label') : toneBg('gray') }}>
       <td className={cell} />
       <td className={cell}>{label}</td>
       <td className={cell} /><td className={cell} /><td className={cell} />
@@ -70,40 +72,47 @@ export function BudgetPreview({
 
       <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white shadow-sm">
         <div className="min-w-[980px] p-4">
-          <h2 className="mb-3 text-center text-base font-bold text-slate-900">{model.statusLabel}</h2>
+          {/* Final budget: black banner + blank row */}
+          {layout.banner && (
+            <>
+              <div
+                className="px-2 py-1.5 text-center text-[10px] font-bold"
+                style={{ backgroundColor: `#${HEADER_FILL.black}`, color: '#FFFFFF' }}
+              >
+                {layout.banner.lead}<em>{layout.banner.emphasis}</em>
+              </div>
+              <div className="h-[29px] bg-white" />
+            </>
+          )}
 
-          {/* Header block */}
-          <table className="mb-4 w-full border-collapse">
+          {/* Header block, column-header row and day rows — one grid, like the sheet */}
+          <table className="mb-5 w-full table-fixed border-collapse font-[Arial,Helvetica,sans-serif]">
+            <colgroup>
+              {GRID_PX.map((w, i) => <col key={i} style={{ width: w }} />)}
+            </colgroup>
             <tbody>
-              {info.map(([l1, v1, l2, v2]) => (
-                <tr key={l1}>
-                  <td className={`${cell} w-[18%] font-semibold`}>{l1}</td>
-                  <td className={`${cell} w-[32%]`}>{v1 || '\u00A0'}</td>
-                  <td className={`${cell} w-[18%] font-semibold`}>{l2}</td>
-                  <td className={`${cell} w-[32%]`}>{v2 || '\u00A0'}</td>
+              {layout.rows.map((row, ri) => (
+                <tr key={ri} style={{ height: px(row.height) }}>
+                  {row.cells.map((c) => (
+                    <td
+                      key={c.c1}
+                      colSpan={c.c2 - c.c1 + 1}
+                      className={gridCell}
+                      style={{ backgroundColor: toneBg(c.tone), textAlign: c.align, fontSize: px(c.size), verticalAlign: 'middle', fontWeight: 700, color: '#000', border: '1px solid #000' }}
+                    >
+                      {c.text === '' ? '\u00A0' : c.text}
+                    </td>
+                  ))}
                 </tr>
               ))}
-            </tbody>
-          </table>
-
-          {/* Day by day */}
-          <table className="mb-5 w-full border-collapse">
-            <thead>
-              <tr>
-                <th className={`${headCell} w-12`}>Day</th><th className={headCell}>Itinerary</th><th className={headCell}>Date</th>
-                <th className={headCell}>Guide</th><th className={headCell}>Porter</th><th className={headCell}>Teahouse</th><th className={headCell}>Meal</th>
-              </tr>
-            </thead>
-            <tbody>
               {model.days.map((d) => (
                 <tr key={d.day}>
                   <td className={`${cell} text-center`}>{d.day}</td>
+                  <td className={`${cell} text-center whitespace-nowrap`}>{d.date}</td>
                   <td className={cell}>{d.itinerary || '\u00A0'}</td>
-                  <td className={`${cell} whitespace-nowrap`}>{d.date}</td>
-                  <td className={num}>{d.guide ? money(d.guide) : ''}</td>
-                  <td className={num}>{d.porter ? money(d.porter) : ''}</td>
-                  <td className={num}>{d.teahouse ? money(d.teahouse) : ''}</td>
-                  <td className={num}>{d.meal ? money(d.meal) : ''}</td>
+                  {[d.guide, d.assistant, d.porter, d.teahouse, d.breakfast, d.lunch, d.dinner].map((v, i) => (
+                    <td key={i} className={num}>{v ? money(v) : ''}</td>
+                  ))}
                 </tr>
               ))}
             </tbody>
@@ -118,7 +127,7 @@ export function BudgetPreview({
                   <tr>
                     {['S.N', 'Description', 'Quantity', 'Days', 'Rate (NPR)', 'Amount', 'TDS mode', 'TDS %', 'TDS', 'Payable',
                       ...(isFinal ? ['Preliminary payable', 'Difference (final − prelim.)'] : [])].map((h) => (
-                      <th key={h} className={headCell}>{h}</th>
+                      <th key={h} className={headCell} style={{ backgroundColor: toneBg('label') }}>{h}</th>
                     ))}
                   </tr>
                 </thead>

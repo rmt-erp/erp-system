@@ -137,6 +137,9 @@ function vehicleDaysOf(lines: VendorEmailLine[]): NonNullable<VendorEmailVendorR
   return [...byKey.values()].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.dayNumber - b.dayNumber);
 }
 
+/** Vehicle numbers are matched with spacing / case ignored ("BA 1 KHA 1234" = "ba1kha1234"). */
+const normVehicleNo = (v: unknown): string => String(v ?? '').replace(/\s+/g, '').toUpperCase();
+
 export interface VendorEmailVendorRow {
   vendorId: string;
   vendorName: string;
@@ -339,16 +342,38 @@ export class BookingVendorEmailService {
     return collectTransportEmailLines(booking, rows);
   }
 
-  private async linesFor(booking: Booking, section: VendorEmailSection, vendorId: string, itineraryId?: string): Promise<VendorEmailLine[]> {
+  private async linesFor(
+    booking: Booking,
+    section: VendorEmailSection,
+    vendorId: string,
+    itineraryId?: string,
+    vehicleNumber?: string,
+  ): Promise<VendorEmailLine[]> {
     if (itineraryId && !(booking.packages ?? []).some((p) => p.itineraryId === itineraryId)) {
       throw new BadRequestException('That itinerary is not part of this booking');
     }
     const all = section === 'transport' ? await this.transportLines(booking) : collectVendorLines(booking, section);
-    const lines = all.filter(
-      (l) =>
-        l.vendorId === vendorId &&
-        (!itineraryId || !l.itineraryId || l.itineraryId === itineraryId || l.overlapItineraryId === itineraryId),
-    );
+    const inItinerary = (l: VendorEmailLine) =>
+      !itineraryId || !l.itineraryId || l.itineraryId === itineraryId || l.overlapItineraryId === itineraryId;
+
+    // Transport, ONE vehicle number: every transport item of the itinerary that carries this vehicle number — whatever
+    // vendor row it sits under — in date order, each narrowed to that vehicle. One number = one email.
+    const wantedNo = section === 'transport' ? normVehicleNo(vehicleNumber) : '';
+    if (wantedNo) {
+      const byVehicle: VendorEmailLine[] = [];
+      for (const l of all) {
+        if (!inItinerary(l)) continue;
+        const mine = (l.vehicles ?? []).filter((v) => normVehicleNo(v.vehicleNumber) === wantedNo);
+        if (mine.length > 0) byVehicle.push({ ...l, vehicles: mine });
+      }
+      byVehicle.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.dayNumber - b.dayNumber);
+      if (byVehicle.length === 0 || !byVehicle.some((l) => l.vendorId === vendorId)) {
+        throw new BadRequestException('This vehicle number has no transport services on this booking');
+      }
+      return byVehicle;
+    }
+
+    const lines = all.filter((l) => l.vendorId === vendorId && inItinerary(l));
     if (lines.length === 0) {
       throw new BadRequestException('This vendor has no services of that kind on this booking');
     }
@@ -766,10 +791,14 @@ export class BookingVendorEmailService {
     user?: RequestUser | null,
   ): Promise<VendorEmailCompose> {
     await this.assertMayEmail(user, q.section);
-    const lines = await this.linesFor(booking, q.section, q.vendorId, q.itineraryId);
+    const lines = await this.linesFor(booking, q.section, q.vendorId, q.itineraryId, q.vehicleNumber);
+    // Every vendor the lines sit under (one vendor, except for a vehicle-number email whose number runs under several).
+    const involvedIds = [...new Set(lines.map((l) => l.vendorId))];
     // Preliminary and final emails still go out after approval (they change nothing); an amendment does.
     if (q.kind === VendorEmailKind.AMENDMENT) {
-      await this.invoices.assertVendorUnlocked(booking.id, q.section, q.vendorId, lines[0].vendorName, user);
+      for (const id of involvedIds) {
+        await this.invoices.assertVendorUnlocked(booking.id, q.section, id, lines.find((l) => l.vendorId === id)!.vendorName, user);
+      }
     }
     const vendor = await this.vendorRepo.findOne({ where: { id: q.vendorId } });
     this.fillStayRoomCategory(lines, vendor);
@@ -798,7 +827,10 @@ export class BookingVendorEmailService {
 
     // Every email the supplier has on file goes in To (sales desk first, then the general inbox);
     // the sender can still add more by hand in the dialog.
-    const to = [vendor?.salesEmail, vendor?.email]
+    // A vehicle number that runs under several vendors goes to all of them in ONE email (the primary vendor's addresses first).
+    const otherVendors = involvedIds.length > 1 ? await this.vendorRepo.find({ where: { id: In(involvedIds.filter((id) => id !== q.vendorId)) } }) : [];
+    const to = [vendor, ...otherVendors]
+      .flatMap((v) => [v?.salesEmail, v?.email])
       .filter((e): e is string => !!e?.trim())
       .map((e) => e.trim())
       .filter((e, i, all) => all.findIndex((x) => x.toLowerCase() === e.toLowerCase()) === i);
@@ -807,7 +839,7 @@ export class BookingVendorEmailService {
       q.kind === VendorEmailKind.FINAL
         ? this.voucherService.list(booking.id).then((all) =>
             all
-              .filter((v) => v.vendorId === q.vendorId && v.status !== VoucherStatus.CANCELLED)
+              .filter((v) => involvedIds.includes(v.vendorId as string) && v.status !== VoucherStatus.CANCELLED)
               .map((v) => ({ id: v.id, voucherNumber: v.voucherNumber, dayNumber: v.dayNumber })),
           )
         : Promise.resolve([]),
@@ -925,9 +957,12 @@ export class BookingVendorEmailService {
     requestsMovedToOngoing: number;
   }> {
     await this.assertMayEmail(user, dto.section);
-    const lines = await this.linesFor(booking, dto.section, dto.vendorId, dto.itineraryId);
+    const lines = await this.linesFor(booking, dto.section, dto.vendorId, dto.itineraryId, dto.vehicleNumber);
+    const involvedIds = [...new Set(lines.map((l) => l.vendorId))];
     if (dto.kind === VendorEmailKind.AMENDMENT) {
-      await this.invoices.assertVendorUnlocked(booking.id, dto.section, dto.vendorId, lines[0].vendorName, user);
+      for (const id of involvedIds) {
+        await this.invoices.assertVendorUnlocked(booking.id, dto.section, id, lines.find((l) => l.vendorId === id)!.vendorName, user);
+      }
     }
     const vendor = await this.vendorRepo.findOne({ where: { id: dto.vendorId } });
     this.fillStayRoomCategory(lines, vendor);
@@ -942,9 +977,10 @@ export class BookingVendorEmailService {
     //    be produced nothing is sent, so a "final" email never goes out without its voucher.
     // Flights (ticketing) have no service voucher.
     const wantsVouchers = dto.kind === VendorEmailKind.FINAL && dto.section !== 'flight' && dto.attachVouchers !== false;
-    const vouchers = wantsVouchers
-      ? await this.voucherService.ensureForVendor(booking, dto.vendorId, dto.section, user?.id)
-      : [];
+    const vouchers: Awaited<ReturnType<BookingVoucherService['ensureForVendor']>> = [];
+    if (wantsVouchers) {
+      for (const id of involvedIds) vouchers.push(...(await this.voucherService.ensureForVendor(booking, id, dto.section, user?.id)));
+    }
     const attachments: MailAttachment[] = [];
     for (const v of vouchers) {
       let content: Buffer;
