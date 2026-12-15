@@ -523,6 +523,12 @@ export class Booking {
     @Column({ name: 'line_statuses', type: 'jsonb', default: {} })
     lineStatuses: Record<string, string>;
 
+    // ── Budgets ("Generate budget" on the booking page) ─────────────────────
+    // { preliminary?: SavedBudget, final?: SavedBudget } — written ONLY through PUT /bookings/:id/budget/:kind
+    // (BookingBudgetService), never through the normal booking update. NULL until a budget is saved.
+    @Column({ name: 'budget_data', type: 'jsonb', nullable: true })
+    budgetData: { preliminary?: Record<string, any>; final?: Record<string, any> } | null;
+
     @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
     createdAt: Date;
 

@@ -1,0 +1,190 @@
+'use client';
+
+import { useMemo } from 'react';
+import { ArrowLeft, Download } from 'lucide-react';
+import { formatDateForDisplay } from '@/lib/date-format';
+import { computeSheet, type BudgetExcelModel } from '@/lib/export/BookingBudgetExcel';
+
+const money = (n: number) =>
+  new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n || 0);
+
+const cell = 'border border-slate-400 px-2 py-1 text-xs text-slate-800 align-top';
+const headCell = `${cell} bg-slate-200 text-center font-semibold`;
+const num = `${cell} text-right tabular-nums`;
+
+/**
+ * On-page preview of the Excel file: the same header block, day-by-day table, sections A / B / C, totals and (final
+ * budget) reconciliation that "Generate Excel" writes — read from the same model, so nothing differs from the file.
+ */
+export function BudgetPreview({
+  model, onBack, onDownload, downloading,
+}: {
+  model: BudgetExcelModel;
+  onBack: () => void;
+  onDownload: () => void;
+  downloading: boolean;
+}) {
+  const sheet = useMemo(() => computeSheet(model), [model]);
+  const isFinal = model.kind === 'final';
+  const cols = isFinal ? 12 : 10;
+
+  const info: [string, string, string, string][] = [
+    ['Budget for', model.agent, 'Trip code', model.tripCode],
+    ['Supplier agency', model.header.supplierAgency, 'Pax', String(model.pax)],
+    ['QT number', model.header.qtNumber, 'Tour leader', model.header.tourLeader],
+    ['Payment terms', model.header.paymentTerms, 'Departure', formatDateForDisplay(model.departureDate)],
+  ];
+
+  const totalLine = (label: string, t: { amount: number; tds: number; payable: number; prelim: number; diff: number }, strong = false) => (
+    <tr className={strong ? 'bg-amber-100 font-bold' : 'bg-slate-50 font-semibold'}>
+      <td className={cell} />
+      <td className={cell}>{label}</td>
+      <td className={cell} /><td className={cell} /><td className={cell} />
+      <td className={num}>{money(t.amount)}</td>
+      <td className={cell} /><td className={cell} />
+      <td className={num}>{money(t.tds)}</td>
+      <td className={num}>{money(t.payable)}</td>
+      {isFinal && <><td className={num}>{money(t.prelim)}</td><td className={num}>{money(t.diff)}</td></>}
+    </tr>
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button" onClick={onBack}
+          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to editing
+        </button>
+        <div className="flex items-center gap-3">
+          <span className="text-[11px] text-slate-500">Preview of the Excel file — {model.statusLabel}</span>
+          <button
+            type="button" onClick={onDownload} disabled={downloading}
+            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" /> {downloading ? 'Creating…' : 'Download Excel'}
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white shadow-sm">
+        <div className="min-w-[980px] p-4">
+          <h2 className="mb-3 text-center text-base font-bold text-slate-900">{model.statusLabel}</h2>
+
+          {/* Header block */}
+          <table className="mb-4 w-full border-collapse">
+            <tbody>
+              {info.map(([l1, v1, l2, v2]) => (
+                <tr key={l1}>
+                  <td className={`${cell} w-[18%] font-semibold`}>{l1}</td>
+                  <td className={`${cell} w-[32%]`}>{v1 || '\u00A0'}</td>
+                  <td className={`${cell} w-[18%] font-semibold`}>{l2}</td>
+                  <td className={`${cell} w-[32%]`}>{v2 || '\u00A0'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {/* Day by day */}
+          <table className="mb-5 w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={`${headCell} w-12`}>Day</th><th className={headCell}>Itinerary</th><th className={headCell}>Date</th>
+                <th className={headCell}>Guide</th><th className={headCell}>Porter</th><th className={headCell}>Teahouse</th><th className={headCell}>Meal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {model.days.map((d) => (
+                <tr key={d.day}>
+                  <td className={`${cell} text-center`}>{d.day}</td>
+                  <td className={cell}>{d.itinerary || '\u00A0'}</td>
+                  <td className={`${cell} whitespace-nowrap`}>{d.date}</td>
+                  <td className={num}>{d.guide ? money(d.guide) : ''}</td>
+                  <td className={num}>{d.porter ? money(d.porter) : ''}</td>
+                  <td className={num}>{d.teahouse ? money(d.teahouse) : ''}</td>
+                  <td className={num}>{d.meal ? money(d.meal) : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {/* Sections A / B / C */}
+          {sheet.sections.map((sec) => (
+            <div key={sec.key} className="mb-5">
+              <h3 className="mb-1 text-sm font-bold text-slate-900">{sec.heading}</h3>
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr>
+                    {['S.N', 'Description', 'Quantity', 'Days', 'Rate (NPR)', 'Amount', 'TDS mode', 'TDS %', 'TDS', 'Payable',
+                      ...(isFinal ? ['Preliminary payable', 'Difference (final − prelim.)'] : [])].map((h) => (
+                      <th key={h} className={headCell}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sec.rows.length === 0 && (
+                    <tr><td colSpan={cols} className={`${cell} italic text-slate-500`}>None</td></tr>
+                  )}
+                  {sec.rows.map((r) => (
+                    <tr key={r.sn} className={r.removed ? 'bg-rose-50 text-slate-500' : ''}>
+                      <td className={`${cell} text-center`}>{r.sn}</td>
+                      <td className={cell}>{r.description}</td>
+                      <td className={num}>{r.quantity}</td>
+                      <td className={num}>{r.days}</td>
+                      <td className={num}>{money(r.rate)}</td>
+                      <td className={num}>{money(r.amount)}</td>
+                      <td className={cell}>{r.tdsMode}</td>
+                      <td className={num}>{r.tdsPct}</td>
+                      <td className={num}>{money(r.tds)}</td>
+                      <td className={num}>{money(r.payable)}</td>
+                      {isFinal && <><td className={num}>{money(r.prelim)}</td><td className={num}>{money(r.diff)}</td></>}
+                    </tr>
+                  ))}
+                  {totalLine(`Sub total ${sec.key}`, sec.sub)}
+                </tbody>
+              </table>
+            </div>
+          ))}
+
+          <table className="mb-5 w-full border-collapse">
+            <tbody>{totalLine('Total A + B + C', sheet.total, true)}</tbody>
+          </table>
+
+          {isFinal && (
+            <div className="mb-5">
+              <h3 className="mb-1 text-sm font-bold text-slate-900">Reconciliation</h3>
+              <table className="border-collapse">
+                <tbody>
+                  {([
+                    ['Preliminary budget (payable)', sheet.total.prelim],
+                    ['Final budget (payable)', sheet.total.payable],
+                    ['Difference (final − preliminary)', sheet.total.diff],
+                  ] as const).map(([l, v]) => (
+                    <tr key={l}>
+                      <td className={`${cell} w-72 font-semibold`}>{l}</td>
+                      <td className={`${num} w-40`}>{money(v)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <table className="border-collapse">
+            <tbody>
+              <tr><td className={`${cell} font-semibold`}>Prepared on</td><td className={`${cell} w-40`}>{model.preparedOn}</td></tr>
+              <tr><td className={`${cell} font-semibold`}>Payable on</td><td className={cell}>{'\u00A0'}</td></tr>
+              <tr><td className={`${cell} font-semibold`}>Printed on</td><td className={cell}>{formatDateForDisplay(new Date())}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="border-t border-slate-300 bg-slate-100 px-3 py-1.5">
+          <span className="rounded-t border border-b-0 border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700">
+            {model.statusLabel}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -10,6 +10,7 @@ import { useFinancialPolicy } from '@/lib/api/financial-policy';
 import { combineItinerariesForBooking } from '@/lib/booking-package-combine';
 import {
   buildCostingLinesFromPricing,
+  buildPricing,
   scaleCostingLinesToGroupTotal,
 } from '@/app/(dashboard)/itinerary/components/PricingSheet';
 import type { FlatCostingLine } from '@/app/(dashboard)/itinerary/components/PricingSheet';
@@ -53,6 +54,13 @@ export interface BookingLatestPricing {
   lines: FlatCostingLine[];
   /** Sum of `lines`. */
   total: number;
+  /**
+   * `lines` split in two, for the Total Invoice. `tripLines` = everything the sheet's "Trip Total (All Pax)" covers;
+   * `additionalLines` = the sheet's "Additional Costing" block (shown after the total, e.g. international / charter /
+   * foreigner flights). `tripLines` + `additionalLines` always equals `lines`.
+   */
+  tripLines: FlatCostingLine[];
+  additionalLines: FlatCostingLine[];
 }
 
 const EMPTY: FlatCostingLine[] = [];
@@ -182,12 +190,35 @@ export function useBookingLatestPricing(
   const currency: string = itinerary?.currency ?? booking?.currency ?? 'USD';
   const hasDays = (itinerary?.days?.length ?? 0) > 0;
 
-  const lines: FlatCostingLine[] = useMemo(() => {
-    if (!itinerary || !hasDays) return EMPTY;
+  const { lines, tripLines, additionalLines } = useMemo(() => {
+    if (!itinerary || !hasDays) return { lines: EMPTY, tripLines: EMPTY, additionalLines: EMPTY };
     // Same two steps the Edit page runs before saving: per-person rate for this pax column,
     // then scaled to the whole group (markup folded into the unit price, qty = pax).
     const perPerson = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, 0, currency, vatRate, paxSize);
-    return scaleCostingLinesToGroupTotal(perPerson, itinerary, paxSize);
+
+    // Which of those lines come from the sheet's "Additional Costing" block (it sits after the total there).
+    const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate, paxSize);
+    const colIdx = Math.max(0, paxSize - 1);
+    const pending = pricing.additionalAirlines
+      .map((i) => ({ label: i.label, total: i.costs[colIdx] ?? 0 }))
+      .filter((i) => i.total);
+    const isAdditional = new Array<boolean>(perPerson.length).fill(false);
+    // Walk from the end: the additional lines are pushed after the normal airline lines.
+    for (let i = perPerson.length - 1; i >= 0; i--) {
+      const l = perPerson[i];
+      if (l.category !== 'airline') continue;
+      const k = pending.findIndex((e) => e.label === l.label && e.total === l.unitPrice);
+      if (k >= 0) {
+        pending.splice(k, 1);
+        isAdditional[i] = true;
+      }
+    }
+
+    return {
+      lines: scaleCostingLinesToGroupTotal(perPerson, itinerary, paxSize),
+      tripLines: scaleCostingLinesToGroupTotal(perPerson.filter((_, i) => !isAdditional[i]), itinerary, paxSize),
+      additionalLines: scaleCostingLinesToGroupTotal(perPerson.filter((_, i) => isAdditional[i]), itinerary, paxSize),
+    };
   }, [itinerary, hasDays, nprPerUsd, agentNames, currency, vatRate, paxSize]);
 
   const total = useMemo(
@@ -211,5 +242,7 @@ export function useBookingLatestPricing(
     currency,
     lines,
     total,
+    tripLines,
+    additionalLines,
   };
 }

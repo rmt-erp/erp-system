@@ -30,6 +30,7 @@ import { ExtraSaleBanner } from '../components/ExtraSalesBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
 import { AdditionalBookingButton } from '../components/AdditionalBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
+import { GenerateBudgetButton } from '../components/GenerateBudgetBooking';
 import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
 import { BookingLogsPanel } from '../components/BookingEditLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
@@ -103,9 +104,10 @@ function bookingDisplayTitle(b: { bookingNumber?: string | null; bookingFileName
   return file || number || 'Block booking';
 }
 
-// Once QT Generate has run (ref number + pax details + room types saved) the Pax Detail tab comes back, like on
-// a normal booking. A block booking still has no costing, so the costing / invoice / ledger tabs stay hidden.
-const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>(['Cost Breakdown', VENDOR_INVOICES_TAB, FINANCE_TAB]);
+// Once QT Generate has run (ref number + pax details + room types saved) the Pax Detail tab AND the Cost Breakdown
+// tab come back, like on a normal booking (the Cost Breakdown is priced live from the booking's days and final pax,
+// so it needs no stored costing). Only the vendor-invoice / ledger tabs stay hidden.
+const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>([VENDOR_INVOICES_TAB, FINANCE_TAB]);
 // As soon as Sales confirms the departure date (before QT Generate) the Invoice tab appears; Pax Detail still
 // waits for QT Generate.
 const BLOCK_HIDDEN_TABS_AFTER_DEPARTURE: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', VENDOR_INVOICES_TAB, FINANCE_TAB]);
@@ -403,6 +405,8 @@ export default function BookingDetailPage() {
                 {/* Super Admin only — renders nothing for anyone else (or while the booking has no number yet). */}
                 <EditBookingNumberDialog bookingId={booking.id} bookingNumber={booking.bookingNumber} />
                 <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
+                {/* Preliminary / Final budget — a block booking has no costing to budget from. */}
+                {!isBlock && <GenerateBudgetButton booking={booking} />}
               </div>
               <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
                 <User className="w-3.5 h-3.5 text-slate-400" />

@@ -290,6 +290,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const [kind, setKind] = useState<VendorEmailKind>("preliminary");
   const [itineraryId, setItineraryId] = useState<string | null>(null);
   const [vendorId, setVendorId] = useState<string | null>(null);
+  /** Transport: which vehicle-number card (`vendorId|number`) was clicked, so only THAT card is highlighted — not every vehicle of the same transport. */
+  const [vehicleKey, setVehicleKey] = useState<string | null>(null);
   const [templateId, setTemplateId] = useState<string | null>(null);
   /** Bumped on open / after a send so a draft is always built fresh from the server. */
   const [nonce, setNonce] = useState(0);
@@ -350,19 +352,30 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     if (section !== "transport") return [] as { key: string; number: string; vendor: VendorEmailVendorRow; dates: { date: string | null; dayNumber: number }[] }[];
     const out: { key: string; number: string; vendor: VendorEmailVendorRow; dates: { date: string | null; dayNumber: number }[] }[] = [];
     for (const v of vendors) {
-      const byNumber = new Map<string, { date: string | null; dayNumber: number }[]>();
+      // One entry per DISTINCT vehicle number (spacing / case ignored): the same number used on several days is ONE card
+      // listing all its dates, and different numbers of the same transport stay separate cards.
+      const byNumber = new Map<string, { number: string; dates: { date: string | null; dayNumber: number }[] }>();
       for (const d of v.vehicleDays ?? []) {
-        for (const no of d.numbers) {
-          if (!byNumber.has(no)) byNumber.set(no, []);
-          byNumber.get(no)!.push({ date: d.date, dayNumber: d.dayNumber });
+        for (const raw of d.numbers) {
+          const no = raw.trim();
+          if (!no) continue;
+          const norm = no.replace(/\s+/g, "").toUpperCase();
+          if (!byNumber.has(norm)) byNumber.set(norm, { number: no, dates: [] });
+          const entry = byNumber.get(norm)!;
+          if (!entry.dates.some((x) => x.date === d.date && x.dayNumber === d.dayNumber)) entry.dates.push({ date: d.date, dayNumber: d.dayNumber });
         }
       }
-      byNumber.forEach((dates, number) => out.push({ key: `${v.vendorId}|${number}`, number, vendor: v, dates }));
+      byNumber.forEach((e, norm) => out.push({ key: `${v.vendorId}|${norm}`, number: e.number, vendor: v, dates: e.dates }));
     }
     return out;
   }, [vendors, section]);
 
   const selectedVendor = vendors.find((v) => v.vendorId === vendorId) ?? null;
+
+  // No vendor picked (dialog reopened, itinerary changed, email sent) → no vehicle-number card is picked either.
+  useEffect(() => {
+    if (!vendorId) setVehicleKey(null);
+  }, [vendorId]);
 
   // Opened from outside (Ticketing tab): start on the requested email kind, then pick the requested vendor once the list is in.
   const presetVendorPending = useRef(false);
@@ -657,13 +670,14 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     v: VendorEmailVendorRow,
     dates: { date: string | null; dayNumber: number }[],
   ) => {
-    const on = v.vendorId === vendorId;
+    const on = v.vendorId === vendorId && vehicleKey === key;
     return (
       <button
         key={key}
         type="button"
         onClick={() => {
           setVendorId(v.vendorId);
+          setVehicleKey(key);
           setTemplateId(null);
           if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
         }}
@@ -693,7 +707,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   };
 
   const renderVendorCard = (v: VendorEmailVendorRow) => {
-      const on = v.vendorId === vendorId;
+      const on = v.vendorId === vendorId && !vehicleKey;
       const hasEmail = !!(v.email || v.salesEmail);
       return (
         <button
@@ -701,6 +715,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
           type="button"
           onClick={() => {
             setVendorId(v.vendorId);
+            setVehicleKey(null);
             setTemplateId(null);
             // An approved invoice blocks Amendment — fall back to the preliminary email.
             if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
@@ -730,12 +745,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                     <span aria-hidden="true">•</span>
                     <span className="min-w-0">
                       <span className="font-medium text-slate-700">{dateLabel}</span>
-                      {" — "}
-                      {d.numbers.length > 0
-                        ? d.numbers.join(", ")
-                        : d.booked.length > 0
-                          ? `${d.booked.join(", ")} · no vehicle number yet`
-                          : "no vehicle number yet"}
+                      {/* Vehicle numbers are NOT merged into this vendor line — each number has its own card below. */}
+                      {d.numbers.length === 0 &&
+                        (d.booked.length > 0 ? ` — ${d.booked.join(", ")} · no vehicle number yet` : " — no vehicle number yet")}
                     </span>
                   </li>
                 );
