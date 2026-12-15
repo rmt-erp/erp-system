@@ -6,6 +6,9 @@ import {
   buildPermitPricing,
   buildGuidePricing,
   costPerPax,
+  hotelCostParts,
+  hasPricedActivityPackages,
+  activitySupplierPackageParts,
   computeSingleSupplement,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
@@ -13,64 +16,69 @@ import {
 
 /**
  * Mirrors frontend/app/(dashboard)/itinerary/components/PricingSheet.tsx's
- * `buildPricing()` — same day-walking logic, same `costPerPax()` calls, same
- * git/fit resolution (`groupSize > 6 ? "git" : "fit"`) — but instead of
- * returning a full per-line breakdown for a spreadsheet UI, it only returns
- * what the "QUOTES FOR LAND PACKAGE" PDF section needs:
+ * `buildPricing()` + the sheet's green "Total" row — same day-walking logic,
+ * same per-selection rules, same git/fit resolution — but instead of returning
+ * a full per-line breakdown for a spreadsheet UI, it only returns what the
+ * "QUOTES FOR LAND PACKAGE" PDF section needs:
  *
- *   - `landPerPax[i]`   — everything EXCEPT flights (hotel, transport, guide,
- *                         permit, activity, activity supplier), summed per
- *                         pax count. This is the "01/02/03… Paying Pax
- *                         Group: USD X.XX per person" figure.
- *   - `flightLines` — one entry per individual airline selection (never
- *                         summed together), each with its own per-pax price
- *                         and its own label. Shown as its own line under
- *                         "Additional Cost:", tagged "Domestic Flight Fare"
- *                         or "International Flight Fare" depending on the
- *                         selection's type — flights are quoted apart from
- *                         the land package, same as the office's Word-doc
- *                         quotes.
+ *   - `landPerPax[i]`   — the EXACT figure of the Pricing sheet's green "Total"
+ *                         row for pax column `i` (itinerary Pricing page AND a
+ *                         booking's Cost Breakdown tab): the sum of the
+ *                         Transport, Flights (domestic only), Accommodation,
+ *                         Guide/Staff, Permit, Activity, Activity Supplier and
+ *                         Partner Inbound sections + the Tour Leader cost.
+ *                         The sheet displays it as `Math.round(...)`, so the PDF
+ *                         does too (see fmtMoneyWhole in itinerary-pdf.service).
+ *   - `flightLines` — one entry per individual International / Charter /
+ *                         Foreigner airline selection (never summed together),
+ *                         each with its own per-pax price and its own label.
+ *                         These are the sheet's "Additional Costing" block —
+ *                         the sheet keeps them OUT of the green Total, so they
+ *                         are shown apart under "Additional Cost:" on the PDF.
+ *                         Domestic flights are NOT in here: the sheet counts
+ *                         them inside the green Total, so they are inside
+ *                         `landPerPax` (listing them again here would charge
+ *                         them twice).
  *   - `singleSupplementUsd` — via `computeSingleSupplement()`, same as the
  *                         Pricing page's "Single Supplement" figure.
  *
  * Every returned number is already resolved to USD internally (hotel/permit/
  * guide/transport pricing converts NPR line items via `toUSD` deep inside
- * ResolvePricing.ts), so there's never a separate NPR figure to add on top —
- * that's what makes the "USD 0.00 + NPR 0.00" bug in the old naive costing
- * calculator go away.
+ * ResolvePricing), so there's never a separate NPR figure to add on top.
  *
  * NOTE on data sources: airline/activity/activitySupplier selections are
  * read from their stored `_pricing` snapshot (set on the selection object by
- * the frontend at add-time — see ResolvePricing.ts's buildSelectionPricing
- * doc comment), exactly like the Pricing page does. Hotel/transport/permit/
- * guide selections are instead rebuilt fresh from the stored selection data
- * with the live `nprPerUsd` rate, also exactly like the Pricing page.
+ * the frontend at add-time), exactly like the Pricing page does. Hotel/
+ * transport/permit/guide selections are instead rebuilt fresh from the stored
+ * selection data with the live `nprPerUsd` rate, also exactly like the
+ * Pricing page.
  *
- * NOTE on matching the Pricing page's green "QUOTE" row exactly:
- *  - Guide rows honor `g._pricingOverrides` (the same per-pax manual
- *    overrides the Pricing page lets staff type into a guide cell) instead
- *    of always recomputing from the pricing snapshot — otherwise a manual
- *    override made on the Pricing page silently disappears from the PDF.
- *  - Tour Leader Hotel Costing and Tour Leader Items Costing (the two
- *    "Total Tour Leader Cost (Per Person)" blocks on the Pricing page) are
- *    added into `landPerPax` exactly like `grandTotalForPax()` /
- *    `buildCostingLinesFromPricing()` do on the frontend. Skipping these
- *    (as the previous version of this file did) undercounts the quote by
- *    the full tour-leader hotel + permit/airline/activity-supplier cost
- *    whenever `itinerary.hasTourLeader` is set — the PDF total would then
- *    never match the Pricing page's QUOTE row for any itinerary with a
- *    tour leader.
+ * NOTE on matching the green Total row exactly (keep in sync with
+ * PricingSheet.buildPricing / PricingSheet's `grandTotals`):
+ *  - GIT/FIT/NETT: an explicitly stored `itinerary.gitFitType` wins, otherwise
+ *    `groupSize > 6 ? "git" : "fit"` — same as buildPricing.
+ *  - Manual per-pax overrides (`_pricingOverrides`) typed on the sheet win for
+ *    guides, Local Transport (LOCAL_VEHICLE), domestic flights and Partner
+ *    Inbound items — same as the sheet.
+ *  - Transport is costed for the paying pax only (no tour-leader seats).
+ *  - Hotels are the sum of `hotelCostParts()` (room/package + meals/extras),
+ *    exactly like the sheet's per-part rows.
+ *  - Activity suppliers with priced packages use `activitySupplierPackageParts`.
+ *  - Tour Leader Hotel Costing + Tour Leader Items Costing are added on top,
+ *    per pax column, like `tourLeaderTotalPerPaxByCol`.
  */
 export interface LandPackageQuotes {
   /** 1, 2, 3, … up to the itinerary's configured group size. */
   paxList: number[];
-  /** Per-person USD land-package total for each entry in `paxList` (excludes flights). */
+  /**
+   * Per-person USD figure of the Pricing sheet's green "Total" row for each entry in `paxList`
+   * (not yet rounded — the PDF rounds it to whole dollars exactly like the sheet does).
+   */
   landPerPax: number[];
   /**
-   * One entry per individual airline selection that contributes a fare
-   * (foreigner-group selections and zero-priced ones are excluded) — never
-   * merged or summed together, so every selected flight gets shown, and
-   * priced, on its own line on the PDF (see buildLandPackageSectionHtml).
+   * One entry per individual International / Charter / Foreigner airline selection that contributes a fare
+   * (zero-priced ones are excluded) — never merged or summed together, so every selected flight gets
+   * shown, and priced, on its own line on the PDF (see buildLandPackageSectionHtml).
    */
   flightLines: FlightLineItem[];
   /** USD single-room-supplement surcharge, per single room occupied. */
@@ -107,42 +115,11 @@ export interface FlightLineItem {
  */
 export const DEFAULT_NPR_PER_USD = 135;
 
-/**
- * Manual local-transport rate (Local Transport / LOCAL_VEHICLE only) — backend
- * mirror of getLocalManualTransport() in the frontend's ResolvePricing.ts.
- * Rate is kept in NPR, markup % defaults to 20, result is a USD SELLING price.
- */
-const LOCAL_MANUAL_DEFAULT_MARKUP_PCT = 20;
-
-function resolveLocalManualTransport(
-  sel: any,
-  nprPerUsd: number,
-): { kind: 'per_person' | 'per_vehicle'; price: number; cap: number } | null {
-  const rate = nprPerUsd > 0 ? nprPerUsd : DEFAULT_NPR_PER_USD;
-  const rawMarkup = sel?._localManualMarkupPct;
-  const parsedMarkup = rawMarkup === null || rawMarkup === undefined || rawMarkup === '' ? NaN : Number(rawMarkup);
-  const markupPct = Number.isFinite(parsedMarkup) && parsedMarkup >= 0 ? parsedMarkup : LOCAL_MANUAL_DEFAULT_MARKUP_PCT;
-  const toUsd = (npr: number) => (npr * (1 + markupPct / 100)) / rate;
-  const cap = Math.floor(Number(sel?._localManualPax));
-  const capOk = Number.isFinite(cap) && cap >= 1;
-
-  if (sel?.localPricingMode === 'reservation') {
-    const npr = Number(sel?._localManualVehicleNpr);
-    if (Number.isFinite(npr) && npr > 0 && capOk) return { kind: 'per_vehicle', price: toUsd(npr), cap };
-  } else {
-    const npr = Number(sel?._localManualPerPersonNpr);
-    if (Number.isFinite(npr) && npr > 0) return { kind: 'per_person', price: toUsd(npr), cap: 0 };
-  }
-
-  // Legacy USD per-vehicle price saved before NPR support.
-  const legacy = Number(sel?._localManualPrice);
-  if (Number.isFinite(legacy) && legacy > 0 && capOk) return { kind: 'per_vehicle', price: legacy, cap };
-  return null;
-}
-
 export function buildLandPackageQuotes(
   itinerary: {
     groupSize?: number;
+    /** Explicit GIT/FIT/NETT override stored on the itinerary (booking: from its source itineraries). */
+    gitFitType?: string | null;
     hasTourLeader?: boolean;
     tourLeaderCount?: number | null;
     tourLeaderRooms?: Array<{ roomTypeName: string; capacity: number; quantity: number }> | null;
@@ -155,92 +132,81 @@ export function buildLandPackageQuotes(
   vatPercentage: number = 0,
 ): LandPackageQuotes {
   const groupSize = Math.max(itinerary.groupSize || 1, 1);
-  // Same rule PricingSheet.buildPricing() uses — NOT itinerary.gitFitType.
-  const gitFitType: GitFitType = groupSize > 6 ? 'git' : 'fit';
+  // Same rule PricingSheet.buildPricing() uses: an explicitly stored GIT/FIT/NETT
+  // override wins, otherwise the >6-pax heuristic.
+  const storedGitFit = (itinerary.gitFitType ?? '').toLowerCase();
+  const gitFitType: GitFitType =
+    storedGitFit === 'git' || storedGitFit === 'fit' || storedGitFit === 'nett'
+      ? (storedGitFit as GitFitType)
+      : groupSize > 6
+        ? 'git'
+        : 'fit';
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
   const tourLeaderCount: number = itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0;
 
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
-  const landPerPax = paxList.map(() => 0);
   const flightLines: FlightLineItem[] = [];
 
-  const addToLand = (pricing: SelectionPricing, sel: any, extraTourLeader?: number) => {
-    paxList.forEach((pax, i) => {
-      landPerPax[i] += costPerPax(pricing, sel, pax, gitFitType, resolvedAgentNames, extraTourLeader);
-    });
-  };
+  // One accumulator per sheet section, summed in the SAME order the sheet's
+  // `grandTotals` adds its section totals, so the result is bit-for-bit the
+  // number the green Total row rounds.
+  const zeros = () => paxList.map(() => 0);
+  const transportTotal = zeros();
+  const airlinesTotal = zeros(); // domestic flights only (the sheet's "Flights" section)
+  const hotelsTotal = zeros();
+  const guidesTotal = zeros();
+  const permitsTotal = zeros();
+  const activitiesTotal = zeros();
+  const activitySuppliersTotal = zeros();
+  const partnerInboundTotal = zeros();
 
-  // Same shape as PricingSheet.tsx's guide loop: a manual per-pax override
-  // (typed into a cell on the Pricing page) always wins over the recomputed
-  // price for that column.
-  const addGuideToLand = (pricing: SelectionPricing, sel: any) => {
-    const overrides: (number | null | undefined)[] = sel._pricingOverrides ?? [];
-    paxList.forEach((pax, i) => {
-      const override = overrides[i];
-      landPerPax[i] += override !== undefined && override !== null
-        ? override
-        : costPerPax(pricing, sel, pax, gitFitType, resolvedAgentNames);
-    });
-  };
+  const isOverride = (o: number | null | undefined): o is number => o !== undefined && o !== null;
 
   for (const day of days ?? []) {
     for (const t of day.transportSelections ?? []) {
       if (!t.vendorId) continue;
       const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
-
-      // Local Transport group (LOCAL_VEHICLE) only — mirrors the Pricing
-      // Sheet: a per-column price typed on the sheet (`_pricingOverrides`)
-      // wins, then a manual rate entered on the itinerary, kept in NPR with a
-      // markup % (default 20) and converted to USD with `nprPerUsd`:
-      //   Per Person      → `_localManualPerPersonNpr`, charged per head (NOT
-      //                     divided by pax)
-      //   Per Reservation → `_localManualVehicleNpr` + `_localManualPax`, as
-      //                     many vehicles as needed, ÷ pax
-      // Legacy USD per-vehicle prices (`_localManualPrice` / `_localManualPax`)
-      // saved before NPR support are still honoured. With nothing set — and
-      // for every other transport type — behaviour is exactly what it was
-      // before. Same maths as the frontend's getLocalManualTransport() /
-      // localManualTransportCost() in ResolvePricing.ts.
-      const rateList: any[] = t.allVehicleRates ?? [];
-      const selectedRate = rateList.find((r: any) => r.vehicleTypeId === t.vehicleTypeId) ?? rateList[0];
-      if (selectedRate?.partnerType === 'LOCAL_VEHICLE') {
-        const overrides: (number | null | undefined)[] = t._pricingOverrides ?? [];
-        const manual = resolveLocalManualTransport(t, nprPerUsd);
-        const hasAnyOverride = overrides.some((o) => o !== undefined && o !== null);
-        if (manual || hasAnyOverride) {
-          paxList.forEach((pax, i) => {
-            const override = overrides[i];
-            if (override !== undefined && override !== null) {
-              landPerPax[i] += override;
-            } else if (manual) {
-              // The Pricing Sheet charges transport for paying pax only (no
-              // tour leader seats), so none are added here either.
-              landPerPax[i] += manual.kind === 'per_person'
-                ? manual.price
-                : (manual.price * Math.max(1, Math.ceil(pax / manual.cap))) / pax;
-            } else {
-              landPerPax[i] += costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount);
-            }
-          });
-          continue;
-        }
-      }
-
-      addToLand(pricing, t, tourLeaderCount);
+      // Local Transport group (LOCAL_VEHICLE): a per-column price typed on the
+      // sheet (`_pricingOverrides`) wins; otherwise costPerPax() applies the
+      // manual NPR rate entered on the itinerary, or the stored rate. Every
+      // other transport type ignores overrides — same as the sheet.
+      const isLocalTransport = (pricing as any).partnerType === 'LOCAL_VEHICLE';
+      const overrides: (number | null | undefined)[] = isLocalTransport ? (t._pricingOverrides ?? []) : [];
+      paxList.forEach((pax, i) => {
+        transportTotal[i] += isOverride(overrides[i])
+          ? overrides[i]!
+          : costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames);
+      });
     }
 
     for (const a of day.airlineSelections ?? []) {
       if (!a.vendorId || !a._pricing) continue;
       const pricing = a._pricing as SelectionPricing;
-      const contributesFlight = pricing.type === 'airline' && pricing.pricePerPerson > 0;
-      if (!contributesFlight) continue;
+      if (pricing.type !== 'airline') continue;
 
-      // Every contributing airline selection becomes its own line item —
-      // never merged with another selection's price or label, even when two
-      // selections share the same sector name or are both "domestic" — so
-      // each one is individually visible (and individually priced) on the
-      // PDF (see buildLandPackageSectionHtml).
+      const isIntl = pricing.airlineType === 'international' || pricing.airlineType === 'charter';
+      const isForeigner = pricing.airlineType === 'foreigner';
+
+      if (!isIntl && !isForeigner) {
+        // Domestic (local, NPR; a legacy snapshot with no airlineType counts as
+        // domestic too): the sheet keeps these in its normal Flights section,
+        // so they are part of the green Total. A per-column override (the ✕ on
+        // a Flights cell) wins over the computed fare.
+        const overrides: (number | null | undefined)[] = a._pricingOverrides ?? [];
+        paxList.forEach((pax, i) => {
+          airlinesTotal[i] += isOverride(overrides[i])
+            ? overrides[i]!
+            : costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames);
+        });
+        continue;
+      }
+
+      // International / Charter / Foreigner → the sheet's "Additional Costing"
+      // block, outside the green Total. Every contributing selection is its
+      // own line item — never merged with another selection's price or label
+      // — so each one is individually visible (and priced) on the PDF.
+      if (!(pricing.pricePerPerson > 0)) continue;
       flightLines.push({
         isInternational: pricing.airlineType === 'international',
         isCharter: pricing.airlineType === 'charter',
@@ -256,8 +222,13 @@ export function buildLandPackageQuotes(
 
     for (const h of day.hotelSelections ?? []) {
       if (!h.vendorId) continue;
-      const pricing: SelectionPricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
-      addToLand(pricing, h);
+      const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd) as Extract<SelectionPricing, { type: 'hotel' }>;
+      // The sheet shows a hotel as one row per part (room / package / meal) —
+      // the parts add up to the hotel's total, and each part is its own cell.
+      paxList.forEach((pax, i) => {
+        const parts = hotelCostParts(pricing, h, pax, gitFitType, resolvedAgentNames, []);
+        hotelsTotal[i] += parts.reduce((s, p) => s + p.cost, 0);
+      });
     }
 
     for (const g of day.guideSelections ?? []) {
@@ -266,7 +237,14 @@ export function buildLandPackageQuotes(
         ? buildGuidePricing(g, nprPerUsd, vatPercentage)
         : (g._pricing as SelectionPricing | undefined);
       if (!pricing) continue;
-      addGuideToLand(pricing, g);
+      // A manual per-pax override (typed into a cell on the Pricing page)
+      // always wins over the recomputed price for that column.
+      const overrides: (number | null | undefined)[] = g._pricingOverrides ?? [];
+      paxList.forEach((pax, i) => {
+        guidesTotal[i] += isOverride(overrides[i])
+          ? overrides[i]!
+          : costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames);
+      });
     }
 
     for (const p of day.permitSelections ?? []) {
@@ -275,43 +253,78 @@ export function buildLandPackageQuotes(
         ? buildPermitPricing(p, nprPerUsd)
         : (p._pricing as SelectionPricing | undefined);
       if (!pricing) continue;
-      addToLand(pricing, p);
+      paxList.forEach((pax, i) => {
+        permitsTotal[i] += costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames);
+      });
     }
 
     for (const ac of day.activitySelections ?? []) {
       if (!ac.activityId || !ac._pricing) continue;
-      addToLand(ac._pricing as SelectionPricing, ac);
+      const pricing = ac._pricing as SelectionPricing;
+      paxList.forEach((pax, i) => {
+        activitiesTotal[i] += costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames);
+      });
     }
 
     for (const sup of day.activitySupplierSelections ?? []) {
       if (!sup.vendorId || !sup._pricing) continue;
-      addToLand(sup._pricing as SelectionPricing, sup);
+
+      // Supplier with packages ticked on the plan page: each priced package is
+      // its own sheet row, costed from the package's selected rate row.
+      if (hasPricedActivityPackages(sup)) {
+        paxList.forEach((pax, i) => {
+          const parts = activitySupplierPackageParts(sup, pax, resolvedAgentNames, [], nprPerUsd);
+          activitySuppliersTotal[i] += parts.reduce((s, part) => s + part.cost, 0);
+        });
+        continue;
+      }
+
+      const pricing = sup._pricing as SelectionPricing;
+      // Partner Inbound items have their own section on the sheet (costPerPax()
+      // already applies their per-pax prices / Super Admin overrides).
+      const target = sup._isPartnerInbound === true ? partnerInboundTotal : activitySuppliersTotal;
+      paxList.forEach((pax, i) => {
+        target[i] += costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames);
+      });
     }
   }
 
+  // Sub Total, section by section — same order as the sheet's `grandTotals`.
+  const grandTotals = paxList.map(
+    (_, i) =>
+      transportTotal[i] +
+      airlinesTotal[i] +
+      hotelsTotal[i] +
+      guidesTotal[i] +
+      permitsTotal[i] +
+      activitiesTotal[i] +
+      activitySuppliersTotal[i] +
+      partnerInboundTotal[i],
+  );
+
   // Tour Leader Hotel Costing + Tour Leader Items Costing — added on top of
-  // the section subtotal, per pax column, exactly like grandTotalForPax() /
-  // buildCostingLinesFromPricing() do on the Pricing page. Without this, an
-  // itinerary with a tour leader shows a land-package total here that's
-  // lower than the Pricing page's actual QUOTE row by the full tour-leader
-  // hotel + permit/airline/activity-supplier cost.
+  // the sub total, per pax column, exactly like the sheet's
+  // `tourLeaderTotalPerPaxByCol`. The sheet passes its raw `agentNames` prop to
+  // these two (not the id fallback), so this does too.
   const hasTourLeaderHotels = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
   const tourLeaderHotelLines = hasTourLeaderHotels
-    ? computeTourLeaderHotelCosting(days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, resolvedAgentNames, paxList)
+    ? computeTourLeaderHotelCosting(days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, paxList)
     : [];
 
   const hasTourLeaderItems = !!itinerary.hasTourLeader && tourLeaderCount > 0;
   const tourLeaderItemLines = hasTourLeaderItems
-    ? computeTourLeaderItemsCosting(days ?? [], tourLeaderCount, resolvedAgentNames, paxList)
+    ? computeTourLeaderItemsCosting(days ?? [], tourLeaderCount, agentNames, paxList)
     : [];
 
-  paxList.forEach((_, i) => {
-    landPerPax[i] +=
-      tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
-      tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0);
-  });
+  const landPerPax = paxList.map(
+    (_, i) =>
+      grandTotals[i] +
+      (tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
+        tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0)),
+  );
 
-  const singleSupplementUsd = computeSingleSupplement(days ?? [], nprPerUsd, gitFitType, resolvedAgentNames);
+  // The sheet's Single Supplement rows use its raw `agentNames` prop too.
+  const singleSupplementUsd = computeSingleSupplement(days ?? [], nprPerUsd, gitFitType, agentNames);
 
   return {
     paxList,
