@@ -1972,6 +1972,8 @@ function TypedCaptainInput({
       disabled={disabled}
       placeholder={placeholder}
       title={value || undefined}
+      // The field is exactly as wide as what is typed in it (the placeholder's width while empty), never wider than its cell.
+      style={{ width: `${Math.max(draft.length || placeholder.length, 6) + 3}ch`, maxWidth: "100%" }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -1981,7 +1983,7 @@ function TypedCaptainInput({
           (e.target as HTMLInputElement).blur();
         }
       }}
-      className="h-8 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 shadow-xs outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
+      className="h-8 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 shadow-xs outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
     />
   );
 }
