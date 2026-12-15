@@ -83,6 +83,7 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{transportDetails}}',
   '{{vehicleNumbers}}',
   '{{roadCaptains}}',
+  '{{qtNoLine}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -300,28 +301,20 @@ const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
 /**
  * Transport variants of the three vendor emails. The subject names the email ("Preliminary Booking - (…)", "Amendment
  * Booking - (…)", "Final Booking - (…)"), and the body lists the vehicle number(s) and road captain(s) selected on the
- * booking's itinerary table right below the services type:
+ * booking's itinerary table, day by day (see buildTransportDetailsHtml):
  *   {{vehicleNumbers}} {{roadCaptains}}   "To be Advised" until they are selected
  */
-const TRANSPORT_VEHICLE_LINES = `  Vehicle Number: {{vehicleNumbers}}<br/>\n  Road Captain: {{roadCaptains}}`;
-
 const TRANSPORT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY],
   name: 'Preliminary booking – transport (standard)',
   subject: 'Preliminary Booking - ({{fileRef}})',
   bodyHtml: `<p>Dear Sir/ Madam</p>
 <p>We would like to request you to reserve and confirm transport and services for our clients as per details given below:</p>
-<p>
+{{qtNoLine}}<p>
   File Name - {{bookingFileName}}<br/>
-  Pax Name - {{paxNames}}<br/>
-  Services type: {{servicesList}}<br/>
-${TRANSPORT_VEHICLE_LINES}
+  Pax Name - {{paxNames}}
 </p>
-<p>
-  Service Required Date:<br/>
-  {{preNightLine}}Date of Arrival: {{serviceArrivalDate}}<br/>
-  Date of Departure: {{serviceDepartureDate}}{{postNightLine}}
-</p>
+{{transportDetails}}
 <p>Your confirmation on the requested booking at your earliest convenience would be highly appreciated.</p>
 <p>We will keep you updated with any changes to the booking on a timely basis. Service Voucher and billing information shall be shared with you nearer to service date.</p>
 <p>With Best Regards,<br/>{{senderName}}<br/>{{senderEmail}}<br/>{{companyName}}</p>`,
@@ -331,10 +324,13 @@ const TRANSPORT_AMENDMENT_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT],
   name: 'Amendment – transport (standard)',
   subject: 'Amendment Booking - ({{fileRef}})',
-  // The amendment text has no "Services type" line, so the vehicle lines go right under the services table.
+  // The amendment text has no "Services type" line, so the service blocks go right under the services table.
   bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.AMENDMENT].bodyHtml.replace(
     '{{servicesTable}}\n',
-    `{{servicesTable}}\n<p>\n${TRANSPORT_VEHICLE_LINES}\n</p>\n`,
+    `{{servicesTable}}\n{{transportDetails}}\n`,
+  ).replace(
+    '<p>The booking now stands as follows:</p>\n',
+    '{{qtNoLine}}<p>The booking now stands as follows:</p>\n',
   ),
 };
 
@@ -342,10 +338,14 @@ const TRANSPORT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
   ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL],
   name: 'Final booking + voucher – transport (standard)',
   subject: 'Final Booking - ({{fileRef}})',
-  bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].bodyHtml.replace(
-    '  Services type: {{servicesList}}\n</p>',
-    `  Services type: {{servicesList}}<br/>\n${TRANSPORT_VEHICLE_LINES}\n</p>`,
-  ),
+  // "Services type" and the "Service Required Date" (arrival / departure) block are replaced by the day-by-day service blocks.
+  bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].bodyHtml
+    .replace('as per our previous conversation.</p>\n', 'as per our previous conversation.</p>\n{{qtNoLine}}')
+    .replace('  Pax Name - {{paxNames}}<br/>\n  Services type: {{servicesList}}\n</p>', '  Pax Name - {{paxNames}}\n</p>\n{{transportDetails}}')
+    .replace(
+      /<p>\n  Service Required Date:<br\/>\n  \{\{preNightLine\}\}Date of Arrival: \{\{serviceArrivalDate\}\}<br\/>\n  Date of Departure: \{\{serviceDepartureDate\}\}\{\{postNightLine\}\}\n<\/p>\n/,
+      '',
+    ),
 };
 
 /** The built-in email text for this kind — the stay / flight / activity-supplier variants for those sections. */
@@ -477,6 +477,7 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     postNightDates: f.postNightDates,
     preNightLine: '',
     postNightLine: '',
+    qtNoLine: '',
     senderSignature: '',
     flightSectors: f.flightSectors,
     flightDates: f.flightDates,
@@ -530,6 +531,8 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     // Own line above the arrival date / below the departure date — only when the stay has extra Pre / Post nights.
     preNightLine: f.preNightDates ? `Pre-night: ${escapeHtml(f.preNightDates)}<br/>` : '',
     postNightLine: f.postNightDates ? `<br/>Post-night: ${escapeHtml(f.postNightDates)}` : '',
+    // Own paragraph "QT No: <ref>" — dropped when the booking has no quotation.
+    qtNoLine: f.qtRefNo ? `<p>QT No: ${escapeHtml(f.qtRefNo)}</p>\n` : '',
     senderSignature: f.senderSignatureHtml,
     flightSectors: escapeHtml(f.flightSectors),
     flightDates: escapeHtml(f.flightDates),
@@ -601,25 +604,39 @@ export function buildTransportVehicleText(lines: VendorEmailLine[], field: 'vehi
 }
 
 /**
- * Transport preliminary email: one block per vehicle — "<date> – <service>" then Vehicle Booked / Vehicle Number / Road
- * Captain. Anything not filled in yet on the itinerary table reads "To be Advised". '' when no line carries a vehicle.
+ * Transport emails (preliminary / amendment / final): one bulleted block per selected service line, in date order —
+ *
+ *   • Date of service: 15 Nov 2026
+ *     <b>Service / item name</b>
+ *     Day title (the text before the day's activities — never the activities themselves)
+ *     Vehicle booked: …
+ *     Vehicle number: …
+ *     Road captain: …
+ *
+ * followed by a blank line and the next bullet. A service with several vehicles repeats the three vehicle lines. The
+ * same service on different dates gives one bullet per date. Anything not filled in yet on the itinerary table reads
+ * "To be Advised". '' when no line carries a vehicle.
  */
 export function buildTransportDetailsHtml(lines: VendorEmailLine[]): string {
   const tba = 'To be Advised';
+  const sorted = [...lines].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.dayNumber - b.dayNumber);
   const blocks: string[] = [];
-  for (const l of lines) {
-    for (const v of l.vehicles ?? []) {
-      const date = l.date ? fmtDate(l.date) : '';
-      const head = [date, l.service].filter(Boolean).join(' – ');
-      blocks.push(
-        `<p>${head ? `<strong>${escapeHtml(head)}</strong><br/>` : ''}` +
-          `Vehicle Booked: ${escapeHtml(v.vehicleBooked || tba)}<br/>` +
-          `Vehicle Number: ${escapeHtml(v.vehicleNumber || tba)}<br/>` +
-          `Road Captain: ${escapeHtml(v.roadCaptain || tba)}</p>`,
+  for (const l of sorted) {
+    const vehicles = l.vehicles ?? [];
+    if (vehicles.length === 0) continue;
+    const rows: string[] = [`&bull;&nbsp;Date of service: ${l.date ? escapeHtml(fmtDate(l.date)) : tba}`];
+    if (l.service) rows.push(`<strong>${escapeHtml(l.service)}</strong>`);
+    if (l.dayTitle) rows.push(escapeHtml(l.dayTitle));
+    for (const v of vehicles) {
+      rows.push(
+        `Vehicle booked: ${escapeHtml(v.vehicleBooked || tba)}`,
+        `Vehicle number: ${escapeHtml(v.vehicleNumber || tba)}`,
+        `Road captain: ${escapeHtml(v.roadCaptain || tba)}`,
       );
     }
+    blocks.push(`<p>${rows.join('<br/>')}</p>`);
   }
-  return blocks.length ? `<p><strong>Vehicle details:</strong></p>\n${blocks.join('\n')}` : '';
+  return blocks.join('\n');
 }
 
 /** Email-safe table of the lines this email is about. */

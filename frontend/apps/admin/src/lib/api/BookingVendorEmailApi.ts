@@ -69,6 +69,11 @@ export interface VendorEmailVendorRow {
    * only in the itinerary table's Vehicle Number column ("Which vendor?").
    */
   group?: "service" | "vehicle";
+  /**
+   * Transport only. The vehicle numbers selected on the itinerary table for this vendor, one entry per service date:
+   * `numbers` = selected vehicle numbers, `booked` = vehicle type(s) booked when no number is selected yet.
+   */
+  vehicleDays?: { date: string | null; dayNumber: number; numbers: string[]; booked: string[] }[];
 }
 
 /** A vendor that is due its final booking email + vouchers (15 days before the first service). */

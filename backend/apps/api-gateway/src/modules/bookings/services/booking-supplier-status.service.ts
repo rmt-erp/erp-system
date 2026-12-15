@@ -1,6 +1,6 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { User, hasAdminTierRole } from '@app/auth';
 import { TaskSection, TASK_SECTION_LABEL, departmentOwnsSection } from '../utils/task-section.util';
 import {
@@ -9,6 +9,7 @@ import {
   SupplierBookingStatusValue,
 } from '../entities/booking-supplier-status.entity';
 import { Booking } from '../entities/booking.entity';
+import { Service } from '../../services/entities/service.entity';
 import { BookingRevision } from '../entities/booking-revision.entity';
 import { isReadyToConfirm } from '../utils/booking-confirm-readiness.util';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto, UpdateTransportPickupTimeDto } from '../dto/supplier-status.dto';
@@ -17,6 +18,7 @@ import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingSectionTaskAccessService } from './booking-section-task-access.service';
 import { sectionOfSupplierType } from '../utils/vendor-invoice-lock.util';
 import { describeMissingVehicle, findMissingVehicleNumbers, missingVehicleSlots, vehicleQty } from '../utils/booking-vehicle.util';
+import { addDaysIso, dayDateOffset, toIsoDate } from '../utils/vendor-email-lines.util';
 import { activeStayFinalization, nightHasPax, withoutStayFinalized, withStayFinalized } from '../utils/stay-finalize.util';
 
 /**
@@ -28,6 +30,13 @@ const isSalesDepartment = (dept: { code?: string | null; name?: string | null } 
     .map((v) => (v ?? '').toLowerCase().replace(/[^a-z0-9]/g, ''))
     .filter(Boolean)
     .some((k) => k.includes('sales'));
+
+/** Where and when one transport status line runs (see BookingSupplierStatusService.transportLineContext). */
+interface TransportLineContext {
+  date: string | null;
+  itineraryId: string | null;
+  time: string;
+}
 
 @Injectable()
 export class BookingSupplierStatusService {
@@ -149,6 +158,8 @@ export class BookingSupplierStatusService {
     // null = reset: drop this booking's own time so the transport service's default applies again.
     row.pickupTime = dto.pickupTime ?? null;
     row.pickupTimeServiceId = dto.pickupTime && dto.serviceId ? String(dto.serviceId) : null;
+    // A new pick-up time must not put a vehicle number of this line on the same time as another itinerary's trip.
+    if (row.supplierType === SupplierType.TRANSPORT) await this.assertNoVehicleConflict(row, row.vehicleAssignments, true);
     row.updatedBy = userId ?? row.updatedBy;
     return { row: await this.repo.save(row), previous };
   }
@@ -313,6 +324,11 @@ export class BookingSupplierStatusService {
       await this.assertRowHasVehicleNumbers(row, dto.vehicleAssignments !== undefined ? dto.vehicleAssignments : row.vehicleAssignments);
     }
 
+    // The same vehicle number may be used more than once on a date, but never by two itineraries at the same time.
+    if (row.supplierType === SupplierType.TRANSPORT && dto.vehicleAssignments) {
+      await this.assertNoVehicleConflict(row, dto.vehicleAssignments);
+    }
+
     if (dto.supplierName !== undefined) row.supplierName = dto.supplierName;
     if (dto.confirmationNumber !== undefined) row.confirmationNumber = dto.confirmationNumber;
     if (dto.notes !== undefined) row.notes = dto.notes;
@@ -342,6 +358,116 @@ export class BookingSupplierStatusService {
     row.updatedBy = userId ?? row.updatedBy;
 
     return this.repo.save(row);
+  }
+
+  /**
+   * A vehicle number may be given to several transport lines on the same date (e.g. a transfer and a sightseeing trip
+   * of the same itinerary), but NOT to two different itineraries on the same date at the same time. Two lines belong to
+   * different itineraries when they are on different bookings, or on different packages of one multi-itinerary booking.
+   * Time = the line's pick-up time (the one set on the Itinerary table, else the transport service's own); a vehicle
+   * saved for a pax flight uses that flight time. Lines without any known time count as the same time.
+   *
+   * Only numbers that are new on this line are checked (`checkAll` re-checks every number, used when the pick-up time
+   * changes), so older data that already overlaps never blocks an unrelated edit.
+   */
+  private async assertNoVehicleConflict(
+    row: BookingSupplierStatus,
+    assignments: { vehicleNumber?: string | null; flightTime?: string | null }[] | null | undefined,
+    checkAll = false,
+  ): Promise<void> {
+    const norm = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const before = new Set((row.vehicleAssignments ?? []).map((a) => norm(a?.vehicleNumber)).filter(Boolean));
+    const mine = (assignments ?? [])
+      .map((a) => ({ no: String(a?.vehicleNumber ?? '').trim(), key: norm(a?.vehicleNumber), flightTime: String(a?.flightTime ?? '').trim() }))
+      .filter((a) => a.key && (checkAll || !before.has(a.key)));
+    if (mine.length === 0 || row.dayNumber == null) return;
+
+    const booking = await this.bookingRepo.findOne({ where: { id: row.bookingId } });
+    if (!booking) return;
+    const here = await this.transportLineContext(booking, row);
+    if (!here.date) return;
+
+    // Other transport lines that could be on this date: every live booking whose trip covers it.
+    const candidates = await this.bookingRepo
+      .createQueryBuilder('b')
+      .where('b.departureDate <= :d', { d: here.date })
+      .andWhere('(b.returnDate IS NULL OR b.returnDate >= :d)', { d: here.date })
+      .andWhere('b.status != :cancelled', { cancelled: BookingStatus.CANCELLED })
+      .getMany();
+    if (candidates.length === 0) return;
+    const byId = new Map(candidates.map((b) => [b.id, b]));
+    const others = await this.repo.find({
+      where: { bookingId: In([...byId.keys()]), supplierType: SupplierType.TRANSPORT },
+      order: { dayNumber: 'ASC', createdAt: 'ASC', id: 'ASC' },
+    });
+
+    // Lines of the same kind of trip only matter when they hold one of the numbers being saved.
+    const wanted = new Set(mine.map((m) => m.key));
+    const holders = others.filter(
+      (o) =>
+        o.id !== row.id &&
+        o.status !== SupplierBookingStatusValue.CANCELLED &&
+        (o.vehicleAssignments ?? []).some((a) => wanted.has(norm(a?.vehicleNumber))),
+    );
+    if (holders.length === 0) return;
+
+    const contexts = new Map<string, TransportLineContext>();
+    for (const o of holders) {
+      const b = byId.get(o.bookingId);
+      if (b) contexts.set(o.id, await this.transportLineContext(b, o));
+    }
+
+    for (const m of mine) {
+      const myTime = m.flightTime || here.time;
+      for (const o of holders) {
+        const there = contexts.get(o.id);
+        if (!there || there.date !== here.date) continue;
+        // Same itinerary (same booking, same package) = allowed.
+        if (o.bookingId === row.bookingId && there.itineraryId === here.itineraryId) continue;
+        for (const a of o.vehicleAssignments ?? []) {
+          if (norm(a?.vehicleNumber) !== m.key) continue;
+          const theirTime = String(a?.flightTime ?? '').trim() || there.time;
+          if (theirTime !== myTime) continue;
+          const ob = byId.get(o.bookingId)!;
+          const where = o.bookingId === row.bookingId ? 'another itinerary of this booking' : `booking ${ob.bookingNumber || ob.id}`;
+          throw new ConflictException(
+            `Vehicle ${m.no} is already assigned on ${here.date}${myTime ? ` at ${myTime}` : ''} in ${where} (Day ${o.dayNumber}). ` +
+              'The same vehicle number cannot be used by two itineraries at the same date and time.',
+          );
+        }
+      }
+    }
+  }
+
+  /** Date (yyyy-MM-dd), itinerary (package) id and pick-up time ("HH:mm", '' = none) of one transport status line. */
+  private async transportLineContext(
+    booking: Booking,
+    row: BookingSupplierStatus,
+  ): Promise<TransportLineContext> {
+    const days: any[] = Array.isArray(booking.itinerarySnapshot) ? (booking.itinerarySnapshot as any[]) : [];
+    const day = days.find((d, i) => Number(d?.dayNumber ?? i + 1) === row.dayNumber);
+    if (!day || row.dayNumber == null) return { date: null, itineraryId: null, time: '' };
+    const departure = toIsoDate(booking.departureDate);
+    const date = toIsoDate(day?._additionalDate) ?? (departure ? addDaysIso(departure, dayDateOffset(day, row.dayNumber)) : null);
+    const itineraryId: string | null = day?.packageItineraryId ?? day?._packageItineraryId ?? null;
+
+    // The Nth transport row of the day pairs with the Nth transport selection of the day.
+    const sameDay = (await this.repo.find({
+      where: { bookingId: booking.id, supplierType: SupplierType.TRANSPORT, dayNumber: row.dayNumber },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    })) as BookingSupplierStatus[];
+    const idx = sameDay.findIndex((r) => r.id === row.id);
+    const selections: any[] = Array.isArray(day?.transportSelections) ? day.transportSelections : [];
+    const serviceId = String((idx >= 0 ? selections[idx]?.serviceId : '') ?? '');
+
+    let time = '';
+    if (row.pickupTime && (!row.pickupTimeServiceId || row.pickupTimeServiceId === serviceId)) {
+      time = row.pickupTime;
+    } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(serviceId)) {
+      const svc = await this.repo.manager.findOne(Service, { where: { id: serviceId }, select: { id: true, pickupTime: true } }).catch(() => null);
+      time = String(svc?.pickupTime ?? '').trim();
+    }
+    return { date, itineraryId, time };
   }
 
   /** Throws unless every vehicle booked on this transport selection has a vehicle number or a vendor. */
