@@ -463,6 +463,20 @@ export interface BudgetHeaderFields {
   qtNumber: string;
   tourLeader: string;
   paymentTerms: string;
+  /** "ROOM REQUIRED" / "PORTER REQUIRED" boxes of the sheet's header (blank prints 0). */
+  roomRequired: string;
+  porterRequired: string;
+  /** "RECEIPT NO" box (the final budget prints 0 while it is blank). */
+  receiptNo: string;
+  /** "BUDGET PREPARED BY" / "BUDGET FINALIZED BY". */
+  preparedBy: string;
+  finalizedBy: string;
+  /** "NAME OF THE ASSISTANT GUIDE & PAN NO" (blank prints NOT REQUIRED). */
+  assistantGuide: string;
+  /** Tour leader's "PAN NO / MOBILE NUMBER". */
+  tourLeaderPan: string;
+  /** "CEO/ LEADER/ GUIDE BANKING DETAILS". */
+  bankDetails: string;
 }
 
 /**
@@ -485,7 +499,11 @@ export interface SavedBudget {
   savedBy?: string | null;
 }
 
-export const EMPTY_HEADER: BudgetHeaderFields = { supplierAgency: '', qtNumber: '', tourLeader: '', paymentTerms: '' };
+export const EMPTY_HEADER: BudgetHeaderFields = {
+  supplierAgency: '', qtNumber: '', tourLeader: '', paymentTerms: '',
+  roomRequired: '', porterRequired: '', receiptNo: '', preparedBy: '', finalizedBy: '',
+  assistantGuide: '', tourLeaderPan: '', bankDetails: '',
+};
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -498,11 +516,20 @@ export function normaliseSavedBudget(raw: unknown): SavedBudget {
     added: strings(r.added),
     edits: isObj(r.edits) ? (r.edits as SavedBudget['edits']) : {},
     custom: Array.isArray(r.custom) ? (r.custom.filter((c) => isObj(c) && typeof c.key === 'string') as BudgetItem[]) : [],
+    // Budgets saved before the new header boxes existed simply read them as empty.
     header: {
       supplierAgency: String(header.supplierAgency ?? ''),
       qtNumber: String(header.qtNumber ?? ''),
       tourLeader: String(header.tourLeader ?? ''),
       paymentTerms: String(header.paymentTerms ?? ''),
+      roomRequired: String(header.roomRequired ?? ''),
+      porterRequired: String(header.porterRequired ?? ''),
+      receiptNo: String(header.receiptNo ?? ''),
+      preparedBy: String(header.preparedBy ?? ''),
+      finalizedBy: String(header.finalizedBy ?? ''),
+      assistantGuide: String(header.assistantGuide ?? ''),
+      tourLeaderPan: String(header.tourLeaderPan ?? ''),
+      bankDetails: String(header.bankDetails ?? ''),
     },
     catTds: isObj(r.catTds) ? (r.catTds as SavedBudget['catTds']) : {},
     removed: strings(r.removed),

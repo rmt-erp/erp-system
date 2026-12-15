@@ -43,6 +43,12 @@ export class VendorEmailComposeQueryDto {
   @IsUUID()
   itineraryId?: string;
 
+  @ApiPropertyOptional({ description: 'Transport only: one vehicle number — the email then covers every transport item (all dates) that carries that vehicle number.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  vehicleNumber?: string;
+
   @ApiPropertyOptional({ description: 'A saved Email Template of the matching vendor_* category. Omit for the default.' })
   @IsOptional()
   @IsUUID()
@@ -82,6 +88,12 @@ export class SendBookingVendorEmailDto {
   @IsOptional()
   @IsUUID()
   itineraryId?: string;
+
+  @ApiPropertyOptional({ description: 'Transport only: one vehicle number — the email covers every transport item (all dates) that carries that vehicle number.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  vehicleNumber?: string;
 
   @ApiProperty({ type: [String], example: ['reservations@hotel.com'] })
   @IsArray()

@@ -393,6 +393,17 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   }, [vendors, section]);
 
   const selectedVendor = vendors.find((v) => v.vendorId === vendorId) ?? null;
+  // Transport: the vehicle-number card that is picked (if any). ONE vehicle number = ONE email covering every transport
+  // item that carries it (all dates, in date order), so the number — not a single vendor line — decides the draft.
+  const selectedVehicle = useMemo(
+    () => (vehicleKey ? vehicleNumberEntries.find((e) => vehicleKey.endsWith(`|${e.norm}`)) ?? null : null),
+    [vehicleKey, vehicleNumberEntries],
+  );
+  // Every vendor this email goes to: all vendors the picked vehicle number runs under, else just the picked vendor.
+  const involvedVendors = useMemo<VendorEmailVendorRow[]>(
+    () => (selectedVehicle ? selectedVehicle.vendors.map((x) => x.vendor) : selectedVendor ? [selectedVendor] : []),
+    [selectedVehicle, selectedVendor],
+  );
 
   // No vendor picked (dialog reopened, itinerary changed, email sent) → no vehicle-number card is picked either.
   useEffect(() => {
@@ -452,13 +463,14 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   };
 
   const composeQuery = useQuery({
-    queryKey: ["booking-vendor-email-compose", bookingId, section, kind, vendorId, itineraryId, templateId, nonce],
+    queryKey: ["booking-vendor-email-compose", bookingId, section, kind, vendorId, itineraryId, selectedVehicle?.norm ?? null, templateId, nonce],
     queryFn: () =>
       bookingVendorEmailApi.compose(bookingId, {
         kind,
         section,
         vendorId: vendorId as string,
         itineraryId: itineraryId ?? undefined,
+        vehicleNumber: selectedVehicle?.number,
         templateId: templateId ?? undefined,
       }),
     enabled: open && !!vendorId,
@@ -605,6 +617,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
         section,
         vendorId: vendorId as string,
         itineraryId: itineraryId ?? undefined,
+        vehicleNumber: selectedVehicle?.number,
         to,
         cc: cc.length ? cc : undefined,
         bcc: bcc.length ? bcc : undefined,
@@ -673,7 +686,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   // way in the editor too, so the draft looks like what the hotel receives (the editor strips table colours).
   const extraNightTables = section === "stay" && kind === "preliminary";
   // The vendor's invoice is approved → its services are blocked, so no Amendment email (Preliminary / Final still go out).
-  const amendmentLocked = kind === "amendment" && !!selectedVendor?.serviceBlocked;
+  const amendmentLocked = kind === "amendment" && involvedVendors.some((v) => v.serviceBlocked);
   const canSend =
     !!compose &&
     !sendMutation.isPending &&
@@ -742,57 +755,57 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     </>
   );
 
-  /** One vehicle number (all its vendors / dates merged): the number, then per vendor it is booked under a bulleted line per date. */
+  /**
+   * One vehicle number (all its vendors / dates merged). The WHOLE card is one choice: clicking it opens ONE email that
+   * covers every transport item carrying this number, in date order — not one email per vendor line.
+   */
   const renderVehicleNumberCard = (entry: VehicleNumberEntry) => {
-    const on = entry.vendors.some((vr) => vr.vendor.vendorId === vendorId) && !!vehicleKey && vehicleKey.endsWith(`|${entry.norm}`);
-    const pick = (v: VendorEmailVendorRow) => {
-      setVendorId(v.vendorId);
-      setVehicleKey(`${v.vendorId}|${entry.norm}`);
+    const on = !!vehicleKey && vehicleKey.endsWith(`|${entry.norm}`);
+    // The email's main recipient / thread: the vendor this number runs under first (earliest date).
+    const primary = [...entry.vendors].sort((a, b) => (a.dates[0]?.date ?? "").localeCompare(b.dates[0]?.date ?? ""))[0].vendor;
+    const pick = () => {
+      setVendorId(primary.vendorId);
+      setVehicleKey(`${primary.vendorId}|${entry.norm}`);
       setTemplateId(null);
-      if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
+      if (entry.vendors.some((x) => x.vendor.serviceBlocked) && kind === "amendment") setKind("preliminary");
     };
     const dateLabel = (d: VehicleDate) => {
       const [y, m, dd] = (d.date ?? "").split("-").map(Number);
       return y ? format(new Date(y, m - 1, dd), "d MMM yyyy") : `Day ${d.dayNumber}`;
     };
+    const totalDates = entry.vendors.reduce((n, x) => n + x.dates.length, 0);
     return (
-      <div
+      <button
         key={entry.norm}
+        type="button"
+        onClick={pick}
         className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
-          on ? "border-primary bg-primary/5" : "border-slate-200 bg-white"
+          on ? "border-primary bg-primary/5" : "border-slate-200 bg-white hover:bg-slate-50"
         }`}
       >
         <div className="flex items-start justify-between gap-2">
           <span className="text-xs font-semibold text-slate-800">{entry.number}</span>
-          <span className="shrink-0 text-[10px] text-slate-400">Vehicle number</span>
+          <span className="shrink-0 text-[10px] text-slate-400">
+            Vehicle number · {totalDates} date{totalDates === 1 ? "" : "s"}
+          </span>
         </div>
-        <div className="mt-1 space-y-1">
-          {entry.vendors.map(({ vendor: v, dates }) => {
-            const vendorOn = on && v.vendorId === vendorId;
-            return (
-              <button
-                key={v.vendorId}
-                type="button"
-                onClick={() => pick(v)}
-                className={`block w-full rounded-md px-2 py-1 text-left transition-colors ${
-                  vendorOn ? "bg-primary/10" : "hover:bg-slate-50"
-                }`}
-              >
-                <p className="truncate text-[11px] text-slate-500">{v.vendorName}</p>
-                <ul className="mt-0.5 space-y-0.5">
-                  {dates.map((d) => (
-                    <li key={`${d.date ?? ""}-${d.dayNumber}`} className="flex gap-1.5 text-[11px] text-slate-600">
-                      <span aria-hidden="true">•</span>
-                      <span className="font-medium text-slate-700">{dateLabel(d)}</span>
-                    </li>
-                  ))}
-                </ul>
-                {renderVendorBadges(v)}
-              </button>
-            );
-          })}
+        <div className="mt-1 space-y-1.5">
+          {entry.vendors.map(({ vendor: v, dates }) => (
+            <div key={v.vendorId}>
+              <p className="truncate text-[11px] text-slate-500">{v.vendorName}</p>
+              <ul className="mt-0.5 space-y-0.5">
+                {dates.map((d) => (
+                  <li key={`${d.date ?? ""}-${d.dayNumber}`} className="flex gap-1.5 text-[11px] text-slate-600">
+                    <span aria-hidden="true">•</span>
+                    <span className="font-medium text-slate-700">{dateLabel(d)}</span>
+                  </li>
+                ))}
+              </ul>
+              {renderVendorBadges(v)}
+            </div>
+          ))}
         </div>
-      </div>
+      </button>
     );
   };
 
@@ -893,7 +906,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                 <Label className="text-xs">1 · Which email?</Label>
                 <div className="space-y-1.5">
                   {KINDS.map((k) => {
-                    const locked = k === "amendment" && !!selectedVendor?.serviceBlocked;
+                    const locked = k === "amendment" && involvedVendors.some((v) => v.serviceBlocked);
                     return (
                       <button
                         key={k}
@@ -1054,7 +1067,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                     </div>
                   )}
 
-                  {!selectedVendor?.email && !selectedVendor?.salesEmail && (
+                  {involvedVendors.every((v) => !v.email && !v.salesEmail) && (
                     <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>This vendor has no email address on file — type one below (and add it to the vendor so it&apos;s filled in next time).</span>
