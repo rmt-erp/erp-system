@@ -30,6 +30,7 @@ import { ExtraSaleBanner } from '../components/ExtraSalesBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
 import { AdditionalBookingButton } from '../components/AdditionalBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
+import { GenerateBudgetButton } from '../components/GenerateBudgetBooking';
 import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
 import { BookingLogsPanel } from '../components/BookingEditLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
@@ -403,6 +404,8 @@ export default function BookingDetailPage() {
                 {/* Super Admin only — renders nothing for anyone else (or while the booking has no number yet). */}
                 <EditBookingNumberDialog bookingId={booking.id} bookingNumber={booking.bookingNumber} />
                 <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
+                {/* Preliminary / Final budget — a block booking has no costing to budget from. */}
+                {!isBlock && <GenerateBudgetButton booking={booking} />}
               </div>
               <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
                 <User className="w-3.5 h-3.5 text-slate-400" />

@@ -9,6 +9,7 @@ import { resolveStaticUrl } from '@/lib/api/companyApi';
 import { Can } from '@/components/can';
 import { useToast } from '@/hooks/use-toast';
 import { BookingInvoiceTableView } from './BookingInvoiceTableView';
+import { InvoiceMarginsCard, useInvoiceMargins } from './InvoiceMarginCard';
 import { BookingTotalInvoiceDocument } from './BookingTotalInvoiceDocument';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { useBookingLatestPricing } from './useBookingLatestPricing';
@@ -40,6 +41,10 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [referenceNumber, setReferenceNumber] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // RMT margins (agent bookings only): saved in this browser per booking, they stay on until the user switches them off.
+  const hasAgent = !!booking.agentId;
+  const { state: marginState, update: updateMargin, margins } = useInvoiceMargins(booking.id, hasAgent);
 
   // Invoice letterhead logo = logo of the company assigned to the booking's agent (null → default logo).
   const { data: invoiceLogo } = useQuery({
@@ -137,6 +142,9 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
         </div>
       </div>
 
+      {/* RMT margins — only when the booking has an agent. Added to both the Total Invoice and the Product Wise Invoice. */}
+      {hasAgent && <InvoiceMarginsCard state={marginState} onChange={updateMargin} />}
+
       {pricingLoading ? (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm py-12 text-center">
           <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
@@ -146,6 +154,7 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
         <BookingInvoiceTableView
           booking={booking}
           logoUrl={invoiceLogo?.logoUrl ? resolveStaticUrl(invoiceLogo.logoUrl) : undefined}
+          margins={margins}
           {...(useLatest ? { lines: latest.lines, totalAmount: latest.total, currency: latest.currency } : {})}
         />
       ) : (
@@ -175,13 +184,15 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
           <div className="border-t border-slate-100 px-5 py-5">
             <BookingTotalInvoiceDocument
               booking={booking}
-              lines={useLatest ? latest.lines : (booking.costing?.lines ?? [])}
+              lines={useLatest ? latest.tripLines : (booking.costing?.lines ?? [])}
+              additionalLines={useLatest ? latest.additionalLines : undefined}
               currency={currency}
               logoUrl={invoiceLogo?.logoUrl ? resolveStaticUrl(invoiceLogo.logoUrl) : undefined}
               clientAddress={invoiceAgent?.agencyAddress}
               itinerary={useLatest ? latest.itinerary : null}
               nprPerUsd={latest.nprPerUsd}
               agentNames={latest.agentNames}
+              margins={margins}
             />
           </div>
         </div>

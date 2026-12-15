@@ -150,13 +150,14 @@ export function useVendorInvoiceAttachments({
       booking
         ? buildTotalInvoiceRows({
             booking,
-            lines: latest.lines,
+            lines: latest.tripLines,
+            additionalLines: latest.additionalLines,
             itinerary: latest.itinerary,
             nprPerUsd: latest.nprPerUsd,
             agentNames: latest.agentNames,
           })
         : null,
-    [booking, latest.lines, latest.itinerary, latest.nprPerUsd, latest.agentNames],
+    [booking, latest.tripLines, latest.additionalLines, latest.itinerary, latest.nprPerUsd, latest.agentNames],
   );
 
   const hotelAvailable = ready && hotelLines.length > 0;
