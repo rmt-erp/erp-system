@@ -26,9 +26,18 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
   const pricing = useBookingLatestPricing(booking);
   const { itinerary, ready, nprPerUsd, paxSize } = pricing;
 
+  // Tour leaders on the itinerary (only counted when the itinerary has them).
+  const tourLeaderCount = (itinerary as any)?.hasTourLeader
+    ? Math.max(0, Math.floor(Number((itinerary as any)?.tourLeaderCount) || 0))
+    : 0;
+
   const candidates: BudgetCandidate[] = useMemo(
-    () => (ready && itinerary ? collectBudgetCandidates(itinerary.days ?? [], paxSize) : []),
-    [ready, itinerary, paxSize],
+    () => {
+      if (!ready || !itinerary) return [];
+      const rooms = Array.isArray((itinerary as any).tourLeaderRooms) ? (itinerary as any).tourLeaderRooms : [];
+      return collectBudgetCandidates(itinerary.days ?? [], paxSize, tourLeaderCount > 0 ? { count: tourLeaderCount, rooms } : null);
+    },
+    [ready, itinerary, paxSize, tourLeaderCount],
   );
 
   // Unique ids to fetch, per module.
@@ -98,6 +107,8 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     })),
     paxSize,
     nprPerUsd,
+    /** Tour leaders on the itinerary (0 when it has none) — their lines are put into the budget automatically. */
+    tourLeaderCount,
     /** Total porters on the booking's itinerary (for the "Porter required" box). */
     porterCount: countBudgetPorters((itinerary?.days ?? []) as any[]),
   };

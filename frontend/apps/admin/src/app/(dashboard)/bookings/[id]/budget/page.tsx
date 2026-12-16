@@ -13,6 +13,8 @@ function BudgetPageInner() {
   const search = useSearchParams();
   const bookingId = params.id;
   const kind = search.get('kind') === 'final' ? 'final' : 'preliminary';
+  // In the preview, Back returns to the budget's edit mode; from edit mode it returns to the booking.
+  const inPreview = search.get('view') === 'preview';
 
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
@@ -22,8 +24,12 @@ function BudgetPageInner() {
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="border-b border-slate-200 bg-white px-4 py-2.5 md:px-6">
-        <Link href={`/bookings/${bookingId}`} className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to booking
+        <Link
+          href={inPreview ? `/bookings/${bookingId}/budget?kind=${kind}` : `/bookings/${bookingId}`}
+          replace={inPreview}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> {inPreview ? 'Back to editing' : 'Back to booking'}
         </Link>
       </div>
       {isLoading || !booking ? (
