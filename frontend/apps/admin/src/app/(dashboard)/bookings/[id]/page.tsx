@@ -180,7 +180,8 @@ export default function BookingDetailPage() {
   // departure is confirmed (Invoice then appears).
   const isBlock = booking?.bookingType === 'block';
   // QT Generate done: the block booking has its ref number (and the pax details + room types saved with it).
-  const blockQtDone = isBlock && hasBookingRef(booking);
+  // (Its step also reads "QT generated" — the same thing even when the ref number has not come back yet.)
+  const blockQtDone = isBlock && (hasBookingRef(booking) || ['qt_generated', 'handed_over'].includes(booking?.blockStage ?? ''));
   // Departure date confirmed (Confirm departure pressed, or QT already generated).
   const blockDepartureConfirmed =
     isBlock && (['departure_confirmed', 'qt_generated', 'handed_over'].includes(booking?.blockStage ?? '') || blockQtDone);
@@ -405,8 +406,9 @@ export default function BookingDetailPage() {
                 {/* Super Admin only — renders nothing for anyone else (or while the booking has no number yet). */}
                 <EditBookingNumberDialog bookingId={booking.id} bookingNumber={booking.bookingNumber} />
                 <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
-                {/* Preliminary / Final budget — a block booking has no costing to budget from. */}
-                {!isBlock && <GenerateBudgetButton booking={booking} />}
+                {/* Preliminary / Final budget — a block booking has no costing to budget from until its QT is generated;
+                    after QT Generate it has its Cost Breakdown and gets the button like any other booking. */}
+                {(!isBlock || blockQtDone) && <GenerateBudgetButton booking={booking} />}
               </div>
               <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
                 <User className="w-3.5 h-3.5 text-slate-400" />

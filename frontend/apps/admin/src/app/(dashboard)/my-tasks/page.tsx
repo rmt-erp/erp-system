@@ -543,7 +543,8 @@ export default function MyTasksPage() {
   // "History" = every task, most recently updated first.
   const [view, setView] = useState<ViewKey>("tasks");
   // Status (the real task statuses) and created-date filters; they apply to whichever tab is open.
-  const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
+  // The page opens on "To do" only; the user can switch to any other status (or "All statuses") from the dropdown.
+  const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("todo");
   const [dateFilter, setDateFilter] = useState<TaskDateFilter>(DEFAULT_TASK_DATE_FILTER);
 
   // Pagination — the list can hold hundreds of tasks, so only one page of cards is rendered at a time.

@@ -13,7 +13,9 @@
 // Everything here is pure (no React, no network) so it can be reused by the Excel writers.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { pickVehiclesForPax } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { pickVehiclesForPax, packageCostPerPax } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { applyRateValidity } from '@/app/(dashboard)/itinerary/components/vendorValidity';
+import { uniqueSeasons } from '@/app/(dashboard)/itinerary/components/HotelSeasons';
 import type { VehicleRate } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 import { isPorterGuideSelection } from '@/app/(dashboard)/bookings/components/booking-confirm-readiness';
 import type { Booking } from '@/lib/api/bookingApi';
@@ -219,15 +221,21 @@ export function collectBudgetCandidates(days: any[], paxSize: number): BudgetCan
       if (Array.isArray(assigned)) {
         for (const r of assigned) {
           const name = String(r?.roomTypeName ?? '').trim();
-          if (name) rooms.set(name, (rooms.get(name) ?? 0) + 1);
+          if (!name) continue;
+          // `_quantity` = how many rooms of this type (the plan page's room picker / the Cost Breakdown use it).
+          const q = Number(r?._quantity);
+          rooms.set(name, (rooms.get(name) ?? 0) + (Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1));
         }
       } else {
         rooms.set('', 1);
       }
+      // Room category = the hotel's room inventory the rooms were picked from (e.g. "Deluxe 1").
+      const category = String(h.selectedInventoryName ?? '').trim();
       for (const [roomName, count] of rooms) {
         out.push({
           key: `hotel:${di}:${si}:${roomName}`, category: 'hotel',
-          label: String(h.vendorName ?? 'Hotel'), detail: roomName ? `${roomName} · per room per night` : 'Room · per room per night',
+          label: String(h.vendorName ?? 'Hotel'),
+          detail: `${[category, roomName].filter(Boolean).join(' · ') || 'Room'} · per room per night`,
           dayNumber, quantity: count, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _roomName: roomName },
         });
       }
@@ -241,6 +249,16 @@ export function collectBudgetCandidates(days: any[], paxSize: number): BudgetCan
           dayNumber, quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _mealName: m?.name },
         });
       }
+      // Packages ticked on the stay (with at least one pricing row selected) — priced per person at the package's nett rate.
+      const pkgs: any[] = Array.isArray(h._assignedPackages) ? h._assignedPackages : [];
+      pkgs.forEach((pkg: any, pi: number) => {
+        if (!(pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0)) return;
+        out.push({
+          key: `package:${di}:${si}:${pi}`, category: 'hotel',
+          label: `${h.vendorName ?? 'Hotel'} – ${pkg.packageName ?? 'Package'}`, detail: 'Package · per person',
+          dayNumber, quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _pkg: pkg },
+        });
+      });
     });
 
     (day.transportSelections ?? []).forEach((t: any, si: number) => {
@@ -325,14 +343,104 @@ interface Priced {
 const toNpr = (amount: number, currency: string | null | undefined, nprPerUsd: number) =>
   String(currency ?? 'NPR').toUpperCase() === 'USD' ? amount * nprPerUsd : amount;
 
-const pick = (record: Record<string, any> | null | undefined, key: string): number => {
-  if (!record) return 0;
-  if (key && record[key] != null) return num(record[key]);
-  const first = Object.values(record)[0];
-  return first != null ? num(first) : 0;
-};
-
 const MISSING = (note: string): Priced => ({ rate: 0, source: 'missing', note });
+
+const normName = (v: unknown) => String(v ?? '').trim().toLowerCase();
+const isExtraBedName = (v: unknown) => normName(v).includes('extra');
+
+/**
+ * Hotel room → the NETT price of the room the stay picked, read from the vendor module.
+ *
+ * How the vendor stores it: `roomTypeRates[]` has one entry per room category (inventory slot, e.g. "Deluxe 1"),
+ * each with `seasons[]`, and every season holds `nettPayable { "Single BB": 4000, "Double BB": 6500 … }`.
+ * A stay stores the slot (`selectedInventoryName`), the season (`_selectedSeasonName`) and the room type
+ * (`_assignedRoomTypes[].roomTypeName` = the tier name, e.g. "Double BB"). So: slot → season → tier → nett.
+ * The rate validity the stay was priced on (`_rateValidityId`) is applied first.
+ */
+function priceHotelRoom(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced {
+  const vendor = applyRateValidity(record, c.sel?._rateValidityId);
+  const entries: any[] = Array.isArray(vendor?.roomTypeRates) ? vendor.roomTypeRates : [];
+  if (!entries.length) return MISSING(`${where}: the hotel has no room rates`);
+
+  // Seasons of one rate entry, as {name, dateFrom, dateTo, tiers:{tier → nett}} (same shape the itinerary builds).
+  const seasonsOf = (r: any) => {
+    const list: any[] = Array.isArray(r?.seasons) && r.seasons.length > 0 ? r.seasons : [{ name: 'Default', nettPayable: r?.nettPayable ?? {} }];
+    return list.map((s: any) => ({
+      name: s?.name ?? 'Default', dateFrom: s?.dateFrom, dateTo: s?.dateTo,
+      roomTypes: Object.keys(s?.nettPayable ?? {}).map((tier) => ({ roomTypeName: tier, nettPayable: { [tier]: num(s.nettPayable[tier]) } })),
+    }));
+  };
+
+  // Room category: the entries of the chosen inventory slot; no match → every entry (same fallback as the itinerary).
+  const slot = normName(c.sel?.selectedInventoryName);
+  const slotEntries = slot ? entries.filter((r) => normName(r?.roomTypeName) === slot) : [];
+  const pool = slotEntries.length ? slotEntries : entries;
+  // uniqueSeasons() = the same de-duplication / renaming the plan page applies, so `_selectedSeasonName` lines up.
+  const seasons = uniqueSeasons(pool.flatMap((r) => seasonsOf(r)));
+
+  // Season: the one chosen on the stay, else the first (same as the itinerary costing).
+  const seasonName = String(c.sel?._selectedSeasonName ?? '');
+  const chosen = (seasonName ? seasons.find((s: any) => s.name === seasonName) : null) ?? seasons[0];
+  const ordered = chosen ? [chosen, ...seasons.filter((s: any) => s !== chosen)] : seasons;
+
+  // Room type (tier): exact name; none assigned → the first real room of the season (not an extra bed).
+  const tier = normName(c.sel?._roomName);
+  for (const season of ordered) {
+    const types: any[] = season.roomTypes ?? [];
+    const hit = tier
+      ? types.find((t) => normName(t.roomTypeName) === tier)
+      : (types.find((t) => !isExtraBedName(t.roomTypeName) && num(t.nettPayable?.[t.roomTypeName]) > 0) ?? types.find((t) => num(t.nettPayable?.[t.roomTypeName]) > 0));
+    if (!hit) continue;
+    const nett = num(hit.nettPayable?.[hit.roomTypeName]);
+    if (!nett) continue;
+    const currency = vendor?.currency ?? record?.currency ?? c.sel?.vendorCurrency;
+    return {
+      rate: toNpr(nett, currency, ctx.nprPerUsd), source: src,
+      note: `${where} · nett rate, ${hit.roomTypeName}${seasons.length > 1 ? ` (${season.name})` : ''}`,
+    };
+  }
+  return MISSING(`${where}: no nett rate for ${c.sel?._roomName ? `“${c.sel._roomName}”` : 'the room'}`);
+}
+
+/**
+ * Hotel package → the NETT price of the package's selected pricing row(s), read from the vendor module
+ * (vendor.additionalProducts with unit "__package__", each with `pricing[]` rows {label, nett…}).
+ * The row is picked with the itinerary's own rule (packageCostPerPax: single / twin-double / pax-group rows).
+ * The price is per person.
+ */
+function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced {
+  const pkg = c.sel?._pkg ?? {};
+  const vendor = applyRateValidity(record, c.sel?._rateValidityId);
+  const products: any[] = ((vendor?.additionalProducts ?? vendor?.packages ?? []) as any[]).filter(
+    (p: any) => p?.unit === '__package__' || (p?.unit == null && p?.pricing),
+  );
+  const idOf = (p: any, i: number) => String(p?.id ?? i);
+  let idx = products.findIndex((p, i) => pkg.packageId != null && idOf(p, i) === String(pkg.packageId));
+  if (idx < 0) idx = products.findIndex((p) => normName(p?.name) === normName(pkg.packageName));
+  if (idx < 0) return MISSING(`${where}: package “${pkg.packageName ?? ''}” not found`);
+
+  // Same synthetic row ids the plan page generates, so the ticked rows can be matched.
+  const rows = ((products[idx].pricing ?? []) as any[]).map((r: any, ri: number) => ({
+    id: String(r?.id ?? `${idx}-${ri}`), label: String(r?.label ?? ''), nett: num(r?.nett), fit: 0, git: 0,
+  }));
+  const ticked: string[] = (pkg.selectedPricingRowIds ?? []).map(String);
+  let chosenIds = rows.filter((r) => ticked.includes(r.id)).map((r) => r.id);
+  if (!chosenIds.length) {
+    // Row ids drifted — fall back to the labels of the rows ticked on the stay.
+    const labels = new Set(((pkg.pricingRows ?? []) as any[]).filter((r) => ticked.includes(String(r?.id))).map((r) => normName(r?.label)));
+    chosenIds = rows.filter((r) => labels.has(normName(r.label))).map((r) => r.id);
+  }
+  if (!chosenIds.length) return MISSING(`${where}: the selected pricing row of “${pkg.packageName ?? 'package'}” not found`);
+
+  // Raw nett in the vendor's own currency (isGit = isFit = false, no agent → the row's nett; rate 1 = no conversion).
+  const nett = packageCostPerPax(
+    { vendorCurrency: 'USD', _assignedPackages: [{ packageId: pkg.packageId, selectedPricingRowIds: chosenIds, pricingRows: rows }] },
+    Math.max(1, ctx.paxSize), false, false, 1, null, null,
+  );
+  if (!nett) return MISSING(`${where}: no nett price on package “${pkg.packageName ?? ''}”`);
+  const currency = vendor?.currency ?? record?.currency ?? c.sel?.vendorCurrency;
+  return { rate: toNpr(nett, currency, ctx.nprPerUsd), source: src, note: `${where} · package nett price` };
+}
 
 /** Reads the BASE price of a candidate from its service / vendor record. Never uses the selling price. */
 function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext, kind: 'service' | 'vendor'): Priced {
@@ -341,20 +449,18 @@ function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext
 
   switch (c.category) {
     case 'hotel': {
-      const rates: any[] = record?.roomTypeRates ?? [];
-      const wanted = String(c.sel?._roomName ?? '');
-      const row = (wanted ? rates.find((r) => r?.roomTypeName === wanted) : null) ?? (wanted ? null : rates[0]);
-      if (!row) return MISSING(`${where}: room type${wanted ? ` “${wanted}”` : ''} not found`);
-      const inv = String(c.sel?.selectedInventoryName ?? '');
-      const nett = pick(row.nettPayable, inv);
-      if (!nett) return MISSING(`${where}: no nett rate for ${row.roomTypeName}`);
-      return { rate: toNpr(nett, record?.currency ?? c.sel?.vendorCurrency, ctx.nprPerUsd), source: src, note: `${where} · nett rate, ${row.roomTypeName}` };
+      // A package ticked on the stay → the package's nett price (vendor module → Packages).
+      if (c.sel?._pkg) return priceHotelPackage(c, record, ctx, where, src);
+      return priceHotelRoom(c, record, ctx, where, src);
     }
     case 'meal': {
-      const meals: any[] = record?.mealExtraServices ?? [];
-      const m = meals.find((x) => x?.name === c.sel?._mealName);
+      // Meals & Extras → the vendor's nett rate (of the rate validity the stay was priced on).
+      const eff = applyRateValidity(record, c.sel?._rateValidityId);
+      const meals: any[] = eff?.mealExtraServices ?? [];
+      const wanted = String(c.sel?._mealName ?? '').trim().toLowerCase();
+      const m = meals.find((x) => String(x?.name ?? '').trim().toLowerCase() === wanted);
       if (!m || !num(m.nettRate)) return MISSING(`${where}: nett rate for “${c.sel?._mealName ?? 'meal'}” not found`);
-      return { rate: toNpr(num(m.nettRate), record?.currency, ctx.nprPerUsd), source: src, note: `${where} · nett rate` };
+      return { rate: toNpr(num(m.nettRate), eff?.currency ?? record?.currency ?? c.sel?.vendorCurrency, ctx.nprPerUsd), source: src, note: `${where} · nett rate` };
     }
     case 'transport': {
       const rates: VehicleRate[] = (record?.transportVendorRates ?? []) as VehicleRate[];
