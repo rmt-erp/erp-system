@@ -13,7 +13,7 @@
 // Everything here is pure (no React, no network) so it can be reused by the Excel writers.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { pickVehiclesForPax, packageCostPerPax, isPricedActivityPackage } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { pickVehiclesForPax, packageCostPerPax } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 import { applyRateValidity } from '@/app/(dashboard)/itinerary/components/vendorValidity';
 import { uniqueSeasons } from '@/app/(dashboard)/itinerary/components/HotelSeasons';
 import type { VehicleRate } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
@@ -492,7 +492,14 @@ function nettOfTickedRows(pkg: any, rows: { id: string; label: string; nett: num
  * by package id, then by package name — and takes the pricing row(s) ticked on the stay (by id, then by label).
  * Only when the vendor no longer has that package does it use the nett saved on the stay itself.
  */
-function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced {
+interface PackageLookupOpts {
+  /** Activity suppliers: no pricing row ticked on the package → use all of the package's rows (picked by pax) instead of giving up. */
+  allRowsIfNoneTicked?: boolean;
+  /** Activity suppliers: also look in the vendor's other rate validities, and never take a package just because it has the same position. */
+  supplier?: boolean;
+}
+
+function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource, opts: PackageLookupOpts = {}): Priced {
   const pkg = c.sel?._pkg ?? {};
   const ticked: string[] = (pkg.selectedPricingRowIds ?? []).map(String);
   const savedRows: { id: string; label: string; nett: number }[] = ((pkg.pricingRows ?? []) as any[]).map((r: any) => ({
@@ -504,6 +511,15 @@ function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupConte
   // The vendor views to try: the validity the stay was priced on first, then the base rates.
   const views: any[] = [applyRateValidity(record, c.sel?._rateValidityId)];
   if (views[0] !== record) views.push(record);
+  if (opts.supplier && record) {
+    // A supplier's packages can sit in one of its dated rate validities rather than the base rates.
+    const extra: any[] = Array.isArray(record.rateValidities) ? record.rateValidities : [];
+    for (const v of extra) {
+      if (!v?.id) continue;
+      const view = applyRateValidity(record, String(v.id));
+      if (view && !views.includes(view)) views.push(view);
+    }
+  }
 
   let foundPackage = false;
   for (const vendor of views) {
@@ -513,6 +529,8 @@ function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupConte
     if (idx < 0 || (pkg.packageName && normName(products[idx]?.name) !== normName(pkg.packageName))) {
       const byName = products.findIndex((p) => normName(p?.name) === normName(pkg.packageName));
       if (byName >= 0) idx = byName;
+      // Suppliers: the id is only a position — a package with a different name at that position is another package.
+      else if (opts.supplier && idx >= 0 && pkg.packageName) idx = -1;
     }
     if (idx < 0) continue;
     foundPackage = true;
@@ -527,6 +545,7 @@ function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupConte
       const byLabel = rows.filter((r) => tickedLabels.has(normName(r.label))).map((r) => r.id);
       if (byLabel.length) ids = byLabel;
     }
+    if (!ids.length && opts.allRowsIfNoneTicked) ids = rows.map((r) => r.id);
     const nett = nettOfTickedRows(pkg, rows, ids, ctx.paxSize);
     if (nett > 0) {
       return { rate: toNpr(nett, currencyOf(vendor), ctx.nprPerUsd), source: src, note: `${where} · package nett price` };
@@ -534,7 +553,8 @@ function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupConte
   }
 
   // The vendor no longer has this package (or its row has no nett) — use the nett saved on the stay.
-  const saved = nettOfTickedRows(pkg, savedRows, ticked, ctx.paxSize);
+  const savedIds = !ticked.length && opts.allRowsIfNoneTicked ? savedRows.map((r) => r.id) : ticked;
+  const saved = nettOfTickedRows(pkg, savedRows, savedIds, ctx.paxSize);
   if (saved > 0) {
     return {
       rate: toNpr(saved, currencyOf(views[0]), ctx.nprPerUsd), source: src,
@@ -552,21 +572,27 @@ function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupConte
  * (vendor.additionalProducts, unit "__package__"), so the hotel package lookup is reused.
  */
 function priceSupplierPackages(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced | null {
-  const assigned: any[] = Array.isArray(c.sel?._assignedPackages) ? c.sel._assignedPackages.filter(isPricedActivityPackage) : [];
+  // Every package ticked on the supplier counts — also one whose pricing row was left unticked (its rows are then used, picked by pax).
+  const assigned: any[] = Array.isArray(c.sel?._assignedPackages)
+    ? c.sel._assignedPackages.filter((p: any) => p && (p.packageId != null || p.packageName))
+    : [];
   if (!assigned.length) return null;
   let rate = 0;
   const names: string[] = [];
+  const missing: string[] = [];
   for (const pkg of assigned) {
-    const p = priceHotelPackage({ ...c, sel: { ...c.sel, _pkg: pkg } }, record, ctx, where, src);
-    if (p.source === 'missing') return p;
+    const p = priceHotelPackage({ ...c, sel: { ...c.sel, _pkg: pkg } }, record, ctx, where, src, { supplier: true, allRowsIfNoneTicked: true });
+    if (p.source === 'missing') { missing.push(String(pkg.packageName ?? 'Package')); continue; }
     rate += p.rate;
     names.push(String(pkg.packageName ?? 'Package'));
   }
+  // None of the ticked packages has a nett price anywhere — the row shows "Enter price".
+  if (!names.length) return MISSING(`${where}: no nett price on package ${missing.map((n) => `“${n}”`).join(', ')}`);
   const base = c.detail.replace(/\s*·?\s*per person\s*$/i, '').trim();
   return {
     rate: Math.round(rate * 100) / 100, source: src,
-    note: `${where} · package nett price (${names.join(', ')})`,
-    detail: [base, `Package: ${names.join(', ')}`, 'per person'].filter(Boolean).join(' · '),
+    note: `${where} · package nett price (${names.join(', ')})${missing.length ? ` — no nett price on ${missing.join(', ')}, not included` : ''}`,
+    detail: [base, `Package: ${names.join(', ')}${missing.length ? ` (no nett: ${missing.join(', ')})` : ''}`, 'per person'].filter(Boolean).join(' · '),
   };
 }
 
