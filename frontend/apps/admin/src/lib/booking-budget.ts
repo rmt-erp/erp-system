@@ -402,44 +402,89 @@ function priceHotelRoom(c: BudgetCandidate, record: any, ctx: BaseLookupContext,
   return MISSING(`${where}: no nett rate for ${c.sel?._roomName ? `“${c.sel._roomName}”` : 'the room'}`);
 }
 
+/** The vendor's package list, in the order the plan page numbers them (its ids are the index when a package has none). */
+const vendorPackagesOf = (vendor: any): any[] =>
+  ((vendor?.additionalProducts ?? vendor?.packages ?? []) as any[]).filter(
+    (p: any) => p?.unit === '__package__' || (p?.unit == null && p?.pricing),
+  );
+
 /**
- * Hotel package → the NETT price of the package's selected pricing row(s), read from the vendor module
- * (vendor.additionalProducts with unit "__package__", each with `pricing[]` rows {label, nett…}).
- * The row is picked with the itinerary's own rule (packageCostPerPax: single / twin-double / pax-group rows).
- * The price is per person.
+ * Per-person nett of the rows ticked on a stay's package, picked with the itinerary's own rule
+ * (packageCostPerPax: single / twin-double / pax-group rows). `rows` = {id, label, nett}. Returns 0 when none has a nett.
+ */
+function nettOfTickedRows(pkg: any, rows: { id: string; label: string; nett: number }[], tickedIds: string[], paxSize: number): number {
+  const chosen = rows.filter((r) => tickedIds.includes(r.id));
+  if (!chosen.length) return 0;
+  // Raw nett in the vendor's own currency (isGit = isFit = false, no agent → the row's nett; rate 1 = no conversion).
+  const picked = packageCostPerPax(
+    {
+      vendorCurrency: 'USD',
+      _assignedPackages: [{ packageId: pkg?.packageId, selectedPricingRowIds: chosen.map((r) => r.id), pricingRows: rows.map((r) => ({ ...r, fit: 0, git: 0 })) }],
+    },
+    Math.max(1, paxSize), false, false, 1, null, null,
+  );
+  // The picked row may be one with no nett typed in — then use the first ticked row that has one.
+  return picked > 0 ? picked : (chosen.find((r) => r.nett > 0)?.nett ?? 0);
+}
+
+/**
+ * Hotel package → the NETT price of the package ticked on the stay, read from the vendor module
+ * (vendor.additionalProducts with unit "__package__", each with `pricing[]` rows {label, nett…}). Per person.
+ *
+ * Looks the package up in the rates the stay was priced on (its rate validity), then in the vendor's base rates —
+ * by package id, then by package name — and takes the pricing row(s) ticked on the stay (by id, then by label).
+ * Only when the vendor no longer has that package does it use the nett saved on the stay itself.
  */
 function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced {
   const pkg = c.sel?._pkg ?? {};
-  const vendor = applyRateValidity(record, c.sel?._rateValidityId);
-  const products: any[] = ((vendor?.additionalProducts ?? vendor?.packages ?? []) as any[]).filter(
-    (p: any) => p?.unit === '__package__' || (p?.unit == null && p?.pricing),
-  );
-  const idOf = (p: any, i: number) => String(p?.id ?? i);
-  let idx = products.findIndex((p, i) => pkg.packageId != null && idOf(p, i) === String(pkg.packageId));
-  if (idx < 0) idx = products.findIndex((p) => normName(p?.name) === normName(pkg.packageName));
-  if (idx < 0) return MISSING(`${where}: package “${pkg.packageName ?? ''}” not found`);
-
-  // Same synthetic row ids the plan page generates, so the ticked rows can be matched.
-  const rows = ((products[idx].pricing ?? []) as any[]).map((r: any, ri: number) => ({
-    id: String(r?.id ?? `${idx}-${ri}`), label: String(r?.label ?? ''), nett: num(r?.nett), fit: 0, git: 0,
-  }));
   const ticked: string[] = (pkg.selectedPricingRowIds ?? []).map(String);
-  let chosenIds = rows.filter((r) => ticked.includes(r.id)).map((r) => r.id);
-  if (!chosenIds.length) {
-    // Row ids drifted — fall back to the labels of the rows ticked on the stay.
-    const labels = new Set(((pkg.pricingRows ?? []) as any[]).filter((r) => ticked.includes(String(r?.id))).map((r) => normName(r?.label)));
-    chosenIds = rows.filter((r) => labels.has(normName(r.label))).map((r) => r.id);
-  }
-  if (!chosenIds.length) return MISSING(`${where}: the selected pricing row of “${pkg.packageName ?? 'package'}” not found`);
+  const savedRows: { id: string; label: string; nett: number }[] = ((pkg.pricingRows ?? []) as any[]).map((r: any) => ({
+    id: String(r?.id ?? ''), label: String(r?.label ?? ''), nett: num(r?.nett),
+  }));
+  const tickedLabels = new Set(savedRows.filter((r) => ticked.includes(r.id)).map((r) => normName(r.label)));
+  const currencyOf = (v: any) => v?.currency ?? record?.currency ?? c.sel?.vendorCurrency;
 
-  // Raw nett in the vendor's own currency (isGit = isFit = false, no agent → the row's nett; rate 1 = no conversion).
-  const nett = packageCostPerPax(
-    { vendorCurrency: 'USD', _assignedPackages: [{ packageId: pkg.packageId, selectedPricingRowIds: chosenIds, pricingRows: rows }] },
-    Math.max(1, ctx.paxSize), false, false, 1, null, null,
-  );
-  if (!nett) return MISSING(`${where}: no nett price on package “${pkg.packageName ?? ''}”`);
-  const currency = vendor?.currency ?? record?.currency ?? c.sel?.vendorCurrency;
-  return { rate: toNpr(nett, currency, ctx.nprPerUsd), source: src, note: `${where} · package nett price` };
+  // The vendor views to try: the validity the stay was priced on first, then the base rates.
+  const views: any[] = [applyRateValidity(record, c.sel?._rateValidityId)];
+  if (views[0] !== record) views.push(record);
+
+  let foundPackage = false;
+  for (const vendor of views) {
+    const products = vendorPackagesOf(vendor);
+    let idx = products.findIndex((p, i) => pkg.packageId != null && String(p?.id ?? i) === String(pkg.packageId));
+    // The id is just the package's position — if the vendor re-ordered packages, the name is the reliable key.
+    if (idx < 0 || (pkg.packageName && normName(products[idx]?.name) !== normName(pkg.packageName))) {
+      const byName = products.findIndex((p) => normName(p?.name) === normName(pkg.packageName));
+      if (byName >= 0) idx = byName;
+    }
+    if (idx < 0) continue;
+    foundPackage = true;
+
+    // Same synthetic row ids the plan page generates, so the ticked rows can be matched.
+    const rows = ((products[idx].pricing ?? []) as any[]).map((r: any, ri: number) => ({
+      id: String(r?.id ?? `${idx}-${ri}`), label: String(r?.label ?? ''), nett: num(r?.nett),
+    }));
+    let ids = rows.filter((r) => ticked.includes(r.id)).map((r) => r.id);
+    // Row ids drifted (or the labels were edited on the stay) — match the ticked rows by label.
+    if (!ids.length || (tickedLabels.size > 0 && !rows.some((r) => ids.includes(r.id) && tickedLabels.has(normName(r.label))))) {
+      const byLabel = rows.filter((r) => tickedLabels.has(normName(r.label))).map((r) => r.id);
+      if (byLabel.length) ids = byLabel;
+    }
+    const nett = nettOfTickedRows(pkg, rows, ids, ctx.paxSize);
+    if (nett > 0) {
+      return { rate: toNpr(nett, currencyOf(vendor), ctx.nprPerUsd), source: src, note: `${where} · package nett price` };
+    }
+  }
+
+  // The vendor no longer has this package (or its row has no nett) — use the nett saved on the stay.
+  const saved = nettOfTickedRows(pkg, savedRows, ticked, ctx.paxSize);
+  if (saved > 0) {
+    return {
+      rate: toNpr(saved, currencyOf(views[0]), ctx.nprPerUsd), source: src,
+      note: `${where} · package nett price saved on the stay (${foundPackage ? 'vendor row has no nett' : 'package not found on the vendor'})`,
+    };
+  }
+  return MISSING(`${where}: no nett price on package “${pkg.packageName ?? ''}”`);
 }
 
 /** Reads the BASE price of a candidate from its service / vendor record. Never uses the selling price. */
@@ -551,6 +596,11 @@ export function resolveBudgetItem(
       priced = p;
       if (p.source !== 'missing') break;
     }
+  }
+  if (priced.source === 'missing' && c.sel?._pkg) {
+    // The vendor record could not be read — the package nett saved on the stay is still its vendor nett.
+    const p = priceHotelPackage(c, null, ctx, 'Vendor module', 'vendor');
+    if (p.source !== 'missing') priced = p;
   }
   const tds = defaultTdsFor(c.category);
   return {
