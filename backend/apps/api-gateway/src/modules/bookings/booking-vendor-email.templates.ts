@@ -632,6 +632,7 @@ export function buildTransportVehicleText(lines: VendorEmailLine[], field: 'vehi
  *   • Date of service: 15 Nov 2026
  *     <b>Service / item name</b>
  *     Day title (the text before the day's activities — never the activities themselves)
+ *     Accommodation: <hotel name(s) of the itinerary table's Accommodation column on that date>
  *     Vehicle booked: …
  *     Vehicle number: …
  *     Road captain: …
@@ -650,13 +651,15 @@ export function buildTransportDetailsHtml(lines: VendorEmailLine[]): string {
     const rows: string[] = [`<strong>&bull;&nbsp;Date of service: ${l.date ? escapeHtml(fmtDate(l.date)) : tba}</strong>`];
     if (l.service) rows.push(`<strong>${escapeHtml(l.service)}</strong>`);
     if (l.dayTitle) rows.push(escapeHtml(l.dayTitle));
-    for (const v of vehicles) {
+    // The hotel(s) of the itinerary table's Accommodation column on this date; "—" when the day has none (same as the table).
+    rows.push(`Accommodation: ${l.accommodation ? escapeHtml(l.accommodation) : '—'}`);
+    vehicles.forEach((v) => {
       rows.push(
         `Vehicle booked: ${escapeHtml(v.vehicleBooked || tba)}`,
         `Vehicle number: ${escapeHtml(v.vehicleNumber || tba)}`,
         `Road captain: ${escapeHtml(v.roadCaptain || tba)}`,
       );
-    }
+    });
     blocks.push(`<p>${rows.join('<br/>')}</p>`);
   }
   return blocks.join('\n');

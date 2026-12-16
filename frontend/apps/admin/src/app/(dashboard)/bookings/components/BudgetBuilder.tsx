@@ -18,6 +18,7 @@ import { buildBudgetExcelModel, downloadBudgetExcel, type BudgetHeaderInput } fr
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { useIsAdmin } from '@/hooks/use-is-admin';
+import { isSalesDepartment } from '@/hooks/use-is-sales';
 import { useAuthStore } from '@/store/auth.store';
 
 const field =
@@ -109,11 +110,18 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const { items: source, isLoading, hasDays, paxSize, days, porterCount } = useBookingBudgetItems(booking);
   const { toast } = useToast();
   const { user } = useAuth();
-  // Only Super Admin / Admin may edit the budget (add / remove items, TDS, header boxes, save). Everyone else gets the
-  // preview only (and can download the Excel from it). `authReady` avoids showing the preview to an admin for a moment
-  // while the signed-in user is still loading.
-  const canEdit = useIsAdmin();
+  // Super Admin / Admin, Sales Admin and the Sales department may edit the budget (add / remove items, TDS, header boxes,
+  // save). Everyone else gets the preview only (and can download the Excel from it). `authReady` avoids showing the
+  // preview to an editor for a moment while the signed-in user is still loading.
+  const isAdmin = useIsAdmin();
   const authReady = useAuthStore((s) => s._hasHydrated);
+  const authUser = useAuthStore((s) => s.user);
+  const isSalesStaff =
+    authReady &&
+    !!authUser &&
+    (isSalesDepartment(authUser.department) ||
+      (authUser.roles ?? []).some((r) => (r ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === 'salesadmin'));
+  const canEdit = isAdmin || isSalesStaff;
   /** "Budget prepared by" falls back to the signed-in user while the box is empty (nothing is saved for it). */
   const userName = `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim();
   const qc = useQueryClient();
@@ -589,7 +597,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     return (
       <div className="mx-auto max-w-[1500px] space-y-2 p-10 text-sm text-slate-500">
         <h1 className="text-lg font-semibold text-slate-900">{kindLabel}</h1>
-        <p>No {kindLabel.toLowerCase()} has been prepared for this booking yet. Only an Admin or Super Admin can prepare it.</p>
+        <p>No {kindLabel.toLowerCase()} has been prepared for this booking yet. Only the Sales department or an Admin can prepare it.</p>
       </div>
     );
   }
@@ -600,7 +608,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         <div>
           <h1 className="text-lg font-semibold text-slate-900">{kindLabel} — preview</h1>
           <p className="text-[11px]">
-            {canEdit ? saveBadge : <span className="text-slate-500">View only — only an Admin or Super Admin can edit this budget.</span>}
+            {canEdit ? saveBadge : <span className="text-slate-500">View only — only the Sales department or an Admin can edit this budget.</span>}
           </p>
         </div>
         <BudgetPreview model={previewModel} onBack={canEdit ? () => setView('build') : undefined} onDownload={handleExport} downloading={exporting} />

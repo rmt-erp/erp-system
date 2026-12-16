@@ -73,6 +73,11 @@ export interface VendorEmailLine {
    */
   dayTitle?: string;
   /**
+   * Transport only: the hotel name(s) shown in the itinerary table's Accommodation column on this line's day
+   * (comma-separated when the day has several hotels). '' / undefined when the day has no hotel. Used by the transport emails.
+   */
+  accommodation?: string;
+  /**
    * Transport only: true when this vendor was picked in the itinerary table's Vehicle Number column (it is not the
    * itinerary's own transport service). The email dialog lists such vendors under "Which vendor?".
    */
@@ -267,30 +272,49 @@ function roomLines(booking: Booking, selection: any, useRoomingList = false): st
 }
 
 /**
- * How many rooms of each type this stay needs.
- *   - A stay that follows the booking's rooming list (see followsRoomingList): exactly the rooming list — so every
- *     Edit / Amendment of the room sharing shows up in the emails.
- *   - Otherwise the room types booked on the itinerary (latest, see bookedRooms), never the hotel's full list of room
- *     types. The rooming list can only RAISE the count of a booked type.
+ * The rooms a hotel stay itself holds, by room type — `_quantity` per assigned room type (same counting as the itinerary
+ * table's `selectedRoomLines`): the explicitly assigned rooms, else (older rows) the hotel's one and only room line.
  */
-function roomCounts(booking: Booking, selection: any, useRoomingList = false): { name: string; count: number }[] {
-  if (useRoomingList) return roomingListCounts(booking);
-  const booked = bookedRooms(selection);
-  const fromRoomingList = new Map<string, number>();
-  for (const ra of booking.roomAssignments ?? []) {
-    const type = (ra.roomTypeName ?? '').trim();
-    if (type) fromRoomingList.set(type, (fromRoomingList.get(type) ?? 0) + 1);
+function stayHeldRooms(h: any): Map<string, number> {
+  const explicit = h?._assignedRoomTypes ?? h?._assignedRooms;
+  const counts = new Map<string, number>();
+  if (Array.isArray(explicit)) {
+    for (const r of explicit) {
+      const name = typeof r?.roomTypeName === 'string' ? r.roomTypeName.trim() : '';
+      if (!name) continue;
+      const q = Number(r?._quantity);
+      counts.set(name, (counts.get(name) ?? 0) + (Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1));
+    }
+  } else if (Array.isArray(h?.rooms) && h.rooms.length === 1 && typeof h.rooms[0]?.roomTypeName === 'string' && h.rooms[0].roomTypeName.trim()) {
+    counts.set(h.rooms[0].roomTypeName.trim(), 1);
   }
-  const hasAssignment =
-    (Array.isArray(selection?._assignedRoomTypes) && selection._assignedRoomTypes.length > 0) ||
-    (Array.isArray(selection?._assignedRooms) && selection._assignedRooms.length > 0);
-  if (hasAssignment) return booked.map((r) => ({ name: r.name, count: Math.max(r.count, fromRoomingList.get(r.name) ?? 0) }));
+  return counts;
+}
 
-  // Legacy rows: rooming list matched to this hotel's room types, else the hotel's only room line.
-  const offered = new Set(booked.map((r) => r.name));
-  const legacy = [...fromRoomingList.entries()].filter(([name]) => offered.size === 0 || offered.has(name));
-  if (legacy.length > 0) return legacy.map(([name, count]) => ({ name, count }));
-  return booked.length === 1 ? [{ name: booked[0].name, count: 1 }] : [];
+/**
+ * How many rooms of each type this stay needs = exactly what the booking page's itinerary table shows in Stay → "No. of Rooms"
+ * for this hotel (BookingItineraryTable `buildRows` → `roomLines`), so the email's "ROOMS REQUIRED" never disagrees with it:
+ *   - the stay follows the booking's rooming list (Edit / Amend → Room sharing) → its room types, each with the larger of
+ *     the rooming-list count and the stay's own quantity (raising a hotel's room quantity on the itinerary rewrites the
+ *     stay only, never the room sharing);
+ *   - a package stay, a stay with its own rooms (Pre / Post night added with rooms), a stay whose rooms were left empty on
+ *     purpose, or a services-only hotel line → only what the stay itself holds. The rooming list is NEVER added on top of
+ *     those (it used to raise their count to the whole booking's rooms).
+ * `dayHotels` = every hotel line of the same itinerary day (the table's services-only check looks at them).
+ */
+function roomCounts(booking: Booking, h: any, dayHotels: any[]): { name: string; count: number }[] {
+  const held = stayHeldRooms(h);
+  const explicit = h?._assignedRoomTypes ?? h?._assignedRooms;
+  const isPackageStay = Array.isArray(h?._assignedPackages) && h._assignedPackages.length > 0;
+  const hasOwnRooms = h?._nightRoomsChosen === true;
+  const noRoomSelected = !isPackageStay && !hasOwnRooms && Array.isArray(explicit) && held.size === 0;
+  const dayHasRoomStay = dayHotels.some((o) => o !== h && stayHeldRooms(o).size > 0);
+  const isServicesOnly = dayHasRoomStay && held.size === 0 && !(Array.isArray(h?._nightRooms) && h._nightRooms.length > 0);
+
+  const booked = roomingListCounts(booking);
+  const useBooked = booked.length > 0 && !isPackageStay && !hasOwnRooms && !noRoomSelected && !isServicesOnly;
+  if (useBooked) return booked.map((r) => ({ name: r.name, count: Math.max(r.count, held.get(r.name) ?? 0) }));
+  return [...held.entries()].map(([name, count]) => ({ name, count }));
 }
 
 /**
@@ -502,7 +526,7 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
           ...(packages.length ? [`Meal plan / package: ${packages.join(', ')}`] : []),
           ...(addOns.length ? [`Add-ons: ${addOns.join(', ')}`] : []),
         ];
-        const rooms = servicesOnly ? [] : roomCounts(booking, h, useRoomingList);
+        const rooms = servicesOnly ? [] : roomCounts(booking, h, day?.hotelSelections ?? []);
         // The "· N nights" label shows when the line spans more than one night (package / explicit range) — as before for explicit ranges.
         const showNights = nights > 1 || explicitNights != null;
         pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, nightKind: isNightExtension ? day._nightExtension : null, nightRooms: isNightExtension ? nightRoomsForEmail(h) : null, nightFinalized: isNightExtension ? activeStayFinalization(h) !== null : false, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
@@ -611,6 +635,14 @@ export function itineraryIdsOf(lines: VendorEmailLine[]): string[] {
   return [...ids];
 }
 
+/** The hotel name(s) of the itinerary table's Accommodation column for one day — each name once, comma-separated; '' when none. */
+function dayAccommodationOf(day: any): string {
+  const names = (Array.isArray(day?.hotelSelections) ? day.hotelSelections : [])
+    .map((h: any) => (typeof h?.vendorName === 'string' ? h.vendorName.trim() : ''))
+    .filter(Boolean);
+  return [...new Set<string>(names)].join(', ');
+}
+
 // ── Transport: vehicles + vendors picked in the Vehicle Number column ──────────
 
 /** What the email needs of one transport supplier-status row of the itinerary table (BookingSupplierStatus). */
@@ -675,6 +707,8 @@ export function collectTransportEmailLines(booking: Booking, rows: TransportAssi
     const withVendor = selections.map((t, i) => ({ t, i })).filter(({ t }) => !!t?.vendorId);
     const dayLines = linesByDay.get(dayNumber) ?? [];
     const dayRows = rowsByDay.get(dayNumber) ?? [];
+    const accommodation = dayAccommodationOf(day);
+    for (const line of dayLines) line.accommodation = accommodation;
 
     dayLines.forEach((line, n) => {
       const sel = withVendor[n];
@@ -713,6 +747,7 @@ export function collectTransportEmailLines(booking: Booking, rows: TransportAssi
           notes: null,
           vehicles: v.vehicles,
           dayTitle: dayTitleOf(day),
+          accommodation,
           viaVehicle: true,
         });
       }
