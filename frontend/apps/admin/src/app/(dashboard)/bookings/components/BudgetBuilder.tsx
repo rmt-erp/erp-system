@@ -517,14 +517,14 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     buildBudgetExcelModel(
       kind, booking, budgetItems, days,
       { ...header, preparedBy: header.preparedBy.trim() || userName },
-      baselineItems, removedItems,
+      baselineItems, removedItems, tourLeaderCount,
     );
   /** Everyone but Super Admin / Admin only ever sees the preview. */
   const effectiveView = canEdit ? view : 'preview';
   const previewModel = useMemo(
     () => (effectiveView === 'preview' ? excelModel() : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems],
+    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount],
   );
 
   async function handleExport() {
