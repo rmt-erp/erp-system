@@ -5,7 +5,9 @@
 //
 // Layout (from the company's budget workbook):
 //   [Final only: black "fill as per actuals" banner + blank row] → 6-row header block → column-header row
-//   (DAY · DATE · ITINERARY · CEO/TL/GUIDE · ASST. GUIDE/CLIMBING SHERPA · PORTER · TEAHOUSE · BREAKFAST · LUNCH · DINNER)
+//   (DAY · DATE · ITINERARY · CEO/TL/GUIDE · ASST. GUIDE/CLIMBING SHERPA · PORTER · TEAHOUSE · BREAKFAST · LUNCH · DINNER —
+//   a price column is only printed when at least one day has an amount in it; the ITINERARY column stretches over the
+//   columns that are left out and lists the items selected in the budget for that day)
 //   → day-by-day rows → A. Trip expense details → B. Permit & entrance fees → C. Special area permits
 //   → Total A+B+C → prepared / payable / printed dates.
 // All amounts are NPR, at base prices. Values are real numbers with live formulas, so the sheet can be edited afterwards.
@@ -24,6 +26,19 @@ export interface BudgetDayInfo {
   title: string;
 }
 
+/** The price columns of the day-by-day table (after DAY · DATE · ITINERARY). */
+export type DayColKey = 'guide' | 'assistant' | 'porter' | 'teahouse' | 'breakfast' | 'lunch' | 'dinner';
+
+export const DAY_PRICE_COLS: { key: DayColKey; title: string; size: number }[] = [
+  { key: 'guide', title: 'CEO/ TL/ GUIDE', size: 8 },
+  { key: 'assistant', title: 'ASST. GUIDE/ CLIMBING SHERPA', size: 8 },
+  { key: 'porter', title: 'PORTER', size: 10 },
+  { key: 'teahouse', title: 'TEAHOUSE', size: 10 },
+  { key: 'breakfast', title: 'BREAKFAST', size: 10 },
+  { key: 'lunch', title: 'LUNCH', size: 10 },
+  { key: 'dinner', title: 'DINNER', size: 10 },
+];
+
 export interface BudgetExcelModel {
   kind: BudgetKind;
   statusLabel: string;
@@ -36,7 +51,11 @@ export interface BudgetExcelModel {
     day: number; date: string; itinerary: string;
     /** CEO / TL / GUIDE, ASST. GUIDE / CLIMBING SHERPA, PORTER, TEAHOUSE, BREAKFAST, LUNCH, DINNER — payable per day. */
     guide: number; assistant: number; porter: number; teahouse: number; breakfast: number; lunch: number; dinner: number;
+    /** The items selected in the budget for this day, one line each (printed in the ITINERARY column). */
+    items: string[];
   }[];
+  /** The price columns that have an amount on at least one day — only these are printed, in this order. */
+  priceCols: DayColKey[];
   sectionA: BudgetItem[];
   sectionB: BudgetItem[];
   sectionC: BudgetItem[];
@@ -50,6 +69,15 @@ const isAssistant = (i: BudgetItem) => /assist|\basst\b|sherpa|climbing/i.test(`
 /** Meal extras are named after the meal ("Hotel – Breakfast"); anything that is not breakfast / lunch is put under DINNER. */
 const isBreakfast = (i: BudgetItem) => /breakfast/i.test(`${i.label} ${i.detail}`);
 const isLunch = (i: BudgetItem) => /lunch/i.test(`${i.label} ${i.detail}`);
+
+/** One selected item as a short line for the ITINERARY column: its name, plus its detail without the "per person" style unit. */
+export function budgetItemLine(it: BudgetItem): string {
+  const detail = (it.detail ?? '')
+    .replace(/\s*·?\s*\b(per room per night|per person|per day)\s*$/i, '')
+    .replace(/[\s·]+$/, '')
+    .trim();
+  return detail ? `${it.label} (${detail})` : it.label;
+}
 
 function addDays(iso: string, n: number): string {
   const d = new Date(iso);
@@ -81,6 +109,22 @@ export function buildBudgetExcelModel(
   const inSection = (sec: BudgetSection) =>
     [...items, ...removedRows].filter((i) => budgetSectionOfItem(i) === sec);
 
+  const dayRows = days.map((d) => ({
+    day: d.dayNumber,
+    date: addDays(booking.departureDate, d.dayNumber - 1),
+    itinerary: d.title,
+    guide: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && !isAssistant(i)),
+    assistant: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && isAssistant(i)),
+    porter: perDay(d.dayNumber, (i) => i.category === 'guide' && isPorter(i)),
+    teahouse: perDay(d.dayNumber, (i) => i.category === 'hotel'),
+    breakfast: perDay(d.dayNumber, (i) => i.category === 'meal' && isBreakfast(i)),
+    lunch: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && isLunch(i)),
+    dinner: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && !isLunch(i)),
+    items: items.filter((i) => i.dayNumber === d.dayNumber).map(budgetItemLine),
+  }));
+  // Only the price columns that have an amount somewhere.
+  const priceCols = DAY_PRICE_COLS.filter((c) => dayRows.some((d) => d[c.key] > 0)).map((c) => c.key);
+
   return {
     kind, statusLabel,
     tripCode: booking.bookingNumber || booking.bookingFileName || '',
@@ -88,18 +132,8 @@ export function buildBudgetExcelModel(
     pax: booking.paxSize ?? booking.adultsCount ?? 0,
     header,
     departureDate: booking.departureDate,
-    days: days.map((d) => ({
-      day: d.dayNumber,
-      date: addDays(booking.departureDate, d.dayNumber - 1),
-      itinerary: d.title,
-      guide: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && !isAssistant(i)),
-      assistant: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && isAssistant(i)),
-      porter: perDay(d.dayNumber, (i) => i.category === 'guide' && isPorter(i)),
-      teahouse: perDay(d.dayNumber, (i) => i.category === 'hotel'),
-      breakfast: perDay(d.dayNumber, (i) => i.category === 'meal' && isBreakfast(i)),
-      lunch: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && isLunch(i)),
-      dinner: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && !isLunch(i)),
-    })),
+    days: dayRows,
+    priceCols,
     sectionA: inSection('A'),
     sectionB: inSection('B'),
     sectionC: inSection('C'),
@@ -177,6 +211,12 @@ export const GRID_COLS = GRID_PX.length;
 export const DAY_COLUMNS = [
   'DAY', 'DATE', 'ITINERARY', 'CEO/ TL/ GUIDE', 'ASST. GUIDE/ CLIMBING SHERPA', 'PORTER', 'TEAHOUSE', 'BREAKFAST', 'LUNCH', 'DINNER',
 ];
+
+/** Last grid column of the ITINERARY cell: it takes every column the price columns do not use (they sit at the right edge). */
+export const itineraryLastCol = (model: Pick<BudgetExcelModel, 'priceCols'>) => GRID_COLS - model.priceCols.length;
+
+/** Text of the ITINERARY cell of one day: the items selected for that day; the day's title when none is selected. */
+export const dayItineraryText = (d: BudgetExcelModel['days'][number]) => (d.items.length ? d.items.join('\n') : d.itinerary);
 
 /** Label boxes are light yellow on the Preliminary budget and golden yellow on the Final; filled-in boxes are grey or white. */
 export const HEADER_FILL = { labelPre: 'FFF2CC', labelFinal: 'FFD966', gray: 'CCCCCC', white: 'FFFFFF', black: '000000' };
@@ -262,7 +302,14 @@ export function budgetHeaderLayout(model: BudgetExcelModel): HeaderLayout {
     },
     {
       height: 38,
-      cells: DAY_COLUMNS.map((t, i) => label(i + 1, i + 1, t, 'center', i === 3 || i === 4 ? 8 : 10)),
+      cells: [
+        label(1, 1, 'DAY', 'center'), label(2, 2, 'DATE', 'center'),
+        label(3, itineraryLastCol(model), 'ITINERARY', 'center'),
+        ...model.priceCols.map((k, i) => {
+          const col = DAY_PRICE_COLS.find((c) => c.key === k)!;
+          return label(itineraryLastCol(model) + 1 + i, itineraryLastCol(model) + 1 + i, col.title, 'center', col.size);
+        }),
+      ],
     },
   ];
 
@@ -291,7 +338,8 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   // Columns A…J are the sheet's grid (DAY … DINNER). The A / B / C tables below it need one more column for
   // "Payable" (K), and the Final budget two more for the reconciliation (L, M).
   const LAST = isFinal ? 13 : 11;
-  ws.columns = [8, 18, 41, 11, 11, 12, 15, 17, 11, 12, 16, 18, 16].slice(0, LAST).map((width) => ({ width }));
+  const WIDTHS = [8, 18, 41, 11, 11, 12, 15, 17, 11, 12, 16, 18, 16];
+  ws.columns = WIDTHS.slice(0, LAST).map((width) => ({ width }));
 
   const thin = { style: 'thin' as const, color: { argb: 'FF000000' } };
   const box = { top: thin, left: thin, bottom: thin, right: thin };
@@ -337,18 +385,27 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   }
 
   // ── Day-by-day rows (the grid columns DAY … DINNER) ──
+  // The ITINERARY cell spans every column the printed price columns do not use; the price columns sit at the right edge.
+  const itLast = itineraryLastCol(model);
+  const itChars = WIDTHS.slice(2, itLast).reduce((a, b) => a + b, 0);
   for (const d of model.days) {
     const row = ws.getRow(r);
-    row.getCell(1).value = d.day; row.getCell(2).value = d.date; row.getCell(3).value = d.itinerary;
-    [d.guide, d.assistant, d.porter, d.teahouse, d.breakfast, d.lunch, d.dinner].forEach((v, i) => {
-      row.getCell(4 + i).value = v || null;
-      row.getCell(4 + i).numFmt = money;
+    const text = dayItineraryText(d);
+    if (itLast > 3) ws.mergeCells(r, 3, r, itLast);
+    row.getCell(1).value = d.day; row.getCell(2).value = d.date; row.getCell(3).value = text;
+    model.priceCols.forEach((k, i) => {
+      const cell = row.getCell(itLast + 1 + i);
+      cell.value = d[k] || null;
+      cell.numFmt = money;
     });
     for (let c = 1; c <= GRID_COLS; c++) row.getCell(c).border = box;
     row.getCell(1).alignment = { horizontal: 'center', vertical: 'top' };
     row.getCell(2).alignment = { horizontal: 'center', vertical: 'top' };
     row.getCell(3).alignment = { wrapText: true, vertical: 'top' };
-    for (let c = 4; c <= GRID_COLS; c++) row.getCell(c).alignment = { vertical: 'top' };
+    for (let c = itLast + 1; c <= GRID_COLS; c++) row.getCell(c).alignment = { vertical: 'top' };
+    // Merged cells are not auto-fitted: give every line (and its wrapping) the height it needs.
+    const lines = text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / Math.max(10, itChars * 0.95))), 0);
+    row.height = Math.max(15, lines * 14);
     r++;
   }
   r++;
