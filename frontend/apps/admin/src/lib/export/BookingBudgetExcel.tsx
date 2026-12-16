@@ -215,8 +215,8 @@ export const DAY_COLUMNS = [
 /** Last grid column of the ITINERARY cell: it takes every column the price columns do not use (they sit at the right edge). */
 export const itineraryLastCol = (model: Pick<BudgetExcelModel, 'priceCols'>) => GRID_COLS - model.priceCols.length;
 
-/** Text of the ITINERARY cell of one day: the items selected for that day; the day's title when none is selected. */
-export const dayItineraryText = (d: BudgetExcelModel['days'][number]) => (d.items.length ? d.items.join('\n') : d.itinerary);
+/** Text of the ITINERARY cell of one day: only the items selected in the budget for that day (empty when none is). */
+export const dayItineraryText = (d: BudgetExcelModel['days'][number]) => d.items.join('\n');
 
 /** Label boxes are light yellow on the Preliminary budget and golden yellow on the Final; filled-in boxes are grey or white. */
 export const HEADER_FILL = { labelPre: 'FFF2CC', labelFinal: 'FFD966', gray: 'CCCCCC', white: 'FFFFFF', black: '000000' };
@@ -256,7 +256,7 @@ export function budgetHeaderLayout(model: BudgetExcelModel): HeaderLayout {
     {
       height: 26,
       cells: [
-        label(1, 2, 'BUDGET FOR', 'right', 16), box(3, 3, up(model.agent), 'gray', 11),
+        label(1, 2, 'BUDGET FOR', 'right', 16), box(3, 3, up(h.company), 'gray', 11),
         label(4, 5, 'PAYMENT TERMS', 'center', 11), box(6, 7, up(h.paymentTerms), 'gray', 9),
         label(8, 8, 'RECEIPT NO', 'center', 11),
         box(9, 10, isFinal ? numish(h.receiptNo || '0') : numish(h.receiptNo), 'white', isFinal ? 16 : 11),
