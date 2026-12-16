@@ -68,6 +68,18 @@ export interface VendorEmailLine {
    */
   vehicles?: VendorVehicleInfo[];
   /**
+   * Transport only: the pick-up time ("HH:mm") of this line as the Itinerary table shows it — the time set for this booking's
+   * line, else the transport service's own time. '' / undefined when there is none.
+   */
+  pickupTime?: string;
+  /** Transport only: the service the pick-up time belongs to (to look up the service's own time). */
+  pickupServiceId?: string;
+  /**
+   * Transport only: the itinerary's flights on this line's date (departure or arrival date), for the flight lines of the
+   * transport emails. Empty / undefined when no flight is on that date.
+   */
+  flights?: VendorFlightInfo[];
+  /**
    * Transport only: the title of the itinerary day this line sits on (the text before the day's activities, e.g.
    * "Arrival in Kathmandu"). '' / undefined when the day has no title of its own. Used by the transport emails.
    */
@@ -89,6 +101,24 @@ export interface VendorVehicleInfo {
   vehicleBooked: string;
   vehicleNumber: string;
   roadCaptain: string;
+}
+
+/** One flight of the itinerary on the date of a transport line (empty text = not filled in yet). */
+export interface VendorFlightInfo {
+  flightNumber: string;
+  /** 24-hour "HH:mm". */
+  departureTime: string;
+  /** 24-hour "HH:mm". */
+  arrivalTime: string;
+}
+
+/** What Ticketing holds for one flight line (booking_ticketing), keyed by the line key "<dayNumber>:<index>". */
+export interface FlightTicketingInfo {
+  flightNumber?: string | null;
+  arrivalFlightNumber?: string | null;
+  arrivalTime?: string | null;
+  departureFlightNumber?: string | null;
+  departureTime?: string | null;
 }
 
 /** One selected hotel package, as listed under "Services:" in the stay preliminary email. */
@@ -648,6 +678,9 @@ function dayAccommodationOf(day: any): string {
 /** What the email needs of one transport supplier-status row of the itinerary table (BookingSupplierStatus). */
 export interface TransportAssignmentRow {
   dayNumber: number | null;
+  /** The pick-up time ("HH:mm") set for this booking's line, and the service it was set for. */
+  pickupTime?: string | null;
+  pickupTimeServiceId?: string | null;
   vehicleAssignments?:
     | {
         vehicleNumber?: string | null;
@@ -668,7 +701,12 @@ export interface TransportAssignmentRow {
  * `rows` = the booking's transport supplier-status rows, in the order BookingSupplierStatusService.list returns them
  * (the Nth transport selection of a day pairs with the Nth row of that day, like the itinerary table does).
  */
-export function collectTransportEmailLines(booking: Booking, rows: TransportAssignmentRow[]): VendorEmailLine[] {
+export function collectTransportEmailLines(
+  booking: Booking,
+  rows: TransportAssignmentRow[],
+  /** Ticketing's flight details by line key — adds the flight lines to transport lines that share a date with a flight. */
+  ticketing: Map<string, FlightTicketingInfo> = new Map(),
+): VendorEmailLine[] {
   const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
   const base = collectVendorLines(booking, 'transport');
   const departure = toIsoDate(booking.departureDate);
@@ -686,6 +724,13 @@ export function collectTransportEmailLines(booking: Booking, rows: TransportAssi
   const slotsOf = (t: any, row: TransportAssignmentRow | undefined) => {
     const list = row?.vehicleAssignments ?? [];
     return Array.from({ length: Math.max(vehicleQty(t?._vehicleQty), list.length) }, (_, k) => list[k] ?? null);
+  };
+  /** The line's pick-up time as the itinerary table shows it: the time set on the booking's line (when it is for the same service), else '' (the service's own time is looked up by the caller). */
+  const pickupOf = (t: any, row: TransportAssignmentRow | undefined): { time: string; serviceId: string } => {
+    const serviceId = trim(t?.serviceId);
+    const set = trim(row?.pickupTime);
+    const own = !!set && (!trim(row?.pickupTimeServiceId) || trim(row?.pickupTimeServiceId) === serviceId);
+    return { time: own && PICKUP_RE.test(set) ? set : '', serviceId };
   };
   const infoOf = (t: any, a: ReturnType<typeof slotsOf>[number]): VendorVehicleInfo => ({
     vehicleBooked: trim(a?.vehicleTypeName) || trim(t?.vehicleTypeName),
@@ -717,6 +762,9 @@ export function collectTransportEmailLines(booking: Booking, rows: TransportAssi
       line.vehicles = slotsOf(sel.t, dayRows[sel.i])
         .filter((a) => !a?.vendorId || a.vendorId === line.vendorId)
         .map((a) => infoOf(sel.t, a));
+      const pk = pickupOf(sel.t, dayRows[sel.i]);
+      line.pickupTime = pk.time;
+      line.pickupServiceId = pk.serviceId;
     });
 
     // 2) Vendors picked in the Vehicle Number column: one line per (transport line, vendor).
@@ -732,6 +780,7 @@ export function collectTransportEmailLines(booking: Booking, rows: TransportAssi
       }
       for (const [vendorId, v] of byVendor) {
         const booked = [...new Set(v.vehicles.map((x) => x.vehicleBooked).filter(Boolean))];
+        const pk = pickupOf(t, dayRows[i]);
         extra.push({
           section: 'transport',
           dayNumber,
@@ -749,10 +798,47 @@ export function collectTransportEmailLines(booking: Booking, rows: TransportAssi
           dayTitle: dayTitleOf(day),
           accommodation,
           viaVehicle: true,
+          pickupTime: pk.time,
+          pickupServiceId: pk.serviceId,
         });
       }
     });
   });
 
-  return [...base, ...extra];
+  const all = [...base, ...extra];
+
+  // Flights of the itinerary on the date of each transport line (departure or arrival date; a flight with no date of its own
+  // is on its day's date). Shown under the vehicle lines of the transport emails.
+  const flights: { dep: string | null; arr: string | null; info: VendorFlightInfo }[] = [];
+  days.forEach((day, idx) => {
+    const dayNumber: number = day?.dayNumber ?? idx + 1;
+    const chosenDate = toIsoDate(day?._additionalDate);
+    const dayDate = chosenDate ?? (departure ? addDaysIso(departure, dayDateOffset(day, dayNumber)) : null);
+    (Array.isArray(day?.airlineSelections) ? day.airlineSelections : []).forEach((a: any, i: number) => {
+      if (!a) return;
+      const tk = ticketing.get(`${dayNumber}:${i}`);
+      const time = (v: unknown) => (PICKUP_RE.test(trim(v)) ? trim(v) : '');
+      flights.push({
+        dep: toIsoDate(a.flightDate) ?? dayDate,
+        arr: toIsoDate(a.flightArrivalDate),
+        info: {
+          flightNumber: trim(a.flightNumber) || trim(tk?.flightNumber) || trim(tk?.departureFlightNumber) || trim(tk?.arrivalFlightNumber),
+          departureTime: time(tk?.departureTime) || time(a.flightTime),
+          arrivalTime: time(tk?.arrivalTime),
+        },
+      });
+    });
+  });
+  if (flights.length > 0) {
+    for (const l of all) {
+      if (!l.date) continue;
+      const hit = flights.filter((f) => f.dep === l.date || f.arr === l.date).map((f) => f.info);
+      if (hit.length > 0) l.flights = hit;
+    }
+  }
+
+  return all;
 }
+
+/** 24-hour "HH:mm". */
+const PICKUP_RE = /^([01]\d|2[0-3]):[0-5]\d$/;

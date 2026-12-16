@@ -81,6 +81,26 @@ export function budgetItemLine(it: BudgetItem): string {
   return detail ? `${it.label} (${detail})` : it.label;
 }
 
+/**
+ * ITINERARY-column lines of one day: the items selected for that day. A tour leader line (hotel / permit / supplier the
+ * tour leaders use) is listed by its plain name — without "Tour leader –" and "× N", the number of tour leaders is shown in
+ * the CEO/ TL/ GUIDE column — and only once, when the day already lists that item for the group.
+ */
+function itineraryLinesOfDay(items: BudgetItem[], day: number): string[] {
+  const own = items.filter((i) => i.dayNumber === day && !isTourLeaderKey(i.key));
+  const lines = own.map(budgetItemLine);
+  const seen = new Set(own.map((i) => i.label.trim().toLowerCase()));
+  for (const i of items) {
+    if (i.dayNumber !== day || !isTourLeaderKey(i.key)) continue;
+    const label = i.label.replace(/^\s*tour leader\s*[–-]\s*/i, '').trim();
+    if (!label || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    const detail = (i.detail ?? '').replace(/^\s*×\s*\d+\s*·?\s*/, '');
+    lines.push(budgetItemLine({ ...i, label, detail }));
+  }
+  return lines;
+}
+
 function addDays(iso: string, n: number): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '';
@@ -113,7 +133,7 @@ export function buildBudgetExcelModel(
   const inSection = (sec: BudgetSection) =>
     [...items, ...removedRows].filter((i) => budgetSectionOfItem(i) === sec);
 
-  // Tour leader lines are not listed in the ITINERARY column: they show as a number in the CEO/ TL/ GUIDE column.
+  // Tour leader lines show their number in the CEO/ TL/ GUIDE column; their item names are listed in the ITINERARY column without the "Tour leader" wording.
   const tlOnDay = (day: number) => {
     const tl = items.filter((i) => i.dayNumber === day && isTourLeaderKey(i.key));
     if (!tl.length) return 0;
@@ -135,7 +155,7 @@ export function buildBudgetExcelModel(
     lunch: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && isLunch(i)),
     dinner: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && !isLunch(i)),
     tourLeaders: tlOnDay(d.dayNumber),
-    items: items.filter((i) => i.dayNumber === d.dayNumber && !isTourLeaderKey(i.key)).map(budgetItemLine),
+    items: itineraryLinesOfDay(items, d.dayNumber),
   }));
   // Only the price columns that have an amount somewhere.
   // (the CEO/ TL/ GUIDE column is also printed when a day has tour leaders, as it shows their number)

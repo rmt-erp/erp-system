@@ -636,6 +636,8 @@ export function buildTransportVehicleText(lines: VendorEmailLine[], field: 'vehi
  *     Vehicle booked: …
  *     Vehicle number: …
  *     Road captain: …
+ *     Pickup time: …
+ *     Flight number: … / Departure time: … / Arrival time: …   (only when the itinerary has a flight on that date)
  *
  * followed by a blank line and the next bullet. A service with several vehicles repeats the three vehicle lines. The
  * same service on different dates gives one bullet per date. Anything not filled in yet on the itinerary table reads
@@ -658,6 +660,15 @@ export function buildTransportDetailsHtml(lines: VendorEmailLine[]): string {
         `Vehicle booked: ${escapeHtml(v.vehicleBooked || tba)}`,
         `Vehicle number: ${escapeHtml(v.vehicleNumber || tba)}`,
         `Road captain: ${escapeHtml(v.roadCaptain || tba)}`,
+      );
+    });
+    // The pick-up time of the line as the itinerary table shows it, then the flight(s) of the itinerary on the same date.
+    rows.push(`Pickup time: ${escapeHtml(l.pickupTime || tba)}`);
+    (l.flights ?? []).forEach((f) => {
+      rows.push(
+        `Flight number: ${escapeHtml(f.flightNumber || tba)}`,
+        `Departure time: ${escapeHtml(f.departureTime || tba)}`,
+        `Arrival time: ${escapeHtml(f.arrivalTime || tba)}`,
       );
     });
     blocks.push(`<p>${rows.join('<br/>')}</p>`);

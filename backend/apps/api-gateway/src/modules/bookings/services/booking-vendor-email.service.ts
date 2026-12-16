@@ -18,6 +18,7 @@ import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Quotation } from '../../crm/entities/quotation.entity';
 import { Agent, GuideStaffMember, SalesPerson } from '../../inventory/entities/inventory.entity';
 import { Itinerary } from '../../itinerary/entities/itinerary.entity';
+import { Service } from '../../services/entities/service.entity';
 import { SupplierBookingStatusValue, SupplierType } from '../entities/booking-supplier-status.entity';
 import { BookingSupplierStatusService } from './booking-supplier-status.service';
 import { BookingVoucherService } from './booking-voucher.service';
@@ -339,7 +340,24 @@ export class BookingVendorEmailService {
    */
   private async transportLines(booking: Booking): Promise<VendorEmailLine[]> {
     const rows = (await this.supplierStatus.list(booking.id).catch((): any[] => [])).filter((r) => r.supplierType === SupplierType.TRANSPORT);
-    return collectTransportEmailLines(booking, rows);
+    // Ticketing's flight details (flight number, departure / arrival time) by flight line key.
+    const tickets = await this.ticketingRepo.find({ where: { bookingId: booking.id } }).catch((): BookingTicketing[] => []);
+    const lines = collectTransportEmailLines(booking, rows, new Map(tickets.map((t) => [t.lineKey, t] as const)));
+
+    // A line with no pick-up time set for this booking shows its transport service's own pick-up time (Service.pickupTime).
+    const wanted = [...new Set(lines.filter((l) => !l.pickupTime && l.pickupServiceId).map((l) => l.pickupServiceId as string))].filter((id) =>
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+    );
+    if (wanted.length > 0) {
+      const services = await this.vendorRepo.manager
+        .find(Service, { where: { id: In(wanted) }, select: { id: true, pickupTime: true } })
+        .catch((): Service[] => []);
+      const timeById = new Map(services.map((s) => [s.id, String(s.pickupTime ?? '').trim()]));
+      for (const l of lines) {
+        if (!l.pickupTime && l.pickupServiceId) l.pickupTime = timeById.get(l.pickupServiceId) ?? '';
+      }
+    }
+    return lines;
   }
 
   private async linesFor(
