@@ -13,7 +13,7 @@
 // Everything here is pure (no React, no network) so it can be reused by the Excel writers.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { pickVehiclesForPax, packageCostPerPax } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { pickVehiclesForPax, packageCostPerPax, isPricedActivityPackage } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 import { applyRateValidity } from '@/app/(dashboard)/itinerary/components/vendorValidity';
 import { uniqueSeasons } from '@/app/(dashboard)/itinerary/components/HotelSeasons';
 import type { VehicleRate } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
@@ -205,10 +205,26 @@ const num = (v: unknown, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-/** Reads every priced line of the booking's days — the same selections the Cost Breakdown prices. */
-export function collectBudgetCandidates(days: any[], paxSize: number): BudgetCandidate[] {
+/** Lines for the itinerary's tour leaders have keys starting with this; they are put into the budget automatically. */
+export const TOUR_LEADER_KEY_PREFIX = 'tl-';
+export const isTourLeaderKey = (key: string) => key.startsWith(TOUR_LEADER_KEY_PREFIX);
+
+/** The itinerary's tour leaders: how many, and the rooms they stay in (only when the itinerary has tour leaders). */
+export interface BudgetTourLeaders {
+  count: number;
+  rooms: { roomTypeName?: string; capacity?: number; quantity?: number }[];
+}
+
+/**
+ * Reads every priced line of the booking's days — the same selections the Cost Breakdown prices.
+ * When the itinerary has tour leaders, their hotel rooms, permits and activity suppliers are listed as well (one line
+ * each, quantity = the number of tour leaders / tour leader rooms), the same items the tour leader costing covers.
+ */
+export function collectBudgetCandidates(days: any[], paxSize: number, tourLeaders?: BudgetTourLeaders | null): BudgetCandidate[] {
   const pax = Math.max(1, paxSize || 1);
   const out: BudgetCandidate[] = [];
+  const tlCount = Math.max(0, Math.floor(Number(tourLeaders?.count) || 0));
+  const tlRooms = tlCount > 0 && Array.isArray(tourLeaders?.rooms) ? tourLeaders!.rooms : [];
 
   (days ?? []).forEach((day: any, di: number) => {
     const dayNumber = di + 1;
@@ -318,6 +334,47 @@ export function collectBudgetCandidates(days: any[], paxSize: number): BudgetCan
         recordKind: inbound ? 'none' : 'vendor', recordId: inbound ? null : s.vendorId, sel: s,
       });
     });
+
+    // ── Tour leaders (only when the itinerary has them) ──
+    if (tlCount > 0) {
+      // Tour leader rooms — the hotels of the day, for the rooms the tour leaders stay in.
+      (day.hotelSelections ?? []).forEach((h: any, si: number) => {
+        if (!h?.vendorId || h._tourLeaderExcluded || h._tourLeaderZeroed) return;
+        const category = String(h.selectedInventoryName ?? '').trim();
+        tlRooms.forEach((r, ri) => {
+          const roomName = String(r?.roomTypeName ?? '').trim();
+          const qty = Math.max(1, Math.floor(Number(r?.quantity) || 1));
+          out.push({
+            key: `tl-hotel:${di}:${si}:${ri}`, category: 'hotel',
+            label: `Tour leader – ${String(h.vendorName ?? 'Hotel')}`,
+            detail: `${[category, roomName].filter(Boolean).join(' · ') || 'Room'} · per room per night`,
+            dayNumber, quantity: qty, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _roomName: roomName },
+          });
+        });
+      });
+
+      (day.permitSelections ?? []).forEach((p: any, si: number) => {
+        if (!p?.serviceId || p._tourLeaderExcluded || p._tourLeaderZeroed) return;
+        out.push({
+          key: `tl-permit:${di}:${si}`, category: 'permit',
+          label: `Tour leader – ${p.permitName ? `${p.serviceName} – ${p.permitName}` : String(p.serviceName ?? 'Permit')}`,
+          detail: `× ${tlCount} · per person`,
+          dayNumber, quantity: tlCount, days: 1, recordKind: 'service', recordId: p.serviceId, sel: p,
+        });
+      });
+
+      (day.activitySupplierSelections ?? []).forEach((s: any, si: number) => {
+        if (!s?.vendorId || s._tourLeaderExcluded || s._tourLeaderZeroed) return;
+        const inbound = s._isPartnerInbound === true;
+        out.push({
+          key: `tl-supplier:${di}:${si}`, category: 'activity',
+          label: `Tour leader – ${s.vendorName ?? 'Activity supplier'}${inbound ? ' – Partner Inbound' : ''}`,
+          detail: `× ${tlCount} · per person`,
+          dayNumber, quantity: tlCount, days: 1,
+          recordKind: inbound ? 'none' : 'vendor', recordId: inbound ? null : s.vendorId, sel: s,
+        });
+      });
+    }
   });
 
   return out;
@@ -487,6 +544,32 @@ function priceHotelPackage(c: BudgetCandidate, record: any, ctx: BaseLookupConte
   return MISSING(`${where}: no nett price on package “${pkg.packageName ?? ''}”`);
 }
 
+/**
+ * Activity supplier with package(s) ticked on the itinerary → the package's NETT price (vendor module → Packages), per
+ * person. The itinerary prices a supplier row from its ticked packages instead of the single activity rate, and adds
+ * them up when several are ticked — the same is done here. Returns null when no package has a pricing row ticked
+ * (the supplier is then priced from its activity rate as before). Supplier packages are stored like hotel packages
+ * (vendor.additionalProducts, unit "__package__"), so the hotel package lookup is reused.
+ */
+function priceSupplierPackages(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced | null {
+  const assigned: any[] = Array.isArray(c.sel?._assignedPackages) ? c.sel._assignedPackages.filter(isPricedActivityPackage) : [];
+  if (!assigned.length) return null;
+  let rate = 0;
+  const names: string[] = [];
+  for (const pkg of assigned) {
+    const p = priceHotelPackage({ ...c, sel: { ...c.sel, _pkg: pkg } }, record, ctx, where, src);
+    if (p.source === 'missing') return p;
+    rate += p.rate;
+    names.push(String(pkg.packageName ?? 'Package'));
+  }
+  const base = c.detail.replace(/\s*·?\s*per person\s*$/i, '').trim();
+  return {
+    rate: Math.round(rate * 100) / 100, source: src,
+    note: `${where} · package nett price (${names.join(', ')})`,
+    detail: [base, `Package: ${names.join(', ')}`, 'per person'].filter(Boolean).join(' · '),
+  };
+}
+
 /** Reads the BASE price of a candidate from its service / vendor record. Never uses the selling price. */
 function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext, kind: 'service' | 'vendor'): Priced {
   const src: BaseSource = kind;
@@ -555,6 +638,11 @@ function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext
       return { rate: row?.isUsd ? base * ctx.nprPerUsd : base, source: src, note: `${where} · base price${row?.isUsd ? ' (USD → NPR)' : ''}` };
     }
     case 'activity': {
+      // Activity supplier with a package ticked → the package nett price, not the single activity rate.
+      if (kind === 'vendor') {
+        const pk = priceSupplierPackages(c, record, ctx, where, src);
+        if (pk) return pk;
+      }
       if (kind === 'service') {
         const rows: any[] = record?.serviceActivities ?? [];
         const row = rows.find((r) => r?.activityId === c.sel?.activityId) ?? rows[0];
@@ -602,6 +690,11 @@ export function resolveBudgetItem(
     const p = priceHotelPackage(c, null, ctx, 'Vendor module', 'vendor');
     if (p.source !== 'missing') priced = p;
   }
+  if (priced.source === 'missing' && c.category === 'activity' && !c.sel?._pkg) {
+    // Supplier packages: the vendor record could not be read — the package nett saved on the itinerary row still counts.
+    const p = priceSupplierPackages(c, null, ctx, 'Vendor module', 'vendor');
+    if (p && p.source !== 'missing') priced = p;
+  }
   const tds = defaultTdsFor(c.category);
   return {
     key: c.key, category: c.category, label: c.label,
@@ -617,6 +710,8 @@ export function resolveBudgetItem(
 // ── Saved budget (stored on the booking) ─────────────────────────────────────
 
 export interface BudgetHeaderFields {
+  /** "BUDGET FOR": the company (Settings → Brand / Company) the budget is for. */
+  company: string;
   supplierAgency: string;
   qtNumber: string;
   tourLeader: string;
@@ -660,7 +755,7 @@ export interface SavedBudget {
 }
 
 export const EMPTY_HEADER: BudgetHeaderFields = {
-  supplierAgency: '', qtNumber: '', tourLeader: '', paymentTerms: '',
+  company: '', supplierAgency: '', qtNumber: '', tourLeader: '', paymentTerms: '',
   roomRequired: '', porterRequired: '', receiptNo: '', preparedBy: '', finalizedBy: '',
   assistantGuide: '', tourLeaderPan: '', bankDetails: '', ceoLeader: '',
 };
@@ -712,6 +807,7 @@ export function normaliseSavedBudget(raw: unknown): SavedBudget {
     custom: Array.isArray(r.custom) ? (r.custom.filter((c) => isObj(c) && typeof c.key === 'string') as BudgetItem[]) : [],
     // Budgets saved before the new header boxes existed simply read them as empty.
     header: {
+      company: String(header.company ?? ''),
       supplierAgency: String(header.supplierAgency ?? ''),
       qtNumber: String(header.qtNumber ?? ''),
       tourLeader: String(header.tourLeader ?? ''),

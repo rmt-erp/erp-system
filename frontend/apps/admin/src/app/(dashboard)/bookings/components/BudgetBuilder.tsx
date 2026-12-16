@@ -1,15 +1,17 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, PlusCircle, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { bookingBudgetApi, type BookingBudgets } from '@/lib/api/bookingBudgetApi';
 import { extraSalesApi } from '@/lib/api/extraSalesApi';
+import { brandApi, companyApi } from '@/lib/api/companyApi';
 import {
   BUDGET_CATEGORIES, BUDGET_SECTIONS, TDS_MODES, DEFAULT_TDS_RATE, EMPTY_HEADER,
   budgetSectionOfItem, categoryLabel, computeItem, computeTotals, countBookingRooms, defaultTdsFor, fmtNpr,
-  normaliseSavedBudget, resolveSavedItems,
+  normaliseSavedBudget, resolveSavedItems, isTourLeaderKey,
   type BudgetCategory, type BudgetItem, type BudgetSection, type SavedBudget, type TdsMode,
 } from '@/lib/booking-budget';
 import { useBookingBudgetItems } from './useBookingBudgetItems';
@@ -82,6 +84,30 @@ function PersonSelect({
   );
 }
 
+/** A drop-down of the companies set up in Settings → Brand / Company: each company's brands, grouped under the company. */
+function CompanySelect({
+  value, onChange, groups, placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  groups: { label: string; names: string[] }[];
+  placeholder: string;
+}) {
+  // A value saved earlier must stay visible even when it is no longer in the list.
+  const known = !value || groups.some((g) => g.names.includes(value));
+  return (
+    <select className={field} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{placeholder}</option>
+      {!known && <option value={value}>{value}</option>}
+      {groups.map((g) => (
+        <optgroup key={g.label} label={g.label}>
+          {g.names.map((n) => <option key={`${g.label}:${n}`} value={n}>{n}</option>)}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
 type BudgetData = Omit<SavedBudget, 'savedAt' | 'savedBy'>;
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -107,7 +133,7 @@ function loadLocal(bookingId: string, kind: string): unknown | null {
  * downloads it.
  */
 export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'preliminary' | 'final' }) {
-  const { items: source, isLoading, hasDays, paxSize, days, porterCount } = useBookingBudgetItems(booking);
+  const { items: source, isLoading, hasDays, paxSize, days, porterCount, tourLeaderCount } = useBookingBudgetItems(booking);
   const { toast } = useToast();
   const { user } = useAuth();
   // Super Admin / Admin, Sales Admin and the Sales department may edit the budget (add / remove items, TDS, header boxes,
@@ -152,6 +178,41 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     retry: false,
     refetchOnWindowFocus: false,
   });
+  // ── Companies (Settings → Brand / Company): the "Budget for" box. Only help for the drop-down: when they cannot be
+  // loaded the box can still be left empty or keep a saved value. ──
+  const brandsQ = useQuery({
+    queryKey: ['budget-brands'],
+    queryFn: () => brandApi.getBrands(),
+    staleTime: 5 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const companiesQ = useQuery({
+    queryKey: ['budget-companies'],
+    queryFn: () => companyApi.getCompanies(),
+    staleTime: 5 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const companyGroups = useMemo(() => {
+    const legal = new Map((companiesQ.data ?? []).map((c) => [c.id, c.legalName]));
+    const groups = new Map<string, { label: string; names: string[] }>();
+    for (const b of brandsQ.data ?? []) {
+      if (b.isActive === false || !b.name?.trim()) continue;
+      const g = groups.get(b.companyId) ?? { label: legal.get(b.companyId) ?? 'Other', names: [] };
+      if (!g.names.includes(b.name)) g.names.push(b.name);
+      groups.set(b.companyId, g);
+    }
+    // A company without any active brand can still be picked by its own name.
+    const bare = (companiesQ.data ?? []).filter((c) => c.legalName?.trim() && !groups.has(c.id)).map((c) => c.legalName);
+    return [...groups.values(), ...(bare.length ? [{ label: 'Companies', names: bare }] : [])];
+  }, [brandsQ.data, companiesQ.data]);
+  /** The brand (company) of the booking's agent, when it has one. */
+  const agentCompany = useMemo(() => {
+    const id = bookingPeopleQ.data?.agentBrandId;
+    return (id && (brandsQ.data ?? []).find((b) => b.id === id)?.name?.trim()) || '';
+  }, [bookingPeopleQ.data, brandsQ.data]);
+
   const allLeaders = useMemo(() => uniqueNames(leadersQ.data?.tourLeaders ?? []), [leadersQ.data]);
   const bookingLeaders = useMemo(
     () => uniqueNames([...(bookingPeopleQ.data?.tourLeaderNames ?? []), bookingPeopleQ.data?.tourLeaderName]),
@@ -172,7 +233,16 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const [removed, setRemoved] = useState<string[]>([]);                   // final budget: lines taken out
   const [filter, setFilter] = useState<BudgetCategory | 'all'>('all');
   const [search, setSearch] = useState('');
-  const [view, setView] = useState<'build' | 'preview'>('build');
+  // Edit mode vs preview lives in the URL (?view=preview), so the browser's Back button and the page's Back link return
+  // from the preview to edit mode instead of leaving the budget page. Going back to editing replaces the preview entry.
+  const router = useRouter();
+  const pathname = usePathname();
+  const urlParams = useSearchParams();
+  const view: 'build' | 'preview' = urlParams.get('view') === 'preview' ? 'preview' : 'build';
+  const setView = (v: 'build' | 'preview') => {
+    if (v === 'preview') router.push(`${pathname}?kind=${kind}&view=preview`);
+    else router.replace(`${pathname}?kind=${kind}`);
+  };
   const [exporting, setExporting] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [savedInfo, setSavedInfo] = useState<{ at?: string; by?: string | null }>({});
@@ -246,6 +316,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   // Porter required ← booking total porters · Tour leader / CEO ← the booking's tour leader.
   const bookingDefaults = useMemo(() => {
     const d: Partial<Record<keyof BudgetHeaderInput, string>> = {};
+    if (agentCompany) d.company = agentCompany;
     const agency = (booking.agentName ?? '').trim();
     if (agency) d.supplierAgency = agency;
     const qt = (booking.bookingNumber ?? '').trim();
@@ -258,7 +329,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       d.ceoLeader = bookingLeaders[0];
     }
     return d;
-  }, [booking, isLoading, porterCount, bookingLeaders]);
+  }, [booking, isLoading, porterCount, bookingLeaders, agentCompany]);
 
   // Fills a box only while it is empty and the user has not typed in it, so a saved or hand-typed value is never replaced.
   useEffect(() => {
@@ -312,11 +383,24 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   // ── Rows ──
   const sourceByKey = useMemo(() => new Map(source.map((s) => [s.key, s])), [source]);
-  const addedSet = useMemo(() => new Set(added), [added]);
+  /**
+   * The itinerary's tour leader lines are part of the budget automatically (both kinds): they are not stored in `added`,
+   * only taken out through `removed`. Lines the user removed stay out; everything else is added to `keys`.
+   */
+  const withTourLeaders = (keys: string[], removedKeys: string[]) => [
+    ...keys,
+    ...source.filter((s) => isTourLeaderKey(s.key) && !keys.includes(s.key) && !removedKeys.includes(s.key)).map((s) => s.key),
+  ];
+  const addedAll = useMemo(
+    () => withTourLeaders(added, removed),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [added, removed, source],
+  );
+  const addedSet = useMemo(() => new Set(addedAll), [addedAll]);
 
   const budgetItems: BudgetItem[] = useMemo(
-    () => resolveSavedItems({ ...normaliseSavedBudget(null), added, edits, custom }, sourceByKey),
-    [added, sourceByKey, edits, custom],
+    () => resolveSavedItems({ ...normaliseSavedBudget(null), added: addedAll, edits, custom }, sourceByKey),
+    [addedAll, sourceByKey, edits, custom],
   );
   const totals = useMemo(() => computeTotals(budgetItems), [budgetItems]);
 
@@ -334,7 +418,10 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   /** The lines of the preliminary budget: the one saved on the booking, else every line at its current base price. */
   const baselineItems: BudgetItem[] = useMemo(() => {
     if (kind !== 'final') return [];
-    return prelimSaved ? resolveSavedItems(prelimSaved, sourceByKey) : source;
+    return prelimSaved
+      ? resolveSavedItems({ ...prelimSaved, added: withTourLeaders(prelimSaved.added, prelimSaved.removed) }, sourceByKey)
+      : source;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, prelimSaved, sourceByKey, source]);
   /** Lines that were in the preliminary budget but are not in the final one — listed with a zero final amount. */
   const removedItems: BudgetItem[] = useMemo(() => {
@@ -367,11 +454,12 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       setCustom((cur) => cur.filter((c) => c.key !== key));
     } else {
       setAdded((cur) => cur.filter((k) => k !== key));
-      if (kind === 'final') setRemoved((cur) => (cur.includes(key) ? cur : [...cur, key]));
+      if (kind === 'final' || isTourLeaderKey(key)) setRemoved((cur) => (cur.includes(key) ? cur : [...cur, key]));
     }
   };
   const removeAll = () => {
-    if (kind === 'final') setRemoved((cur) => [...new Set([...cur, ...added])]);
+    const autoNow = addedAll.filter((k) => isTourLeaderKey(k));
+    setRemoved((cur) => [...new Set([...cur, ...autoNow, ...(kind === 'final' ? added : [])])]);
     setAdded([]);
     setCustom([]);
   };
@@ -394,7 +482,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     setEdits(prelimSaved.edits);
     setCustom(prelimSaved.custom);
     setCatTds(prelimSaved.catTds);
-    setRemoved([]);
+    setRemoved(prelimSaved.removed.filter((k) => isTourLeaderKey(k)));
     // The boxes filled from the booking are already there, so take the preliminary budget's value for every box still empty.
     setHeader((h) => {
       const merged = { ...prelimSaved.header };
@@ -662,6 +750,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       {/* The boxes of the sheet's header block (BUDGET FOR / TRIP CODE / PAX / STATUS come from the booking). */}
       <div className="grid gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-2 xl:grid-cols-4">
         {([
+          ['company', 'Company (budget for)', ''],
           ['supplierAgency', 'Supplier agency', ''],
           ['qtNumber', 'QT reference number', ''],
           ['paymentTerms', 'Payment terms', '15 days after invoice date'],
@@ -678,7 +767,12 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         ] as const).map(([k, label, hint]) => (
           <label key={k} className={`space-y-1 text-[11px] font-medium text-slate-500 ${k === 'bankDetails' ? 'sm:col-span-2' : ''}`}>
             {label}
-            {k === 'tourLeader' ? (
+            {k === 'company' ? (
+              <CompanySelect
+                value={header.company} onChange={(v) => setField('company', v)} groups={companyGroups}
+                placeholder={brandsQ.isLoading || companiesQ.isLoading ? 'Loading companies…' : '— Select company —'}
+              />
+            ) : k === 'tourLeader' ? (
               <PersonSelect
                 value={header.tourLeader} onChange={(v) => setField('tourLeader', v)}
                 onBooking={bookingLeaders} others={allLeaders}
@@ -760,6 +854,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <Info className="h-3.5 w-3.5" /> {budgetItems.length} item{budgetItems.length === 1 ? '' : 's'} in the budget. Every value is editable.
+              {tourLeaderCount > 0 && ` The itinerary has ${tourLeaderCount} tour leader${tourLeaderCount === 1 ? '' : 's'} — their lines are added automatically.`}
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={addCustom} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50"><Plus className="h-3.5 w-3.5" /> Custom item</button>
