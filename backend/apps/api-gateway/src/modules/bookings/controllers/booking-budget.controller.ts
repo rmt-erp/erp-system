@@ -1,6 +1,6 @@
-import { Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Put } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { RequirePermission, CurrentUser, hasAdminTierRole } from '@app/auth';
+import { RequirePermission, CurrentUser } from '@app/auth';
 import { BookingBudgetService } from '../services/booking-budget.service';
 import { UpdateBookingBudgetDto } from '../dto/update-booking-budget.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
@@ -23,14 +23,15 @@ export class BookingBudgetController {
   @Put(':id/budget/:kind')
   @ApiOperation({ summary: 'Save (or clear with null) the Preliminary or Final budget of a booking' })
   @RequirePermission('bookings.view')
-  save(
+  async save(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('kind') kind: string,
     @Body() dto: UpdateBookingBudgetDto,
     @CurrentUser() user: RequestUser | null,
   ) {
-    // Only Super Admin / Admin may change a budget; everyone else can only read it (view-only on the budget page).
-    if (!hasAdminTierRole(user?.roles)) throw new ForbiddenException('Only an admin can edit a budget');
+    // Super Admin / Admin, Sales Admin and the Sales department may add / edit / remove a budget; everyone else can only
+    // read it (view-only on the budget page).
+    await this.service.assertMayEdit(user);
     return this.service.save(id, kind, dto.budget, user ?? undefined);
   }
 }

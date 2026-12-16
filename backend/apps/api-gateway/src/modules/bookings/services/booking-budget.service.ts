@@ -1,10 +1,18 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { User, hasAdminTierRole, hasSalesAdminRole } from '@app/auth';
 import { Booking } from '../entities/booking.entity';
 import { BookingsService } from './bookings.service';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BUDGET_KINDS, BudgetKindValue } from '../dto/update-booking-budget.dto';
+
+/** Same loose match as `isSalesDepartment` in the front end (hooks/use-is-sales.ts) — keep the two in step. */
+const isSalesDepartment = (dept: { code?: string | null; name?: string | null } | null | undefined): boolean =>
+  [dept?.code, dept?.name]
+    .map((v) => (v ?? '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean)
+    .some((k) => k.includes('sales'));
 
 /** Biggest budget JSON accepted per kind (a trip with hundreds of rows is still far below this). */
 const MAX_BUDGET_BYTES = 1_000_000;
@@ -21,8 +29,20 @@ const MAX_BUDGET_BYTES = 1_000_000;
 export class BookingBudgetService {
   constructor(
     @InjectRepository(Booking) private readonly bookingRepository: Repository<Booking>,
+    @InjectRepository(User) private readonly userRepo: Repository<User>,
     private readonly bookingsService: BookingsService,
   ) {}
+
+  /**
+   * Who may add / edit / remove a budget: the admin tier (Super Admin / Admin), Sales Admin and the Sales department.
+   * Everyone else who can open the booking can only read it (view-only on the budget page).
+   */
+  async assertMayEdit(user?: { id?: string; roles?: string[] } | null): Promise<void> {
+    if (hasAdminTierRole(user?.roles) || hasSalesAdminRole(user?.roles)) return;
+    const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+    if (isSalesDepartment(dbUser?.department ?? null)) return;
+    throw new ForbiddenException('Only the Sales department or an admin can edit a budget');
+  }
 
   private assertKind(kind: string): asserts kind is BudgetKindValue {
     if (!(BUDGET_KINDS as readonly string[]).includes(kind)) {

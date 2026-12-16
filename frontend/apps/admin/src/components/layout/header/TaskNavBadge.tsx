@@ -6,10 +6,9 @@ import { cn } from "@/lib/utils";
 
 /**
  * Count pill rendered inside the "My Tasks" nav item.
- *  • number  = open tasks (to do + in progress)
- *  • blinking = at least one task has activity the user hasn't opened yet
- * With nothing open but something unseen (e.g. a "resolved" notice) it
- * shows just a blinking dot, so the nudge is never lost.
+ *  • number  = tasks the user has NOT opened yet (new tasks, or tasks with new activity since they last opened them).
+ *    Opening a task marks it seen, so the number goes down by one; at 0 the pill disappears.
+ *  • it blinks, since everything it counts is waiting to be opened.
  */
 export const TaskNavBadge = memo(function TaskNavBadge({
   active = false,
@@ -18,20 +17,16 @@ export const TaskNavBadge = memo(function TaskNavBadge({
   active?: boolean;
   className?: string;
 }) {
-  const { open, unseen } = useMyTaskSummary();
+  const { unseen } = useMyTaskSummary();
   const blinking = unseen > 0;
 
-  if (open === 0 && !blinking) return null;
+  if (!blinking) return null;
 
   return (
     <>
       <style>{`@keyframes my-tasks-blink{0%,100%{opacity:1}50%{opacity:.25}}`}</style>
       <span
-        title={
-          blinking
-            ? `${unseen} task${unseen === 1 ? "" : "s"} with new activity`
-            : `${open} open task${open === 1 ? "" : "s"}`
-        }
+        title={`${unseen} unopened task${unseen === 1 ? "" : "s"}`}
         className={cn(
           "ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold leading-[18px]",
           blinking
@@ -43,7 +38,7 @@ export const TaskNavBadge = memo(function TaskNavBadge({
         )}
         style={blinking ? { animation: "my-tasks-blink 1s ease-in-out infinite" } : undefined}
       >
-        {open > 0 ? (open > 99 ? "99+" : open) : "•"}
+        {unseen > 99 ? "99+" : unseen}
       </span>
     </>
   );

@@ -16,10 +16,15 @@ import type { InvoiceMargin } from './BookingInvoiceTableView';
 export const MARGIN_OPTIONS = [
   { key: 'nepal', label: 'RMT Margin - Nepal', hint: 'Nepal ground operations' },
   { key: 'bhuta', label: 'RMT Margin - Bhutan', hint: 'Bhutan ground operations' },
+  { key: 'tibet', label: 'RMT Margin - Tibet', hint: 'Tibet ground operations' },
 ] as const;
 export type MarginKey = (typeof MARGIN_OPTIONS)[number]['key'];
 export type MarginState = Record<MarginKey, { on: boolean; percent: string }>;
-const EMPTY_MARGINS: MarginState = { nepal: { on: false, percent: '' }, bhuta: { on: false, percent: '' } };
+const EMPTY_MARGINS: MarginState = {
+  nepal: { on: false, percent: '' },
+  bhuta: { on: false, percent: '' },
+  tibet: { on: false, percent: '' },
+};
 
 const storageKeyFor = (bookingId: string) => `booking-invoice-margins:${bookingId}`;
 
@@ -31,7 +36,8 @@ function readStored(storageKey: string): MarginState {
       on: !!saved?.[k]?.on,
       percent: saved?.[k]?.percent != null ? String(saved[k]!.percent) : '',
     });
-    return { nepal: pick('nepal'), bhuta: pick('bhuta') };
+    // Margins saved before Tibet existed have no 'tibet' entry — it simply reads back as off / empty.
+    return { nepal: pick('nepal'), bhuta: pick('bhuta'), tibet: pick('tibet') };
   } catch {
     return EMPTY_MARGINS;
   }
@@ -117,7 +123,7 @@ export function InvoiceMarginsCard({
         </span>
       </header>
 
-      <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
         {MARGIN_OPTIONS.map((o) => {
           const { on, percent } = state[o.key];
           const valid = Number(percent) > 0;
