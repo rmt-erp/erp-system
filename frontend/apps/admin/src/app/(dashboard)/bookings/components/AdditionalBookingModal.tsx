@@ -63,8 +63,10 @@ import {
   autoAssignPax,
   buildAirportItem,
   buildNightItems,
+  buildOtherTransportItem,
   changeNightCategory,
   defaultNightChoice,
+  defaultPaxFlights,
   defaultPaxFlightsForKind,
   emptyFlight,
   expandRooms,
@@ -80,6 +82,7 @@ import {
   renameRoomType,
   roomOptionsOf,
   togglePaxInRoom,
+  transferLabel,
   withVendorInventory,
   type AdditionalKind,
   type AirportService,
@@ -110,6 +113,10 @@ import { isPlaceable, keepPaxInRooms, lineSlots, placedCount, startingLine } fro
 //                             "to be removed"; Delete marks it "to be removed". Undo until Save. Below that: "To be added",
 //                             then the form to add a transfer (transport service + date). "Next" opens the pax window,
 //                             where each pax ticks the transfers they take (saved or new) and enters their flight.
+//               └─ Other transport → every transport service that is NOT an airport arrival / departure one (those are in
+//                             Transport). Choose where it goes (start or end of the itinerary), the service and a date. It works
+//                             like Transport — saved ones can be edited / deleted, pax tick who takes it — but it has NO flight.
+//                             It is saved with the airport kinds (start = arrival, end = departure) plus `_otherTransport: true`.
 //   Ground sales (not available yet)
 //   Every "Add" only puts the addition on the "To be added" list. "Next" opens part 2.
 //
@@ -146,7 +153,7 @@ import { isPlaceable, keepPaxInRooms, lineSlots, placedCount, startingLine } fro
 //   and renumbers the rest.
 // ─────────────────────────────────────────────────────────────────────────────
 
-type Step = 'type' | 'prebooked' | 'pre_night' | 'post_night' | 'transport' | 'airport_arrival' | 'airport_departure' | 'details';
+type Step = 'type' | 'prebooked' | 'pre_night' | 'post_night' | 'transport' | 'airport_arrival' | 'airport_departure' | 'other_transport' | 'details';
 
 /** Where the pax window was opened from: the step the user pressed Next on. */
 type ReturnStep = Step;
@@ -163,6 +170,8 @@ interface PendingAddition {
   nights: number;
   /** Transport only. */
   service?: AirportService;
+  /** Transport only: "Other transport" (a service that is not an airport arrival / departure one). Has a date and no flight. */
+  other?: boolean;
   /**
    * Night only: the hotel line(s) the user picked with "Update" when this night was added. null = the hotel of the
    * trip (resolved live, so its room types can still arrive after the night was added).
@@ -206,6 +215,7 @@ const STEP_TITLE: Record<Step, string> = {
   transport: 'Transport',
   airport_arrival: 'Airport arrival',
   airport_departure: 'Airport departure',
+  other_transport: 'Other transport',
   details: 'Pax details',
 };
 
@@ -217,6 +227,7 @@ const PARENT: Record<Step, Step | null> = {
   transport: 'prebooked',
   airport_arrival: 'transport',
   airport_departure: 'transport',
+  other_transport: 'prebooked',
   details: null, // Back from the details goes to the step the user pressed Next on (see returnStep)
 };
 
@@ -708,6 +719,108 @@ function AddTransfer({
   );
 }
 
+/**
+ * Part 1 — other transport: where it goes (start / end of the itinerary), a transport service that is NOT an airport
+ * arrival / departure one, and a date. There is no flight: who takes it is set in the next step.
+ */
+function AddOtherTransport({
+  defaultStart,
+  defaultEnd,
+  disabledReason,
+  onAdd,
+}: {
+  /** yyyy-MM-dd (or '') the date starts on when the transport goes at the start / at the end of the itinerary. */
+  defaultStart: string;
+  defaultEnd: string;
+  disabledReason: string | null;
+  onAdd: (kind: 'airport_arrival' | 'airport_departure', service: AirportService, date: string) => void;
+}) {
+  const [placement, setPlacement] = useState<'airport_arrival' | 'airport_departure'>('airport_arrival');
+  const [service, setService] = useState<AirportService | null>(null);
+  const autoDate = placement === 'airport_arrival' ? defaultStart : defaultEnd;
+  const [date, setDate] = useState(autoDate);
+  // True once the user has picked a date themselves; switching start / end then no longer overwrites it.
+  const [dateTouched, setDateTouched] = useState(false);
+
+  useEffect(() => {
+    if (!dateTouched) setDate(autoDate);
+  }, [autoDate, dateTouched]);
+
+  const blockedReason = disabledReason ?? (!service ? 'Choose a transport service first' : !isIsoDate(date) ? 'Choose a date first' : null);
+
+  const submit = () => {
+    if (blockedReason || !service) return;
+    onAdd(placement, service, date);
+    setService(null);
+    setDateTouched(false);
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-semibold text-slate-700">Add other transport</p>
+      <div className="space-y-3 rounded-xl border border-slate-200 px-4 py-3">
+        <p className="text-xs text-slate-500">
+          Choose a transport service that is not an airport arrival / departure one, where it goes and its date. Add as many as you need. You can press
+          Next at any time; who takes each one is set in the next step.
+        </p>
+
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium text-slate-600">Where it goes</p>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="radiogroup" aria-label="Start or end of the itinerary">
+            {(
+              [
+                { k: 'airport_arrival', label: 'Start of itinerary' },
+                { k: 'airport_departure', label: 'End of itinerary' },
+              ] as const
+            ).map(({ k, label }) => (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={placement === k}
+                disabled={!!disabledReason}
+                onClick={() => setPlacement(k)}
+                className={`rounded-md px-3 py-1 text-[11px] font-semibold transition-colors ${placement === k ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium text-slate-600">Transport service</p>
+          <AirportServicePicker kind={placement} other value={service} disabled={!!disabledReason} onPick={setService} />
+        </div>
+
+        <DateField
+          id="additional-other-transport-date"
+          label="Date"
+          value={date}
+          onChange={(next) => {
+            setDateTouched(true);
+            setDate(next);
+          }}
+          disabled={!!disabledReason}
+        />
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!!blockedReason}
+            title={blockedReason ?? undefined}
+            onClick={submit}
+            className="ml-auto flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3 py-2 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add other transport
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Part 2 ───────────────────────────────────────────────────────────────────
 
 /** The traveller fields this window can edit. Rooms and night stays are not edited on a pax card here. */
@@ -773,10 +886,12 @@ function AdditionDetails({
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 px-4 py-3">
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 text-slate-400">{KIND_ICON[item.kind]}</span>
+        <span className="mt-0.5 text-slate-400">{item.other ? <Bus className="w-3.5 h-3.5" /> : KIND_ICON[item.kind]}</span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-900">{isNight(item.kind) ? KIND_LABEL[item.kind] : item.service?.name || KIND_LABEL[item.kind]}</p>
-          <p className="text-[11px] text-slate-500">{isNight(item.kind) ? pendingWhen(item) : KIND_LABEL[item.kind]}</p>
+          <p className="text-sm font-semibold text-slate-900">{isNight(item.kind) ? KIND_LABEL[item.kind] : item.service?.name || transferLabel(item.kind, item.other)}</p>
+          <p className="text-[11px] text-slate-500">
+            {isNight(item.kind) ? pendingWhen(item) : `${transferLabel(item.kind, item.other)}${item.other && item.date ? ` · ${formatIsoDate(item.date)}` : ''}`}
+          </p>
         </div>
       </div>
 
@@ -799,6 +914,8 @@ function AdditionDetails({
             }
           />
         ))
+      ) : item.other ? (
+        <p className="text-[11px] text-slate-500">This booking has no pax details, so nobody is put on this transport.</p>
       ) : (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-500">This booking has no pax details, so one flight is saved for the whole transfer.</p>
@@ -986,6 +1103,27 @@ export function AdditionalBookingModal({
     ]);
   };
 
+  const addOtherTransport = (kind: 'airport_arrival' | 'airport_departure', service: AirportService, date: string) => {
+    if (room < 1 || !isIsoDate(date)) return;
+    setError(null);
+    setPending((p) => [
+      ...p,
+      {
+        uid: nextUid(),
+        kind,
+        date,
+        nights: 1,
+        service,
+        other: true,
+        choices: [],
+        sharing: [],
+        flight: emptyFlight(),
+        // NOBODY starts on it: the user ticks the pax who take it in the next step. No flight is kept for other transport.
+        paxFlights: defaultPaxFlights(pax.map((x) => x.id), date),
+      },
+    ]);
+  };
+
   const removePending = (uid: string) => setPending((p) => p.filter((x) => x.uid !== uid));
   const updatePending = (next: PendingAddition) => setPending((p) => p.map((x) => (x.uid === next.uid ? next : x)));
 
@@ -1070,7 +1208,7 @@ export function AdditionalBookingModal({
     const transfer = existingTransfers.find((t) => t.dayNumber === dayNumber);
     void commitNow(
       { additions: [], removeDayNumbers: [dayNumber] },
-      { done: 'Removed', description: `The ${transfer ? KIND_LABEL[transfer.kind].toLowerCase() : 'transfer'} was removed from the booking and its itinerary.` },
+      { done: 'Removed', description: `The ${transfer ? (transfer.other ? 'other transport' : KIND_LABEL[transfer.kind].toLowerCase()) : 'transfer'} was removed from the booking and its itinerary.` },
     );
   };
 
@@ -1080,14 +1218,17 @@ export function AdditionalBookingModal({
    */
   const applySavedTransfer = (transfer: ExistingTransfer, edit: SavedTransferEdit) => {
     // A transfer has no date of its own: the pax and their flights (with their flight dates) are carried over as they are.
-    const item = buildAirportItem(transfer.kind, edit.service, {
-      flight: transfer.flight,
-      paxFlights: transfer.paxFlights,
-      paxIds: pax.map((x) => x.id),
-    });
+    // Other transport keeps its date and has no flight.
+    const item = transfer.other
+      ? buildOtherTransportItem(transfer.kind, edit.service, { date: transfer.date, paxFlights: transfer.paxFlights, paxIds: pax.map((x) => x.id) })
+      : buildAirportItem(transfer.kind, edit.service, {
+          flight: transfer.flight,
+          paxFlights: transfer.paxFlights,
+          paxIds: pax.map((x) => x.id),
+        });
     void commitNow(
       { additions: [{ kind: item.kind, day: item.day }], removeDayNumbers: [transfer.dayNumber] },
-      { done: 'Updated', description: `The ${KIND_LABEL[transfer.kind].toLowerCase()} was changed to ${edit.service.name} in the booking.` },
+      { done: 'Updated', description: `The ${transfer.other ? 'other transport' : KIND_LABEL[transfer.kind].toLowerCase()} was changed to ${edit.service.name} in the booking.` },
     );
   };
   // A transfer made from the "Custom transport" form of a pax card. Only that pax is on it; nobody else is.
@@ -1169,16 +1310,21 @@ export function AdditionalBookingModal({
   //   Pre night / Post night            → night flow     → the night section; NO transport section
   //   Transport / Airport arrival / dep → transport flow → the transport section; NO pre / post night section
   //   anything else (the first steps)   → both, but only where there is something to show
-  const transportFlow = returnStep === 'transport' || returnStep === 'airport_arrival' || returnStep === 'airport_departure';
+  const transportFlow =
+    returnStep === 'transport' || returnStep === 'airport_arrival' || returnStep === 'airport_departure' || returnStep === 'other_transport';
   const nightFlow = returnStep === 'pre_night' || returnStep === 'post_night';
   // Only the kind the user pressed Next on is listed in the pax cards: Pre night → pre nights, Airport arrival → arrivals.
   const onlyKind: 'pre_night' | 'post_night' | null = nightFlow ? (returnStep as 'pre_night' | 'post_night') : null;
   const onlyTransferKind: 'airport_arrival' | 'airport_departure' | null =
     returnStep === 'airport_arrival' || returnStep === 'airport_departure' ? returnStep : null;
+  // Other transport is its own family: its step lists ONLY other transport, the airport steps ONLY airport transfers.
+  const onlyOther: boolean | null = returnStep === 'other_transport' ? true : (onlyTransferKind || returnStep === 'transport') ? false : null;
 
   // What the pax cards of part 2 show depends on what is being added:
   const hasNightAdds = pending.some((p) => isNight(p.kind));
   const hasTransferAdds = pending.some((p) => !isNight(p.kind));
+  // Only a real airport transfer puts a flight on the pax; other transport carries none.
+  const hasAirportAdds = pending.some((p) => !isNight(p.kind) && !p.other);
   const showNights = nightFlow || (!transportFlow && (hasNightAdds || existingNights.length > 0));
   const showTransfers = transportFlow || (!nightFlow && (hasTransferAdds || existingTransfers.length > 0));
 
@@ -1188,13 +1334,15 @@ export function AdditionalBookingModal({
     const ids = pax.map((p) => p.id);
     const bad = pending.find((p) => !isNight(p.kind) && includedPaxIds(p.paxFlights, ids).length === 0);
     if (!bad) return null;
-    const what = `${KIND_LABEL[bad.kind]}${bad.service ? ` · ${bad.service.name}` : ''}`;
+    const what = `${transferLabel(bad.kind, bad.other)}${bad.service ? ` · ${bad.service.name}` : ''}`;
+    const where = bad.other ? 'Other transport' : KIND_LABEL[bad.kind];
+    const outOfView = (onlyOther !== null && !!bad.other !== onlyOther) || (!!onlyTransferKind && bad.kind !== onlyTransferKind);
     // The transport section is not in the pax cards of a night flow, so say where to go instead.
-    return !showTransfers || (onlyTransferKind && bad.kind !== onlyTransferKind)
-      ? `${what}: nobody takes it yet — press Back, open ${KIND_LABEL[bad.kind]} and press Next to choose who takes it, or remove this transfer from the Additions list`
-      : `${what}: tick at least one pax in their card, or remove this transfer`;
+    return !showTransfers || outOfView
+      ? `${what}: nobody takes it yet — press Back, open ${where} and press Next to choose who takes it, or remove this ${bad.other ? 'transport' : 'transfer'} from the Additions list`
+      : `${what}: tick at least one pax in their card, or remove this ${bad.other ? 'transport' : 'transfer'}`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, pax, showTransfers, onlyTransferKind]);
+  }, [pending, pax, showTransfers, onlyTransferKind, onlyOther]);
   const blankNameText = blankNamePax ? `Pax ${blankNamePax.label} needs a name — the name cannot be left empty` : null;
 
   // A night needs at least one pax staying in it (a booking without pax details has nobody to choose, so it is exempt).
@@ -1240,12 +1388,19 @@ export function AdditionalBookingModal({
             hotels: p.customHotels,
           })
           : [
-            buildAirportItem(p.kind as 'airport_arrival' | 'airport_departure', p.service!, {
-              // A transfer has no date of its own: each pax keeps the flight date they entered (or none).
-              flight: p.flight,
-              paxFlights: p.paxFlights,
-              paxIds: pax.map((x) => x.id),
-            }),
+            p.other
+              ? buildOtherTransportItem(p.kind as 'airport_arrival' | 'airport_departure', p.service!, {
+                // Other transport has the date chosen when it was added and no flight.
+                date: p.date,
+                paxFlights: p.paxFlights,
+                paxIds: pax.map((x) => x.id),
+              })
+              : buildAirportItem(p.kind as 'airport_arrival' | 'airport_departure', p.service!, {
+                // A transfer has no date of its own: each pax keeps the flight date they entered (or none).
+                flight: p.flight,
+                paxFlights: p.paxFlights,
+                paxIds: pax.map((x) => x.id),
+              }),
           ],
       );
       if (additions.length === 0 && nightUpdates.length === 0 && transferUpdates.length === 0) throw new Error('Nothing could be added — the booking has no hotel to extend.');
@@ -1363,16 +1518,17 @@ export function AdditionalBookingModal({
               </li>
             ) : (
               <li key={p.uid} className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
-                <span className="mt-0.5 text-slate-400">{KIND_ICON[p.kind]}</span>
+                <span className="mt-0.5 text-slate-400">{p.other ? <Bus className="h-3.5 w-3.5" /> : KIND_ICON[p.kind]}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-slate-800">{p.service?.name || KIND_LABEL[p.kind]}</span>
+                  <span className="block truncate text-sm font-medium text-slate-800">{p.service?.name || transferLabel(p.kind, p.other)}</span>
                   <span className="block text-[11px] text-slate-400">
-                    {KIND_LABEL[p.kind]}
+                    {transferLabel(p.kind, p.other)}
+                    {p.other && p.date ? ` · ${formatIsoDate(p.date)}` : ''}
                   </span>
                 </span>
                 <button
                   type="button"
-                  aria-label={`Remove ${KIND_LABEL[p.kind]} ${p.service?.name ?? ''}`}
+                  aria-label={`Remove ${transferLabel(p.kind, p.other)} ${p.service?.name ?? ''}`}
                   onClick={() => removePending(p.uid)}
                   className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
@@ -1412,7 +1568,7 @@ export function AdditionalBookingModal({
             <OptionCard
               icon={<CalendarCheck className="w-4 h-4" />}
               title="Pre booked"
-              description="Pre night, post night, or airport arrival / departure transport."
+              description="Pre night, post night, airport arrival / departure transport, or other transport."
               onClick={() => setStep('prebooked')}
             />
             <OptionCard
@@ -1444,6 +1600,15 @@ export function AdditionalBookingModal({
               title="Transport"
               description="Airport arrival or airport departure transport, added as its own day."
               onClick={() => setStep('transport')}
+            />
+            <OptionCard
+              icon={<Bus className="w-4 h-4" />}
+              title="Other transport"
+              description="Any other transport service (not an airport arrival / departure one), added as its own day at the start or end of the itinerary."
+              onClick={() => {
+                setError(null);
+                setStep('other_transport');
+              }}
             />
           </div>
         )}
@@ -1543,6 +1708,27 @@ export function AdditionalBookingModal({
           </>
         )}
 
+        {step === 'other_transport' && (
+          <>
+            {/* The other transport already in the booking comes FIRST: each can be edited (service) or deleted. */}
+            <SavedTransfersEditor
+              other
+              transfers={shownTransfers}
+              pax={editedPax}
+              disabled={saving}
+              onDelete={deleteSavedTransfer}
+              onApply={applySavedTransfer}
+            />
+            {pendingList}
+            <AddOtherTransport
+              defaultStart={String(booking.departureDate ?? '').slice(0, 10)}
+              defaultEnd={String(booking.returnDate ?? '').slice(0, 10)}
+              disabledReason={limitReason}
+              onAdd={addOtherTransport}
+            />
+          </>
+        )}
+
         {/* Part 1 — what is waiting to be saved: on the Pre night / Post night / Airport steps it sits at the TOP, under
             the saved ones (see `pendingList`); on the other steps it stays here at the bottom. */}
         {(step === 'type' || step === 'prebooked' || step === 'transport') && pendingList}
@@ -1625,14 +1811,14 @@ export function AdditionalBookingModal({
               <>
                 <p className="text-[11px] text-slate-500">
                   Change anything that is wrong or missing. Travellers are not added or removed here (use Amend → Trip details for that).
-                  {pending.some((p) => !isNight(p.kind)) &&
+                  {hasAirportAdds &&
                     ' A flight entered for an airport transfer below is saved as that pax’s arrival or departure flight and replaces the flight shown in the card.'}
                 </p>
                 <fieldset disabled={saving} className="min-w-0 border-0 p-0">
                   <PaxDetailsForm
                     paxList={editedPax}
                     onChange={setEditedPax}
-                    hideFlights={!hasTransferAdds || transportFlow}
+                    hideFlights={!hasAirportAdds || transportFlow}
                     hideRoom
                     /* Pre night, post night and transport never need these, so they are not shown here. */
                     hideIdentity
@@ -1700,19 +1886,23 @@ export function AdditionalBookingModal({
                             existingEdits={transferEdits}
                             onExistingChange={updateExistingTransfer}
                             onlyKind={onlyTransferKind}
+                            onlyOther={onlyOther}
                             disabled={saving}
                             onChange={updatePending}
                             customSlot={
-                              <PaxCustomTransport
-                                defaultKind={onlyTransferKind ?? 'airport_arrival'}
-                                lockKind={!!onlyTransferKind}
-                                pax={p}
-                                transfers={pending.filter((x) => !isNight(x.kind))}
-                                daysLeft={room}
-                                disabled={saving}
-                                onCreate={addCustomTransfer}
-                                onUpdate={updatePending}
-                              />
+                              /* "Custom transport" is for airport transfers (it asks for a flight), so it is not offered on the Other transport step. */
+                              onlyOther === true ? undefined : (
+                                <PaxCustomTransport
+                                  defaultKind={onlyTransferKind ?? 'airport_arrival'}
+                                  lockKind={!!onlyTransferKind}
+                                  pax={p}
+                                  transfers={pending.filter((x) => !isNight(x.kind) && !x.other)}
+                                  daysLeft={room}
+                                  disabled={saving}
+                                  onCreate={addCustomTransfer}
+                                  onUpdate={updatePending}
+                                />
+                              )
                             }
                           />
                         )}
@@ -1747,10 +1937,13 @@ export function AdditionalBookingModal({
             <ExistingTransfersList
               transfers={liveTransfers.filter((t) => {
                 const changed = transferIsChanged(t, transferEdits, pax.map((x) => x.id));
-                if (onlyTransferKind) return t.kind === onlyTransferKind || changed;
+                if (onlyTransferKind) return (t.kind === onlyTransferKind && !t.other) || changed;
+                if (onlyOther === true) return !!t.other || changed;
                 if (nightFlow) return changed;
-                const kinds = new Set(pending.filter((x) => !isNight(x.kind)).map((x) => x.kind));
-                return kinds.size === 0 || kinds.has(t.kind) || changed;
+                // The Transport step (both airport kinds) does not list other transport unless it was changed.
+                if (onlyOther === false && t.other) return changed;
+                const kinds = new Set(pending.filter((x) => !isNight(x.kind)).map((x) => `${x.kind}|${x.other ? 'other' : 'airport'}`));
+                return kinds.size === 0 || kinds.has(`${t.kind}|${t.other ? 'other' : 'airport'}`) || changed;
               })}
               pax={editedPax}
               edits={transferEdits}
