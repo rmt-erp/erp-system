@@ -1,19 +1,21 @@
 'use client';
 
 import React from 'react';
-import { Copy, PlaneLanding, PlaneTakeoff, X } from 'lucide-react';
+import { Bus, Copy, PlaneLanding, PlaneTakeoff, X } from 'lucide-react';
 import type { BookingPaxDetail } from '@/lib/api/bookingApi';
 import {
-  KIND_LABEL,
   applyFlightToAll,
   buildPaxFlightList,
   cleanFlightNumber,
   flightText,
+  formatIsoDate,
   groupPaxByFlight,
   includedPaxIds,
   paxFlightOf,
   setPaxFlight,
   setPaxOnTransfer,
+  stripFlightFields,
+  transferLabel,
   type AdditionalKind,
   type ExistingTransfer,
   type PaxFlightEntry,
@@ -40,8 +42,10 @@ import { FlightFields } from './FlightFields';
 export interface TransferAddition {
   uid: string;
   kind: AdditionalKind;
-  /** Always '' — a transfer has no date of its own (each pax enters their flight date). */
+  /** '' for an airport transfer (it has no date of its own: each pax enters their flight date); the chosen date for other transport. */
   date: string;
+  /** True for "Other transport" (a transport service that is not an airport arrival / departure one): no flight is entered. */
+  other?: boolean;
   service?: { id: string; name: string };
   paxFlights: PaxFlights;
 }
@@ -52,7 +56,8 @@ type TransferKind = 'airport_arrival' | 'airport_departure';
 
 const paxLabel = (p: BookingPaxDetail) => (p.paxName?.trim() ? `${p.paxName.trim()} (Pax ${p.label})` : `Pax ${p.label}`);
 
-const icon = (k: AdditionalKind) => (k === 'airport_departure' ? <PlaneTakeoff className="h-3.5 w-3.5" /> : <PlaneLanding className="h-3.5 w-3.5" />);
+const icon = (k: AdditionalKind, other?: boolean) =>
+  other ? <Bus className="h-3.5 w-3.5" /> : k === 'airport_departure' ? <PlaneTakeoff className="h-3.5 w-3.5" /> : <PlaneLanding className="h-3.5 w-3.5" />;
 
 const Pill = ({ children, tone = 'slate' }: { children: React.ReactNode; tone?: 'slate' | 'amber' }) => (
   <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone === 'amber' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>{children}</span>
@@ -92,7 +97,11 @@ export function transferUpdatePayload(
 ): TransferUpdatePayload[] {
   return transfers
     .filter((t) => transferIsChanged(t, edits, paxIds))
-    .map((t) => ({ dayNumber: t.dayNumber, paxFlights: buildPaxFlightList(edits[t.dayNumber].paxFlights, paxIds) }));
+    // Other transport carries no flight, so only who takes it is sent.
+    .map((t) => ({
+      dayNumber: t.dayNumber,
+      paxFlights: buildPaxFlightList(t.other ? stripFlightFields(edits[t.dayNumber].paxFlights) : edits[t.dayNumber].paxFlights, paxIds),
+    }));
 }
 
 // ── One transfer, one pax ────────────────────────────────────────────────────
@@ -107,6 +116,8 @@ interface RowModel {
   flights: PaxFlights;
   saved: boolean;
   changed: boolean;
+  /** Other transport: only the tick — no flight number / date / time and no "Use for all pax". */
+  other?: boolean;
 }
 
 function TransferRow({
@@ -143,16 +154,17 @@ function TransferRow({
         />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-            <span className="text-slate-400">{icon(model.kind)}</span>
+            <span className="text-slate-400">{icon(model.kind, model.other)}</span>
             {title}
           </p>
           <p className="truncate text-[11px] text-slate-500">
-            {KIND_LABEL[model.kind]}
-            {entry.included ? '' : ' · Not on this transfer'}
+            {transferLabel(model.kind, model.other)}
+            {model.other && model.date ? ` · ${formatIsoDate(model.date)}` : ''}
+            {entry.included ? '' : model.other ? ' · Not on this transport' : ' · Not on this transfer'}
           </p>
         </div>
         {badge}
-        {entry.included && others.length > 0 && (
+        {entry.included && !model.other && others.length > 0 && (
           <button
             type="button"
             disabled={disabled}
@@ -165,7 +177,7 @@ function TransferRow({
           </button>
         )}
       </div>
-      {entry.included && (
+      {entry.included && !model.other && (
         <div className="space-y-1.5 border-t border-slate-100 px-3 py-2.5">
           <FlightFields
             idPrefix={`${model.key}-${pax.id}`}
@@ -197,6 +209,7 @@ export function PaxTransportStays<T extends TransferAddition>({
   disabled,
   onChange,
   onlyKind,
+  onlyOther = null,
   compact = false,
   customSlot,
 }: {
@@ -214,13 +227,16 @@ export function PaxTransportStays<T extends TransferAddition>({
   onChange: (next: T) => void;
   /** The kind the user came here to work on. When set, ONLY that kind is listed (saved and new). */
   onlyKind?: TransferKind | null;
+  /** true = ONLY "Other transport" is listed, false = ONLY airport transfers, null/undefined = both. */
+  onlyOther?: boolean | null;
   /** Opened straight from the Transport step: no "nothing yet" text, the form below is all there is. */
   compact?: boolean;
   /** The "Custom transport" form of this pax (see PaxCustomTransport.tsx). */
   customSlot?: React.ReactNode;
 }) {
-  const added = transfers.filter((t) => (onlyKind ? t.kind === onlyKind : true));
-  const saved = existing.filter((t) => (onlyKind ? t.kind === onlyKind : true));
+  const sameFamily = (t: { other?: boolean }) => (onlyOther === null ? true : !!t.other === onlyOther);
+  const added = transfers.filter((t) => (onlyKind ? t.kind === onlyKind : true) && sameFamily(t));
+  const saved = existing.filter((t) => (onlyKind ? t.kind === onlyKind : true) && sameFamily(t));
   if (added.length === 0 && saved.length === 0 && !customSlot) return null;
 
   const takes = (flights: PaxFlights, date: string) => paxFlightOf(flights, pax.id, date).included;
@@ -228,15 +244,17 @@ export function PaxTransportStays<T extends TransferAddition>({
 
   const groups = (
     [
-      { kind: 'airport_arrival', label: 'Airport arrival' },
-      { kind: 'airport_departure', label: 'Airport departure' },
+      { kind: 'airport_arrival', other: false, label: 'Airport arrival' },
+      { kind: 'airport_departure', other: false, label: 'Airport departure' },
+      { kind: 'airport_arrival', other: true, label: transferLabel('airport_arrival', true) },
+      { kind: 'airport_departure', other: true, label: transferLabel('airport_departure', true) },
     ] as const
   )
-    .filter((g) => (onlyKind ? g.kind === onlyKind : true))
+    .filter((g) => (onlyKind ? g.kind === onlyKind : true) && (onlyOther === null ? true : g.other === onlyOther))
     .map((g) => ({
       ...g,
-      added: added.filter((t) => t.kind === g.kind),
-      before: saved.filter((t) => t.kind === g.kind),
+      added: added.filter((t) => t.kind === g.kind && !!t.other === g.other),
+      before: saved.filter((t) => t.kind === g.kind && !!t.other === g.other),
     }))
     .filter((g) => g.added.length > 0 || g.before.length > 0);
 
@@ -254,24 +272,35 @@ export function PaxTransportStays<T extends TransferAddition>({
   return (
     <div className="space-y-2 border-t border-dashed border-slate-300 pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <PlaneLanding className="h-3 w-3 text-slate-500" />
+        {onlyOther === true ? <Bus className="h-3 w-3 text-slate-500" /> : <PlaneLanding className="h-3 w-3 text-slate-500" />}
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-          {groups.length === 1 ? `${groups[0].label} transport` : onlyKind ? `${onlyKind === 'airport_arrival' ? 'Airport arrival' : 'Airport departure'} transport` : 'Airport arrival & departure transport'}
+          {onlyOther === true
+            ? 'Other transport'
+            : groups.some((g) => g.other)
+              ? 'Transport'
+              : groups.length === 1
+                ? `${groups[0].label} transport`
+                : onlyKind
+                  ? `${onlyKind === 'airport_arrival' ? 'Airport arrival' : 'Airport departure'} transport`
+                  : 'Airport arrival & departure transport'}
         </p>
         {added.length > 0 && (
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-            {newSelected} of {added.length} new {added.length === 1 ? 'transfer' : 'transfers'} selected
+            {newSelected} of {added.length} new {added.length === 1 ? (onlyOther === true ? 'transport' : 'transfer') : onlyOther === true ? 'transports' : 'transfers'} selected
           </span>
         )}
       </div>
       {groups.length === 0 && !compact && (
         <p className="text-[11px] text-slate-400">
-          {onlyKind === 'airport_arrival'
-            ? 'There is no airport arrival in this booking and none is being added yet.'
-            : onlyKind === 'airport_departure'
-              ? 'There is no airport departure in this booking and none is being added yet.'
-              : 'No airport transfer is being added yet.'}{' '}
-          Use the button below to add one for this pax.
+          {onlyOther === true
+            ? 'There is no other transport in this booking and none is being added yet. Press Back to add one.'
+            : `${
+                onlyKind === 'airport_arrival'
+                  ? 'There is no airport arrival in this booking and none is being added yet.'
+                  : onlyKind === 'airport_departure'
+                    ? 'There is no airport departure in this booking and none is being added yet.'
+                    : 'No airport transfer is being added yet.'
+              } Use the button below to add one for this pax.`}
         </p>
       )}
       {groups.map((g) => {
@@ -293,6 +322,7 @@ export function PaxTransportStays<T extends TransferAddition>({
                     flights: cur.paxFlights,
                     saved: true,
                     changed: transferIsChanged(e, existingEdits, paxIds),
+                    other: !!e.other,
                   }}
                   pax={pax}
                   allPax={allPax}
@@ -316,6 +346,7 @@ export function PaxTransportStays<T extends TransferAddition>({
                   flights: t.paxFlights,
                   saved: false,
                   changed: false,
+                  other: !!t.other,
                 }}
                 pax={pax}
                 allPax={allPax}
@@ -334,10 +365,10 @@ export function PaxTransportStays<T extends TransferAddition>({
         ].filter(Boolean);
 
         return (
-          <div key={g.kind} className="space-y-1.5">
+          <div key={`${g.kind}-${g.other ? 'other' : 'airport'}`} className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-[11px] font-semibold text-slate-700">
-                {g.label}s<span className="ml-1.5 font-normal text-slate-400">{counts.length > 0 ? `${counts.join(' · ')} selected` : ''}</span>
+                {g.other ? g.label : `${g.label}s`}<span className="ml-1.5 font-normal text-slate-400">{counts.length > 0 ? `${counts.join(' · ')} selected` : ''}</span>
               </p>
               <span className="flex-1" />
               {rows.length > 1 && (
@@ -375,7 +406,7 @@ export function PaxTransportStays<T extends TransferAddition>({
 // ── The transfers as a whole (Additions list) ────────────────────────────────
 
 /** Who is on a transfer and on which flight, as a compact list (shared by the new and the saved transfer cards). */
-function FlightList({ flights, pax }: { flights: PaxFlights; pax: BookingPaxDetail[] }) {
+function FlightList({ flights, pax, plain = false }: { flights: PaxFlights; pax: BookingPaxDetail[]; plain?: boolean }) {
   const ids = pax.map((p) => p.id);
   const list = buildPaxFlightList(flights, ids);
   const nameOf = (id: string) => {
@@ -387,7 +418,10 @@ function FlightList({ flights, pax }: { flights: PaxFlights; pax: BookingPaxDeta
   return (
     <>
       {list.length === 0 ? (
-        <p className="text-[11px] text-red-700">Nobody takes this transfer yet. Tick it in a pax card above.</p>
+        <p className="text-[11px] text-red-700">Nobody takes this {plain ? 'transport' : 'transfer'} yet. Tick it in a pax card above.</p>
+      ) : plain ? (
+        // Other transport carries no flight: just who takes it.
+        <p className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] text-slate-600">{list.map((e) => nameOf(e.paxId)).join(', ')}</p>
       ) : (
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-[11px]">
           {groupPaxByFlight(list).map((g) => (
@@ -398,7 +432,11 @@ function FlightList({ flights, pax }: { flights: PaxFlights; pax: BookingPaxDeta
           ))}
         </ul>
       )}
-      {list.length > 0 && off.length > 0 && <p className="text-[11px] text-slate-500">Not on this transfer: {off.map(paxLabel).join(', ')}</p>}
+      {list.length > 0 && off.length > 0 && (
+        <p className="text-[11px] text-slate-500">
+          Not on this {plain ? 'transport' : 'transfer'}: {off.map(paxLabel).join(', ')}
+        </p>
+      )}
     </>
   );
 }
@@ -418,22 +456,25 @@ export function TransferOverview<T extends TransferAddition>({
   return (
     <div className="space-y-2.5 rounded-xl border border-slate-200 px-4 py-3">
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 text-slate-400">{icon(item.kind)}</span>
+        <span className="mt-0.5 text-slate-400">{icon(item.kind, item.other)}</span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-900">{item.service?.name || KIND_LABEL[item.kind]}</p>
-          <p className="text-[11px] text-slate-500">{KIND_LABEL[item.kind]}</p>
+          <p className="text-sm font-semibold text-slate-900">{item.service?.name || transferLabel(item.kind, item.other)}</p>
+          <p className="text-[11px] text-slate-500">
+            {transferLabel(item.kind, item.other)}
+            {item.other && item.date ? ` · ${formatIsoDate(item.date)}` : ''}
+          </p>
         </div>
         <button
           type="button"
           disabled={disabled}
-          aria-label={`Remove ${KIND_LABEL[item.kind]} ${item.service?.name ?? ''}`}
+          aria-label={`Remove ${transferLabel(item.kind, item.other)} ${item.service?.name ?? ''}`}
           onClick={() => onRemove(item.uid)}
           className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <FlightList flights={item.paxFlights} pax={pax} />
+      <FlightList flights={item.paxFlights} pax={pax} plain={!!item.other} />
     </div>
   );
 }
@@ -462,14 +503,17 @@ export function ExistingTransfersList({
         return (
           <div key={t.dayNumber} className="space-y-2.5 rounded-xl border border-slate-200 px-4 py-3">
             <div className="flex items-start gap-2">
-              <span className="mt-0.5 text-slate-400">{icon(t.kind)}</span>
+              <span className="mt-0.5 text-slate-400">{icon(t.kind, t.other)}</span>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-slate-900">{t.service.name}</p>
-                <p className="text-[11px] text-slate-500">{KIND_LABEL[t.kind]}</p>
+                <p className="text-[11px] text-slate-500">
+                  {transferLabel(t.kind, t.other)}
+                  {t.other && t.date ? ` · ${formatIsoDate(t.date)}` : ''}
+                </p>
               </div>
               {changed ? <Pill tone="amber">Changed — saved with the additions</Pill> : <Pill>In booking</Pill>}
             </div>
-            <FlightList flights={cur.paxFlights} pax={pax} />
+            <FlightList flights={cur.paxFlights} pax={pax} plain={!!t.other} />
           </div>
         );
       })}

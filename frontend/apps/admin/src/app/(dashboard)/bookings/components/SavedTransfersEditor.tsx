@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, PlaneLanding, PlaneTakeoff, Pencil, RotateCcw, Trash2, Loader2 } from 'lucide-react';
+import { Bus, Check, PlaneLanding, PlaneTakeoff, Pencil, RotateCcw, Trash2, Loader2 } from 'lucide-react';
 import type { BookingPaxDetail } from '@/lib/api/bookingApi';
 import {
   KIND_LABEL,
   buildPaxFlightList,
   flightText,
+  formatIsoDate,
   groupPaxByFlight,
+  transferLabel,
   type AirportService,
   type ExistingTransfer,
 } from '@/lib/booking-additional';
@@ -31,7 +33,8 @@ export interface SavedTransferEdit {
   service: AirportService;
 }
 
-const icon = (kind: ExistingTransfer['kind']) => (kind === 'airport_departure' ? <PlaneTakeoff className="h-3.5 w-3.5" /> : <PlaneLanding className="h-3.5 w-3.5" />);
+const icon = (kind: ExistingTransfer['kind'], other?: boolean) =>
+  other ? <Bus className="h-3.5 w-3.5" /> : kind === 'airport_departure' ? <PlaneTakeoff className="h-3.5 w-3.5" /> : <PlaneLanding className="h-3.5 w-3.5" />;
 
 const paxName = (pax: BookingPaxDetail[], id: string) => {
   const p = pax.find((x) => x.id === id);
@@ -58,10 +61,12 @@ function SavedTransferEditPanel({
     <div className="space-y-3 rounded-lg border border-slate-300 bg-slate-50/60 px-3 py-3">
       <div className="space-y-1">
         <p className="text-[11px] font-medium text-slate-600">Transport service</p>
-        <AirportServicePicker kind={transfer.kind} value={service} disabled={disabled} onPick={setService} />
+        <AirportServicePicker kind={transfer.kind} other={!!transfer.other} value={service} disabled={disabled} onPick={setService} />
       </div>
       <p className="text-[11px] text-slate-500">
-        The pax on this transfer and their flights are kept. “Save changes” replaces the saved transfer in the booking right away.
+        {transfer.other
+          ? 'The pax on this transport are kept. “Save changes” replaces the saved transport in the booking right away.'
+          : 'The pax on this transfer and their flights are kept. “Save changes” replaces the saved transfer in the booking right away.'}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         {reason && <span className="text-[11px] text-amber-700">{reason}</span>}
@@ -92,14 +97,18 @@ function SavedTransferEditPanel({
  * with Edit and Delete. Both are saved at once (the modal sends them as soon as they are confirmed).
  */
 export function SavedTransfersEditor({
-  kind,
+  kind = 'airport_arrival',
+  other = false,
   transfers,
   pax,
   disabled,
   onDelete,
   onApply,
 }: {
-  kind: 'airport_arrival' | 'airport_departure';
+  /** Airport steps: the kind of transfer listed. Ignored for "Other transport" (both placements are listed together). */
+  kind?: 'airport_arrival' | 'airport_departure';
+  /** True on the "Other transport" step: lists only the saved other transport; false lists only real airport transfers of `kind`. */
+  other?: boolean;
   /** Every saved airport transfer of the booking (this component picks the ones of `kind`). */
   transfers: ExistingTransfer[];
   pax: BookingPaxDetail[];
@@ -109,8 +118,8 @@ export function SavedTransfersEditor({
 }) {
   const [editing, setEditing] = useState<number | null>(null);
   const [confirming, setConfirming] = useState<number | null>(null);
-  const list = transfers.filter((t) => t.kind === kind);
-  const label = KIND_LABEL[kind].toLowerCase();
+  const list = transfers.filter((t) => (other ? !!t.other : !t.other && t.kind === kind));
+  const label = other ? 'other transport' : KIND_LABEL[kind].toLowerCase();
   const paxIds = pax.map((p) => p.id);
 
   return (
@@ -126,20 +135,30 @@ export function SavedTransfersEditor({
             const title = t.service.name;
             const open = editing === t.dayNumber;
             const asking = confirming === t.dayNumber;
-            const flights = groupPaxByFlight(buildPaxFlightList(t.paxFlights, paxIds));
+            const flights = t.other ? [] : groupPaxByFlight(buildPaxFlightList(t.paxFlights, paxIds));
+            // Other transport carries no flight: just who takes it.
+            const otherPax = t.other ? buildPaxFlightList(t.paxFlights, paxIds).map((e) => paxName(pax, e.paxId)) : [];
             return (
               <li key={t.dayNumber} className="rounded-xl border border-slate-200 bg-white">
                 <div className="flex items-start gap-2.5 px-4 py-2.5">
-                  <span className="mt-0.5 text-slate-400">{icon(t.kind)}</span>
+                  <span className="mt-0.5 text-slate-400">{icon(t.kind, t.other)}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-slate-800">{title}</span>
-                    <span className="block truncate text-xs text-slate-600">{KIND_LABEL[t.kind]}</span>
+                    <span className="block truncate text-xs text-slate-600">
+                      {transferLabel(t.kind, t.other)}
+                      {t.other && t.date ? ` · ${formatIsoDate(t.date)}` : ''}
+                    </span>
                     {flights.map((g) => (
                         <span key={`${g.flightNumber}|${g.flightDate}|${g.flightTime}`} className="block truncate text-[11px] text-slate-500">
                           {flightText(g)} — {g.paxIds.map((id) => paxName(pax, id)).join(', ')}
                         </span>
                       ))}
-                    {flights.length === 0 && <span className="block text-[11px] text-slate-400">No pax are on this transfer yet.</span>}
+                    {t.other && otherPax.length > 0 && <span className="block truncate text-[11px] text-slate-500">{otherPax.join(', ')}</span>}
+                    {t.other ? (
+                      otherPax.length === 0 && <span className="block text-[11px] text-slate-400">No pax are on this transport yet.</span>
+                    ) : (
+                      flights.length === 0 && <span className="block text-[11px] text-slate-400">No pax are on this transfer yet.</span>
+                    )}
                   </span>
                   {asking ? (
                     <span className="flex shrink-0 items-center gap-1.5">

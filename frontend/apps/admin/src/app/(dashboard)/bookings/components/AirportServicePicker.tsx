@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Car, Loader2, Pencil, Search, X } from 'lucide-react';
-import { fetchAirportServices, type AirportService } from '@/lib/booking-additional';
+import { fetchAirportServices, fetchOtherTransportServices, type AirportService } from '@/lib/booking-additional';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pick ONE transport service whose name includes "airport arrival" / "airport departure" (any letter case).
@@ -11,15 +11,20 @@ import { fetchAirportServices, type AirportService } from '@/lib/booking-additio
 // service and a Select / Change button that opens a search list, where each row has its own Select button.
 // Used by "Custom transport" (PaxCustomTransport.tsx) and by the Edit form of a saved transfer
 // (SavedTransfersEditor.tsx). It reads the same list as the Airport arrival / departure steps of the modal.
+// With `other` it lists the OTHER transport services instead: every transport service that is NOT an airport arrival /
+// departure one (used by the "Other transport" step and by the Edit form of a saved other transport).
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function AirportServicePicker({
   kind,
+  other = false,
   value,
   disabled,
   onPick,
 }: {
   kind: 'airport_arrival' | 'airport_departure';
+  /** List the transport services that are NOT airport arrival / departure ones (`kind` is then not used for the list). */
+  other?: boolean;
   /** The chosen service (null = none yet). */
   value: AirportService | null;
   disabled?: boolean;
@@ -30,8 +35,8 @@ export function AirportServicePicker({
   const [open, setOpen] = useState(false);
   const phrase = kind === 'airport_arrival' ? 'airport arrival' : 'airport departure';
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['booking-additional-airport-services', kind],
-    queryFn: () => fetchAirportServices(kind),
+    queryKey: other ? ['booking-additional-other-transport-services'] : ['booking-additional-airport-services', kind],
+    queryFn: () => (other ? fetchOtherTransportServices() : fetchAirportServices(kind)),
     staleTime: 5 * 60 * 1000,
     enabled: open,
   });
@@ -56,7 +61,11 @@ export function AirportServicePicker({
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-slate-900">{value ? value.name : 'No service selected'}</p>
           <p className="text-[11px] text-slate-500">
-            {value ? (value.code ? `${value.code} · ` : '') + 'Press Change to use a different service.' : `Press Select to choose a service with “${phrase}” in its name.`}
+            {value
+              ? (value.code ? `${value.code} · ` : '') + 'Press Change to use a different service.'
+              : other
+                ? 'Press Select to choose a transport service.'
+                : `Press Select to choose a service with “${phrase}” in its name.`}
           </p>
         </div>
         <button
@@ -80,7 +89,7 @@ export function AirportServicePicker({
               value={search}
               disabled={disabled}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Search services with “${phrase}” in the name`}
+              placeholder={other ? 'Search transport services' : `Search services with “${phrase}” in the name`}
               aria-label="Search transport services"
               className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-sm outline-none focus:border-slate-400 disabled:bg-slate-50"
             />
@@ -102,7 +111,11 @@ export function AirportServicePicker({
             )}
             {!isLoading && !isError && shown.length === 0 && (
               <p className="px-4 py-5 text-center text-xs text-slate-400">
-                {(data ?? []).length === 0 ? `No transport service has “${phrase}” in its name.` : 'No service matches your search.'}
+                {(data ?? []).length === 0
+                  ? other
+                    ? 'There is no other transport service (every transport service is an airport arrival / departure one).'
+                    : `No transport service has “${phrase}” in its name.`
+                  : 'No service matches your search.'}
               </p>
             )}
             {shown.map((s) => {
