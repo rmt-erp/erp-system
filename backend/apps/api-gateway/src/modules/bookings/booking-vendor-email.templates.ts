@@ -1127,11 +1127,24 @@ function stayRoomsRequiredText(
 }
 
 /**
+ * The "ROOMS REQUIRED" value of the stay EMAIL body (preliminary / amendment / final) — the rooms exactly as the booking
+ * page's itinerary table shows them in Stay → "No. of Rooms" ("1 × Double Room + 1 × Single EP": count × room type name, in the
+ * table's order), followed by the tour leader's room as before ("+ 01 SGL (CEO ON FOC)"; the tour leader logic is unchanged).
+ * '—' when there are no rooms. (The Service Order Voucher keeps using `stayRoomsRequiredText`.)
+ */
+function stayRoomsRequiredEmailText(roomsByName: Map<string, number>, tl: TourLeaderInfo | null): string {
+  const roomParts = [...roomsByName.entries()].filter(([name]) => name.trim()).map(([name, count]) => `${count} × ${name.trim()}`);
+  if (tl) for (const r of tl.rooms) roomParts.push(`${pad2(r.count)} ${r.code}`);
+  const title = tl ? tl.title.trim().toUpperCase() || 'TOUR LEADER' : '';
+  return roomParts.length ? `${roomParts.join(' + ')}${tl ? ` (${title} ON FOC)` : ''}` : '—';
+}
+
+/**
  * The middle of the stay preliminary email, from "TRIP CODE" down to the extra-night tables:
  *
  *   TRIP CODE: <file name>
  *   NO OF PAX: 06 + 01 (CEO)                       "+ 01 (title)" only when the itinerary has a tour leader
- *   ROOMS REQUIRED: 03 TWN + 01 SGL (CEO ON FOC)   the tour leader's room is added only with a tour leader
+ *   ROOMS REQUIRED: 1 × Double Room + 1 × Single EP + 01 SGL (CEO ON FOC)   rooms as in the itinerary table's "No. of Rooms"; the tour leader's room is added only with a tour leader
  *   MEAL PLAN: EP BASIS
  *   ROOM CATEGORY: <the hotel's room category (room inventory) the rooms were picked from — not the room types>
  *   BOOKING REF NO: <QT number>
@@ -1169,7 +1182,7 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
   // Final email only: the selected tour leader's phone follows the name ("Tirtha Bahadur Thapa Maski +977 980-1039001").
   const isFinal = ctx.variant === 'final';
   const leaderContact = isFinal && tl?.name.trim() ? tl.contact?.trim() ?? '' : '';
-  const roomsText = stayRoomsRequiredText(roomsByName, ctx.occupancyByRoomType, tl);
+  const roomsText = stayRoomsRequiredEmailText(roomsByName, tl);
   const paxText = `${pad2(ctx.paxCount)}${tl ? ` + ${pad2(tl.count)} (${title})` : ''}`;
 
   const details = [

@@ -45,8 +45,7 @@ function sourcesFor(booking: Booking): PdfSource[] {
  * the live-PDF endpoint, returning a temporary blob URL for an <iframe>.
  */
 async function renderPdfPreviewUrl(itineraryId: string, level: DetailLevel | 'saved'): Promise<string> {
-  // Users without itinerary.edit can't rebuild a version (that endpoint needs
-  // itinerary.edit), so they only ever see the saved PDF.
+  // 'saved' is the PDF as last saved; the other levels are built on the fly and nothing is saved (view permission is enough).
   if (level === 'saved') return itineraryApi.getPdfBlobUrl(itineraryId);
   const [doc, bodyHtml] = await Promise.all([
     itineraryApi.getWysiwygDocument(itineraryId),
@@ -68,12 +67,13 @@ async function renderPdfPreviewUrl(itineraryId: string, level: DetailLevel | 'sa
  *   • Edit  — open that itinerary's Edit PDF page with the version pre-built
  *             (unsaved until Save is clicked there); "Back" returns to this booking
  * Once the booking is confirmed (locked), View still works but every Edit action is locked.
+ * Everyone who sees this block can View both versions; only users with itinerary.edit get the Edit actions.
  */
 export function BookingItineraryPdfSection({ booking, viewOnly = false }: { booking: Booking; viewOnly?: boolean }) {
   const { toast } = useToast();
   const frozen = isBookingLocked(booking);
-  // Building Descriptive / Client versions and opening the editor both need itinerary.edit.
-  // `viewOnly` (Sales) keeps View PDF but removes every way of building / editing the PDF.
+  // Looking at the Descriptive / Client versions is open to everyone; opening the editor needs itinerary.edit.
+  // `viewOnly` (Sales) removes every way of editing the PDF but keeps all the View buttons.
   const canEditPdf = usePermission('itinerary.edit') && !viewOnly;
   const sources = sourcesFor(booking);
 
@@ -155,17 +155,6 @@ export function BookingItineraryPdfSection({ booking, viewOnly = false }: { book
               </div>
             )}
 
-            {!canEditPdf ? (
-              <button
-                type="button"
-                className={viewBtn}
-                disabled={loading}
-                onClick={() => openPreview(src, 'saved', 'Itinerary')}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                View PDF
-              </button>
-            ) : (
             <>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {LEVELS.map(({ level, label, hint, icon }) => (
@@ -189,35 +178,47 @@ export function BookingItineraryPdfSection({ booking, viewOnly = false }: { book
                       <Eye className="w-3.5 h-3.5" />
                       View
                     </button>
-                    {frozen ? (
-                      <span className={lockedBtn} title="Booking is confirmed and locked — the PDF can no longer be edited">
-                        <Lock className="w-3.5 h-3.5" />
-                        Edit
-                      </span>
-                    ) : (
-                      <Link href={editHref(src, level)} className={editBtn}>
-                        <Pencil className="w-3.5 h-3.5" />
-                        Edit
-                      </Link>
-                    )}
+                    {canEditPdf &&
+                      (frozen ? (
+                        <span className={lockedBtn} title="Booking is confirmed and locked — the PDF can no longer be edited">
+                          <Lock className="w-3.5 h-3.5" />
+                          Edit
+                        </span>
+                      ) : (
+                        <Link href={editHref(src, level)} className={editBtn}>
+                          <Pencil className="w-3.5 h-3.5" />
+                          Edit
+                        </Link>
+                      ))}
                   </div>
                 </div>
               ))}
             </div>
 
-            <p className="text-[11px] text-slate-400">
-              Edit opens the PDF editor with that version freshly built from the itinerary (nothing is saved until you
-              click Save there).{' '}
-              {frozen ? (
-                <span className="text-slate-300">Open the saved PDF as-is</span>
-              ) : (
-                <Link href={editHref(src)} className="text-slate-600 underline underline-offset-2 hover:text-slate-900">
-                  Open the saved PDF as-is
-                </Link>
-              )}
-            </p>
-            </>
+            {canEditPdf ? (
+              <p className="text-[11px] text-slate-400">
+                Edit opens the PDF editor with that version freshly built from the itinerary (nothing is saved until you
+                click Save there).{' '}
+                {frozen ? (
+                  <span className="text-slate-300">Open the saved PDF as-is</span>
+                ) : (
+                  <Link href={editHref(src)} className="text-slate-600 underline underline-offset-2 hover:text-slate-900">
+                    Open the saved PDF as-is
+                  </Link>
+                )}
+              </p>
+            ) : (
+              <button
+                type="button"
+                className={viewBtn}
+                disabled={loading}
+                onClick={() => openPreview(src, 'saved', 'Itinerary')}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                View saved PDF
+              </button>
             )}
+            </>
           </div>
         ))}
       </div>
