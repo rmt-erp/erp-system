@@ -51,6 +51,8 @@ import {
   type SaveSalesFlightInfoPayload,
   type TicketingLine,
 } from "@/lib/api/bookingTicketingApi";
+import { bookingPermitApi, type PermitFile } from "@/lib/api/bookingPermitApi";
+import { PermitUploadCell } from "./PermitUploadCell";
 import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/departmentDashboardApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
@@ -481,7 +483,7 @@ const SECTION_MIN_WIDTH: Record<"day" | SectionKey, number> = {
   transport: 960,
   flight: 1180,
   guide: 430,
-  permit: 120,
+  permit: 320,
   activities: 290,
 };
 
@@ -3492,6 +3494,35 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     onSettled: invalidate,
   });
 
+  // Picking the guide on the FIRST guide row also pre-fills the same role's guide on the other days (see
+  // guideFollowers). One batch: optimistic for every line, each line saved on its own; whatever failed is reported
+  // and the refetch afterwards shows what was really saved.
+  const assignGuidesBulkMutation = useMutation({
+    mutationFn: async (items: { id: string; guideName: string }[]) => {
+      const results = await Promise.allSettled(
+        items.map((it) => bookingApi.updateItineraryTableLine(bookingId, it.id, { supplierName: it.guideName })),
+      );
+      return { failed: results.filter((r) => r.status === "rejected").length };
+    },
+    onMutate: async (items) => {
+      await qc.cancelQueries({ queryKey: ["booking-suppliers", bookingId] });
+      const names = new Map(items.map((it) => [it.id, it.guideName]));
+      qc.setQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId], (old) =>
+        (old ?? []).map((sup) => (names.has(sup.id) ? { ...sup, supplierName: names.get(sup.id)! } : sup)),
+      );
+    },
+    onSuccess: ({ failed }) => {
+      if (failed > 0) {
+        toast({
+          title: "Some guides could not be assigned",
+          description: `${failed} line${failed === 1 ? "" : "s"} could not be saved — please check and set them by hand.`,
+          variant: "destructive",
+        });
+      }
+    },
+    onSettled: invalidate,
+  });
+
   // ── Flights: PNR, TTL date, booking status (+ Sales' Arrival / Departure) ──────────────────────────────────────────────────────
   // Ticketing (and Admins) work these even after the booking is confirmed, so — unlike the other
   // bands — they are not switched off by the confirmed-booking lock. Old (read-only) versions stay read-only.
@@ -3581,6 +3612,58 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       toast({ title: "Could not remove ticket", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
     onSettled: invalidateTicketing,
   });
+
+  // ── Permit files: several uploads per permit line ──────────────────────────────────────────────────────────────
+  // The Permit department, Admins and anyone assigned a Permit task on this booking upload / remove them (the API
+  // enforces the same rule); anyone who can open the booking views and downloads them. Saved versions stay read-only.
+  const canWorkPermits = useMemo(() => {
+    if (!hasHydrated || !user || readOnly) return false;
+    // Every column is visible, but the Permit band is only workable by someone whose work includes it.
+    if (!workSections.permit) return false;
+    if (isSuperAdmin) return true;
+    if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    if (taskGrantedSections.has("permit")) return true; // assigned a Permit task on this booking
+    return sectionForDepartment(user.department) === "permit";
+  }, [hasHydrated, user, isSuperAdmin, readOnly, taskGrantedSections, workSections]);
+
+  const { data: permitFilesData } = useQuery({
+    queryKey: ["booking-permit-files", bookingId],
+    queryFn: () => bookingPermitApi.list(bookingId),
+    enabled: sections.permit,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const permitFilesByKey = useMemo(() => {
+    const m = new Map<string, PermitFile[]>();
+    (permitFilesData?.lines ?? []).forEach((l) => m.set(l.lineKey, l.files));
+    return m;
+  }, [permitFilesData]);
+  const permitFilesOf = (lineKey: string): PermitFile[] => permitFilesByKey.get(lineKey) ?? [];
+  const invalidatePermitFiles = () => qc.invalidateQueries({ queryKey: ["booking-permit-files", bookingId] });
+
+  const permitUpload = useMutation({
+    mutationFn: ({ lineKey, files }: { lineKey: string; files: File[] }) => bookingPermitApi.upload(bookingId, lineKey, files),
+    onSuccess: (_d, v) => toast({ title: v.files.length > 1 ? `${v.files.length} permit files uploaded` : "Permit file uploaded" }),
+    onError: (e: any) =>
+      toast({ title: "Could not upload permit file", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+    onSettled: invalidatePermitFiles,
+  });
+
+  const permitRemove = useMutation({
+    mutationFn: ({ lineKey, fileId }: { lineKey: string; fileId: string }) => bookingPermitApi.remove(bookingId, lineKey, fileId),
+    onSuccess: () => toast({ title: "Permit file removed" }),
+    onError: (e: any) =>
+      toast({ title: "Could not remove permit file", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+    onSettled: invalidatePermitFiles,
+  });
+
+  const downloadPermitFile = async (lineKey: string, file: PermitFile) => {
+    try {
+      await bookingPermitApi.download(bookingId, lineKey, file.id, file.name);
+    } catch (e: any) {
+      toast({ title: "Could not download permit file", description: e?.message, variant: "destructive" });
+    }
+  };
 
   // International / Mountain transport lines whose "View more" modal is open, keyed `dayNumber:transportIndex`.
   const [expandedTransport, setExpandedTransport] = useState<Set<string>>(() => new Set());
@@ -3914,7 +3997,43 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       return;
     }
     if (normName(supplier.supplierName) === normName(guide.name)) return;
+    // Picking the guide on the first guide row also fills the other days (they stay editable one by one).
+    const followers = guideFollowers(dayNumber, index, guide);
+    if (followers.length > 0) {
+      assignGuidesBulkMutation.mutate([{ id: supplier.id, guideName: guide.name }, ...followers]);
+      return;
+    }
     assignGuideMutation.mutate({ id: supplier.id, guideName: guide.name });
+  }
+
+  /**
+   * "Same guide for the whole trip": when the guide is picked on the FIRST guide row (the first day that has a guide
+   * line, its first non-porter guide), the same role's guide on every other day follows it — but only a line that is
+   * still empty or still holds the guide this row had before (it was following). A line somebody set to another guide
+   * keeps it, and a Confirmed line is never touched. The guide must also be pickable there (same rules as that line's
+   * own dropdown). Any line can still be changed afterwards on its own: only a pick on the first row spreads.
+   */
+  function guideFollowers(dayNumber: number, index: number, guide: GuideStaff): { id: string; guideName: string }[] {
+    const firstRow = rows.find((r) => shownGuides(r).length > 0);
+    if (!firstRow || firstRow.dayNumber !== dayNumber) return [];
+    const lead = shownGuides(firstRow)[0];
+    if (lead.i !== index) return [];
+    const roleKey = (it: RowItem) => normName(it.roleName || it.name);
+    const previous = assignedGuide(dayNumber, index, lead.item.name).name;
+    const out: { id: string; guideName: string }[] = [];
+    for (const row of rows) {
+      if (row.dayNumber === dayNumber) continue;
+      const slot = shownGuides(row).find(({ item }) => roleKey(item) === roleKey(lead.item));
+      if (!slot) continue;
+      const sup = supplierFor("guide" as SupplierType, row.dayNumber, slot.i);
+      if (!sup || sup.status === "confirmed") continue;
+      const current = assignedGuide(row.dayNumber, slot.i, slot.item.name).name;
+      if (current && !(previous && normName(current) === normName(previous))) continue; // set by hand — keep it
+      if (normName(current) === normName(guide.name)) continue;
+      if (!guideOptionsFor(row.dayNumber, slot.i, slot.item).options.some((o) => o.id === guide.id)) continue;
+      out.push({ id: sup.id, guideName: guide.name });
+    }
+    return out;
   }
 
   // ── Transport: pickup time — Save, then the task window ──────────────────
@@ -4410,7 +4529,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     (sections.transport ? 6 : 0) +
     (sections.flight ? 9 : 0) +
     (sections.guide ? 3 : 0) +
-    (sections.permit ? 1 : 0) +
+    (sections.permit ? 2 : 0) +
     (sections.activities ? 2 : 0);
   const tableMinWidth = (Object.keys(SECTION_MIN_WIDTH) as Array<"day" | SectionKey>).reduce(
     (sum, k) => sum + (k === "day" || sections[k as SectionKey] ? SECTION_MIN_WIDTH[k] : 0),
@@ -4580,7 +4699,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 </th>
               )}
               {sections.permit && (
-                <th data-task-section="permit" className={`sec-permit px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.permit.banner}`}>
+                <th colSpan={2} data-task-section="permit" className={`sec-permit px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.permit.banner}`}>
                   <BannerContent label="Permit" action={assignFor("permit")} />
                 </th>
               )}
@@ -4639,6 +4758,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               {sections.permit && (
                 <>
               <th className={thc("permit", true)}>Permit</th>
+              <th className={thc("permit")}>Permit Upload</th>
                 </>
               )}
               {sections.activities && (
@@ -5322,6 +5442,32 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   {sections.permit && (
                     <>
                   <td className={tdc("permit", odd, "min-w-[140px]", true)}><ItemCell items={inDisplayOrder(row.permit)} /></td>
+                  <td className={tdc("permit", odd, "min-w-[190px]")}>
+                    {row.permit.length === 0 ? (
+                      <span className="text-slate-300">—</span>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {eachInOrder(row.permit, (item, i) => {
+                          const lineKey = `${row.dayNumber}:${i}`;
+                          return (
+                            <div key={i} className={SLOT}>
+                              <PermitUploadCell
+                                files={permitFilesOf(lineKey)}
+                                title={[item.name, item.detail].filter(Boolean).join(" · ") || `Day ${row.dayNumber}`}
+                                canUpload={canWorkPermits}
+                                uploading={permitUpload.isPending && permitUpload.variables?.lineKey === lineKey}
+                                removingId={permitRemove.isPending && permitRemove.variables?.lineKey === lineKey ? permitRemove.variables.fileId : null}
+                                onUpload={(files) => permitUpload.mutate({ lineKey, files })}
+                                onRemove={(file) => permitRemove.mutate({ lineKey, fileId: file.id })}
+                                onDownload={(file) => downloadPermitFile(lineKey, file)}
+                                fetchBlob={(file) => bookingPermitApi.fetchBlob(bookingId, lineKey, file.id)}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </td>
                     </>
                   )}
                   {sections.activities && (

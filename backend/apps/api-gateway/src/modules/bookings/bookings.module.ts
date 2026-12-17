@@ -10,6 +10,7 @@ import { BookingRevisionsController } from './controllers/booking-revisions.cont
 import { VendorEmailRemindersController } from './controllers/vendor-email-reminders.controller';
 import { BookingVendorInvoicesController, VendorInvoiceQueueController } from './controllers/booking-vendor-invoice.controller';
 import { BookingTicketingController, TicketingOverviewController } from './controllers/booking-ticketing.controller';
+import { BookingPermitFilesController } from './controllers/booking-permit-files.controller';
 import { BookingInvoiceTrackingController } from './controllers/booking-invoice-tracking.controller';
 import { BookingBudgetController } from './controllers/booking-budget.controller';
 import { BookingAgentEmailController } from './controllers/booking-agent-email.controller';
@@ -39,6 +40,7 @@ import { TransportAllocationReminderService } from './services/transport-allocat
 import { BookingAutoConfirmService } from './services/booking-auto-confirm.service';
 import { BookingVendorInvoiceService } from './services/booking-vendor-invoice.service';
 import { BookingTicketingService } from './services/booking-ticketing.service';
+import { BookingPermitFilesService } from './services/booking-permit-files.service';
 import { BookingTicketingReminderService } from './services/booking-ticketing-reminder.service';
 import { BookingInvoiceTrackingService } from './services/booking-invoice-tracking.service';
 import { BookingBudgetService } from './services/booking-budget.service';
@@ -70,6 +72,7 @@ import { BookingVendorEmailReminder } from './entities/booking-vendor-email-remi
 import { BookingVendorInvoice } from './entities/booking-vendor-invoice.entity';
 import { BookingVendorInvoiceChange } from './entities/booking-vendor-invoice-change.entity';
 import { BookingTicketing } from './entities/booking-ticketing.entity';
+import { BookingPermitFiles } from './entities/booking-permit-files.entity';
 import { BookingMemo } from './entities/booking-memo.entity';
 import { ExtraSale } from './entities/extra-sales.entity';
 import { ExtraSaleAmendment } from './entities/extra-sale-amendment.entity';
@@ -114,6 +117,7 @@ import { NotificationsModule } from '@app/notification';
             BookingVendorInvoice,
             BookingVendorInvoiceChange,
             BookingTicketing,
+            BookingPermitFiles,
             Department,
             Vendor,
             GuideStaffMember,
@@ -157,7 +161,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingBudgetController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController, TransportPlanningController, ExtraSalesController, ExtraSaleAmendmentsController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingPermitFilesController, BookingInvoiceTrackingController, BookingBudgetController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController, TransportPlanningController, ExtraSalesController, ExtraSaleAmendmentsController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -178,6 +182,7 @@ import { NotificationsModule } from '@app/notification';
         BookingAutoConfirmService,
         BookingVendorInvoiceService,
         BookingTicketingService,
+        BookingPermitFilesService,
         BookingTicketingReminderService,
         BookingInvoiceTrackingService,
         BookingBudgetService,

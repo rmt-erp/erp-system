@@ -127,4 +127,6 @@ export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
   booking_invoice_approved: 'bg-emerald-500',
   booking_invoice_change_requested: 'bg-orange-500',
   booking_invoice_change_decided: 'bg-blue-500',
+  // Sales department: a new extra sale was approved by the Super Admin.
+  extra_sale_approved: 'bg-emerald-500',
 };
