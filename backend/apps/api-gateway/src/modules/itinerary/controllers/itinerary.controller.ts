@@ -14,6 +14,7 @@ import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto, MergeItinera
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { AiRephraseDto } from '../dto/ai-rephrase.dto';
 import { AiDayFillDto } from '../dto/ai-day-fill.dto';
+import { RouteMapPromptDto } from '../dto/route-map-prompt.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
 
 // ── Upload storage for itinerary PDF images ──────────────────────────────────
@@ -323,6 +324,33 @@ export class ItineraryController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.itineraryService.aiFillDayGaps(id, dto, user ?? undefined);
+  }
+
+  /**
+   * The prompt behind the Trip Summary route map (trip name, destination, day titles + items) — shown in the editor's
+   * "Generate with new prompt" dialog for the office to edit. Read-only.
+   */
+  @Get(':id/pdf-document/route-map-prompt')
+  @RequirePermission('itinerary.edit')
+  routeMapPrompt(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.getRouteMapPrompt(id, user ?? undefined);
+  }
+
+  /**
+   * Draws a new Trip Summary route map from an edited prompt and returns it as an image src (`{ src }`).
+   * Nothing is persisted by this call — the editor puts it into the body and it is saved with "Save".
+   */
+  @Post(':id/pdf-document/route-map')
+  @RequirePermission('itinerary.edit')
+  generateRouteMap(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RouteMapPromptDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.generateRouteMap(id, dto.prompt, user ?? undefined);
   }
 
   /**

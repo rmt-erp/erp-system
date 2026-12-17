@@ -8,6 +8,26 @@ function pickRandom<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }
 
+/** Longest route-map prompt sent to the model (characters). */
+export const ROUTE_MAP_PROMPT_MAX_CHARS = 14_000;
+
+/**
+ * The "prompt" behind the Trip Summary route map: the trip brief the AI reads to work out the route (trip name,
+ * destination and every day title with the items listed inside it). It is the default text shown in the editor's
+ * "Generate with new prompt" dialog, and exactly what generateRouteMapPlan sends when the office has not edited it.
+ */
+export function buildRouteMapPrompt(input: {
+  title: string;
+  destination?: string | null;
+  days: { dayNumber: number; title: string; activities: string[] }[];
+}): string {
+  const dayLines = input.days
+    .map((d) => `Day ${d.dayNumber}: ${d.title || '(untitled)'}${d.activities.length ? ` | ${d.activities.join('; ')}` : ''}`)
+    .join('\n')
+    .slice(0, ROUTE_MAP_PROMPT_MAX_CHARS);
+  return `Trip name: ${input.title || '-'}\nDestination: ${input.destination || '-'}\n\nDays:\n${dayLines}`;
+}
+
 /**
  * Tone presets offered by the "Generate with AI" tone dropdown (Edit PDF
  * page). Each entry's `instruction`/`example` is handed to ChatGPT verbatim
@@ -372,8 +392,14 @@ export class ItineraryAiService {
     title: string;
     destination?: string | null;
     days: { dayNumber: number; title: string; activities: string[] }[];
+    /**
+     * An edited route-map prompt from the editor's "Generate with new prompt" dialog. When set (non-blank) it is read
+     * INSTEAD of the brief built from `days` (the fixed drawing rules below still apply), so `days` may be empty.
+     */
+    customPrompt?: string;
   }): Promise<RoutePlanInput | null> {
-    if (!input.days.length) return null;
+    const customPrompt = (input.customPrompt ?? '').trim().slice(0, ROUTE_MAP_PROMPT_MAX_CHARS);
+    if (!input.days.length && !customPrompt) return null;
     let credentials: { apiKey: string; model: string } | null = null;
     try {
       credentials = await this.aiSettings.getCredentials();
@@ -381,11 +407,6 @@ export class ItineraryAiService {
       return null;
     }
     if (!credentials) return null;
-
-    const dayLines = input.days
-      .map((d) => `Day ${d.dayNumber}: ${d.title || '(untitled)'}${d.activities.length ? ` | ${d.activities.join('; ')}` : ''}`)
-      .join('\n')
-      .slice(0, 14_000);
 
     const systemPrompt = [
       'You draw the route map for a client-facing trip document of a tour company in Nepal / the Himalaya.',
@@ -397,9 +418,15 @@ export class ItineraryAiService {
       '\"legFromPrevious\" is how the travellers get from the previous stop to this one: \"trek\" when they walk / hike / trek, \"flight\" when they fly (including helicopter flights), otherwise \"road\" (car, bus, jeep, drive, train, boat).',
       '\"lat\" and \"lon\" are the approximate decimal coordinates of the place (Himalayan region: latitude 24-33, longitude 78-94).',
       'Return only the JSON object.',
+      // Only when the office edited the prompt: tell the model the text may be a free-form brief, not a day list.
+      ...(customPrompt
+        ? [
+            'The text you receive was written or edited by the office. It may be a trip brief, a list of places or extra instructions about the route (places to add, remove, reorder or how legs are travelled): follow it for the route, and still answer in the JSON format above.',
+          ]
+        : []),
     ].join(' ');
 
-    const userPrompt = `Trip name: ${input.title || '-'}\nDestination: ${input.destination || '-'}\n\nDays:\n${dayLines}`;
+    const userPrompt = customPrompt || buildRouteMapPrompt(input);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const controller = new AbortController();

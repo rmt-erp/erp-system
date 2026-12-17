@@ -34,6 +34,7 @@ import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { AiRephraseDto } from '../../itinerary/dto/ai-rephrase.dto';
 import { AiDayFillDto } from '../../itinerary/dto/ai-day-fill.dto';
+import { RouteMapPromptDto } from '../../itinerary/dto/route-map-prompt.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { RequirePermission } from '@app/auth';
 import { CurrentUser } from '@app/auth';
@@ -313,6 +314,29 @@ export class BookingsController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.bookingsService.aiFillDayGaps(id, dto, user ?? undefined);
+  }
+
+  /** The prompt behind the Trip Summary route map (from the booking's current plan) — shown in the "Generate with new prompt" dialog. Read-only. */
+  @Get(':id/pdf-document/route-map-prompt')
+  @ApiOperation({ summary: 'The prompt behind the Trip Summary route map (read-only)' })
+  @RequirePermission('bookings.edit')
+  routeMapPrompt(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.bookingsService.getRouteMapPrompt(id, user ?? undefined);
+  }
+
+  /** Draws a new Trip Summary route map from an edited prompt. Returns `{ src }`; nothing is persisted. */
+  @Post(':id/pdf-document/route-map')
+  @ApiOperation({ summary: 'Draw a new Trip Summary route map from an edited prompt (returns it, does not save)' })
+  @RequirePermission('bookings.edit')
+  generateRouteMap(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RouteMapPromptDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.bookingsService.generateRouteMap(id, dto.prompt, user ?? undefined);
   }
 
   /**

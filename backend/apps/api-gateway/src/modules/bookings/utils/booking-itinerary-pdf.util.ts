@@ -204,6 +204,8 @@ export interface PricingMetaSource {
   tourLeaderCount?: number | null;
   tourLeaderRooms?: Array<{ roomTypeName: string; capacity: number; quantity: number }> | null;
   destination?: string | null;
+  hasMarkup?: boolean | null;
+  markupPercent?: number | string | null;
 }
 
 export interface CombinedPricingMeta {
@@ -213,6 +215,9 @@ export interface CombinedPricingMeta {
   hasTourLeader: boolean;
   tourLeaderCount: number;
   tourLeaderRooms: Array<{ roomTypeName: string; capacity: number; quantity: number }>;
+  /** Markup of the source itinerary(ies). Only present when one has it switched on. */
+  hasMarkup?: boolean;
+  markupPercent?: number | string | null;
 }
 
 /** Same combine rule as the frontend's combineItinerariesForBooking, for the fields the land-package quote reads. */
@@ -236,8 +241,11 @@ export function combinePricingMeta(sources: PricingMetaSource[]): CombinedPricin
       : sources.some((s) => !!s.hasGitFitPricing)
         ? (sources.find((s) => !!s.hasGitFitPricing)?.gitFitType ?? null)
         : null;
+  // Same rule as the frontend: the first source with markup switched on supplies the %.
+  const markupSource = sources.find((s) => !!s.hasMarkup);
   return {
     ...(gitFitType ? { gitFitType } : {}),
+    ...(markupSource ? { hasMarkup: true, markupPercent: markupSource.markupPercent ?? null } : {}),
     selectedAgentIds: Array.from(agentIds),
     hasTourLeader,
     tourLeaderCount: hasTourLeader ? count : 0,
