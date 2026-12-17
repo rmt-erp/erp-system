@@ -26,6 +26,7 @@ import { combineBookingItineraryDays, applyDeletedDayNumbers } from '../utils/bo
 import { canonicalizeLegacyNights } from '../utils/booking-legacy-nights.util';
 import { remapPackageOffsets } from '../utils/booking-additional.util';
 import { paxNameFields } from '../utils/pax-name.util';
+import { sectionForDepartment } from '../utils/task-section.util';
 import { BookingEditLog } from '../entities/booking-edit-log.entity';
 import { BookingEditSnapshot, EditLogEntry, buildEditLogSections, editLogHeadline, editSnapshotOf } from '../utils/booking-edit-log.util';
 import { BookingPdfService } from './booking-pdf.service';
@@ -176,8 +177,8 @@ export class BookingsService {
 
   /**
    * Limits the All Bookings list for everyone EXCEPT Super Admin / Admin /
-   * Administrator / Sales Admin (hasBookingEditorRole) and internal calls with
-   * no user. Everyone else — sales users AND department users (Reservation,
+   * Administrator / Sales Admin (hasBookingEditorRole), the Ticketing department (sees every booking) and
+   * internal calls with no user. Everyone else — sales users AND department users (Reservation,
    * Transport, Ticketing, ...) — sees only:
    *   • bookings they created,
    *   • bookings of an agent they have also booked for (several sales users sharing one
@@ -203,9 +204,12 @@ export class BookingsService {
     try {
       const row = await this.userRepository.findOne({
         where: { id: currentUser.id },
-        select: ['id', 'departmentId'],
+        relations: ['department'],
       });
       departmentId = row?.departmentId ?? null;
+      // Ticketing (Airline / Flight) works the flight lines of EVERY booking file (QT number), so it sees the whole
+      // list, not only the bookings it was handed a task on. Read-only: editing is still governed by assertCanEdit.
+      if (sectionForDepartment(row?.department) === 'flight') return;
     } catch {
       /* department lookup is best-effort: fall back to created + directly-assigned */
     }
