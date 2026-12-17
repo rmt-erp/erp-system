@@ -549,7 +549,11 @@ export class DepartmentDashboardService {
   ): string {
     // Confirmed / cancelled on the booking's Itinerary table wins — that's
     // the same status, so it must show here too.
-    if (itineraryStatus === SupplierBookingStatusValue.CONFIRMED) return 'confirmed';
+    // A flight deliberately set to Issued is Confirmed on the itinerary row too (see updateLineStatus), so the
+    // stored 'issued' is what tells the two apart: show Issued only then, otherwise Confirmed.
+    if (itineraryStatus === SupplierBookingStatusValue.CONFIRMED) {
+      return booking.lineStatuses?.[lineKey] === 'issued' ? 'issued' : 'confirmed';
+    }
     if (itineraryStatus === SupplierBookingStatusValue.CANCELLED) return 'cancelled';
     const stored = booking.lineStatuses?.[lineKey];
     // 'pending' is written only by an amendment (the line has to be confirmed again) — it is not a status
@@ -616,6 +620,9 @@ export class DepartmentDashboardService {
     // the Itinerary table on the booking detail page, which keeps its own
     // Pending / Confirmed / Cancelled status per supplier. Keep both in sync:
     //   confirmed / cancelled  → set on that itinerary row (and no separate override needed)
+    //   issued                 → a flight whose ticket is issued counts as Confirmed: the itinerary row is set to
+    //                            Confirmed (so the booking's lock / amend rules treat it as confirmed) and the
+    //                            'issued' override is kept, so the row still SHOWS Issued.
     //   not available / wait listed → itinerary row goes back to Pending (it has no
     //                                 such states) and the dashboard keeps the override.
     let clearOverride = false;
@@ -633,7 +640,7 @@ export class DepartmentDashboardService {
         // Approved vendor invoice → the vendor's lines are frozen here too (Admin can still change them).
         await this.supplierStatusService.assertRowUnlocked(bookingId, row.id, currentUser);
         const target =
-          status === 'confirmed' ? SupplierBookingStatusValue.CONFIRMED
+          status === 'confirmed' || status === 'issued' ? SupplierBookingStatusValue.CONFIRMED
           : status === 'cancelled' ? SupplierBookingStatusValue.CANCELLED
           : SupplierBookingStatusValue.PENDING;
         if (row.status !== target) {
