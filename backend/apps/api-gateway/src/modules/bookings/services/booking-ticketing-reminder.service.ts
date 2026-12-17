@@ -35,6 +35,16 @@ export interface TicketingTtlDueItem {
   emailSentAt: string | null;
 }
 
+/** Is this the Sales department? Matched loosely on its code and name, exactly like `isSalesDepartment` in the front end (hooks/use-is-sales.ts). */
+const isSalesDepartment = (dept: { code?: string | null; name?: string | null } | null | undefined): boolean =>
+  [dept?.code, dept?.name]
+    .map((s) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean)
+    .some((k) => k.includes('sales'));
+
+/** Who a reminder goes to. Sales gets the same reminder, but cannot open the Ticketing tab and gets a Sales-worded e-mail. */
+type ReminderAudience = 'ticketing' | 'sales';
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
   (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || u?.email || 'there';
@@ -48,7 +58,9 @@ const inDays = (n: number) => (n < 0 ? `${-n} day${n === -1 ? '' : 's'} overdue`
  *   • on a live booking, and
  *   • within 5 days of its ticketing time limit (or already past it),
  * and has not been reminded yet, notifies every active member of the Ticketing department — an in-app
- * notification plus one digest e-mail each. A line is only ever reminded once per time limit; changing
+ * notification plus one digest e-mail each — and every active member of the Sales department the same way
+ * (Sales sees what Ticketing sees, so it can follow up with the customer; its link opens the booking itself, since
+ * Sales has no Ticketing tab). A line is only ever reminded once per time limit; changing
  * the time limit re-arms it (see BookingTicketingService#save).
  */
 @Injectable()
@@ -82,15 +94,20 @@ export class BookingTicketingReminderService {
       return 0;
     }
 
-    const departments = (await this.departmentRepo.find({ where: { isActive: true } })).filter((d) => sectionForDepartment(d) === 'flight');
-    const deptIds = departments.map((d) => d.id);
-    const users = deptIds.length ? (await this.userRepo.find({ where: { isActive: true } })).filter((u) => u.departmentId && deptIds.includes(u.departmentId)) : [];
-    if (users.length === 0) {
-      this.logger.warn(`${due.length} ticketing time limit(s) need a reminder but no active Ticketing user exists. Will retry tomorrow.`);
+    const allDepartments = await this.departmentRepo.find({ where: { isActive: true } });
+    const ticketingDeptIds = allDepartments.filter((d) => sectionForDepartment(d) === 'flight').map((d) => d.id);
+    const salesDeptIds = allDepartments.filter((d) => isSalesDepartment(d) && sectionForDepartment(d) !== 'flight').map((d) => d.id);
+    const activeUsers = ticketingDeptIds.length || salesDeptIds.length ? await this.userRepo.find({ where: { isActive: true } }) : [];
+    const recipients: { user: User; audience: ReminderAudience }[] = [
+      ...activeUsers.filter((u) => u.departmentId && ticketingDeptIds.includes(u.departmentId)).map((user) => ({ user, audience: 'ticketing' as const })),
+      ...activeUsers.filter((u) => u.departmentId && salesDeptIds.includes(u.departmentId)).map((user) => ({ user, audience: 'sales' as const })),
+    ];
+    if (recipients.length === 0) {
+      this.logger.warn(`${due.length} ticketing time limit(s) need a reminder but no active Ticketing or Sales user exists. Will retry tomorrow.`);
       return 0;
     }
 
-    for (const u of users) {
+    for (const { user: u, audience } of recipients) {
       for (const item of due) {
         await this.notificationService
           .notifyUser({
@@ -98,13 +115,13 @@ export class BookingTicketingReminderService {
             type: 'booking_ticketing_ttl',
             title: item.overdue ? `Ticketing time limit passed: ${item.bookingNumber}` : `Ticketing time limit ${inDays(item.daysToTtl)}: ${item.bookingNumber}`,
             message: `${item.airlineName} · ${item.sectorName ?? 'Flight'}${item.pnr ? ` · PNR ${item.pnr}` : ''} · time limit ${formatTimeLimit(item.ticketingTimeLimit)}`,
-            link: `/bookings/${item.bookingId}?tab=ticketing`,
+            link: audience === 'sales' ? `/bookings/${item.bookingId}` : `/bookings/${item.bookingId}?tab=ticketing`,
           })
           .catch((err) => this.logger.error(`Could not notify ${u.id}`, (err as Error).message));
       }
       if (u.email) {
         await this.notificationService
-          .sendEmail(u.email, `Ticketing time limit reminder (${due.length})`, this.digestHtml(u, due), this.digestText(u, due))
+          .sendEmail(u.email, `Ticketing time limit reminder (${due.length})`, this.digestHtml(u, due, audience), this.digestText(u, due, audience))
           .catch((err) => this.logger.error(`Could not email ${u.email} the ticketing reminder`, (err as Error).message));
       }
     }
@@ -114,7 +131,7 @@ export class BookingTicketingReminderService {
     for (const item of due) {
       await this.repo.update({ bookingId: item.bookingId, lineKey: item.lineKey }, { ttlReminderSentAt: now });
     }
-    this.logger.log(`Ticketing time-limit reminders sent: ${due.length} line(s) to ${users.length} user(s).`);
+    this.logger.log(`Ticketing time-limit reminders sent: ${due.length} line(s) to ${recipients.length} user(s).`);
     return due.length;
   }
 
@@ -179,7 +196,7 @@ export class BookingTicketingReminderService {
 
   // ── Digest e-mail ───────────────────────────────────────────────────────
 
-  private digestHtml(user: User, items: TicketingTtlDueItem[]): string {
+  private digestHtml(user: User, items: TicketingTtlDueItem[], audience: ReminderAudience = 'ticketing'): string {
     const td = 'padding:8px 10px;border-bottom:1px solid #e2e8f0;';
     const rows = items
       .map((i) => {
@@ -195,7 +212,11 @@ export class BookingTicketingReminderService {
       .join('');
     return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;">
       <p>Hi ${esc(fullName(user))},</p>
-      <p>These tickets are close to their <strong>ticketing time limit</strong>. Issue the ticket (or ask the airline for an extension) before it lapses, then set the flight's status to Issued in the booking's Itinerary table.</p>
+      <p>${
+        audience === 'sales'
+          ? 'These tickets are close to their <strong>ticketing time limit</strong>. The Ticketing team has been reminded to issue them (or ask the airline for an extension) — please follow up on your bookings if needed.'
+          : "These tickets are close to their <strong>ticketing time limit</strong>. Issue the ticket (or ask the airline for an extension) before it lapses, then set the flight's status to Issued in the booking's Itinerary table."
+      }</p>
       <table style="border-collapse:collapse;width:100%;max-width:720px;">
         <thead><tr style="background:#f8fafc;text-align:left;">
           <th style="padding:8px 10px;">Booking</th><th style="padding:8px 10px;">Airline / sector</th>
@@ -206,10 +227,10 @@ export class BookingTicketingReminderService {
     </div>`;
   }
 
-  private digestText(user: User, items: TicketingTtlDueItem[]): string {
+  private digestText(user: User, items: TicketingTtlDueItem[], audience: ReminderAudience = 'ticketing'): string {
     const lines = items.map(
       (i) => `- ${i.bookingNumber} · ${i.airlineName} ${i.sectorName ?? ''}${i.pnr ? ` · PNR ${i.pnr}` : ''} — time limit ${formatTimeLimit(i.ticketingTimeLimit)} (${inDays(i.daysToTtl)})`,
     );
-    return `Hi ${fullName(user)},\n\nThese tickets are close to their ticketing time limit:\n\n${lines.join('\n')}\n\nOpen the booking's Ticketing tab to issue or extend them.`;
+    return `Hi ${fullName(user)},\n\nThese tickets are close to their ticketing time limit:\n\n${lines.join('\n')}\n\n${audience === 'sales' ? 'The Ticketing team has been reminded to issue or extend them — please follow up on your bookings if needed.' : "Open the booking's Ticketing tab to issue or extend them."}`;
   }
 }

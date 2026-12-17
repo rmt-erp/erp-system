@@ -90,6 +90,8 @@ export const EXTRA_SALE_VERIFY_TASK_PREFIX = 'Verification approval required';
 const VERIFY_NOTIFICATION_TYPE = 'booking_task_extra_sale_verify';
 const VERIFIED_NOTIFICATION_TYPE = 'booking_task_extra_sale_verified';
 const DECLINED_NOTIFICATION_TYPE = 'booking_task_extra_sale_declined';
+/** Sent to the Sales department when the Super Admin approves a new extra sale (see `notifySalesDepartment`). */
+const SALES_APPROVED_NOTIFICATION_TYPE = 'extra_sale_approved';
 
 /** "USD 1,250.00" */
 const fmtMoney = (n: number | string | null | undefined, currency: string): string =>
@@ -363,6 +365,50 @@ export class ExtraSalesService {
       .getMany();
   }
 
+  /** Every active user whose department is Sales (same loose "contains sales" match as `isSalesDepartment`). */
+  private async findSalesDepartmentUsers(): Promise<User[]> {
+    const key = (column: string) => `LOWER(REGEXP_REPLACE(${column}, '[^a-zA-Z0-9]', '', 'g'))`;
+    return this.userRepo
+      .createQueryBuilder('u')
+      .innerJoin('u.department', 'd')
+      .where('u.isActive = :active', { active: true })
+      .andWhere(`(${key('d.name')} LIKE :sales OR ${key('d.code')} LIKE :sales)`, { sales: '%sales%' })
+      .getMany();
+  }
+
+  /**
+   * Tells the Sales department about a newly approved extra sale (in-app notification to each Sales user). Whoever created
+   * the extra sale already gets their own "was verified" notification and the approver knows, so neither gets this one.
+   * Best-effort: never throws, the approval itself is already saved.
+   */
+  private async notifySalesDepartment(sale: ExtraSale, approverId: string | null | undefined): Promise<void> {
+    try {
+      const skip = new Set([sale.createdBy, approverId].filter((v): v is string => !!v));
+      const recipients = (await this.findSalesDepartmentUsers()).filter((u) => !skip.has(u.id));
+      if (recipients.length === 0) return;
+      const message = [
+        sale.paxGroupName,
+        fmtMoney(sale.totalAmount, sale.currency),
+        sale.createdByName ? `Created by ${sale.createdByName}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      await Promise.allSettled(
+        recipients.map((u) =>
+          this.notificationService.notifyUser({
+            userId: u.id,
+            type: SALES_APPROVED_NOTIFICATION_TYPE,
+            title: `New extra sale ${sale.exNumber} approved`,
+            message,
+            link: '/extra-sales',
+          }),
+        ),
+      );
+    } catch (err) {
+      this.logger.warn(`sales-department notification of ${sale.exNumber} failed: ${(err as Error)?.message}`);
+    }
+  }
+
   /** The text of the verification task: what the Super Admin is asked to check, with the details of the sale. */
   private verificationDescription(sale: ExtraSale): string {
     const services = (sale.serviceItems ?? []).map((i) => i?.name).filter(Boolean).join(', ');
@@ -523,6 +569,9 @@ export class ExtraSalesService {
     } catch (err) {
       this.logger.warn(`verified-notification of ${sale.exNumber} failed: ${(err as Error)?.message}`);
     }
+
+    // Tell the Sales department about the new (now approved) extra sale.
+    await this.notifySalesDepartment(sale, user?.id);
     return saved;
   }
 
