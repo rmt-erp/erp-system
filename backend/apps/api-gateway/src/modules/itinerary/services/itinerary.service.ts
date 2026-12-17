@@ -1720,6 +1720,18 @@ export class ItineraryService {
     return { days: await this.aiService.generateDayGapTextList(dto) };
   }
 
+  /** The prompt behind the Trip Summary route map, built from the itinerary's current days. Read-only. */
+  async getRouteMapPrompt(id: string, currentUser?: RequestUser): Promise<{ prompt: string }> {
+    const itinerary = await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
+    return { prompt: this.pdfService.buildRouteMapPromptFor(itinerary, itinerary.days ?? []) };
+  }
+
+  /** Draws a new route map from an edited prompt. A pure transform of the posted prompt: nothing is saved. */
+  async generateRouteMap(id: string, prompt: string, currentUser?: RequestUser): Promise<{ src: string }> {
+    await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
+    return this.pdfService.generateRouteMapFromPrompt(prompt);
+  }
+
   /** Streaming twin of aiRephraseBody — see ItineraryAiService#rephraseBodyHtmlStream. */
   async aiRephraseBodyStream(
     id: string,

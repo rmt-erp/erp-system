@@ -21,8 +21,9 @@ import {
  * a full per-line breakdown for a spreadsheet UI, it only returns what the
  * "QUOTES FOR LAND PACKAGE" PDF section needs:
  *
- *   - `landPerPax[i]`   — the EXACT figure of the Pricing sheet's green "Total"
- *                         row for pax column `i` (itinerary Pricing page AND a
+ *   - `landPerPax[i]`   — the EXACT figure of the Pricing sheet's "Final Quotes"
+ *                         row when markup is on, else its green "Total"
+ *                         row, for pax column `i` (itinerary Pricing page AND a
  *                         booking's Cost Breakdown tab): the sum of the
  *                         Transport, Flights (domestic only), Accommodation,
  *                         Guide/Staff, Permit, Activity, Activity Supplier and
@@ -71,7 +72,8 @@ export interface LandPackageQuotes {
   /** 1, 2, 3, … up to the itinerary's configured group size. */
   paxList: number[];
   /**
-   * Per-person USD figure of the Pricing sheet's green "Total" row for each entry in `paxList`
+   * Per-person USD quote for each entry in `paxList`: the Pricing sheet's "Final Quotes" row when
+   * markup is on, else its green "Total" row
    * (not yet rounded — the PDF rounds it to whole dollars exactly like the sheet does).
    */
   landPerPax: number[];
@@ -122,6 +124,9 @@ export function buildLandPackageQuotes(
     gitFitType?: string | null;
     hasTourLeader?: boolean;
     tourLeaderCount?: number | null;
+    /** Itinerary-level markup (booking: from its source itineraries) — drives the sheet's "Final Quotes" row. */
+    hasMarkup?: boolean | null;
+    markupPercent?: number | string | null;
     tourLeaderRooms?: Array<{ roomTypeName: string; capacity: number; quantity: number }> | null;
     selectedAgentIds?: string[] | null;
   },
@@ -316,11 +321,19 @@ export function buildLandPackageQuotes(
     ? computeTourLeaderItemsCosting(days ?? [], tourLeaderCount, agentNames, paxList)
     : [];
 
+  // Same rule as the sheet's "Markup → Final Quotes" rows: when markup is on and
+  // above 0, Final Quotes = green Total × (1 + markup %). Otherwise the green
+  // Total is the quote. Flight fares and the single supplement are not marked up,
+  // exactly as on the sheet.
+  const hasMarkup = !!itinerary.hasMarkup && Number(itinerary.markupPercent) > 0;
+  const markupPercent = hasMarkup ? Number(itinerary.markupPercent) : 0;
+
   const landPerPax = paxList.map(
     (_, i) =>
-      grandTotals[i] +
-      (tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
-        tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0)),
+      (grandTotals[i] +
+        (tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
+          tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0))) *
+      (1 + markupPercent / 100),
   );
 
   // The sheet's Single Supplement rows use its raw `agentNames` prop too.

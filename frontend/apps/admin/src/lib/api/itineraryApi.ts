@@ -705,6 +705,25 @@ export const itineraryApi = {
       .then(r => r.data.days ?? []),
 
   /**
+   * Trip Summary route map: the prompt behind the current map (trip name, destination, day titles + items), shown in
+   * the "Generate with new prompt" dialog for the office to edit. Read-only.
+   */
+  getRouteMapPrompt: (id: string) =>
+    apiClient
+      .get<{ prompt: string }>(`/itineraries/${id}/pdf-document/route-map-prompt`)
+      .then(r => r.data.prompt ?? ''),
+
+  /** Draws a new route map from an edited prompt. Returns the image src (a data URI); nothing is saved. */
+  generateRouteMap: (id: string, prompt: string) =>
+    apiClient
+      .post<{ src: string }>(
+        `/itineraries/${id}/pdf-document/route-map`,
+        { prompt },
+        { timeout: itineraryApi.AI_REPHRASE_TIMEOUT_MS },
+      )
+      .then(r => r.data.src),
+
+  /**
    * Streaming twin of aiRephraseBody, over Server-Sent Events — lets the
    * caller show live progress (`onChunk`) instead of a silent 20-30s wait
    * for the whole rephrase to finish. Uses raw `fetch` rather than axios:

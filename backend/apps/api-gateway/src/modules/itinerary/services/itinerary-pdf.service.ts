@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
@@ -8,7 +8,7 @@ import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
 import { Activity, Agent } from '../../inventory/entities/inventory.entity';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
-import { ItineraryAiService } from './itinerary-ai.service';
+import { ItineraryAiService, buildRouteMapPrompt } from './itinerary-ai.service';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
 import { isPartnerInboundSelection } from '../utils/partner-inbound.util';
 import { buildRouteMapSvg, routeFromDays, routeFromPlan, routeMapDataUri } from '../utils/itinerary-route-map.util';
@@ -1578,6 +1578,52 @@ export class ItineraryPdfService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The text behind the Trip Summary route map — what the AI reads to work out the route (see buildRouteMapPrompt).
+   * Shown in the editor's "Generate with new prompt" dialog so the office can edit it. Pure: nothing is read or saved.
+   */
+  buildRouteMapPromptFor(itinerary: Pick<Itinerary, 'title' | 'destination'>, days: ItineraryDay[]): string {
+    const sortedDays = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
+    return buildRouteMapPrompt({
+      title: itinerary.title ?? '',
+      destination: itinerary.destination ?? null,
+      days: sortedDays.map((d) => ({
+        dayNumber: d.dayNumber,
+        title: (d.title ?? '').trim(),
+        activities: ((d.activities as any[]) ?? []).map((a) => String(a?.title ?? '').trim()).filter(Boolean),
+      })),
+    });
+  }
+
+  /**
+   * Draws a NEW route map from an edited prompt (the editor's "Generate with new prompt" dialog) and returns it as an
+   * `<img>` src (base64 SVG data URI). Unlike buildRouteMapSrc there is no fallback to the plan's own days — an edited
+   * prompt must be followed or fail visibly, so a failure throws a 400 with a reason the dialog shows. Pure: nothing is saved.
+   */
+  async generateRouteMapFromPrompt(prompt: string): Promise<{ src: string }> {
+    const text = (prompt ?? '').trim();
+    if (!text) throw new BadRequestException('Write a prompt first.');
+    const plan = await this.aiService.generateRouteMapPlan({ title: '', days: [], customPrompt: text }).catch(() => null);
+    if (!plan) {
+      throw new BadRequestException(
+        'The AI could not read a route from that prompt. Check that an AI key is set up (Settings → AI Integration) and try again.',
+      );
+    }
+    let src: string | null = null;
+    try {
+      const svg = buildRouteMapSvg(routeFromPlan(plan));
+      src = svg ? routeMapDataUri(svg) : null;
+    } catch {
+      src = null;
+    }
+    if (!src) {
+      throw new BadRequestException(
+        'The prompt needs at least two known places on the route (for example "Kathmandu to Pokhara to Jomsom"). Name the places and try again.',
+      );
+    }
+    return { src };
   }
 
   /**
@@ -3555,7 +3601,8 @@ export class ItineraryPdfService {
 
     // Rendered as the same table style as the Trip Overview / Accommodation
     // (table.chn-table — see bodyStyles()): GROUP SIZE | PRICE PER PERSON.
-    // PRICE PER PERSON = the Pricing sheet's green "Total" row for that pax column
+    // PRICE PER PERSON = the Pricing sheet's "Final Quotes" row for that pax column when
+    // markup is on, else its green "Total" row
     // (see buildLandPackageQuotes) — the same number on the Descriptive and Client
     // itineraries, for itineraries and for bookings.
     const landRows = quotes.paxList

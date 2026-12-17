@@ -1059,6 +1059,22 @@ export const bookingApi = {
       )
       .then((r) => r.data.days ?? []),
 
+  /** Trip Summary route map: the prompt behind the current map, from the booking's current plan. Read-only. */
+  getRouteMapPrompt: (id: string) =>
+    apiClient
+      .get<{ prompt: string }>(`/bookings/${id}/pdf-document/route-map-prompt`)
+      .then((r) => r.data.prompt ?? ''),
+
+  /** Draws a new route map from an edited prompt. Returns the image src (a data URI); nothing is saved. */
+  generateRouteMap: (id: string, prompt: string) =>
+    apiClient
+      .post<{ src: string }>(
+        `/bookings/${id}/pdf-document/route-map`,
+        { prompt },
+        { timeout: bookingApi.AI_REPHRASE_TIMEOUT_MS },
+      )
+      .then((r) => r.data.src),
+
   /**
    * Streaming twin of aiRephraseBody over Server-Sent Events, for live "AI is writing…" progress. Raw `fetch`
    * rather than axios (axios buffers the whole response in the browser). Resolves with the final `bodyHtml`;

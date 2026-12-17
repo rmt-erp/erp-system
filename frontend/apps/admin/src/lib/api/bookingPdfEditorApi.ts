@@ -43,5 +43,7 @@ export const bookingPdfEditorApi: PdfEditorApi = {
   aiRephraseBodyStream: (id, bodyHtml, level, tone, onChunk) =>
     bookingApi.aiRephraseBodyStream(id, bodyHtml, level, tone, onChunk),
   aiFillDayGaps: (id, request) => bookingApi.aiFillDayGaps(id, request),
+  getRouteMapPrompt: (id) => bookingApi.getRouteMapPrompt(id),
+  generateRouteMap: (id, prompt) => bookingApi.generateRouteMap(id, prompt),
   downloadPdf: (id, live, filename) => bookingApi.downloadLivePdf(id, live, filename),
 };
