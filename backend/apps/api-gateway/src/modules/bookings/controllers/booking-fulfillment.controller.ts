@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { RequirePermission, CurrentUser } from '@app/auth';
+import { RequirePermission, CurrentUser, hasAdminTierRole } from '@app/auth';
 import { BookingsService } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
 import { BookingTourLeaderService } from '../services/booking-tour-leader.service';
@@ -187,7 +187,9 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    this.bookingsService.assertNotLocked(booking);
+    // The tour leader's NAME is often only known after the booking is confirmed: Super Admin / Admin may still type it
+    // on a locked booking (Sales stays locked out, as for the rest of the Guide column).
+    if (!hasAdminTierRole(user?.roles)) this.bookingsService.assertNotLocked(booking);
     await this.tourLeaders.assertMayEdit(user);
     return this.tourLeaders.set(booking, dto);
   }

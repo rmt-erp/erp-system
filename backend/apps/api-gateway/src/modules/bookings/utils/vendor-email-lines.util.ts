@@ -523,8 +523,16 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
       for (const h of day?.hotelSelections ?? []) {
         if (!h?.vendorId) continue;
         const ownDates = isNightExtension && !!dayDate;
-        const checkIn = ownDates ? dayDate : toIsoDate(h.checkIn) ?? dayDate;
-        const checkOut = ownDates ? null : toIsoDate(h.checkOut);
+        // A hotel of the MAIN itinerary takes its arrival from the itinerary day's own date — the check-in / check-out saved
+        // on the hotel selection can be an old date (the trip was moved, pre / post nights were added …). Only the LENGTH of an
+        // explicit stay is read from the saved dates, and it is re-applied from the itinerary date, so the email always follows
+        // the itinerary as it is now. Without a day date (no departure date) the saved dates are used as before.
+        const savedIn = toIsoDate(h.checkIn);
+        const savedOut = toIsoDate(h.checkOut);
+        const followsItinerary = !isNightExtension && !!dayDate;
+        const savedNights = followsItinerary && savedOut ? nightsBetween(savedIn ?? dayDate, savedOut) : null;
+        const checkIn = ownDates || followsItinerary ? dayDate : savedIn ?? dayDate;
+        const checkOut = ownDates ? null : followsItinerary ? (savedNights ? addDaysIso(dayDate as string, savedNights) : savedOut && !savedIn ? savedOut : null) : savedOut;
         const explicitNights = nightsBetween(checkIn, checkOut);
 
         // A multi-day hotel package ("2N/3D") keeps the guests in the hotel for all its nights, although it sits on ONE

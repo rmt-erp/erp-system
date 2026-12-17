@@ -276,7 +276,8 @@ export class ItineraryController {
   }
 
   @Post(':id/pdf-document/regenerate')
-  @RequirePermission('itinerary.edit')
+  // Pure read: builds the body HTML from the itinerary and returns it, nothing is saved — so anyone who can view the itinerary can look at every PDF version.
+  @RequirePermission('itinerary.view')
   regenerateDefaultBody(
     @Param('id', ParseUUIDPipe) id: string,
     @Query('detailLevel') detailLevel: 'full' | 'short' | undefined,

@@ -275,7 +275,8 @@ export class BookingsController {
 
   @Post(':id/pdf-document/regenerate')
   @ApiOperation({ summary: 'Regenerate the default body HTML from the booking itinerary at the chosen detail level (discards manual edits; nothing is saved)' })
-  @RequirePermission('bookings.edit')
+  // Pure read: builds the body HTML from the booking and returns it, nothing is saved — so anyone who can view the booking can look at every PDF version.
+  @RequirePermission('bookings.view')
   regenerateDefaultBody(
     @Param('id', ParseUUIDPipe) id: string,
     @Query('detailLevel') detailLevel: 'full' | 'short' | 'office' | undefined,
