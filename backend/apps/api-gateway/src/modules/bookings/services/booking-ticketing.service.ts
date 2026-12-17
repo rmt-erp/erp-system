@@ -389,7 +389,8 @@ export class BookingTicketingService {
         const sup = byBookingDay.get(`${b.id}|${Number(day)}`)?.[index];
         const stored = (b.lineStatuses ?? {})[`TICKETING:${Number(day)}:${index}`];
         let status: string | null = null;
-        if (sup?.status === 'confirmed') status = 'confirmed';
+        // An Issued flight is Confirmed on its itinerary row too; the stored 'issued' tells them apart.
+        if (sup?.status === 'confirmed') status = stored === 'issued' ? 'issued' : 'confirmed';
         else if (sup?.status === 'cancelled') status = 'cancelled';
         else if (stored === 'pending') status = 'pending';
         else if (stored && known.includes(stored)) status = stored;

@@ -49,7 +49,6 @@ import {
 import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
-import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
 import { useIsSales } from '@/hooks/use-is-sales';
 import { useIsAdmin } from '@/hooks/use-is-admin';
@@ -199,7 +198,6 @@ export default function BookingDetailPage() {
       ? BLOCK_HIDDEN_TABS_AFTER_DEPARTURE
       : BLOCK_HIDDEN_TABS;
   // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
-  const isReservation = useIsReservation();
   // Ticketing staff (and Admins) get a Ticketing tab on every booking — never Sales.
   const canWorkTicketing = useCanWorkTicketing() && !salesLike;
   const locked = isBookingLocked(booking);
@@ -368,9 +366,10 @@ export default function BookingDetailPage() {
             )}
             {/* Rooming List / Guest Activity List Excel files, built from the pax details (hidden until pax exist). */}
             <GuestListDownloadMenu booking={booking} />
-            {/* PDF page (same editor as the itinerary's PDF page, fed from this booking). An Operation member gets it only
-                while an Operation task for this booking is open. Confirmed bookings open it view / download only. */}
-            {!isReservation && (!isOperation || canEditBooking) && (
+            {/* PDF page (same editor as the itinerary's PDF page, fed from this booking). Everyone who can open the booking
+                sees this button: the page itself is view / download only unless the user holds bookings.edit (and, for an
+                Operation member, an open Operation task), and a confirmed booking is always view / download only. */}
+            {(
               <Link href={`/bookings/${booking.id}/pdf`}>
                 <button
                   className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors"
@@ -537,8 +536,8 @@ export default function BookingDetailPage() {
               </div>
             )}
 
-            {/* PDF Status — customer-facing, so hidden for Reservation (and for a block booking, which is held for an agent) */}
-            {!isReservation && !isBlock && (
+            {/* PDF Status — shown to everyone who can open the booking (hidden only for a block booking, which is held for an agent) */}
+            {!isBlock && (
             <Panel title="PDF & Communication" icon={<Send className="w-4 h-4" />}>
               {booking.pdfSentAt ? (
                 <>

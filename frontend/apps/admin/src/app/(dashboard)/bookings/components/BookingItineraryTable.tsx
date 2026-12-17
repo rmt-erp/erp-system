@@ -3624,9 +3624,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   /** Mirrors the dashboard's rule: a Confirmed / Cancelled itinerary row wins, then the row's own status, then the booking's. */
   const flightStatusOf = (dayNumber: number, i: number): DashboardLineStatus | "pending" | "" => {
     const sup = supplierFor("flight" as SupplierType, dayNumber, i);
-    if (sup?.status === "confirmed") return "confirmed";
-    if (sup?.status === "cancelled") return "cancelled";
     const stored = (booking as any)?.lineStatuses?.[`TICKETING:${dayNumber}:${i}`];
+    // An Issued flight is Confirmed on its itinerary row too (that is what locks / amends the booking), so it shows
+    // Issued only when "Issued" was picked; otherwise Confirmed.
+    if (sup?.status === "confirmed") return stored === "issued" ? "issued" : "confirmed";
+    if (sup?.status === "cancelled") return "cancelled";
     // An amendment sent this flight back to Pending — it must not fall back to the booking's own Confirmed below.
     if (stored === "pending") return "pending";
     if (stored && (FLIGHT_STATUS_ORDER as string[]).includes(stored)) return stored as DashboardLineStatus;
