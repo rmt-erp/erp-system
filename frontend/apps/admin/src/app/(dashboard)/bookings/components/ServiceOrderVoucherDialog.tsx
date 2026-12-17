@@ -13,6 +13,7 @@ import {
   voucherDesign,
   NIGHT_COLUMNS,
   NIGHT_ROW,
+  nightNameLines,
   VOUCHER_FILL,
   VOUCHER_REMARKS_PT,
   VOUCHER_VALUE_PT,
@@ -330,12 +331,23 @@ function VoucherCanvas({
                     <tr key={i}>
                       {NIGHT_COLUMNS.map(([title, , key]) => (
                         <td key={key} style={{ height: d.labelSize * NIGHT_ROW, border: `1px solid ${VOUCHER_BORDER}`, padding: 0 }}>
-                          <input
-                            aria-label={`${title}, row ${i + 1}`}
-                            value={row[key]}
-                            onChange={(e) => onRows((data.nightRows ?? []).map((x, j) => (j === i ? { ...x, [key]: e.target.value } : x)))}
-                            style={{ width: "100%", border: 0, background: "transparent", font: "inherit", padding: "0 4px" }}
-                          />
+                          {key === "name" ? (
+                            // One row = one room: guests sharing it are listed one per line (Enter adds a line).
+                            <textarea
+                              aria-label={`${title}, row ${i + 1}`}
+                              value={row[key]}
+                              rows={nightNameLines(row[key]).length}
+                              onChange={(e) => onRows((data.nightRows ?? []).map((x, j) => (j === i ? { ...x, [key]: e.target.value } : x)))}
+                              style={{ display: "block", width: "100%", border: 0, background: "transparent", font: "inherit", padding: "0 4px", resize: "none", overflow: "hidden", lineHeight: `${d.labelSize * NIGHT_ROW}px` }}
+                            />
+                          ) : (
+                            <input
+                              aria-label={`${title}, row ${i + 1}`}
+                              value={row[key]}
+                              onChange={(e) => onRows((data.nightRows ?? []).map((x, j) => (j === i ? { ...x, [key]: e.target.value } : x)))}
+                              style={{ width: "100%", border: 0, background: "transparent", font: "inherit", padding: "0 4px" }}
+                            />
+                          )}
                         </td>
                       ))}
                     </tr>

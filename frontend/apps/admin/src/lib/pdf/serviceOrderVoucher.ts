@@ -326,6 +326,11 @@ export const NIGHT_COLUMNS: Array<[string, number, keyof VoucherNightRow]> = [
 ];
 /** Table row height, as a multiple of the design's label size. */
 export const NIGHT_ROW = 2.3;
+/**
+ * A Pre / Post night row is ONE room. Guests sharing it are kept in the row's `name`, one per line, so the Name cell
+ * is that many lines tall while the other cells of the row are a single merged cell.
+ */
+export const nightNameLines = (name: string | undefined): string[] => String(name ?? "").split(/\r?\n/);
 
 export const voucherDesign = (d: Pick<ServiceOrderVoucherData, "company" | "variant">): VoucherDesign =>
   d.variant === "pre" || d.variant === "post"
@@ -697,25 +702,51 @@ export async function buildServiceOrderVoucherPdf(data: ServiceOrderVoucherData)
     const rowH = d.labelSize * NIGHT_ROW;
     const rows = data.nightRows ?? [];
     const drawRows = (top: number, slice: VoucherNightRow[]) => {
-      [null, ...slice].forEach((row, r) => {
-        const y = top + r * rowH;
+      let y = top;
+      [null, ...slice].forEach((row) => {
+        // One row per room: as tall as its number of guest names; every other cell is one merged cell of that height.
+        const names = row ? nightNameLines(row.name) : [""];
+        const h = rowH * names.length;
         let x = tx;
         for (const [title, share, key] of NIGHT_COLUMNS) {
           const w = tw * share;
-          boxRect([x, y, w, rowH], row ? "#FFFFFF" : d.accent);
-          const fit = fitSingleLine(row ? row[key] : title, px(w) - 2 * PAD_X_PT, d.labelSize * 1.15 * s);
-          text(fit.text, x + PAD_X_PT / s, y + rowH / 2 + (0.34 * fit.size) / s, fit.size, !row, row ? VALUE_COLOR : "#FFFFFF", "l", true);
+          boxRect([x, y, w, h], row ? "#FFFFFF" : d.accent);
+          if (row && key === "name") {
+            names.forEach((line, n) => {
+              const fit = fitSingleLine(line, px(w) - 2 * PAD_X_PT, d.labelSize * 1.15 * s);
+              text(fit.text, x + PAD_X_PT / s, y + n * rowH + rowH / 2 + (0.34 * fit.size) / s, fit.size, false, VALUE_COLOR, "l", true);
+            });
+          } else {
+            const fit = fitSingleLine(row ? row[key] : title, px(w) - 2 * PAD_X_PT, d.labelSize * 1.15 * s);
+            text(fit.text, x + PAD_X_PT / s, y + h / 2 + (0.34 * fit.size) / s, fit.size, !row, row ? VALUE_COLOR : "#FFFFFF", "l", true);
+          }
           x += w;
         }
+        y += h;
       });
     };
-    const first = Math.max(1, Math.floor(th / rowH) - 1);
+    // How many rows fit in `cap` single-line slots (a room with several guests takes one slot per name; at least one row).
+    const takeRows = (list: VoucherNightRow[], cap: number) => {
+      let used = 0;
+      let n = 0;
+      while (n < list.length) {
+        const lines = nightNameLines(list[n].name).length;
+        if (n > 0 && used + lines > cap) break;
+        used += lines;
+        n += 1;
+      }
+      return n;
+    };
+    const firstCap = Math.max(1, Math.floor(th / rowH) - 1);
+    const first = takeRows(rows, firstCap);
     drawRows(ty, rows.slice(0, first));
-    const perPage = Math.max(1, Math.floor((d.H - 80) / rowH) - 1);
-    for (let i = first; i < rows.length; i += perPage) {
+    const perPageCap = Math.max(1, Math.floor((d.H - 80) / rowH) - 1);
+    for (let i = first; i < rows.length; ) {
+      const n = takeRows(rows.slice(i), perPageCap);
       const start = ops.length;
-      drawRows(40, rows.slice(i, i + perPage));
+      drawRows(40, rows.slice(i, i + n));
       extraPages.push(ops.splice(start).join("\n"));
+      i += n;
     }
   }
 

@@ -11,7 +11,7 @@ import {
   type CoverImageTransform,
 } from './ItineraryCoverPreview';
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
-import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X, Eye, EyeOff } from 'lucide-react';
+import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X, Eye, EyeOff, Plus } from 'lucide-react';
 import type { AxiosError } from 'axios';
 import type { AiDayFillRequest, ItineraryPdfImage, UpdateItineraryPdfPayload, WysiwygItineraryPdfDocument } from '@/lib/api/itineraryApi';
 import { planDayGapFill } from '@/lib/dayGapFiller';
@@ -445,6 +445,39 @@ function setSectionPhotoHiddenInHtml(html: string, slot: number, hide: boolean):
   fig.classList.toggle(PHOTO_HIDDEN_CLASS, hide);
   fig.classList.toggle(PHOTO_OFF_CLASS, hide);
   return doc.body.innerHTML;
+}
+
+/** Longest Trip Highlights title the "Add highlight" box accepts. */
+const HIGHLIGHT_MAX_LENGTH = 200;
+
+/** True when the body has a Trip Highlights list that a new highlight can be added to. */
+function hasTripHighlightsGrid(html: string): boolean {
+  return /<div\b[^>]*\bclass="[^"]*\bchn-highlights-grid\b[^"]*"/i.test(html || '');
+}
+
+/**
+ * Adds one more Trip Highlights entry at the END of the highlights list, using exactly the markup the AI-written
+ * highlights have (<div class="chn-highlight"><h3 class="chn-highlight-title">…</h3></div>), so it gets the very same
+ * bullet, font, colour and spacing in the editor, the live preview and the downloaded PDF. Only that one spot in the
+ * HTML is touched. Returns the html unchanged when there is no highlights list or no text.
+ */
+function addTripHighlightToHtml(html: string, title: string): string {
+  const clean = title.replace(/\s+/g, ' ').trim();
+  if (!html || !clean) return html;
+  const open = /<div\b[^>]*\bclass="[^"]*\bchn-highlights-grid\b[^"]*"[^>]*>/i.exec(html);
+  if (!open) return html;
+  const safe = clean.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const block = `<div class="chn-highlight"><h3 class="chn-highlight-title">${safe}</h3></div>`;
+  // Walk the <div>…</div> nesting from the grid's opening tag to find the grid's own closing tag.
+  const tagRe = /<(\/?)div\b[^>]*>/gi;
+  tagRe.lastIndex = open.index + open[0].length;
+  let depth = 1;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(html))) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(0, m.index) + block + html.slice(m.index);
+  }
+  return html;
 }
 
 /** Slots whose frame is currently hidden on purpose (chn-photo-hidden) — for the Images panel's Hide / Show toggle. */
@@ -1297,6 +1330,25 @@ export function ItineraryPdfEditor({
     setDirty(true);
   };
 
+  /** "Add highlight" — text typed in the dialog (null = dialog closed). */
+  const [highlightDraft, setHighlightDraft] = useState<string | null>(null);
+  const canAddHighlight = useMemo(() => hasTripHighlightsGrid(bodyHtml), [bodyHtml]);
+
+  const handleAddHighlight = () => {
+    const text = (highlightDraft ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    const next = addTripHighlightToHtml(bodyHtmlRef.current, text);
+    if (next === bodyHtmlRef.current) {
+      toast({ title: 'Could not add the highlight', description: 'There is no Trip Highlights list in this document.', variant: 'destructive' });
+      return;
+    }
+    setBodyHtml(next);
+    bodyHtmlRef.current = next;
+    setDirty(true);
+    setHighlightDraft(null);
+    toast({ title: 'Highlight added' });
+  };
+
   /** Per-slot "remove" on a filled section tile — deletes the upload; the frame is hidden and the text reflows. */
   const handleRemoveSectionSlot = (image: ItineraryPdfImage) => {
     const remaining = sectionImages.filter((img) => img.id !== image.id);
@@ -1684,6 +1736,17 @@ export function ItineraryPdfEditor({
               Fill page gaps
             </button>
           )}
+          {canAddHighlight && (
+            <button
+              type="button"
+              onClick={() => setHighlightDraft('')}
+              title="Add one more point to the Trip Highlights list"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add highlight
+            </button>
+          )}
           </>)}
           <button
             type="button"
@@ -1859,6 +1922,54 @@ export function ItineraryPdfEditor({
           </div>
         );
       })()}
+
+      {/* Trip Highlights — "Add highlight" dialog: the text is added to the end of the list in the same style as the others. */}
+      {highlightDraft !== null && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setHighlightDraft(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add a Trip Highlight"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl p-5" onClick={(e) => e.stopPropagation()}>
+            <p className="text-sm font-semibold text-slate-800">Add a Trip Highlight</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              It is added at the end of the Trip Highlights list, in the same style as the others.
+            </p>
+            <input
+              type="text"
+              autoFocus
+              value={highlightDraft}
+              onChange={(e) => setHighlightDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); handleAddHighlight(); }
+                else if (e.key === 'Escape') setHighlightDraft(null);
+              }}
+              maxLength={HIGHLIGHT_MAX_LENGTH}
+              placeholder="e.g. Sunrise over the Annapurna range from Poon Hill"
+              className="mt-3 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#f7941c]/40"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setHighlightDraft(null)}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleAddHighlight}
+                disabled={!highlightDraft.trim()}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#f7941c] px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+              >
+                <Plus className="w-4 h-4" /> Add
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Trip Summary route map — "Generate with new prompt" dialog: the existing prompt, editable, then Generate. */}
       {routePrompt && (

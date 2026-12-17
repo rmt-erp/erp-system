@@ -1516,7 +1516,11 @@ export function buildActivityServiceVoucherPrefill(
   };
 }
 
-/** One row per named guest of the extra Pre / Post nights — same source and grouping as the email's night tables. */
+/**
+ * One row per ROOM of the extra Pre / Post nights — same source and grouping as the email's night tables. Guests who share
+ * a room are ONE row: their names go in `name`, one per line (separated by "\n"); check-in, check-out, nights and room
+ * type are single values for the whole room.
+ */
 export function buildNightVoucherRows(
   lines: VendorEmailLine[],
   kind: 'pre' | 'post',
@@ -1533,10 +1537,9 @@ export function buildNightVoucherRows(
   });
   const rows = extraNightRoomData(nightLines.filter((l) => (l.nightRooms ?? []).length > 0)).flatMap((b) => {
     const [start, end] = b.dateText.includes(' to ') ? b.dateText.split(' to ') : [null, null];
-    return b.paxIds
-      .map((id) => ctx.paxNameById.get(id)?.trim() ?? '')
-      .filter(Boolean)
-      .map((name) => row(name, start, end, b.roomType));
+    const names = b.paxIds.map((id) => ctx.paxNameById.get(id)?.trim() ?? '').filter(Boolean);
+    // A room nobody (named) sleeps in has no row.
+    return names.length ? [row(names.join('\n'), start, end, b.roomType)] : [];
   });
   // Older nights without a room list: the rooming list's guests, first check-in to last check-out.
   const legacy = nightLines.filter((l) => l.nightRooms == null);
