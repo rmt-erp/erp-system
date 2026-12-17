@@ -1401,7 +1401,8 @@ export function ItineraryPdfEditor({
       bodyHtmlRef.current = nextHtml;
       setDirty(true);
       void applyPageGaps(nextHtml);
-      toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Client Itinerary' : level === 'office' ? 'Office Itinerary' : 'Descriptive Itinerary'})` });
+      const versionName = level === 'short' ? 'Client Itinerary' : level === 'office' ? 'Office Itinerary' : 'Descriptive Itinerary';
+      toast({ title: readOnly ? `Showing the ${versionName}` : `Body regenerated from itinerary (${versionName})` });
     },
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
   });
@@ -1609,21 +1610,22 @@ export function ItineraryPdfEditor({
       {/* Action bar */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-bold text-slate-800">Edit PDF</span>
-          {dirty && <span className="text-[10px] text-amber-600 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">Unsaved</span>}
+          <span className="text-sm font-bold text-slate-800">{readOnly ? 'PDF' : 'Edit PDF'}</span>
+          {dirty && !readOnly && <span className="text-[10px] text-amber-600 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">Unsaved</span>}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap justify-end">
-          {!readOnly && (<>
+          {/* Every version (Descriptive / Client / Office) can be looked at by anyone who can open this page. In view-only mode
+              this only changes what is shown and downloaded — nothing can be saved. */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 disabled={regenerateMutation.isPending}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
-                title="Rebuild the body content from the live itinerary (discards manual edits)"
+                title={readOnly ? 'Look at another version of this PDF (nothing is saved)' : 'Rebuild the body content from the live itinerary (discards manual edits)'}
               >
                 {regenerateMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                Regenerate from Itinerary
+                {readOnly ? 'View other versions' : 'Regenerate from Itinerary'}
                 <ChevronDown className="w-3 h-3 opacity-60" />
               </button>
             </DropdownMenuTrigger>
@@ -1665,6 +1667,7 @@ export function ItineraryPdfEditor({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          {!readOnly && (<>
           <div className="h-4 w-px bg-slate-200 shrink-0" />
           <Select value={aiTone} onValueChange={(value) => setAiTone(value as AiTone)}>
             <SelectTrigger

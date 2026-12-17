@@ -3380,6 +3380,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // confirmed booking and on old (read-only) versions like the other cells. The API enforces the same rule.
   const canEditGuide = hasHydrated && !!user && !isLocked && (isAdminTierUser || isSalesDeptUser);
 
+  // The tour leader's NAME box: same people as the Guide column, but the admin tier can also type it on a confirmed
+  // (locked) booking — the name is often only known after confirmation. Old read-only versions stay view-only for everyone.
+  const canEditTourLeader = hasHydrated && !!user && !readOnly && (isAdminTierUser || (!isLocked && isSalesDeptUser));
+
   // STATUS changes (Pending / Confirmed / Cancelled) belong to the department that owns the section:
   // hotel lines → Reservation, transport lines → Transport, flight lines → Ticketing. GUIDE lines are the
   // exception: Sales (and the admin tier) change the guide status; the Guide department only views it.
@@ -5428,7 +5432,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                               dayNumber={row.dayNumber}
                               slot={t}
                               savedName={tourLeaders.assignments[String(row.dayNumber)]?.[t] ?? ""}
-                              canEdit={canEditGuide}
+                              canEdit={canEditTourLeader}
                             />
                           </div>
                         ))}
