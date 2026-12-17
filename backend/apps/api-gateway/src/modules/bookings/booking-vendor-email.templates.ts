@@ -1140,6 +1140,39 @@ function stayRoomsRequiredEmailText(roomsByName: Map<string, number>, tl: TourLe
 }
 
 /**
+ * The rooms of a hotel stay as the itinerary table's "No. of Rooms" shows them, night by night. Different nights are NEVER
+ * added into one list (a room type that only one night has would otherwise sit on top of the other nights' rooms):
+ *   - every night holds the same rooms → ONE entry (dates empty);
+ *   - nights differ → one entry per different room list, with the date(s) it applies to.
+ * Pre / Post nights are left out (they have their own extra-night tables). Empty when no night of the itinerary has rooms.
+ */
+function stayRoomLists(lines: VendorEmailLine[]): { dates: string[]; rooms: Map<string, number> }[] {
+  const ownLines = lines.filter((l) => !l.nightKind);
+  const byDate = new Map<string, Map<string, number>>();
+  for (const l of ownLines.length > 0 ? ownLines : lines) {
+    const date = l.date ?? '';
+    for (const r of l.stay?.rooms ?? []) {
+      const rooms = byDate.get(date) ?? new Map<string, number>();
+      rooms.set(r.name, Math.max(rooms.get(r.name) ?? 0, r.count));
+      byDate.set(date, rooms);
+    }
+  }
+  const lists = new Map<string, { dates: string[]; rooms: Map<string, number> }>();
+  for (const [date, rooms] of [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const key = JSON.stringify([...rooms.entries()].sort(([a], [b]) => a.localeCompare(b)));
+    const list = lists.get(key) ?? { dates: [], rooms };
+    list.dates.push(date);
+    lists.set(key, list);
+  }
+  const out = [...lists.values()];
+  return out.length === 1 ? [{ dates: [], rooms: out[0].rooms }] : out;
+}
+
+/** "03 Jan 2027, 04 Jan 2027: " in front of a room list that holds for some nights only; '' when it holds for all. */
+const roomDatesPrefix = (dates: string[]): string =>
+  dates.length ? `${dates.map((d) => formatEmailDateDmy(d || null)).join(', ')}: ` : '';
+
+/**
  * The middle of the stay preliminary email, from "TRIP CODE" down to the extra-night tables:
  *
  *   TRIP CODE: <file name>
@@ -1182,14 +1215,20 @@ export function buildStayGroupDetailsHtml(lines: VendorEmailLine[], ctx: StayGro
   // Final email only: the selected tour leader's phone follows the name ("Tirtha Bahadur Thapa Maski +977 980-1039001").
   const isFinal = ctx.variant === 'final';
   const leaderContact = isFinal && tl?.name.trim() ? tl.contact?.trim() ?? '' : '';
-  const roomsText = stayRoomsRequiredEmailText(roomsByName, tl);
+  // ROOMS REQUIRED follows the itinerary table night by night (see stayRoomLists); only a stay whose rooms sit on
+  // Pre / Post nights alone falls back to the whole-trip list.
+  const roomLists = stayRoomLists(lines);
+  const roomTexts = (roomLists.length ? roomLists : [{ dates: [], rooms: roomsByName }]).map(
+    (l) => `${roomDatesPrefix(l.dates)}${stayRoomsRequiredEmailText(l.rooms, tl)}`,
+  );
   const paxText = `${pad2(ctx.paxCount)}${tl ? ` + ${pad2(tl.count)} (${title})` : ''}`;
 
   const details = [
     `<strong>TRIP CODE: ${e(ctx.bookingFileName || '—')}</strong>`,
     `NO OF PAX: ${e(paxText)}`,
     // A hotel with no room selected on the itinerary has no room details to show.
-    ...(hasRooms ? [`ROOMS REQUIRED: ${e(roomsText)}`] : []),
+    // One room list sits on the label's line; nights with different rooms are listed one per line under it.
+    ...(hasRooms ? [roomTexts.length === 1 ? `ROOMS REQUIRED: ${e(roomTexts[0])}` : ['ROOMS REQUIRED:', ...roomTexts.map(e)].join('<br/>')] : []),
     `MEAL PLAN: ${e(meals.map(mealPlanText).join(', ') || '—')}`,
     ...(hasRooms ? [`ROOM CATEGORY: ${e(categories.join(' + ') || '—')}`] : []),
     `${isFinal ? 'QT REF NO' : 'BOOKING REF NO'}: ${e(ctx.bookingReference || '—')}`,
@@ -1333,6 +1372,11 @@ export function buildStayServiceVoucherPrefill(
     for (const c of v.categories) if (!categories.includes(c)) categories.push(c);
   }
   const hasRooms = roomsByName.size > 0;
+  // Same night-by-night rule as the email body, so "Room Required" never adds different nights together either.
+  const roomLists = stayRoomLists(lines);
+  const roomRequired = (roomLists.length ? roomLists : [{ dates: [], rooms: roomsByName }])
+    .map((l) => `${roomDatesPrefix(l.dates)}${stayRoomsRequiredText(l.rooms, ctx.occupancyByRoomType ?? new Map(), ctx.tourLeader ?? null)}`)
+    .join('; ');
   const dmy = (iso: string | null): string => (iso ? formatEmailDateDmy(iso).replace('—', '') : '');
   return {
     referenceNumber: ctx.bookingReference || '',
@@ -1340,7 +1384,7 @@ export function buildStayServiceVoucherPrefill(
     serviceProvider: ctx.serviceProvider || '',
     tourLeader: ctx.tourLeaderName || '',
     totalPax: ctx.paxCount > 0 ? String(ctx.paxCount) : '',
-    roomRequired: hasRooms ? stayRoomsRequiredText(roomsByName, ctx.occupancyByRoomType ?? new Map(), ctx.tourLeader ?? null) : '',
+    roomRequired: hasRooms ? roomRequired : '',
     roomType: hasRooms ? categories.join(' + ') : '',
     roomPlan: [...roomsByName.keys()].join(', '),
     // A hotel with no room selected has no check-out: its visit is just the service date.
