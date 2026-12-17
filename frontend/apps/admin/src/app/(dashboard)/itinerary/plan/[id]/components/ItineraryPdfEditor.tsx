@@ -459,6 +459,28 @@ function hiddenSectionSlotsOf(html: string): Set<number> {
   return out;
 }
 
+/** Section-photo slot of the Trip Summary route map (the only AI-generated picture — see SECTION_PHOTO_SLOTS). */
+const ROUTE_MAP_SLOT = 2;
+
+/**
+ * Puts a freshly generated route map (an image src) into the Trip Summary picture frame and makes sure the frame is
+ * visible (it may have been hidden by "Hide image", or generated hidden when no map could be drawn). Touches only that
+ * one `<img>` src and the two hide classes of its frame. Returns `html` unchanged when the frame does not exist.
+ */
+function applyRouteMapToHtml(html: string, src: string): string {
+  if (!html || !src || typeof DOMParser === 'undefined') return html;
+  const def = SECTION_PHOTO_SLOTS.find((d) => d.slot === ROUTE_MAP_SLOT);
+  if (!def) return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const imgEl = doc.body.querySelectorAll(def.selector)[def.index ?? 0];
+  if (!imgEl) return html;
+  imgEl.setAttribute('src', src);
+  const fig = imgEl.closest('figure');
+  fig?.classList.remove(PHOTO_HIDDEN_CLASS);
+  fig?.classList.remove(PHOTO_OFF_CLASS);
+  return doc.body.innerHTML;
+}
+
 // ── Click-an-image-to-change ─────────────────────────────────────────────
 // Clicking a replaceable photo in the editor panel or the live preview opens
 // a small "Change image / Keep same" dialog. These helpers work out WHICH
@@ -723,6 +745,10 @@ export interface PdfEditorApi {
   ) => Promise<string>;
   /** "Fill page gaps": extra Day by Day text for days with empty space under them. Omit to turn the feature off. */
   aiFillDayGaps?: (id: string, request: AiDayFillRequest) => Promise<{ dayNumber: number; paragraphs: string[] }[]>;
+  /** Trip Summary route map: the prompt behind the current map (shown in "Generate with new prompt"). Omit to turn the feature off. */
+  getRouteMapPrompt?: (id: string) => Promise<string>;
+  /** Draws a new route map from an edited prompt; resolves with the image src (data URI). Nothing is saved. Omit to turn the feature off. */
+  generateRouteMap?: (id: string, prompt: string) => Promise<string>;
   downloadPdf: (
     id: string,
     live: { coverTitle: string; coverSubtitle: string; proposalFor?: string; proposalValidity?: string; pdfBodyHtml: string },
@@ -741,6 +767,8 @@ export const itineraryPdfEditorApi: PdfEditorApi = {
   regenerateDefaultBody: (id, level) => itineraryApi.regenerateDefaultBody(id, level === 'office' ? 'full' : level),
   aiRephraseBodyStream: (id, bodyHtml, level, tone, onChunk) => itineraryApi.aiRephraseBodyStream(id, bodyHtml, level, tone, onChunk),
   aiFillDayGaps: (id, request) => itineraryApi.aiFillDayGaps(id, request),
+  getRouteMapPrompt: (id) => itineraryApi.getRouteMapPrompt(id),
+  generateRouteMap: (id, prompt) => itineraryApi.generateRouteMap(id, prompt),
   downloadPdf: (id, live, filename) => itineraryApi.downloadPdf(id, live, filename),
 };
 
@@ -1178,6 +1206,80 @@ export function ItineraryPdfEditor({
     setClickedPhoto({ target, src: img.currentSrc || img.src });
   };
 
+  // ── Trip Summary route map: "Generate with new prompt" ───────────────────
+  // The dialog shows the prompt behind the current map (what the AI reads to work out the route), lets the office edit
+  // it and redraws the map from it. The result goes into the body like any other edit (marked unsaved until Save).
+  // `lastRoutePromptRef` remembers the last prompt used in this session so re-opening shows it; "Regenerate from
+  // Itinerary" rebuilds the map from the plan, so it clears that memory.
+  const [routePrompt, setRoutePrompt] = useState<{ text: string; loading: boolean; generating: boolean; error: string } | null>(null);
+  const lastRoutePromptRef = useRef<string | null>(null);
+  const routePromptRunRef = useRef(0);
+  const canGenerateRouteMap = !!api.getRouteMapPrompt && !!api.generateRouteMap;
+
+  const loadDefaultRoutePrompt = async () => {
+    const getPrompt = api.getRouteMapPrompt;
+    if (!getPrompt) return;
+    const run = ++routePromptRunRef.current;
+    setRoutePrompt({ text: '', loading: true, generating: false, error: '' });
+    try {
+      const text = await getPrompt(itineraryId);
+      if (run !== routePromptRunRef.current) return;
+      setRoutePrompt({ text, loading: false, generating: false, error: '' });
+    } catch {
+      if (run !== routePromptRunRef.current) return;
+      setRoutePrompt({ text: '', loading: false, generating: false, error: 'Could not load the current prompt. You can still write one.' });
+    }
+  };
+
+  const openRoutePromptDialog = () => {
+    if (lastRoutePromptRef.current !== null) {
+      routePromptRunRef.current += 1;
+      setRoutePrompt({ text: lastRoutePromptRef.current, loading: false, generating: false, error: '' });
+      return;
+    }
+    void loadDefaultRoutePrompt();
+  };
+
+  const closeRoutePromptDialog = () => {
+    routePromptRunRef.current += 1; // drops any in-flight prompt load
+    setRoutePrompt(null);
+  };
+
+  const handleGenerateRouteMap = async () => {
+    const generate = api.generateRouteMap;
+    if (!generate || !routePrompt || routePrompt.generating || routePrompt.loading) return;
+    const text = routePrompt.text.trim();
+    if (!text) {
+      setRoutePrompt({ ...routePrompt, error: 'Write a prompt first.' });
+      return;
+    }
+    const run = ++routePromptRunRef.current;
+    setRoutePrompt({ ...routePrompt, generating: true, error: '' });
+    try {
+      const src = await generate(itineraryId, text);
+      if (run !== routePromptRunRef.current) return; // dialog closed meanwhile
+      const next = applyRouteMapToHtml(bodyHtmlRef.current, src);
+      if (next === bodyHtmlRef.current) {
+        setRoutePrompt((prev) => (prev ? { ...prev, generating: false, error: 'The Trip Summary picture was not found in the document.' } : prev));
+        return;
+      }
+      setBodyHtml(next);
+      bodyHtmlRef.current = next;
+      setDirty(true);
+      lastRoutePromptRef.current = text;
+      // A picture uploaded into this slot would be put back on the next load, so the new map replaces it.
+      const uploaded = sectionImages.find((i) => i.sortOrder === ROUTE_MAP_SLOT);
+      if (uploaded) deleteGalleryImageMutation.mutate(uploaded.id);
+      setRoutePrompt(null);
+      toast({ title: 'New route map generated', description: 'Click Save to keep it.' });
+    } catch (err) {
+      if (run !== routePromptRunRef.current) return;
+      const message = (err as AxiosError<{ message?: string | string[] }>)?.response?.data?.message;
+      const reason = Array.isArray(message) ? message.join(' ') : message;
+      setRoutePrompt((prev) => (prev ? { ...prev, generating: false, error: reason || 'Could not generate the route map. Please try again.' } : prev));
+    }
+  };
+
   const handleChangePhotoFile = (e: ReactChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     const target = changeTargetRef.current;
@@ -1241,6 +1343,7 @@ export function ItineraryPdfEditor({
   const regenerateMutation = useMutation({
     mutationFn: (level: 'full' | 'short' | 'office') => api.regenerateDefaultBody(itineraryId, level),
     onSuccess: (html, level) => {
+      lastRoutePromptRef.current = null; // the map is rebuilt from the plan — the "existing prompt" is the default again
       const nextHtml = applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount);
       setBodyHtml(nextHtml);
       bodyHtmlRef.current = nextHtml;
@@ -1720,6 +1823,18 @@ export function ItineraryPdfEditor({
                     <EyeOff className="w-4 h-4" /> Hide image
                   </button>
                 )}
+                {target.kind === 'section' && target.slot === ROUTE_MAP_SLOT && canGenerateRouteMap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClickedPhoto(null);
+                      openRoutePromptDialog();
+                    }}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#f7941c] px-3 py-2 text-sm font-medium text-[#f7941c] hover:bg-orange-50"
+                  >
+                    <Sparkles className="w-4 h-4" /> Generate with new prompt
+                  </button>
+                )}
                 {uploadedSectionImage && (
                   <button
                     type="button"
@@ -1744,6 +1859,70 @@ export function ItineraryPdfEditor({
           </div>
         );
       })()}
+
+      {/* Trip Summary route map — "Generate with new prompt" dialog: the existing prompt, editable, then Generate. */}
+      {routePrompt && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+          onClick={() => { if (!routePrompt.generating) closeRoutePromptDialog(); }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Generate route map with a new prompt"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl p-5" onClick={(e) => e.stopPropagation()}>
+            <p className="text-sm font-semibold text-slate-800">Generate a new route map</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              This is what the AI reads to draw the Trip Summary route map. Edit it — change places or their order, remove days,
+              or add instructions such as &ldquo;end the route at Lukla&rdquo; — then generate.
+            </p>
+            <div className="relative mt-3">
+              <textarea
+                value={routePrompt.text}
+                onChange={(e) => setRoutePrompt((prev) => (prev ? { ...prev, text: e.target.value, error: '' } : prev))}
+                disabled={routePrompt.loading || routePrompt.generating}
+                rows={12}
+                maxLength={14000}
+                placeholder={routePrompt.loading ? 'Loading the current prompt…' : 'Describe the route, e.g. Kathmandu to Pokhara to Jomsom, back to Kathmandu'}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#f7941c]/40 disabled:bg-slate-50 disabled:text-slate-400"
+              />
+              {routePrompt.loading && <Loader2 className="absolute right-3 top-3 w-4 h-4 animate-spin text-slate-300" />}
+            </div>
+            {routePrompt.error && <p className="mt-2 text-xs text-red-600">{routePrompt.error}</p>}
+            <p className="mt-2 text-[11px] text-slate-400">
+              The new map replaces the current picture. It is kept only after you click Save.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => { lastRoutePromptRef.current = null; void loadDefaultRoutePrompt(); }}
+                disabled={routePrompt.loading || routePrompt.generating}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-slate-500 hover:text-slate-800 disabled:opacity-40"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reset to original prompt
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={closeRoutePromptDialog}
+                  disabled={routePrompt.generating}
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateRouteMap()}
+                  disabled={routePrompt.loading || routePrompt.generating || !routePrompt.text.trim()}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#f7941c] px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {routePrompt.generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  {routePrompt.generating ? 'Generating…' : 'Generate'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Body — editor and preview as two equal-height, scroll-synced columns.
          NOTE: each panel gets an explicit height directly (h-[70vh] on

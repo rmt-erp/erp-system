@@ -93,6 +93,21 @@ const TICKETING_TAB = 'Ticketing' as const;
 // What the accounting ledger holds for this booking — only for people with finance.journal.view.
 const FINANCE_TAB = 'Finance' as const;
 type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof AMENDMENT_LOGS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB | typeof FINANCE_TAB;
+// URL slug for every tab (used as ?tab=<slug>). Each tab header is a real link, so right-click → "Open in new tab"
+// (or Ctrl/Cmd/middle-click) opens the booking straight on that tab; the same slugs are read back below.
+const TAB_SLUGS: Record<Tab, string> = {
+  'Pax Detail': 'pax-detail',
+  'Itinerary': 'itinerary',
+  'Cost Breakdown': 'cost-breakdown',
+  'Invoice': 'invoice',
+  'Communication': 'communication',
+  'Memo': 'memo',
+  [TICKETING_TAB]: 'ticketing',
+  [VENDOR_INVOICES_TAB]: 'vendor-invoices',
+  [FINANCE_TAB]: 'finance',
+  [AMENDMENTS_TAB]: 'amendments',
+  [AMENDMENT_LOGS_TAB]: 'amendment-logs',
+};
 // A Block booking (a room block held for an agent) has no traveller details, costing, invoices or ledger
 // while it is only a block, so none of these tabs exist for it.
 const BLOCK_HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
@@ -121,16 +136,9 @@ export default function BookingDetailPage() {
   const searchParams = useSearchParams();
   const linkedTab = searchParams?.get('tab')?.toLowerCase();
   const linkedTabName: Tab | null =
-    linkedTab === 'communication' ? 'Communication'
-      : linkedTab === 'memo' ? 'Memo'
-      : linkedTab === 'itinerary' ? 'Itinerary'
-      : linkedTab === 'vendor-invoices' ? VENDOR_INVOICES_TAB
-      : linkedTab === 'ticketing' ? TICKETING_TAB
-      : linkedTab === 'finance' ? FINANCE_TAB
-      : linkedTab === 'amendment-logs' ? AMENDMENT_LOGS_TAB
-      : linkedTab === 'edit-logs' ? AMENDMENT_LOGS_TAB
-      : linkedTab === 'amendments' ? AMENDMENTS_TAB
-      : null;
+    linkedTab === 'edit-logs'
+      ? AMENDMENT_LOGS_TAB
+      : ((Object.keys(TAB_SLUGS) as Tab[]).find((t) => TAB_SLUGS[t] === linkedTab) ?? null);
   const [activeTab, setActiveTab] = useState<Tab>(linkedTabName ?? 'Pax Detail');
   useEffect(() => {
     if (linkedTabName) setActiveTab(linkedTabName);
@@ -489,9 +497,17 @@ export default function BookingDetailPage() {
       <div className="bg-white border-b border-slate-200 px-6">
         <div className="max-w-7xl mx-auto flex gap-0">
           {visibleTabs.map((t) => (
-            <button
+            <Link
               key={t}
-              onClick={() => setActiveTab(t)}
+              href={`/bookings/${bookingId}?tab=${TAB_SLUGS[t]}`}
+              scroll={false}
+              onClick={(e) => {
+                // Ctrl/Cmd/Shift/Alt/middle-click: let the browser open it in a new tab / window.
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                // Plain left click: keep the instant in-page tab switch (no navigation / reload).
+                e.preventDefault();
+                setActiveTab(t);
+              }}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
                 currentTab === t
                   ? 'border-slate-900 text-slate-900'
@@ -499,7 +515,7 @@ export default function BookingDetailPage() {
               }`}
             >
               {t}
-            </button>
+            </Link>
           ))}
         </div>
       </div>

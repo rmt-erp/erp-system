@@ -154,6 +154,9 @@ export class BookingItineraryPdfService {
       hasTourLeader: meta.hasTourLeader,
       tourLeaderCount: meta.tourLeaderCount,
       tourLeaderRooms: meta.tourLeaderRooms,
+      // Markup, so the quote uses the sheet's "Final Quotes" row (not the green Total) when it has one.
+      hasMarkup: meta.hasMarkup,
+      markupPercent: meta.markupPercent,
       // The booking's own saved PDF fields.
       coverTitle: booking.coverTitle,
       coverSubtitle: booking.coverSubtitle,
@@ -259,6 +262,17 @@ export class BookingItineraryPdfService {
     days: { dayNumber: number; title?: string; activities: string[]; accommodation: string[]; existing: string[]; targetWords: number }[];
   }): Promise<{ dayNumber: number; paragraphs: string[] }[]> {
     return this.aiService.generateDayGapTextList(dto);
+  }
+
+  /** The prompt behind the Trip Summary route map, built from the booking's current plan (same days the PDF is built from). Read-only. */
+  async routeMapPrompt(booking: Booking): Promise<string> {
+    const { itinerary, days } = await this.prepare(booking);
+    return this.pdfService.buildRouteMapPromptFor(itinerary, days);
+  }
+
+  /** Draws a new route map from an edited prompt — a pure transform of the posted text (see ItineraryPdfService#generateRouteMapFromPrompt). */
+  generateRouteMap(prompt: string): Promise<{ src: string }> {
+    return this.pdfService.generateRouteMapFromPrompt(prompt);
   }
 
   aiRephraseStream(

@@ -1877,6 +1877,20 @@ export class BookingsService {
     return { days: await this.itineraryPdf.aiFillDayGaps(dto) };
   }
 
+  /** The prompt behind the Trip Summary route map, from the booking's current plan. Read-only. */
+  async getRouteMapPrompt(bookingId: string, currentUser?: RequestUser): Promise<{ prompt: string }> {
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing
+    await this.assertOperationScope(booking, currentUser);
+    return { prompt: await this.itineraryPdf.routeMapPrompt(booking) };
+  }
+
+  /** Draws a new route map from an edited prompt — a pure transform of the posted prompt; nothing is saved. */
+  async generateRouteMap(bookingId: string, prompt: string, currentUser?: RequestUser): Promise<{ src: string }> {
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing
+    await this.assertOperationScope(booking, currentUser);
+    return this.itineraryPdf.generateRouteMap(prompt);
+  }
+
   /** Streaming twin of aiRephraseBody. */
   async aiRephraseBodyStream(
     bookingId: string,
