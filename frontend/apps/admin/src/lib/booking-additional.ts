@@ -36,6 +36,23 @@ export const KIND_LABEL: Record<AdditionalKind, string> = {
   airport_departure: 'Airport departure',
 };
 
+/**
+ * "Other transport": a transport service that is NOT an airport arrival / departure one (those have their own
+ * Transport step). It is saved with the same server kinds as an airport transfer — `airport_arrival` puts the day at the
+ * START of the itinerary, `airport_departure` at the END — and carries `_otherTransport: true` so the modal can tell it
+ * apart from a real airport transfer.
+ */
+export const OTHER_TRANSPORT_LABEL = 'Other transport';
+
+/** The name of a transfer for the user: "Airport arrival" … or "Other transport · start of itinerary" / "… · end of itinerary". */
+export function transferLabel(kind: 'airport_arrival' | 'airport_departure' | AdditionalKind, other?: boolean): string {
+  if (!other) return KIND_LABEL[kind as AdditionalKind];
+  return `${OTHER_TRANSPORT_LABEL} · ${kind === 'airport_departure' ? 'end' : 'start'} of itinerary`;
+}
+
+/** True for a day that was added as "Other transport". */
+export const isOtherTransportDay = (day: any): boolean => !!day && typeof day === 'object' && day._otherTransport === true;
+
 /** What a transport service name has to include (compared in lower case). */
 const AIRPORT_PHRASE = {
   airport_arrival: 'airport arrival',
@@ -336,6 +353,8 @@ export function listExistingAdditions(
 export interface ExistingTransfer {
   dayNumber: number;
   kind: 'airport_arrival' | 'airport_departure';
+  /** True for an "Other transport" day (a transport service that is not an airport arrival / departure one). */
+  other?: boolean;
   /** yyyy-MM-dd, or null when it cannot be known (see ExistingAddition#date). */
   date: string | null;
   /** The transport service of the day (the first transport line that has one). */
@@ -378,6 +397,7 @@ export function listExistingTransfers(
     out.push({
       dayNumber: n,
       kind,
+      ...(isOtherTransportDay(d) ? { other: true } : {}),
       date,
       service: {
         id: String(line.serviceId ?? line.vendorId ?? ''),
@@ -858,6 +878,40 @@ export async function fetchAirportServices(kind: 'airport_arrival' | 'airport_de
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * All transport services that are NOT shown in the Transport step: every active service of the transport category whose
+ * name does not include "airport arrival" or "airport departure" (any letter case). This is the list of "Other transport".
+ */
+export async function fetchOtherTransportServices(): Promise<AirportService[]> {
+  const categoryId = await transportCategoryId();
+  const found = new Map<string, AirportService>();
+  const LIMIT = 200;
+
+  for (let page = 1; page <= 25; page++) {
+    const res = await apiClient.get<any>('/services', {
+      params: { page, limit: LIMIT, ...(categoryId ? { categoryId } : {}) },
+    });
+    const raw = res.data;
+    const rows: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+    for (const s of rows) {
+      if (!s?.id || s.status === 'inactive') continue;
+      // Without a resolved category the list is not limited to transport, so check the category name instead.
+      if (!categoryId && !String(s.category?.name ?? '').toLowerCase().includes('transport')) continue;
+      // Anything the Transport step already offers is left out here.
+      if (matchesAirportService(s.name, 'airport_arrival') || matchesAirportService(s.name, 'airport_departure')) continue;
+      found.set(s.id, { id: s.id, name: String(s.name), code: s.code ?? null });
+    }
+    const total = Number(raw?.total ?? rows.length);
+    if (rows.length < LIMIT || page * LIMIT >= total) break;
+  }
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The same pax / ticks, with every flight field cleared (other transport carries no flight). */
+export function stripFlightFields(flights: PaxFlights): PaxFlights {
+  return Object.fromEntries(Object.entries(flights).map(([id, e]) => [id, { ...emptyFlight(), included: e.included }]));
+}
+
 function instanceKey(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -947,4 +1001,29 @@ export function buildAirportItem(
     if (f.flightTime) line.flightTime = f.flightTime;
   }
   return { kind, day };
+}
+
+/**
+ * One new day carrying an "Other transport" service, named "Transport-Other transport · <service>". `airport_arrival`
+ * puts it at the START of the itinerary and `airport_departure` at the END (the server places it by kind). Built exactly
+ * like an airport day — same pax list, same service line, no price — but it is marked `_otherTransport` and carries NO
+ * flight: the pax only say whether they take it, so nothing is ever written onto a pax's arrival / departure flight.
+ */
+export function buildOtherTransportItem(
+  kind: 'airport_arrival' | 'airport_departure',
+  service: AirportService,
+  opts?: {
+    date?: string | null;
+    paxFlights?: PaxFlights | null;
+    paxIds?: string[];
+  },
+): AdditionalItem {
+  const item = buildAirportItem(kind, service, {
+    date: opts?.date ?? null,
+    paxFlights: opts?.paxFlights ? stripFlightFields(opts.paxFlights) : null,
+    paxIds: opts?.paxIds ?? [],
+  });
+  item.day.title = `Transport-${OTHER_TRANSPORT_LABEL} · ${service.name}`;
+  item.day._otherTransport = true;
+  return item;
 }
