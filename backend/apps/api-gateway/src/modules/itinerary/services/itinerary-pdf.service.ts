@@ -1738,7 +1738,8 @@ export class ItineraryPdfService {
     } else {
       summaryBodyHtml =
         `<p>We proudly present to you, "${linkedName(itinerary.title, itineraryLink(itinerary.id))}" — a ${escapeHtml(duration || `${sortedDays.length}-day`)} journey through ${escapeHtml(destinationTour)}, combining Nepal's mountains, culture, and communities into one immersive route.</p>` +
-        `<p>This journey begins in ${escapeHtml(firstDestination)}${midDestinations.length ? ` and travels through ${escapeHtml(midDestinations.join(', '))}` : ''}${lastDestination && lastDestination !== firstDestination ? `, concluding in ${escapeHtml(lastDestination)}` : ', before returning to conclude the trip'}. Along the way, you'll experience the landscapes, hospitality, and living heritage that make this route unforgettable.</p>`;
+        `<p>This journey begins in ${escapeHtml(firstDestination)}${midDestinations.length ? ` and travels through ${escapeHtml(midDestinations.join(', '))}` : ''}${lastDestination && lastDestination !== firstDestination ? `, concluding in ${escapeHtml(lastDestination)}` : ', before returning to conclude the trip'}. Along the way, you'll experience the landscapes, hospitality, and living heritage that make this route unforgettable.</p>` +
+        `<p>Every day has been planned to give you time to settle into each place, meet the people who call it home, and take away far more than the sights alone.</p>`;
     }
 
     return `
@@ -3338,6 +3339,19 @@ export class ItineraryPdfService {
          leaving a trailing margin that spills onto an empty page. */
       margin-bottom: 0;
       padding-bottom: 8px;
+    }
+    /* "Services Excluded" items are always shown as a bulleted list. The explicit list-style (and display: list-item on the
+       items) keeps the bullets in the live preview and the editor, where the app's CSS reset removes list markers, as well
+       as in the downloaded PDF. */
+    h2.chn-excluded-title + ul,
+    h2.chn-excluded-title + ol {
+      list-style: disc outside;
+      padding-left: 20px;
+    }
+    h2.chn-excluded-title + ul > li,
+    h2.chn-excluded-title + ol > li {
+      display: list-item;
+      list-style: inherit;
     }
     h2.chn-quotes-title {
       break-before: page;

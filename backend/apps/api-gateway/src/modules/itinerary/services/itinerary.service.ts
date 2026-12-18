@@ -26,6 +26,7 @@ import { EmailLogService } from '../../mail/services/email-log.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
 import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
+import { pdfSavedVersionsView, withSavedPdfVersion } from '../../shared/pdf-saved-versions';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import { QuotationsService } from '../../crm/services/quotations.service';
@@ -1647,6 +1648,8 @@ export class ItineraryService {
       itinerary,
       images,
       bodyHtml,
+      // Last saved body of each itinerary type — the "Generated Itinerary" dropdown.
+      ...pdfSavedVersionsView(itinerary.pdfSavedVersions),
       // Defaults come from the itinerary itself (title / route / dates) so a
       // brand-new cover already reads like the trip — see buildCoverHtml().
       coverTitle: itinerary.coverTitle ?? buildDefaultCoverTitle(itinerary),
@@ -1670,7 +1673,12 @@ export class ItineraryService {
     if (dto.coverSubtitle !== undefined) itinerary.coverSubtitle = dto.coverSubtitle;
     if (dto.proposalFor !== undefined) itinerary.proposalFor = dto.proposalFor.trim() || null;
     if (dto.proposalValidity !== undefined) itinerary.proposalValidity = dto.proposalValidity.trim() || null;
-    if (dto.pdfBodyHtml !== undefined) itinerary.pdfBodyHtml = dto.pdfBodyHtml;
+    if (dto.pdfBodyHtml !== undefined) {
+      itinerary.pdfBodyHtml = dto.pdfBodyHtml;
+      if (dto.pdfVersionLevel) {
+        itinerary.pdfSavedVersions = withSavedPdfVersion(itinerary.pdfSavedVersions, dto.pdfVersionLevel, dto.pdfBodyHtml);
+      }
+    }
     itinerary.pdfGeneratedAt = new Date();
 
     return this.repo.save(itinerary);

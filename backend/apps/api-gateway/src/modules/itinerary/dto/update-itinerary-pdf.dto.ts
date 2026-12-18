@@ -1,4 +1,4 @@
-import { IsOptional, IsString, Matches } from 'class-validator';
+import { IsIn, IsOptional, IsString, Matches } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateItineraryPdfDto {
@@ -31,4 +31,14 @@ export class UpdateItineraryPdfDto {
   @IsString()
   @IsOptional()
   pdfBodyHtml?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Which itinerary type the pdfBodyHtml being saved is (Descriptive = full, Client = short, Office). When sent ' +
+      'with pdfBodyHtml, the body is also kept as that type\'s last saved version ("Generated Itinerary" dropdown).',
+    enum: ['full', 'short', 'office'],
+  })
+  @IsIn(['full', 'short', 'office'])
+  @IsOptional()
+  pdfVersionLevel?: 'full' | 'short' | 'office';
 }

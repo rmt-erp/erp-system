@@ -52,7 +52,7 @@ function Shell({
 //   • Accommodation  — every status Confirmed
 //   • Transport      — road captain picked for every vehicle, status Confirmed
 //                      (vehicle number is optional for now)
-//   • Flight         — PNR entered, TTL date set, status Confirmed
+//   • Flight         — PNR entered, TTL date set, status Confirmed (Issued counts as Confirmed)
 //   • Guide          — guide picked, status Confirmed
 // Until then the Confirm button is HIDDEN; a small "N items left" note opens the
 // checklist of what's still missing. Only the booking's creator, Super Admin,
@@ -79,8 +79,8 @@ export function ConfirmBookingButton({ booking }: { booking: Booking }) {
   });
 
   const blockers = useMemo(
-    () => (suppliers ? getConfirmBlockers(booking.itinerarySnapshot, suppliers) : []),
-    [booking.itinerarySnapshot, suppliers],
+    () => (suppliers ? getConfirmBlockers(booking.itinerarySnapshot, suppliers, (booking as any).lineStatuses) : []),
+    [booking.itinerarySnapshot, suppliers, (booking as any).lineStatuses],
   );
   const ready = !!suppliers && blockers.length === 0;
 

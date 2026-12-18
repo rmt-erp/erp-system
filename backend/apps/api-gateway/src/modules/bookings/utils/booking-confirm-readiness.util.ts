@@ -4,7 +4,7 @@
 // A booking can be confirmed only when every itinerary line is sorted:
 //   Accommodation → status Confirmed
 //   Transport     → vehicle number AND road captain for EVERY booked vehicle, status Confirmed
-//   Flight        → PNR entered, TTL date set, status Confirmed
+//   Flight        → PNR entered, TTL date set, status Confirmed (or Issued — an Issued flight counts as Confirmed)
 //   Guide         → a guide picked (name differs from the guide service name), status Confirmed (porters are skipped)
 // Lines are paired the same way the itinerary table does: the Nth selection of a type on a day ↔ the Nth
 // supplier-status row of that type and day. No Nest / TypeORM imports, so it is unit-testable.
@@ -38,7 +38,12 @@ function isPorterGuide(g: any): boolean {
 }
 
 /** True when nothing is left to do before the booking can be confirmed. */
-export function isReadyToConfirm(days: any[] | null | undefined, rows: ReadinessRow[]): boolean {
+export function isReadyToConfirm(
+  days: any[] | null | undefined,
+  rows: ReadinessRow[],
+  /** `booking.lineStatuses` — a flight set to Issued is stored as `TICKETING:<day>:<index>` = 'issued'. */
+  lineStatuses?: Record<string, string> | null,
+): boolean {
   const byTypeDay = new Map<string, ReadinessRow[]>();
   for (const r of rows) {
     const key = `${r.supplierType}:${r.dayNumber ?? ''}`;
@@ -72,7 +77,9 @@ export function isReadyToConfirm(days: any[] | null | undefined, rows: Readiness
 
     for (let i = 0; i < arr(day?.airlineSelections).length; i++) {
       const s = byTypeDay.get(`flight:${dn}`)?.[i];
-      if (!s || s.status !== 'confirmed') return false;
+      // An Issued flight counts as Confirmed (a Cancelled one never does).
+      const issued = !!s && s.status !== 'cancelled' && lineStatuses?.[`TICKETING:${dn}:${i}`] === 'issued';
+      if (!s || (s.status !== 'confirmed' && !issued)) return false;
       if (!String(s.confirmationNumber ?? '').trim() || !String(s.ttlDate ?? '').trim()) return false;
     }
 

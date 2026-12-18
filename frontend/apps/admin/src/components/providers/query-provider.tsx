@@ -1,10 +1,18 @@
 "use client";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 
 function makeQueryClient() {
-  return new QueryClient({
+  const client: QueryClient = new QueryClient({
+    // The Transport Planning sheet is built from bookings (itinerary lines, vehicle assignments, line statuses,
+    // amendments, additional bookings, cancellations ...). Any successful change anywhere in the app can alter it, so
+    // mark it stale after every successful mutation — it refetches right away if the sheet is open, otherwise on next open.
+    mutationCache: new MutationCache({
+      onSuccess: () => {
+        void client.invalidateQueries({ queryKey: ["transport-planning"] });
+      },
+    }),
     defaultOptions: {
       queries: {
         // Keep data fresh for 1 minute before marking stale
@@ -21,6 +29,7 @@ function makeQueryClient() {
       },
     },
   });
+  return client;
 }
 
 // Module-level reference is intentionally undefined — prevents the client

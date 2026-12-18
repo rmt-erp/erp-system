@@ -29,6 +29,8 @@ export const bookingPdfEditorApi: PdfEditorApi = {
       proposalValidity: d.proposalValidity,
       proposalDate: d.proposalDate,
       groupSize: d.groupSize,
+      savedVersions: d.savedVersions,
+      currentVersion: d.currentVersion,
     };
   },
 
@@ -40,9 +42,6 @@ export const bookingPdfEditorApi: PdfEditorApi = {
   removeImage: (id, imageId) => bookingApi.removeImage(id, imageId),
   updatePdfContent: (id, payload) => bookingApi.updatePdfContent(id, payload),
   regenerateDefaultBody: (id, level) => bookingApi.regenerateDefaultBody(id, level),
-  aiRephraseBodyStream: (id, bodyHtml, level, tone, onChunk) =>
-    bookingApi.aiRephraseBodyStream(id, bodyHtml, level, tone, onChunk),
-  aiFillDayGaps: (id, request) => bookingApi.aiFillDayGaps(id, request),
   getRouteMapPrompt: (id) => bookingApi.getRouteMapPrompt(id),
   generateRouteMap: (id, prompt) => bookingApi.generateRouteMap(id, prompt),
   downloadPdf: (id, live, filename) => bookingApi.downloadLivePdf(id, live, filename),

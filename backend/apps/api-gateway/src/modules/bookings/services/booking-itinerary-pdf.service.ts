@@ -18,6 +18,7 @@ import { AiRephraseMode, AiTone, DEFAULT_AI_TONE, ItineraryAiService } from '../
 import { toIsoDate } from '../utils/booking-trip-amend.util';
 import { bookingGroupSize, combinePricingMeta, resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { buildOfficeOverviewRows } from '../utils/booking-office-pdf.util';
+import { pdfSavedVersionsView } from '../../shared/pdf-saved-versions';
 
 /** Detail levels the booking PDF page can build. `office` (internal Office Itinerary) exists only here — not on the itinerary PDF page. */
 export type BookingBodyDetailLevel = BodyDetailLevel | 'office';
@@ -196,6 +197,8 @@ export class BookingItineraryPdfService {
       itinerary: { id: booking.id, title: booking.bookingNumber || itinerary.title },
       images,
       bodyHtml,
+      // Last saved body of each itinerary type — the "Generated Itinerary" dropdown.
+      ...pdfSavedVersionsView(booking.pdfSavedVersions),
       coverTitle: booking.coverTitle ?? buildDefaultCoverTitle(itinerary),
       coverSubtitle: booking.coverSubtitle ?? buildDefaultCoverSubtitle(days),
       coverDateLine: buildCoverDateLine(itinerary),
