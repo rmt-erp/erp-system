@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent as ReactChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { itineraryApi, AI_TONE_OPTIONS, DEFAULT_AI_TONE, type AiTone } from '@/lib/api/itineraryApi';
+import { itineraryApi } from '@/lib/api/itineraryApi';
 import { useToast } from '@/hooks/use-toast';
 import {
   ItineraryCoverPreview,
@@ -11,10 +11,9 @@ import {
   type CoverImageTransform,
 } from './ItineraryCoverPreview';
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
-import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X, Eye, EyeOff, Plus } from 'lucide-react';
+import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ClipboardList, ImagePlus, X, Eye, EyeOff } from 'lucide-react';
 import type { AxiosError } from 'axios';
-import type { AiDayFillRequest, ItineraryPdfImage, UpdateItineraryPdfPayload, WysiwygItineraryPdfDocument } from '@/lib/api/itineraryApi';
-import { planDayGapFill } from '@/lib/dayGapFiller';
+import type { ItineraryPdfImage, UpdateItineraryPdfPayload, WysiwygItineraryPdfDocument } from '@/lib/api/itineraryApi';
 import { hasLegacyGalleryFigures, planGalleryPlacement, stripGalleryFigures } from '@/lib/galleryPagePlanner';
 import {
   planOverviewGapImages,
@@ -297,6 +296,7 @@ const SECTION_PHOTO_SLOTS: SectionPhotoSlot[] = [
   // overviewGapPlanner.ts). Until a picture is uploaded it shows the "Click to upload image" placeholder.
   { slot: OV_GAP_SLOT, section: 'Trip Overview', position: 'Bottom photo (when the page is half empty)', selector: 'figure.chn-ov-gap-photo img', defaultSrc: '', width: OV_GAP_FRAME_WIDTH, height: OV_GAP_FRAME_HEIGHT },
 ];
+const PDF_VERSION_NAMES = { full: 'Descriptive Itinerary', short: 'Client Itinerary', office: 'Office Itinerary' } as const;
 const SECTION_PHOTO_COUNT = Math.max(...SECTION_PHOTO_SLOTS.map((d) => d.slot));
 
 // ── "Click to upload image" placeholder for empty section-photo slots ─────
@@ -447,37 +447,16 @@ function setSectionPhotoHiddenInHtml(html: string, slot: number, hide: boolean):
   return doc.body.innerHTML;
 }
 
-/** Longest Trip Highlights title the "Add highlight" box accepts. */
-const HIGHLIGHT_MAX_LENGTH = 200;
-
-/** True when the body has a Trip Highlights list that a new highlight can be added to. */
-function hasTripHighlightsGrid(html: string): boolean {
-  return /<div\b[^>]*\bclass="[^"]*\bchn-highlights-grid\b[^"]*"/i.test(html || '');
-}
-
 /**
- * Adds one more Trip Highlights entry at the END of the highlights list, using exactly the markup the AI-written
- * highlights have (<div class="chn-highlight"><h3 class="chn-highlight-title">…</h3></div>), so it gets the very same
- * bullet, font, colour and spacing in the editor, the live preview and the downloaded PDF. Only that one spot in the
- * HTML is touched. Returns the html unchanged when there is no highlights list or no text.
+ * Trip Highlights: pressing Enter in the text editor starts a new highlight (see RichTextEditor.tsx). A bullet that
+ * was started but never typed into is left out of the live preview, the saved body and the downloaded PDF, so it can
+ * never show up as a lone orange dot. The editor itself keeps it (the caret is usually sitting in it), and the html
+ * is returned untouched when there is no empty highlight.
  */
-function addTripHighlightToHtml(html: string, title: string): string {
-  const clean = title.replace(/\s+/g, ' ').trim();
-  if (!html || !clean) return html;
-  const open = /<div\b[^>]*\bclass="[^"]*\bchn-highlights-grid\b[^"]*"[^>]*>/i.exec(html);
-  if (!open) return html;
-  const safe = clean.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const block = `<div class="chn-highlight"><h3 class="chn-highlight-title">${safe}</h3></div>`;
-  // Walk the <div>…</div> nesting from the grid's opening tag to find the grid's own closing tag.
-  const tagRe = /<(\/?)div\b[^>]*>/gi;
-  tagRe.lastIndex = open.index + open[0].length;
-  let depth = 1;
-  let m: RegExpExecArray | null;
-  while ((m = tagRe.exec(html))) {
-    depth += m[1] ? -1 : 1;
-    if (depth === 0) return html.slice(0, m.index) + block + html.slice(m.index);
-  }
-  return html;
+const EMPTY_TRIP_HIGHLIGHT_RE =
+  /<div\b[^>]*\bclass="(?:[^"]*\s)?chn-highlight(?:\s[^"]*)?"[^>]*>\s*<h3\b[^>]*>(?:\s|&nbsp;|\u00a0|<br\s*\/?>)*<\/h3>\s*<\/div>/gi;
+function dropEmptyTripHighlights(html: string): string {
+  return html && html.includes('chn-highlight') ? html.replace(EMPTY_TRIP_HIGHLIGHT_RE, '') : html;
 }
 
 /** Slots whose frame is currently hidden on purpose (chn-photo-hidden) — for the Images panel's Hide / Show toggle. */
@@ -769,15 +748,6 @@ export interface PdfEditorApi {
   regenerateDefaultBody: (id: string, level: 'full' | 'short' | 'office') => Promise<string>;
   /** Shows the "Office Itinerary" option in Regenerate from Itinerary. Booking PDF page only. */
   supportsOfficeItinerary?: boolean;
-  aiRephraseBodyStream: (
-    id: string,
-    bodyHtml: string,
-    level: 'full' | 'short',
-    tone: AiTone,
-    onChunk?: (delta: string) => void,
-  ) => Promise<string>;
-  /** "Fill page gaps": extra Day by Day text for days with empty space under them. Omit to turn the feature off. */
-  aiFillDayGaps?: (id: string, request: AiDayFillRequest) => Promise<{ dayNumber: number; paragraphs: string[] }[]>;
   /** Trip Summary route map: the prompt behind the current map (shown in "Generate with new prompt"). Omit to turn the feature off. */
   getRouteMapPrompt?: (id: string) => Promise<string>;
   /** Draws a new route map from an edited prompt; resolves with the image src (data URI). Nothing is saved. Omit to turn the feature off. */
@@ -798,8 +768,6 @@ export const itineraryPdfEditorApi: PdfEditorApi = {
   removeImage: (id, imageId) => itineraryApi.removeImage(id, imageId),
   updatePdfContent: (id, payload) => itineraryApi.updatePdfContent(id, payload),
   regenerateDefaultBody: (id, level) => itineraryApi.regenerateDefaultBody(id, level === 'office' ? 'full' : level),
-  aiRephraseBodyStream: (id, bodyHtml, level, tone, onChunk) => itineraryApi.aiRephraseBodyStream(id, bodyHtml, level, tone, onChunk),
-  aiFillDayGaps: (id, request) => itineraryApi.aiFillDayGaps(id, request),
   getRouteMapPrompt: (id) => itineraryApi.getRouteMapPrompt(id),
   generateRouteMap: (id, prompt) => itineraryApi.generateRouteMap(id, prompt),
   downloadPdf: (id, live, filename) => itineraryApi.downloadPdf(id, live, filename),
@@ -905,6 +873,15 @@ export function ItineraryPdfEditor({
   // always holds the latest body; if the office types while the planner is
   // running, the plan is re-run on the newer text instead of overwriting it.
   const bodyHtmlRef = useRef('');
+  // "Generated Itinerary" dropdown: the last SAVED body of each itinerary type, and which type the body now in the editor is.
+  // Both come from the loaded document, then follow Save (saved bodies) and Regenerate / Generated Itinerary (current type).
+  type PdfVersionLevel = 'full' | 'short' | 'office';
+  const [savedVersions, setSavedVersions] = useState<{ full?: string; short?: string; office?: string }>({});
+  const [currentLevel, setCurrentLevel] = useState<PdfVersionLevel | null>(null);
+  useEffect(() => {
+    setSavedVersions(data?.savedVersions ?? {});
+    setCurrentLevel(data?.currentVersion ?? null);
+  }, [data?.itinerary.id]); // eslint-disable-line react-hooks/exhaustive-deps
   bodyHtmlRef.current = bodyHtml;
   const placeRunRef = useRef(0);
   const [placingGallery, setPlacingGallery] = useState(false);
@@ -927,56 +904,9 @@ export function ItineraryPdfEditor({
     }
   };
 
-  // Day by Day gap fill (dayGapFiller): when a day leaves empty space at the foot of its page (the next day did not
-  // fit and moved on), the AI continues that day's text to fill it. Needs a pagination pass and an AI call, so it is
-  // async and runs after the body has been set (Regenerate / Generate with AI) or from the "Fill page gaps" button.
-  // If the text changed in the meantime the result is dropped rather than overwriting what was typed.
-  const [fillingDayGaps, setFillingDayGaps] = useState(false);
-  const applyDayGapFill = async (opts: { manual?: boolean } = {}) => {
-    const fill = api.aiFillDayGaps;
-    if (!fill || readOnly) return;
-    const base = bodyHtmlRef.current;
-    if (!base.includes('chn-dd')) {
-      if (opts.manual) toast({ title: 'No Day by Day section to fill' });
-      return;
-    }
-    setFillingDayGaps(true);
-    let requestFailed = false;
-    try {
-      const result = await planDayGapFill(base, async (days) => {
-        try {
-          return await fill(itineraryId, { title: data?.itinerary.title ?? '', days });
-        } catch (err) {
-          requestFailed = true;
-          throw err;
-        }
-      });
-      if (bodyHtmlRef.current !== base) {
-        if (opts.manual) toast({ title: 'Page gaps not filled', description: 'The text changed while filling — try again.', variant: 'destructive' });
-        return;
-      }
-      if (result.html !== base) {
-        setBodyHtml(result.html);
-        bodyHtmlRef.current = result.html;
-        setDirty(true);
-      }
-      if (opts.manual) {
-        if (requestFailed) toast({ title: 'Could not write the extra text', description: 'The AI request failed.', variant: 'destructive' });
-        else if (result.filled.length) toast({ title: `Filled ${result.filled.length} page gap${result.filled.length === 1 ? '' : 's'} (Day ${result.filled.join(', ')})` });
-        else if (result.gaps) toast({ title: 'No extra text could be added', description: 'The AI returned nothing usable for the empty space.' });
-        else toast({ title: 'No page gaps to fill' });
-      }
-    } catch {
-      /* the body simply stays as it is */
-    } finally {
-      setFillingDayGaps(false);
-    }
-  };
-
   /** Everything that tidies the empty space of a freshly built body: the Trip Overview photo frame, then the Day by Day gaps. */
   const applyPageGaps = async (html: string) => {
     await applyOverviewGap(html);
-    await applyDayGapFill();
   };
 
   const replanGallery = async (images: ItineraryPdfImage[], count: number, baseOverride?: string) => {
@@ -1033,10 +963,6 @@ export function ItineraryPdfEditor({
       if (run === placeRunRef.current) setPlacingGallery(false);
     }
   };
-  // Tone applied by "Generate with AI" — the office picks this from the
-  // dropdown before firing Descriptive Itinerary / Client Itinerary; sent through on
-  // every aiRephraseBody call so the model replies using that tone only.
-  const [aiTone, setAiTone] = useState<AiTone>(DEFAULT_AI_TONE);
   // Which body variant "Regenerate from Itinerary" assembles is chosen per
   // click from that button's dropdown (Descriptive Itinerary / Client Itinerary — see the
   // action bar below) rather than a separate persistent selector, since
@@ -1330,25 +1256,6 @@ export function ItineraryPdfEditor({
     setDirty(true);
   };
 
-  /** "Add highlight" — text typed in the dialog (null = dialog closed). */
-  const [highlightDraft, setHighlightDraft] = useState<string | null>(null);
-  const canAddHighlight = useMemo(() => hasTripHighlightsGrid(bodyHtml), [bodyHtml]);
-
-  const handleAddHighlight = () => {
-    const text = (highlightDraft ?? '').replace(/\s+/g, ' ').trim();
-    if (!text) return;
-    const next = addTripHighlightToHtml(bodyHtmlRef.current, text);
-    if (next === bodyHtmlRef.current) {
-      toast({ title: 'Could not add the highlight', description: 'There is no Trip Highlights list in this document.', variant: 'destructive' });
-      return;
-    }
-    setBodyHtml(next);
-    bodyHtmlRef.current = next;
-    setDirty(true);
-    setHighlightDraft(null);
-    toast({ title: 'Highlight added' });
-  };
-
   /** Per-slot "remove" on a filled section tile — deletes the upload; the frame is hidden and the text reflows. */
   const handleRemoveSectionSlot = (image: ItineraryPdfImage) => {
     const remaining = sectionImages.filter((img) => img.id !== image.id);
@@ -1382,9 +1289,19 @@ export function ItineraryPdfEditor({
   };
 
   const saveMutation = useMutation({
-    mutationFn: () =>
-      api.updatePdfContent(itineraryId, { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: bodyHtml }),
-    onSuccess: () => {
+    mutationFn: async () => {
+      // Captured now so the "Generated Itinerary" entry is exactly what was sent, even if the text changes while saving.
+      const level = currentLevel;
+      const html = dropEmptyTripHighlights(bodyHtml);
+      await api.updatePdfContent(itineraryId, {
+        coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: html,
+        ...(level ? { pdfVersionLevel: level } : {}),
+      });
+      return { level, html };
+    },
+    onSuccess: ({ level, html }) => {
+      // The body just saved becomes that itinerary type's "Generated Itinerary".
+      if (level) setSavedVersions((prev) => ({ ...prev, [level]: html }));
       setDirty(false);
       toast({ title: 'PDF saved' });
       queryClient.invalidateQueries({ queryKey: api.savedQueryKey(itineraryId) });
@@ -1399,6 +1316,7 @@ export function ItineraryPdfEditor({
       const nextHtml = applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount);
       setBodyHtml(nextHtml);
       bodyHtmlRef.current = nextHtml;
+      setCurrentLevel(level);
       setDirty(true);
       void applyPageGaps(nextHtml);
       const versionName = level === 'short' ? 'Client Itinerary' : level === 'office' ? 'Office Itinerary' : 'Descriptive Itinerary';
@@ -1407,63 +1325,24 @@ export function ItineraryPdfEditor({
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
   });
 
-  // "Generate with AI" — rephrases everything in the current body EXCEPT
-  // the ITINERARY and ACCOMMODATION sections via the office's own ChatGPT
-  // key (Settings → AI Integration). Triggered straight from the dropdown
-  // below — clicking "Descriptive Itinerary" or "Client Itinerary" fires this immediately
-  // with that level, no separate selector + button click. Operates on
-  // whatever's currently in the editor (bodyHtml), same as a manual edit —
-  // nothing is auto-saved, the office still clicks "Save" to persist it.
-  //
-  // Streamed via SSE (aiRephraseBodyStream) rather than one blocking
-  // request: a rephrase routinely takes 20-30s, and with a plain request
-  // the person just watched a spinner the whole time with zero feedback
-  // that anything was actually happening. aiStreamText accumulates the raw
-  // token stream as it arrives purely so the action bar can show a live
-  // "AI is writing…" readout — it's NOT valid partial HTML (a chunk can
-  // land mid-tag) and is never written into bodyHtml/the CKEditor document.
-  // The editor is only ever updated once, in onSuccess, with the final
-  // fully-reassembled HTML the stream resolves with — identical to what the
-  // old non-streaming call used to return in one shot.
-  const [aiStreamText, setAiStreamText] = useState('');
-  // Auto-scrolls the "AI is writing…" readout below to its own bottom as
-  // aiStreamText grows, so the office can watch it write without having to
-  // manually scroll the little box themselves. Only that box scrolls —
-  // nothing else on the page is touched.
-  const aiStreamRef = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    const el = aiStreamRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [aiStreamText]);
-
-  const aiRephraseMutation = useMutation({
-    mutationFn: (level: 'full' | 'short') => {
-      setAiStreamText('');
-      return api.aiRephraseBodyStream(itineraryId, bodyHtml, level, aiTone, (delta) => {
-        setAiStreamText((prev) => prev + delta);
-      });
-    },
-    onSuccess: (rawHtml, level) => {
-      const html = markServicesExcludedTitle(rawHtml);
-      const nextHtml = applySectionPhotosToHtml(level === 'full' ? withDefaultWeatherImage(html) : html, sectionImages, sectionCount);
-      setBodyHtml(nextHtml);
-      bodyHtmlRef.current = nextHtml;
-      setDirty(true);
-      void applyPageGaps(nextHtml);
-      setAiStreamText('');
-      const toneLabel = AI_TONE_OPTIONS.find((t) => t.value === aiTone)?.label ?? aiTone;
-      toast({ title: `Content rewritten with AI (${level === 'short' ? 'Client Itinerary' : 'Descriptive Itinerary'} · ${toneLabel})` });
-    },
-    onError: (err) => {
-      setAiStreamText('');
-      const message =
-        (err as AxiosError<{ message?: string }>)?.response?.data?.message ||
-        (err instanceof Error ? err.message : undefined) ||
-        'AI generation failed';
-      toast({ title: 'Generate with AI failed', description: message, variant: 'destructive' });
-    },
-  });
+  // "Generated Itinerary": puts the last saved body of one itinerary type back in the editor. Goes through the same clean-up
+  // as a body loaded on open. Like Regenerate it only changes the editor (Save persists it, and it is not saved by clicking).
+  const loadSavedVersion = (level: PdfVersionLevel) => {
+    const saved = savedVersions[level];
+    if (!saved) return;
+    lastRoutePromptRef.current = null;
+    const nextHtml = applySectionPhotosToHtml(
+      upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(stripRemovedSectionPhotos(stripWeatherInformationSection(markServicesExcludedTitle(saved)))))),
+      data?.images ?? [],
+      SECTION_PHOTO_COUNT,
+    );
+    setBodyHtml(nextHtml);
+    bodyHtmlRef.current = nextHtml;
+    setCurrentLevel(level);
+    setDirty(true);
+    void applyPageGaps(nextHtml);
+    toast({ title: `Showing the last saved ${PDF_VERSION_NAMES[level]}` });
+  };
 
   const downloadMutation = useMutation({
     // Send the *current* React state — not whatever's persisted — so the
@@ -1473,7 +1352,7 @@ export function ItineraryPdfEditor({
     mutationFn: () =>
       api.downloadPdf(
         itineraryId,
-        { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: bodyHtml },
+        { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: dropEmptyTripHighlights(bodyHtml) },
         `${data?.itinerary.title ?? itineraryId}-itinerary.pdf`,
       ),
     onError: () => toast({ title: 'Download failed', variant: 'destructive' }),
@@ -1667,90 +1546,40 @@ export function ItineraryPdfEditor({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {!readOnly && (<>
-          <div className="h-4 w-px bg-slate-200 shrink-0" />
-          <Select value={aiTone} onValueChange={(value) => setAiTone(value as AiTone)}>
-            <SelectTrigger
-              size="sm"
-              className="h-[34px] text-xs border-violet-200 bg-violet-50/60 text-violet-700 hover:bg-violet-100 focus:ring-violet-300"
-              title="Tone the AI should reply in for Generate with AI"
-            >
-              <SelectValue placeholder="Tone" />
-            </SelectTrigger>
-            <SelectContent align="end" className="max-h-72">
-              {AI_TONE_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value} className="cursor-pointer">
-                  <div className="flex flex-col">
-                    <span className="text-xs font-medium">{option.label}</span>
-                    <span className="text-[11px] text-slate-400">{option.description}</span>
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {/* Generated Itinerary: the last saved version of each itinerary type. */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
-                disabled={aiRephraseMutation.isPending}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-violet-200 bg-violet-50 text-xs font-medium text-violet-700 hover:bg-violet-100 transition-colors disabled:opacity-50"
-                title="Rephrase everything except the Itinerary and Accommodation sections using ChatGPT, in the selected tone"
+                disabled={regenerateMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
+                title="Open the last saved version of a generated itinerary"
               >
-                {aiRephraseMutation.isPending
-                  ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  : <Sparkles className="w-3.5 h-3.5" />}
-                Generate with AI
+                <FileText className="w-3.5 h-3.5" />
+                Generated Itinerary
                 <ChevronDown className="w-3 h-3 opacity-60" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem
-                onClick={() => aiRephraseMutation.mutate('full')}
-                disabled={aiRephraseMutation.isPending}
-                className="cursor-pointer gap-2"
-              >
-                <FileText className="w-3.5 h-3.5 text-violet-500" />
-                <div className="flex flex-col">
-                  <span className="text-xs font-medium">Descriptive Itinerary</span>
-                  <span className="text-[11px] text-slate-400">Rephrase, keep the same length</span>
-                </div>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => aiRephraseMutation.mutate('short')}
-                disabled={aiRephraseMutation.isPending}
-                className="cursor-pointer gap-2"
-              >
-                <FileStack className="w-3.5 h-3.5 text-violet-500" />
-                <div className="flex flex-col">
-                  <span className="text-xs font-medium">Client Itinerary</span>
-                  <span className="text-[11px] text-slate-400">Rephrase and condense</span>
-                </div>
-              </DropdownMenuItem>
+              {(['full', 'short', ...(api.supportsOfficeItinerary ? ['office'] : [])] as PdfVersionLevel[])
+                .filter((level) => !!savedVersions[level])
+                .map((level) => (
+                  <DropdownMenuItem
+                    key={level}
+                    onClick={() => loadSavedVersion(level)}
+                    className="cursor-pointer gap-2"
+                  >
+                    {level === 'full' ? <FileText className="w-3.5 h-3.5 text-slate-500" /> : level === 'short' ? <FileStack className="w-3.5 h-3.5 text-slate-500" /> : <ClipboardList className="w-3.5 h-3.5 text-slate-500" />}
+                    <div className="flex flex-col">
+                      <span className="text-xs font-medium">{PDF_VERSION_NAMES[level]}</span>
+                      <span className="text-[11px] text-slate-400">Last saved version</span>
+                    </div>
+                  </DropdownMenuItem>
+                ))}
+              {!savedVersions.full && !savedVersions.short && !(api.supportsOfficeItinerary && savedVersions.office) && (
+                <div className="px-3 py-2 text-[11px] text-slate-400">Nothing saved yet — regenerate an itinerary and click Save.</div>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {api.aiFillDayGaps && (
-            <button
-              type="button"
-              onClick={() => void applyDayGapFill({ manual: true })}
-              disabled={fillingDayGaps || aiRephraseMutation.isPending || regenerateMutation.isPending}
-              title="Where a day leaves empty space at the foot of its page, the AI adds text under it to fill it"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-violet-200 text-xs font-medium text-violet-700 hover:bg-violet-50 transition-colors disabled:opacity-50"
-            >
-              {fillingDayGaps ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              Fill page gaps
-            </button>
-          )}
-          {canAddHighlight && (
-            <button
-              type="button"
-              onClick={() => setHighlightDraft('')}
-              title="Add one more point to the Trip Highlights list"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add highlight
-            </button>
-          )}
-          </>)}
           <button
             type="button"
             onClick={() => downloadMutation.mutate()}
@@ -1775,22 +1604,6 @@ export function ItineraryPdfEditor({
         </div>
       </div>
 
-      {/* Live "AI is writing…" readout — only shown while a streamed
-         Generate with AI call is in flight. Shows the raw token stream as
-         it arrives purely for visible progress; the editor itself is only
-         updated once, with the final parsed HTML, in onSuccess above. */}
-      {aiRephraseMutation.isPending && (
-        <div className="rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 space-y-1.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-violet-700">
-            <Sparkles className="w-3.5 h-3.5" />
-            AI is writing…
-          </div>
-          <p ref={aiStreamRef} className="text-[11px] leading-relaxed text-violet-900/70 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono">
-            {aiStreamText || 'Connecting…'}
-          </p>
-        </div>
-      )}
-
       {/* Images — cover photo + the office-picked count of extra gallery
          images, placed on image-less pages (see the "Gallery images"
          doc comment above for the placement rules). */}
@@ -1798,11 +1611,6 @@ export function ItineraryPdfEditor({
       {placingGallery && (
         <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Placing extra images…
-        </div>
-      )}
-      {fillingDayGaps && (
-        <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Filling empty space in the day-by-day pages…
         </div>
       )}
       <GalleryImagesPanel
@@ -1926,54 +1734,6 @@ export function ItineraryPdfEditor({
         );
       })()}
 
-      {/* Trip Highlights — "Add highlight" dialog: the text is added to the end of the list in the same style as the others. */}
-      {highlightDraft !== null && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setHighlightDraft(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Add a Trip Highlight"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl p-5" onClick={(e) => e.stopPropagation()}>
-            <p className="text-sm font-semibold text-slate-800">Add a Trip Highlight</p>
-            <p className="text-xs text-slate-500 mt-0.5">
-              It is added at the end of the Trip Highlights list, in the same style as the others.
-            </p>
-            <input
-              type="text"
-              autoFocus
-              value={highlightDraft}
-              onChange={(e) => setHighlightDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); handleAddHighlight(); }
-                else if (e.key === 'Escape') setHighlightDraft(null);
-              }}
-              maxLength={HIGHLIGHT_MAX_LENGTH}
-              placeholder="e.g. Sunrise over the Annapurna range from Poon Hill"
-              className="mt-3 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#f7941c]/40"
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setHighlightDraft(null)}
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleAddHighlight}
-                disabled={!highlightDraft.trim()}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#f7941c] px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-              >
-                <Plus className="w-4 h-4" /> Add
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Trip Summary route map — "Generate with new prompt" dialog: the existing prompt, editable, then Generate. */}
       {routePrompt && (
         <div
@@ -2070,7 +1830,7 @@ export function ItineraryPdfEditor({
           </div>
           <div ref={previewScrollRef} data-img-zone onClickCapture={handleImageZoneClick} className="flex-1 min-h-0 overflow-auto">
             <PagedPdfPreview
-              html={bodyHtml}
+              html={dropEmptyTripHighlights(bodyHtml)}
               onRepaginatingChange={handlePreviewRepaginatingChange}
               headerLogos={{ left: leftLogo?.imageUrl ?? null, right: rightLogo?.imageUrl ?? null }}
               coverPage={
@@ -2224,7 +1984,7 @@ function GalleryImagesPanel({
           />
 
           {/* Every built-in section photo, always listed. */}
-          {SECTION_PHOTO_SLOTS.map((def) => (
+          {SECTION_PHOTO_SLOTS.filter((def) => def.slot !== ROUTE_MAP_SLOT).map((def) => (
             <GallerySlotTile
               key={`section-${def.slot}`}
               slotIndex={def.slot}

@@ -247,7 +247,12 @@ export default function TransportPlanningPage() {
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["transport-planning"],
     queryFn: transportPlanningApi.list,
-    staleTime: 30_000,
+    // The sheet mirrors the bookings, so never serve a cached copy: refetch every time the page opens or the tab is
+    // focused again, and keep it ticking while it is open. (Changes made in the app also invalidate it — see QueryProvider.)
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
   });
 
   const [search, setSearch] = useState("");

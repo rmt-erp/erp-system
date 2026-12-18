@@ -1249,6 +1249,19 @@ h2.chn-excluded-title + ol {
   margin-bottom: 0;
   padding-bottom: 8px;
 }
+/* "Services Excluded" items are always shown as a bulleted list. The explicit list-style (and display: list-item on the
+   items) keeps the bullets in the live preview and the editor, where the app's CSS reset removes list markers, as well
+   as in the downloaded PDF. */
+h2.chn-excluded-title + ul,
+h2.chn-excluded-title + ol {
+  list-style: disc outside;
+  padding-left: 20px;
+}
+h2.chn-excluded-title + ul > li,
+h2.chn-excluded-title + ol > li {
+  display: list-item;
+  list-style: inherit;
+}
 h2.chn-quotes-title {
   break-before: page;
   page-break-before: always;

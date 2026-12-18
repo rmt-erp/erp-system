@@ -487,6 +487,80 @@ interface AutocompleteState {
   contextAtRequest: string;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// TRIP HIGHLIGHTS — "Enter" starts a new highlight
+//
+// A Trip Highlights entry is <div class="chn-highlight"><h3 class="chn-highlight-title">…</h3></div>; the
+// orange bullet is drawn by the *div* (see pdf-body-print.css), not by the h3. CKEditor's normal Enter would only
+// start another <h3>/<p> INSIDE the same div — no new bullet, wrong style. So, when the caret is in a highlight
+// title, Enter instead starts a whole new highlight (a clone of the same div + h3, so it gets exactly the same
+// bullet, font, colour and spacing in the editor, the live preview and the PDF):
+//   • caret at the end of the title   → a new empty highlight right after it, caret in it
+//   • caret in the middle of a title  → the title is split in two highlights (formatting such as bold is kept)
+//   • caret at the start of a title   → an empty highlight is added above, the caret stays with the text
+//   • Enter on an EMPTY highlight     → nothing (no stacking of empty bullets); Backspace removes an empty one
+// Anything that is not a caret/selection inside one highlight title falls through to CKEditor's normal Enter.
+// Returns true when it handled the keypress.
+// ─────────────────────────────────────────────────────────────────────────────
+function splitTripHighlightAtCaret(editor: any): boolean {
+  const model = editor.model;
+  const mapper = editor.editing.mapper;
+  const selection = model.document.selection;
+  const first = selection.getFirstPosition();
+  const last = selection.getLastPosition();
+  if (!first || !last) return false;
+
+  // The highlight (div + title) that a model position sits in, found through the editing view so it does not depend
+  // on how General HTML Support names its model elements. null = not inside a highlight title.
+  const findHighlight = (modelPos: any): { title: any; box: any } | null => {
+    const viewPos = mapper.toViewPosition(modelPos);
+    const chain: any[] = viewPos.parent.getAncestors({ includeSelf: true });
+    const viewTitle = chain.find((n) => n.is('element', 'h3') && n.hasClass('chn-highlight-title'));
+    const viewBox = chain.find((n) => n.is('element', 'div') && n.hasClass('chn-highlight'));
+    if (!viewTitle || !viewBox) return null;
+    const title = mapper.toModelElement(viewTitle);
+    const box = mapper.toModelElement(viewBox);
+    if (!title || !box || title.parent !== box || !box.parent) return null;
+    return { title, box };
+  };
+
+  const hit = findHighlight(first);
+  if (!hit) return false;
+  // A selection that runs outside this one title keeps CKEditor's normal Enter.
+  if (!selection.isCollapsed && last.parent !== first.parent) return false;
+  const { title, box } = hit;
+
+  // Enter over selected text replaces it, like everywhere else.
+  if (!selection.isCollapsed) model.deleteContent(selection);
+
+  const caret = model.document.selection.getFirstPosition();
+  if (!caret || caret.parent !== title) return false;
+  if (title.isEmpty) return true; // empty highlight: swallow the Enter
+
+  model.change((writer: any) => {
+    const makeEmptyHighlight = () => {
+      const newBox = writer.createElement(box.name, box.getAttributes());
+      const newTitle = writer.createElement(title.name, title.getAttributes());
+      writer.append(newTitle, newBox);
+      return { newBox, newTitle };
+    };
+    if (caret.isAtEnd) {
+      const { newBox, newTitle } = makeEmptyHighlight();
+      writer.insert(newBox, box, 'after');
+      writer.setSelection(newTitle, 'in');
+    } else if (caret.isAtStart) {
+      const { newBox } = makeEmptyHighlight();
+      writer.insert(newBox, box, 'before');
+    } else {
+      writer.split(caret, box.parent);
+      const newBox = box.nextSibling;
+      const newTitle = newBox && newBox.is('element') ? newBox.getChild(0) : null;
+      if (newTitle && newTitle.is('element')) writer.setSelection(newTitle, 0);
+    }
+  });
+  return true;
+}
+
 export function RichTextEditor({
   value,
   onChange,
@@ -1202,6 +1276,25 @@ export function RichTextEditor({
           if (onUploadImage && !disableImageInsert) {
             (editor.plugins.get('FileRepository') as any).createUploadAdapter = (loader: any) =>
               new BookingImageUploadAdapter(loader, onUploadImage);
+          }
+
+          // Trip Highlights: Enter in a highlight starts a new highlight (same bullet + style) — see
+          // splitTripHighlightAtCaret. Hooked onto the Enter command itself (high priority, stops the default only when
+          // it handled the key), so every other Enter in every document behaves exactly as before.
+          const enterCommand = editor.commands.get('enter');
+          if (enterCommand) {
+            enterCommand.on(
+              'execute',
+              (evt: any) => {
+                if (editor.isReadOnly) return;
+                try {
+                  if (splitTripHighlightAtCaret(editor)) evt.stop();
+                } catch (err) {
+                  console.error('[RichTextEditor] Trip Highlights Enter handler failed — using the default Enter.', err);
+                }
+              },
+              { priority: 'high' },
+            );
           }
 
           // Register the (cosmetic-only) grammar-highlight converter once.

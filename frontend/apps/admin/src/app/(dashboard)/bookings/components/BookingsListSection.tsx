@@ -163,7 +163,7 @@ function PendingCell({ booking, suppliers, loading }: { booking: Booking; suppli
   if (!confirmable) return <span className="text-slate-300 text-xs">—</span>;
   if (loading || !suppliers) return <span className="text-slate-300 text-xs">…</span>;
 
-  const blockers = getConfirmBlockers(booking.itinerarySnapshot, suppliers);
+  const blockers = getConfirmBlockers(booking.itinerarySnapshot, suppliers, (booking as any).lineStatuses);
   if (blockers.length === 0) {
     return (
       <Link

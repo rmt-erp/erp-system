@@ -26,6 +26,7 @@ import { EmailLogService } from '../../mail/services/email-log.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
 import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
+import { pdfSavedVersionsView, withSavedPdfVersion } from '../../shared/pdf-saved-versions';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import { QuotationsService } from '../../crm/services/quotations.service';
@@ -1647,6 +1648,8 @@ export class ItineraryService {
       itinerary,
       images,
       bodyHtml,
+      // Last saved body of each itinerary type — the "Generated Itinerary" dropdown.
+      ...pdfSavedVersionsView(itinerary.pdfSavedVersions),
       // Defaults come from the itinerary itself (title / route / dates) so a
       // brand-new cover already reads like the trip — see buildCoverHtml().
       coverTitle: itinerary.coverTitle ?? buildDefaultCoverTitle(itinerary),
@@ -1663,14 +1666,20 @@ export class ItineraryService {
   }
 
   async updatePdfContent(id: string, dto: UpdateItineraryPdfDto, currentUser?: RequestUser): Promise<Itinerary> {
+    // Deliberately NOT guarded by assertNotLocked(): the PDF (cover text, body, saved versions) stays editable on a
+    // verified & locked itinerary. The lock still protects the plan itself (update / savePlan / deleteDay / remove).
     const itinerary = await this.findOne(id, currentUser);
-    await this.assertNotLocked(itinerary, currentUser);
 
     if (dto.coverTitle !== undefined) itinerary.coverTitle = dto.coverTitle;
     if (dto.coverSubtitle !== undefined) itinerary.coverSubtitle = dto.coverSubtitle;
     if (dto.proposalFor !== undefined) itinerary.proposalFor = dto.proposalFor.trim() || null;
     if (dto.proposalValidity !== undefined) itinerary.proposalValidity = dto.proposalValidity.trim() || null;
-    if (dto.pdfBodyHtml !== undefined) itinerary.pdfBodyHtml = dto.pdfBodyHtml;
+    if (dto.pdfBodyHtml !== undefined) {
+      itinerary.pdfBodyHtml = dto.pdfBodyHtml;
+      if (dto.pdfVersionLevel) {
+        itinerary.pdfSavedVersions = withSavedPdfVersion(itinerary.pdfSavedVersions, dto.pdfVersionLevel, dto.pdfBodyHtml);
+      }
+    }
     itinerary.pdfGeneratedAt = new Date();
 
     return this.repo.save(itinerary);
@@ -1788,8 +1797,8 @@ export class ItineraryService {
     // for real per-day photos (dayNumber > 0), which don't use it.
     slotIndex?: number,
   ): Promise<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }> {
-    const itinerary = await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
-    await this.assertNotLocked(itinerary, currentUser);
+    // PDF images stay editable on a locked itinerary (see updatePdfContent) — no assertNotLocked() here.
+    await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
 
     // Cover image (dayNumber === null) — same system-managed SLOT semantics
     // as a per-day photo above: there is exactly one cover photo per
@@ -1865,8 +1874,8 @@ export class ItineraryService {
   }
 
   async removeImage(itineraryId: string, imageId: string, currentUser?: RequestUser): Promise<ItineraryPdfImage[]> {
-    const itinerary = await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
-    await this.assertNotLocked(itinerary, currentUser);
+    // PDF images stay editable on a locked itinerary (see updatePdfContent) — no assertNotLocked() here.
+    await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
     const image = await this.pdfImageRepo.findOne({ where: { id: imageId, itineraryId } });
     if (!image) throw new NotFoundException('Image not found on this itinerary');
     await this.pdfImageRepo.remove(image);

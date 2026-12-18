@@ -530,7 +530,7 @@ export class BookingSupplierStatusService {
     // Only an additional booking that took the booking back from Confirmed counts. One made on a booking that was never
     // confirmed (draft / tentative) must not get it confirmed behind Sales' back; older versions have no flag = counted.
     if (!additional.some((r) => (r.changes as any)?.additionalFromConfirmed !== false)) return false;
-    return isReadyToConfirm(booking.itinerarySnapshot as any[], await this.list(bookingId));
+    return isReadyToConfirm(booking.itinerarySnapshot as any[], await this.list(bookingId), booking.lineStatuses);
   }
 
   async remove(bookingId: string, id: string): Promise<{ success: true }> {
