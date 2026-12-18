@@ -226,7 +226,7 @@ export class ItineraryAiService {
   // ── Trip Summary generation ───────────────────────────────────────────────
 
   /**
-   * Writes the "Trip Summary" paragraphs for the itinerary PDF from the days
+   * Writes the "Trip Summary" (three paragraphs) for the itinerary PDF from the days
    * on the plan page (day titles + their activity titles), via the office's
    * own ChatGPT key. Returns plain text — paragraphs separated by a blank
    * line, no HTML — or `null` when no key is configured or the call fails or
@@ -253,11 +253,11 @@ export class ItineraryAiService {
 
     const systemPrompt = [
       'You are a professional travel copywriter for a community-based tourism company in Nepal.',
-      'Write a "Trip Summary" for a client-facing trip document, as exactly two paragraphs (about 140-180 words in total).',
-      'Summarise the journey day by day as a flowing story: where it starts, the places it moves through in order, and the experiences along the way.',
+      'Write a "Trip Summary" for a client-facing trip document, as exactly three paragraphs (about 230-270 words in total, roughly 70-90 words each).',
+      'Summarise the journey day by day as a flowing story. Paragraph 1: where the journey starts and its first stretch. Paragraph 2: the places it moves through in order and the experiences along the way. Paragraph 3: how the journey builds towards its close, where it ends, and what travellers take home from it.',
       'Use ONLY the places and activities listed in the input. Never invent hotels, prices, dates, distances, or activities.',
       'Warm, polished, professional tone. Plain text only — no HTML, no markdown, no bullet points, no headings.',
-      'Separate the two paragraphs with one blank line. Return only the paragraphs.',
+      'Separate the three paragraphs with one blank line. Return only the paragraphs.',
       // Fresh wording on every generation: a random style angle is added each call.
       `Style for this version: ${pickRandom(ItineraryAiService.SUMMARY_STYLE_ANGLES)}. Do not reuse stock opening phrases such as "Embark on" or "Join us".`,
     ].join(' ');

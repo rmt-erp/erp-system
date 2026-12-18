@@ -1,5 +1,6 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, DeleteDateColumn } from 'typeorm';
 import type { BlockStage } from '../utils/block-workflow.util';
+import type { PdfSavedVersionsColumn } from '../../shared/pdf-saved-versions';
 
 export enum BookingStatus {
     DRAFT = 'draft',                 // created from itinerary, PDF not yet sent
@@ -446,6 +447,10 @@ export class Booking {
      */
     @Column({ name: 'pdf_body_html', type: 'text', nullable: true })
     pdfBodyHtml: string | null;
+
+    /** Last saved body of each itinerary type — see shared/pdf-saved-versions.ts. */
+    @Column({ name: 'pdf_saved_versions', type: 'jsonb', nullable: true })
+    pdfSavedVersions: PdfSavedVersionsColumn | null;
 
 
     /** Last rendered HTML for the PDF (cached so preview === what gets emailed). */

@@ -452,6 +452,8 @@ export interface UpdateItineraryPdfPayload {
   /** YYYY-MM-DD, or '' to clear */
   proposalValidity?: string;
   pdfBodyHtml?: string;
+  /** Which itinerary type `pdfBodyHtml` is (Descriptive = full, Client = short, Office) — kept as that type's last saved version. */
+  pdfVersionLevel?: 'full' | 'short' | 'office';
 }
 
 export interface WysiwygItineraryPdfDocument {
@@ -470,6 +472,10 @@ export interface WysiwygItineraryPdfDocument {
   proposalDate: string;
   /** Read-only: the itinerary's group size. */
   groupSize: number | null;
+  /** Last saved body of each itinerary type — the "Generated Itinerary" dropdown. */
+  savedVersions?: { full?: string; short?: string; office?: string };
+  /** The itinerary type the current saved body was saved as, if known. */
+  currentVersion?: 'full' | 'short' | 'office' | null;
 }
 
 export interface CreateItineraryPayload {

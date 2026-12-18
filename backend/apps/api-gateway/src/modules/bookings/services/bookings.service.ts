@@ -41,6 +41,7 @@ import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
 import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
+import { withSavedPdfVersion } from '../../shared/pdf-saved-versions';
 import { QuotationsService } from '../../crm/services/quotations.service';
 import { CommunicationsService } from '../../crm/services/communications.service';
 import { AutoPostingService } from '../../finance/services/auto-posting.service';
@@ -1823,7 +1824,12 @@ export class BookingsService {
     if (dto.coverSubtitle !== undefined) booking.coverSubtitle = dto.coverSubtitle;
     if (dto.proposalFor !== undefined) booking.proposalFor = dto.proposalFor.trim() || null;
     if (dto.proposalValidity !== undefined) booking.proposalValidity = dto.proposalValidity.trim() || null;
-    if (dto.pdfBodyHtml !== undefined) booking.pdfBodyHtml = dto.pdfBodyHtml;
+    if (dto.pdfBodyHtml !== undefined) {
+      booking.pdfBodyHtml = dto.pdfBodyHtml;
+      if (dto.pdfVersionLevel) {
+        booking.pdfSavedVersions = withSavedPdfVersion(booking.pdfSavedVersions, dto.pdfVersionLevel, dto.pdfBodyHtml);
+      }
+    }
 
     const saved = await this.bookingRepository.save(booking);
     return this.refreshLegacyPdfHtml(id, currentUser, saved);

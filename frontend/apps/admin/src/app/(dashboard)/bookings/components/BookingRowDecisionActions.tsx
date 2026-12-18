@@ -73,8 +73,8 @@ function StandardBookingActions({
   const open = booking.status === 'draft' || booking.status === 'tentative';
 
   const blockers = useMemo(
-    () => (suppliers ? getConfirmBlockers(booking.itinerarySnapshot, suppliers) : []),
-    [booking.itinerarySnapshot, suppliers],
+    () => (suppliers ? getConfirmBlockers(booking.itinerarySnapshot, suppliers, (booking as any).lineStatuses) : []),
+    [booking.itinerarySnapshot, suppliers, (booking as any).lineStatuses],
   );
   const ready = !!suppliers && blockers.length === 0;
 

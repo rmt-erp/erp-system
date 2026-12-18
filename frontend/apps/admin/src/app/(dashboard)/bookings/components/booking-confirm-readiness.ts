@@ -10,7 +10,7 @@ import type { BookingSupplierStatus } from '@/lib/api/bookingApi';
  *   Accommodation → every status Confirmed
  *   Transport     → vehicle number AND road captain picked for EVERY booked
  *                   vehicle, and status Confirmed.
- *   Flight        → PNR entered, TTL date set, status Confirmed
+ *   Flight        → PNR entered, TTL date set, status Confirmed (or Issued — an Issued flight counts as Confirmed)
  *   Guide         → a guide picked, and status Confirmed (porters are not part of this)
  */
 
@@ -45,7 +45,17 @@ export function isPorterGuideSelection(g: any): boolean {
 
 const NOT_SYNCED = 'Not synced yet — use “Sync statuses from itinerary” on the Itinerary tab';
 
-export function getConfirmBlockers(days: any[] | null | undefined, suppliers: BookingSupplierStatus[]): ConfirmBlocker[] {
+/**
+ * Per-line status overrides stored on the booking (`booking.lineStatuses`). A flight picked as "Issued" on the Itinerary
+ * table / Ticketing dashboard is stored here as `TICKETING:<day>:<index>` = 'issued'.
+ */
+export type LineStatusOverrides = Record<string, string> | null | undefined;
+
+export function getConfirmBlockers(
+  days: any[] | null | undefined,
+  suppliers: BookingSupplierStatus[],
+  lineStatuses?: LineStatusOverrides,
+): ConfirmBlocker[] {
   const byTypeDay = new Map<string, BookingSupplierStatus[]>();
   for (const s of suppliers) {
     const key = `${s.supplierType}:${s.dayNumber ?? ''}`;
@@ -104,7 +114,9 @@ export function getConfirmBlockers(days: any[] | null | undefined, suppliers: Bo
       else {
         if (!(s.confirmationNumber ?? '').trim()) issues.push('PNR not entered');
         if (!(s.ttlDate ?? '').toString().trim()) issues.push('TTL date not set');
-        const st = statusIssue(s);
+        // An Issued flight counts as Confirmed (a Cancelled one never does).
+        const issued = s.status !== 'cancelled' && lineStatuses?.[`TICKETING:${dn}:${i}`] === 'issued';
+        const st = issued ? null : statusIssue(s);
         if (st) issues.push(st);
       }
       if (issues.length) {

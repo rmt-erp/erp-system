@@ -145,10 +145,11 @@ export class ItineraryController {
   // "verified & checked" sign-off, so it requires the same itinerary.unlock
   // permission as unlocking (granted to Super Admin, Admin and Sales
   // Manager / other *_manager roles — see config/permissions.yml). Once
-  // locked, Sales/Travel Consultant can no longer edit the plan, PDF
-  // content, images, or run AI rephrase (see ItineraryService#assertNotLocked)
-  // — only the same verifying roles (the "HOD") can unlock it again to make
-  // corrections.
+  // locked, Sales/Travel Consultant can no longer edit the plan itself
+  // (see ItineraryService#assertNotLocked) — only the same verifying roles
+  // (the "HOD") can unlock it again to make corrections. The PDF (cover text,
+  // body content, PDF images, AI rephrase) is NOT covered by the lock: it
+  // stays editable on a locked itinerary.
 
   @Patch(':id/lock')
   @RequirePermission('itinerary.unlock')

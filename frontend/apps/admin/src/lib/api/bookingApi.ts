@@ -409,6 +409,8 @@ export interface UpdateBookingPdfPayload {
   /** YYYY-MM-DD, or '' to clear */
   proposalValidity?: string;
   pdfBodyHtml?: string;
+  /** Which itinerary type `pdfBodyHtml` is (Descriptive = full, Client = short, Office) — kept as that type's last saved version. */
+  pdfVersionLevel?: 'full' | 'short' | 'office';
 }
 
 /** Same shape as the itinerary PDF page's document (WysiwygItineraryPdfDocument), plus `booking`. */
@@ -430,6 +432,10 @@ export interface WysiwygPdfDocument {
   proposalDate: string;
   /** Read-only: the booking's group size (paxSize). */
   groupSize: number | null;
+  /** Last saved body of each itinerary type — the "Generated Itinerary" dropdown. */
+  savedVersions?: { full?: string; short?: string; office?: string };
+  /** The itinerary type the current saved body was saved as, if known. */
+  currentVersion?: 'full' | 'short' | 'office' | null;
 }
 
 /** What the PDF page posts to POST /bookings/:id/pdf/live — the editor's current, possibly unsaved, content. */
