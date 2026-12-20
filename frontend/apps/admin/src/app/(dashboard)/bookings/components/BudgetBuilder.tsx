@@ -985,17 +985,20 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
               const allAdded = g.keys.every((k) => addedSet.has(k));
               const someAdded = !allAdded && g.keys.some((k) => addedSet.has(k));
               const startsSection = idx === 0 || sourceGroups[idx - 1].first.sheetSection !== s.sheetSection;
+              // sheetSection is optional on an item — a plain string id for the collapse state ('other' when it has none).
+              const secId: string = s.sheetSection ?? 'other';
+              const secCollapsed = collapsedSections.includes(secId);
               const addGroup = () => add(g.keys.filter((k) => !addedSet.has(k)));
               return (
                 <Fragment key={g.id}>
                   {startsSection && (
                     <button
-                      type="button" onClick={() => toggleSection(s.sheetSection)} aria-expanded={!collapsedSections.includes(s.sheetSection)}
-                      title={collapsedSections.includes(s.sheetSection) ? 'Expand this section' : 'Collapse this section'}
+                      type="button" onClick={() => toggleSection(secId)} aria-expanded={!secCollapsed}
+                      title={secCollapsed ? 'Expand this section' : 'Collapse this section'}
                       className="sticky top-0 z-10 flex w-full items-center justify-between bg-slate-100 px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600 hover:bg-slate-200/70"
                     >
                       <span className="flex items-center gap-1">
-                        {collapsedSections.includes(s.sheetSection) ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                        {secCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                         {sheetSectionTitle(s.sheetSection)}
                       </span>
                       <span className="font-normal normal-case text-slate-400">
@@ -1003,7 +1006,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
                       </span>
                     </button>
                   )}
-                  {!collapsedSections.includes(s.sheetSection) && (
+                  {!secCollapsed && (
                   <div
                     role={allAdded ? undefined : 'button'}
                     tabIndex={allAdded ? undefined : 0}
