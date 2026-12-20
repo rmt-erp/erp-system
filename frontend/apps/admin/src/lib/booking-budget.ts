@@ -236,7 +236,8 @@ export interface BudgetItemAmounts {
   payable: number;
 }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
+/** Whole numbers only — the budget never shows decimals. */
+const r2 = (n: number) => Math.round(n);
 
 /** Quantity as it multiplies the rate: the quantity × the pax multiplier (permits). Everything else = its quantity. */
 export const effectiveQty = (item: Pick<BudgetItem, 'quantity' | 'paxMult'>) =>
@@ -308,6 +309,10 @@ export interface BudgetCandidate {
   seq: number;
   tl?: boolean;
 }
+
+/** A pre / post night or an airport arrival / departure day — an additional booking, not a day of the main itinerary. */
+const isAdditionalDay = (day: any): boolean =>
+  !!day && typeof day === 'object' && (day._nightExtension === 'pre' || day._nightExtension === 'post' || !!day._airportTransfer);
 
 /** Small stable hash (keeps line keys short and free of odd characters). */
 const hashStr = (v: string) => {
@@ -397,8 +402,12 @@ export function collectBudgetCandidates(
     agentNames.length > 0 && !!(h?.agentPricing as Array<{ agent: string }> | null | undefined)?.some((ap) => agentNames.includes(ap.agent));
   const seqOf = (di: number, si: number, part = 0) => (di * 1000 + si) * 1000 + part;
 
+  // Only the trip's own (main itinerary) days are budgeted: pre / post nights and airport arrival / departure days are
+  // additional bookings and stay out of this budget (they are costed on their own). Day numbers count the main days only.
+  let mainDayCount = 0;
   (days ?? []).forEach((day: any, di: number) => {
-    const dayNumber = di + 1;
+    if (isAdditionalDay(day)) return;
+    const dayNumber = ++mainDayCount;
 
     (day.hotelSelections ?? []).forEach((h: any, si: number) => {
       if (!h?.vendorId) return;
@@ -726,13 +735,13 @@ function priceHotelStay(c: BudgetCandidate, record: any, ctx: BaseLookupContext,
     const p = priceHotelRoom({ ...c, sel: { ...c.sel, _roomName: g.name } }, record, ctx, where, src);
     if (p.source === 'missing') { unpriced.push(g.name || 'room'); continue; }
     total += g.count * p.rate;
-    lines.push({ name: g.name || 'Room', qty: g.count, nett: Math.round(p.rate * 100) / 100 });
+    lines.push({ name: g.name || 'Room', qty: g.count, nett: Math.round(p.rate) });
   }
   if (!lines.length) return MISSING(`${where}: no nett rate for ${unpriced.map((n) => `“${n}”`).join(', ')}`);
   const sum = lines.map((l) => `${l.qty} × ${l.nett}`).join(' + ');
   return {
-    rate: Math.round(total * 100) / 100, source: src, roomLines: lines,
-    note: `${where} · nett rate: ${sum} = ${Math.round(total * 100) / 100} per pax per night${unpriced.length ? ` — no nett rate for ${unpriced.join(', ')}, not included` : ''}`,
+    rate: Math.round(total), source: src, roomLines: lines,
+    note: `${where} · nett rate: ${sum} = ${Math.round(total)} per pax per night${unpriced.length ? ` — no nett rate for ${unpriced.join(', ')}, not included` : ''}`,
   };
 }
 
@@ -867,7 +876,7 @@ function priceSupplierPackages(c: BudgetCandidate, record: any, ctx: BaseLookupC
   if (!names.length) return MISSING(`${where}: no nett price on package ${missing.map((n) => `“${n}”`).join(', ')}`);
   const base = c.detail.replace(/\s*·?\s*per person\s*$/i, '').trim();
   return {
-    rate: Math.round(rate * 100) / 100, source: src,
+    rate: Math.round(rate), source: src,
     note: `${where} · package nett price (${names.join(', ')})${missing.length ? ` — no nett price on ${missing.join(', ')}, not included` : ''}`,
     detail: [base, `Package: ${names.join(', ')}${missing.length ? ` (no nett: ${missing.join(', ')})` : ''}`, 'per person'].filter(Boolean).join(' · '),
   };
@@ -1005,7 +1014,7 @@ export function resolveBudgetItem(
     detail: priced.detail ?? c.detail, dayNumber: c.dayNumber,
     dayNumbers: c.dayNumbers, paxMult: c.paxMult, roomLines: priced.roomLines,
     quantity: priced.quantity ?? c.quantity, days: c.days,
-    rate: Math.round(priced.rate * 100) / 100,
+    rate: Math.round(priced.rate),
     baseSource: priced.source, baseNote: priced.note,
     tdsMode: tds.mode, tdsRate: tds.rate,
     special: c.category === 'permit' ? isSpecialAreaPermit(`${c.label} ${c.detail}`) : undefined,
@@ -1096,6 +1105,7 @@ export function countBookingRooms(
 export function countBudgetPorters(days: any[] | null | undefined): number {
   let most = 0;
   for (const day of days ?? []) {
+    if (isAdditionalDay(day)) continue;
     let n = 0;
     for (const g of (day?.guideSelections ?? []) as any[]) {
       if (!g || !isPorterGuideSelection(g)) continue;
@@ -1155,4 +1165,4 @@ export function resolveSavedItems(saved: SavedBudget, sourceByKey: Map<string, B
 }
 
 export const fmtNpr = (n: number) =>
-  `NPR ${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n || 0)}`;
+  `NPR ${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Math.round(n || 0))}`;
