@@ -15,7 +15,7 @@
 import type { Booking } from '@/lib/api/bookingApi';
 import { formatDateForDisplay } from '@/lib/date-format';
 import {
-  BUDGET_KINDS, BUDGET_SECTIONS, TDS_MODES, categoryLabel, computeItem, budgetSectionOfItem,
+  BUDGET_KINDS, BUDGET_SECTIONS, TDS_MODES, categoryLabel, computeItem, effectiveQty, budgetSectionOfItem,
   type BudgetHeaderFields, type BudgetItem, type BudgetKind, type BudgetSection, isTourLeaderKey,
 } from '@/lib/booking-budget';
 
@@ -72,10 +72,13 @@ const isAssistant = (i: BudgetItem) => /assist|\basst\b|sherpa|climbing/i.test(`
 const isBreakfast = (i: BudgetItem) => /breakfast/i.test(`${i.label} ${i.detail}`);
 const isLunch = (i: BudgetItem) => /lunch/i.test(`${i.label} ${i.detail}`);
 
+/** True when the item belongs to that day (a hotel stay merged over several days belongs to each of them). */
+const onDay = (i: BudgetItem, day: number) => (i.dayNumbers && i.dayNumbers.length > 0 ? i.dayNumbers.includes(day) : i.dayNumber === day);
+
 /** One selected item as a short line for the ITINERARY column: its name, plus its detail without the "per person" style unit. */
 export function budgetItemLine(it: BudgetItem): string {
   const detail = (it.detail ?? '')
-    .replace(/\s*·?\s*\b(per room per night|per person|per day)\s*$/i, '')
+    .replace(/\s*·?\s*\b(per room per night|per pax per night|per person|per day)\s*$/i, '')
     .replace(/[\s·]+$/, '')
     .trim();
   return detail ? `${it.label} (${detail})` : it.label;
@@ -87,7 +90,7 @@ export function budgetItemLine(it: BudgetItem): string {
  * the CEO/ TL/ GUIDE column — and only once, when the day already lists that item for the group.
  */
 function itineraryLinesOfDay(items: BudgetItem[], day: number): string[] {
-  const own = items.filter((i) => i.dayNumber === day && !isTourLeaderKey(i.key));
+  const own = items.filter((i) => onDay(i, day) && !isTourLeaderKey(i.key));
   const lines = own.map(budgetItemLine);
   const seen = new Set(own.map((i) => i.label.trim().toLowerCase()));
   for (const i of items) {
@@ -123,7 +126,10 @@ export function buildBudgetExcelModel(
 ): BudgetExcelModel {
   const statusLabel = BUDGET_KINDS.find((k) => k.kind === kind)?.statusLabel ?? 'BUDGET';
   const perDay = (day: number, pred: (i: BudgetItem) => boolean) =>
-    items.filter((i) => i.dayNumber === day && pred(i)).reduce((s, i) => s + computeItem(i).payable, 0);
+    items
+      .filter((i) => onDay(i, day) && pred(i))
+      // A stay merged over several days is spread evenly: each day carries its own night's share.
+      .reduce((s, i) => s + computeItem(i).payable * (i.dayNumbers?.includes(day) ? i.dayNumbers.filter((d) => d === day).length / i.dayNumbers.length : 1), 0);
 
   // Removed lines (final budget) are listed after the live ones with quantity 0, so their final amount is 0 and the
   // reconciliation shows the whole preliminary figure as a saving.
@@ -179,7 +185,7 @@ export function buildBudgetExcelModel(
 }
 
 export const itemDescription = (it: BudgetItem) =>
-  `${it.label}${it.detail ? ` — ${it.detail}` : ''}${it.dayNumber ? ` (Day ${it.dayNumber})` : ''} [${categoryLabel(it.category)}]`;
+  `${it.label}${it.detail ? ` — ${it.detail}` : ''}${it.dayNumbers && new Set(it.dayNumbers).size > 1 ? ` (Days ${[...new Set(it.dayNumbers)].sort((a, b) => a - b).join(', ')})` : it.dayNumber ? ` (Day ${it.dayNumber})` : ''} [${categoryLabel(it.category)}]`;
 
 export interface SheetRow {
   sn: number;
@@ -221,10 +227,10 @@ export function computeSheet(model: BudgetExcelModel): BudgetSheet {
     let sub = zero();
     const rows: SheetRow[] = lists[key].map((it, idx) => {
       const amt = computeItem(it);
-      const amount = r2(it.quantity * it.days * it.rate);
+      const amount = r2(effectiveQty(it) * it.days * it.rate);
       const prelim = isFinal ? model.prelim[it.key] ?? 0 : 0;
       const row: SheetRow = {
-        sn: idx + 1, description: itemDescription(it), quantity: it.quantity, days: it.days, rate: it.rate,
+        sn: idx + 1, description: itemDescription(it), quantity: effectiveQty(it), days: it.days, rate: it.rate,
         amount, tdsMode: TDS_MODES.find((m) => m.mode === it.tdsMode)?.label ?? '',
         tdsPct: it.tdsMode === 'none' ? 0 : it.tdsRate, tds: it.tdsMode === 'none' ? 0 : amt.tds, payable: amt.payable,
         prelim, diff: isFinal ? r2(amt.payable - prelim) : 0, removed: / \(removed\)$/.test(it.label),
@@ -510,8 +516,8 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
       ws.mergeCells(r, 2, r, 3);
       row.getCell(1).value = idx + 1;
       row.getCell(2).value = desc;
-      row.getCell(4).value = it.quantity; row.getCell(5).value = it.days; row.getCell(6).value = it.rate;
-      row.getCell(7).value = { formula: `D${r}*E${r}*F${r}`, result: it.quantity * it.days * it.rate };
+      row.getCell(4).value = effectiveQty(it); row.getCell(5).value = it.days; row.getCell(6).value = it.rate;
+      row.getCell(7).value = { formula: `D${r}*E${r}*F${r}`, result: effectiveQty(it) * it.days * it.rate };
       row.getCell(8).value = modeLabel; row.getCell(9).value = it.tdsMode === 'none' ? 0 : it.tdsRate;
       const amt = computeItem(it);
       // Mirrors computeItem(): "deduct" takes TDS out of the amount; "add on top" grosses the amount up.
