@@ -1,17 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, PlusCircle, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { bookingBudgetApi, type BookingBudgets } from '@/lib/api/bookingBudgetApi';
-import { extraSalesApi } from '@/lib/api/extraSalesApi';
+import { extraSalesApi, type BookingGuidePerson } from '@/lib/api/extraSalesApi';
 import { brandApi, companyApi } from '@/lib/api/companyApi';
 import {
   BUDGET_CATEGORIES, BUDGET_SECTIONS, TDS_MODES, DEFAULT_TDS_RATE, EMPTY_HEADER,
   budgetSectionOfItem, categoryLabel, computeItem, computeTotals, countBookingRooms, defaultTdsFor, fmtNpr,
-  normaliseSavedBudget, resolveSavedItems, isTourLeaderKey,
+  normaliseSavedBudget, resolveSavedItems, isTourLeaderKey, sortLikePricingSheet, sheetSectionTitle,
   type BudgetCategory, type BudgetItem, type BudgetSection, type SavedBudget, type TdsMode,
 } from '@/lib/booking-budget';
 import { useBookingBudgetItems } from './useBookingBudgetItems';
@@ -36,50 +36,40 @@ const SOURCE_LABEL: Record<BudgetItem['baseSource'], string> = {
   service: 'Service base', vendor: 'Vendor base', manual: 'Manual', missing: 'Enter price',
 };
 
-const uniqueNames = (list: (string | null | undefined)[]) => [
-  ...new Map(list.map((n) => (n ?? '').trim()).filter(Boolean).map((n) => [n.toLowerCase(), n])).values(),
-];
-
 /**
- * Keeps the CEO / leader's name at the start of the banking-details box: it fills an empty box, or swaps the old name
- * for the new one. Anything else the user typed in the box is left alone.
+ * The same person is listed once: names that differ only by case, spacing, dots or other punctuation
+ * ("Ram  Sharma", "ram sharma", "Ram Sharma.") count as one. The first spelling wins.
  */
-function withLeaderInBank(bank: string, oldName: string, newName: string): string {
-  const b = bank.trim();
-  const o = oldName.trim();
-  const n = newName.trim();
-  if (!b || (o && b === o)) return n;
-  if (o && b.startsWith(o)) return n ? `${n}${b.slice(o.length)}` : b.slice(o.length).replace(/^[\s,–-]+/, '');
-  return b;
-}
+const nameKey = (n: string) => n.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const uniqueNames = (list: (string | null | undefined)[]): string[] => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const n = (raw ?? '').replace(/\s+/g, ' ').trim();
+    const k = nameKey(n);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(n);
+  }
+  return out;
+};
 
-/** A drop-down of people: the ones on this booking first, then everyone else in the list. */
+/** A drop-down of the people on this booking. */
 function PersonSelect({
-  value, onChange, onBooking, others, placeholder,
+  value, onChange, people, placeholder,
 }: {
   value: string;
   onChange: (v: string) => void;
-  onBooking: string[];
-  others: string[];
+  people: string[];
   placeholder: string;
 }) {
-  const rest = others.filter((n) => !onBooking.some((b) => b.toLowerCase() === n.toLowerCase()));
-  // A value saved earlier (or typed before this list existed) must stay visible even when it is not in the list.
-  const known = !value || onBooking.includes(value) || rest.includes(value);
+  // A value saved earlier must stay visible even when that person is no longer on the booking.
+  const known = !value || people.some((n) => nameKey(n) === nameKey(value));
   return (
     <select className={field} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{placeholder}</option>
       {!known && <option value={value}>{value}</option>}
-      {onBooking.length > 0 && (
-        <optgroup label="On this booking">
-          {onBooking.map((n) => <option key={`b:${n}`} value={n}>{n}</option>)}
-        </optgroup>
-      )}
-      {rest.length > 0 && (
-        <optgroup label="All tour leaders">
-          {rest.map((n) => <option key={`a:${n}`} value={n}>{n}</option>)}
-        </optgroup>
-      )}
+      {people.map((n) => <option key={n} value={n}>{n}</option>)}
     </select>
   );
 }
@@ -162,15 +152,8 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     refetchOnReconnect: false,
   });
 
-  // ── Tour leaders: everyone assigned on this booking, and every tour leader / CEO in Inventory ──
-  // Both are only help for the drop-downs: when they cannot be loaded the budget works as before.
-  const leadersQ = useQuery({
-    queryKey: ['budget-tour-leaders'],
-    queryFn: () => extraSalesApi.formLookups(),
-    staleTime: 5 * 60_000,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
+  // ── The booking's people: tour leaders, guides and assistant guides (with phone / PAN / bank from Inventory) ──
+  // Only help for the drop-downs: when they cannot be loaded the budget works as before.
   const bookingPeopleQ = useQuery({
     queryKey: ['budget-booking-people', booking.id],
     queryFn: () => extraSalesApi.bookingDetail(booking.id),
@@ -207,22 +190,35 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     const bare = (companiesQ.data ?? []).filter((c) => c.legalName?.trim() && !groups.has(c.id)).map((c) => c.legalName);
     return [...groups.values(), ...(bare.length ? [{ label: 'Companies', names: bare }] : [])];
   }, [brandsQ.data, companiesQ.data]);
-  /** The brand (company) of the booking's agent, when it has one. */
+  /** The company / brand of the booking's agent: the agent's "Invoicing Company" field. */
   const agentCompany = useMemo(() => {
-    const id = bookingPeopleQ.data?.agentBrandId;
-    return (id && (brandsQ.data ?? []).find((b) => b.id === id)?.name?.trim()) || '';
+    const d = bookingPeopleQ.data;
+    const typed = (d?.agentInvoicingCompany ?? '').trim();
+    if (typed) return typed;
+    const id = d?.agentBrandId;
+    return (id && (brandsQ.data ?? []).find((b) => b.id === id)?.name?.trim()) || (d?.agentCompanyName ?? '').trim();
   }, [bookingPeopleQ.data, brandsQ.data]);
+  /** The agent's payment terms. */
+  const agentPaymentTerms = (bookingPeopleQ.data?.agentPaymentTerms ?? '').trim();
 
-  const allLeaders = useMemo(() => uniqueNames(leadersQ.data?.tourLeaders ?? []), [leadersQ.data]);
+  /** Every tour leader on the booking (Itinerary table → Guide column, incl. the typed tour leader fields), once each. */
   const bookingLeaders = useMemo(
     () => uniqueNames([...(bookingPeopleQ.data?.tourLeaderNames ?? []), bookingPeopleQ.data?.tourLeaderName]),
     [bookingPeopleQ.data],
   );
-  /** For the CEO / leader / guide box: the leaders first, then any other guide assigned on the booking. */
-  const bookingPeople = useMemo(
-    () => uniqueNames([...bookingLeaders, ...(bookingPeopleQ.data?.guideNames ?? [])]),
-    [bookingLeaders, bookingPeopleQ.data],
+  const guidePeople = useMemo<BookingGuidePerson[]>(() => bookingPeopleQ.data?.guidePeople ?? [], [bookingPeopleQ.data]);
+  /** CEO / leader / guide drop-down: every selected guide of the booking except the assistant guides. */
+  const ceoOptions = useMemo(
+    () => uniqueNames([...bookingLeaders, ...guidePeople.filter((g) => !g.isAssistant).map((g) => g.name)]),
+    [bookingLeaders, guidePeople],
   );
+  /** Assistant guide drop-down: the booking's selected assistant guides. */
+  const assistantOptions = useMemo(
+    () => uniqueNames(guidePeople.filter((g) => g.isAssistant).map((g) => g.name)),
+    [guidePeople],
+  );
+  const personByName = useMemo(() => new Map(guidePeople.map((g) => [nameKey(g.name), g])), [guidePeople]);
+  const personOf = (name: string) => personByName.get(nameKey(name));
 
   const [hydrated, setHydrated] = useState(false);
   const [header, setHeader] = useState<BudgetHeaderInput>(EMPTY_HEADER);
@@ -312,55 +308,72 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   }, [snapshot, hydrated, canEdit]);
 
   // ── Header boxes taken from the booking ──
-  // Supplier agency ← booking agency · QT reference ← booking QT · Room required ← booking total rooms ·
-  // Porter required ← booking total porters · Tour leader / CEO ← the booking's tour leader.
+  // Company ← the agent's company / brand · Supplier agency ← booking agent · Payment terms ← the agent's payment terms ·
+  // QT reference ← booking QT · Room required ← booking rooms (blocked rooms / room sharing) · Porter required ← booking porters ·
+  // Name of the tour leader ← every tour leader of the booking · CEO / leader / guide ← the booking's first leader, and its
+  // phone / PAN / bank details ← that guide's Inventory record.
   const bookingDefaults = useMemo(() => {
     const d: Partial<Record<keyof BudgetHeaderInput, string>> = {};
     if (agentCompany) d.company = agentCompany;
     const agency = (booking.agentName ?? '').trim();
     if (agency) d.supplierAgency = agency;
+    if (agentPaymentTerms) d.paymentTerms = agentPaymentTerms;
     const qt = (booking.bookingNumber ?? '').trim();
     if (qt) d.qtNumber = qt;
     const rooms = countBookingRooms(booking);
     if (rooms > 0) d.roomRequired = String(rooms);
     if (!isLoading && porterCount > 0) d.porterRequired = String(porterCount);
-    if (bookingLeaders[0]) {
-      d.tourLeader = bookingLeaders[0];
-      d.ceoLeader = bookingLeaders[0];
-    }
+    if (bookingLeaders.length) d.tourLeader = bookingLeaders.join(', ');
+    if (ceoOptions[0]) d.ceoLeader = ceoOptions[0];
     return d;
-  }, [booking, isLoading, porterCount, bookingLeaders, agentCompany]);
+  }, [booking, isLoading, porterCount, bookingLeaders, ceoOptions, agentCompany, agentPaymentTerms]);
 
   // Fills a box only while it is empty and the user has not typed in it, so a saved or hand-typed value is never replaced.
   useEffect(() => {
     if (!hydrated) return;
     const next = { ...header };
-    let changed = false;
-    for (const k of Object.keys(bookingDefaults) as (keyof BudgetHeaderInput)[]) {
-      const v = bookingDefaults[k];
-      if (!v || touched.current.has(k) || header[k].trim()) continue;
+    const state = { changed: false };
+    const fill = (k: keyof BudgetHeaderInput, v: string | undefined) => {
+      if (!v || touched.current.has(k) || next[k].trim()) return;
       next[k] = v;
-      changed = true;
+      state.changed = true;
+    };
+    for (const k of Object.keys(bookingDefaults) as (keyof BudgetHeaderInput)[]) fill(k, bookingDefaults[k]);
+    // The phone / PAN / bank boxes follow the CEO / leader / guide in the box; the assistant's follow the assistant guide.
+    const ceo = personOf(next.ceoLeader);
+    if (ceo) {
+      fill('ceoPhone', ceo.phone);
+      fill('ceoPan', ceo.panNo);
+      fill('bankDetails', ceo.bankDetails);
     }
-    if (!changed) return;
-    if (next.ceoLeader !== header.ceoLeader && !touched.current.has('bankDetails')) {
-      next.bankDetails = withLeaderInBank(next.bankDetails, header.ceoLeader, next.ceoLeader);
+    const asst = personOf(next.assistantGuide);
+    if (asst) {
+      fill('assistantPhone', asst.phone);
+      fill('assistantPan', asst.panNo);
     }
+    if (!state.changed) return;
     // Filling the boxes is not a change to save: when nothing else is waiting, the server's copy counts as up to date
     // (the boxes are filled again the same way next time), so just opening a budget never saves it.
     if (snapshot === lastSaved.current) lastSaved.current = JSON.stringify({ ...data, header: next });
     setHeader(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, bookingDefaults]);
+  }, [hydrated, bookingDefaults, personByName]);
 
   const setField = (k: keyof BudgetHeaderInput, v: string) => {
     touched.current.add(k);
     setHeader((h) => ({ ...h, [k]: v }));
   };
+  /** Picking a CEO / leader / guide fills that guide's phone number, PAN no and bank details (blank when none is saved). */
   const pickCeo = (name: string) => {
-    touched.current.add('ceoLeader');
-    touched.current.add('bankDetails');
-    setHeader((h) => ({ ...h, ceoLeader: name, bankDetails: withLeaderInBank(h.bankDetails, h.ceoLeader, name) }));
+    (['ceoLeader', 'ceoPhone', 'ceoPan', 'bankDetails'] as const).forEach((k) => touched.current.add(k));
+    const p = personOf(name);
+    setHeader((h) => ({ ...h, ceoLeader: name, ceoPhone: p?.phone ?? '', ceoPan: p?.panNo ?? '', bankDetails: p?.bankDetails ?? '' }));
+  };
+  /** Picking an assistant guide fills that guide's phone number and PAN no. */
+  const pickAssistant = (name: string) => {
+    (['assistantGuide', 'assistantPhone', 'assistantPan'] as const).forEach((k) => touched.current.add(k));
+    const p = personOf(name);
+    setHeader((h) => ({ ...h, assistantGuide: name, assistantPhone: p?.phone ?? '', assistantPan: p?.panNo ?? '' }));
   };
 
   // Leaving the page with an unsaved change: send it now, and warn on a tab close / refresh.
@@ -432,10 +445,15 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     return baselineItems.filter((b) => explicit.has(b.key) && !current.has(b.key));
   }, [kind, prelimSaved, baselineItems, budgetItems, removed]);
 
+  // The "Cost breakdown items" list reads like the Pricing Sheet's left column: the same item names, grouped by section in
+  // the sheet's order (Transportation, Flights, Accommodation, Guide & Staff, Permits & Fees, Activities, …). The filters
+  // still narrow it by category, and the "Add all" button adds what is shown.
   const visibleSource = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return source.filter(
-      (s) => (filter === 'all' || s.category === filter) && (!q || `${s.label} ${s.detail}`.toLowerCase().includes(q)),
+    return sortLikePricingSheet(
+      source.filter(
+        (s) => (filter === 'all' || s.category === filter) && (!q || `${s.label} ${s.sheetLabel ?? ''} ${s.detail}`.toLowerCase().includes(q)),
+      ),
     );
   }, [source, filter, search]);
   const pool = visibleSource.filter((s) => !addedSet.has(s.key));
@@ -759,30 +777,31 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           ['porterRequired', 'Porter required', '0'],
           ['preparedBy', 'Budget prepared by', userName],
           ['finalizedBy', 'Budget finalized by', ''],
-          ['tourLeader', 'Name of the tour leader', ''],
-          ['tourLeaderPan', 'PAN no / mobile number', ''],
-          ['assistantGuide', 'Assistant guide & PAN no', 'NOT REQUIRED'],
+          ['tourLeader', 'Name of the tour leader (optional)', 'Type the tour leader name(s)'],
           ['ceoLeader', 'CEO / leader / guide', ''],
-          ['bankDetails', 'CEO / leader / guide banking details', ''],
+          ['ceoPhone', 'Phone no (CEO / leader / guide)', ''],
+          ['ceoPan', 'PAN no (CEO / leader / guide)', ''],
+          ['bankDetails', 'Bank details', ''],
+          ['assistantGuide', 'Assistant guide', ''],
+          ['assistantPhone', 'Phone no (assistant guide)', ''],
+          ['assistantPan', 'PAN no (assistant guide)', ''],
         ] as const).map(([k, label, hint]) => (
-          <label key={k} className={`space-y-1 text-[11px] font-medium text-slate-500 ${k === 'bankDetails' ? 'sm:col-span-2' : ''}`}>
+          <label key={k} className={`space-y-1 text-[11px] font-medium text-slate-500 ${k === 'bankDetails' || k === 'tourLeader' ? 'sm:col-span-2' : ''}`}>
             {label}
             {k === 'company' ? (
               <CompanySelect
                 value={header.company} onChange={(v) => setField('company', v)} groups={companyGroups}
                 placeholder={brandsQ.isLoading || companiesQ.isLoading ? 'Loading companies…' : '— Select company —'}
               />
-            ) : k === 'tourLeader' ? (
-              <PersonSelect
-                value={header.tourLeader} onChange={(v) => setField('tourLeader', v)}
-                onBooking={bookingLeaders} others={allLeaders}
-                placeholder={leadersQ.isLoading || bookingPeopleQ.isLoading ? 'Loading tour leaders…' : '— Select tour leader —'}
-              />
             ) : k === 'ceoLeader' ? (
               <PersonSelect
-                value={header.ceoLeader} onChange={pickCeo}
-                onBooking={bookingPeople} others={allLeaders}
-                placeholder={leadersQ.isLoading || bookingPeopleQ.isLoading ? 'Loading tour leaders…' : '— Select CEO / leader —'}
+                value={header.ceoLeader} onChange={pickCeo} people={ceoOptions}
+                placeholder={bookingPeopleQ.isLoading ? 'Loading guides…' : '— Select CEO / leader / guide —'}
+              />
+            ) : k === 'assistantGuide' ? (
+              <PersonSelect
+                value={header.assistantGuide} onChange={pickAssistant} people={assistantOptions}
+                placeholder={bookingPeopleQ.isLoading ? 'Loading guides…' : assistantOptions.length ? '— Select assistant guide —' : '— None (not required) —'}
               />
             ) : (
               <input
@@ -824,26 +843,37 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           </div>
           <div className="max-h-[60vh] divide-y divide-slate-100 overflow-y-auto">
             {visibleSource.length === 0 && <div className="p-4 text-center text-xs text-slate-400">No items match.</div>}
-            {visibleSource.map((s) => {
+            {visibleSource.map((s, idx) => {
               const isAdded = addedSet.has(s.key);
+              const startsSection = idx === 0 || visibleSource[idx - 1].sheetSection !== s.sheetSection;
               return (
-                <div key={s.key} className={`flex items-start gap-2 px-3 py-2 ${isAdded ? 'bg-slate-50' : ''}`}>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-medium text-slate-800">{s.label}</div>
-                    <div className="text-[11px] text-slate-400">
-                      Day {s.dayNumber} · {s.detail} · {categoryLabel(s.category)}
+                <Fragment key={s.key}>
+                  {startsSection && (
+                    <div className="sticky top-0 z-10 flex items-center justify-between bg-slate-100 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                      <span>{sheetSectionTitle(s.sheetSection)}</span>
+                      <span className="font-normal normal-case text-slate-400">
+                        {visibleSource.filter((x) => x.sheetSection === s.sheetSection).length}
+                      </span>
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-600">
-                      <span className="tabular-nums">{s.rate ? fmtNpr(s.rate) : '—'}</span>
-                      <span className={`rounded border px-1 text-[10px] ${SOURCE_STYLE[s.baseSource]}`} title={s.baseNote}>{SOURCE_LABEL[s.baseSource]}</span>
-                    </div>
-                  </div>
-                  {isAdded ? (
-                    <button type="button" onClick={() => remove(s.key)} title="Remove from budget" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><X className="h-4 w-4" /></button>
-                  ) : (
-                    <button type="button" onClick={() => add([s.key])} title="Add to budget" className="rounded p-1 text-slate-500 hover:bg-emerald-50 hover:text-emerald-600"><Plus className="h-4 w-4" /></button>
                   )}
-                </div>
+                  <div className={`flex items-start gap-2 px-3 py-2 ${isAdded ? 'bg-slate-50' : ''} ${s.sheetAddOn ? 'pl-7' : ''}`}>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-medium text-slate-800" title={s.sheetLabel ?? s.label}>{s.sheetLabel ?? s.label}</div>
+                      <div className="text-[11px] text-slate-400">
+                        Day {s.dayNumber} · {s.detail} · {categoryLabel(s.category)}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-600">
+                        <span className="tabular-nums">{s.rate ? fmtNpr(s.rate) : '—'}</span>
+                        <span className={`rounded border px-1 text-[10px] ${SOURCE_STYLE[s.baseSource]}`} title={s.baseNote}>{SOURCE_LABEL[s.baseSource]}</span>
+                      </div>
+                    </div>
+                    {isAdded ? (
+                      <button type="button" onClick={() => remove(s.key)} title="Remove from budget" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><X className="h-4 w-4" /></button>
+                    ) : (
+                      <button type="button" onClick={() => add([s.key])} title="Add to budget" className="rounded p-1 text-slate-500 hover:bg-emerald-50 hover:text-emerald-600"><Plus className="h-4 w-4" /></button>
+                    )}
+                  </div>
+                </Fragment>
               );
             })}
           </div>

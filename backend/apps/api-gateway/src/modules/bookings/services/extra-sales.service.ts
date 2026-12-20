@@ -53,6 +53,23 @@ export interface ExtraSaleBookingDetail extends ExtraSaleBookingHit {
   agentBrandIds: string[];
   /** The choice the form selects: the company itself (or the brand with the same name). */
   agentBrandId: string | null;
+  /** The agent's "Invoicing Company" exactly as stored on the agent (company legal name or brand name), or null. */
+  agentInvoicingCompany: string | null;
+  /** The agent's payment terms, or null. */
+  agentPaymentTerms: string | null;
+  /** Every guide on the booking (leaders first) with the contact / PAN / bank details kept in Inventory → Guide Staff. */
+  guidePeople: BookingGuidePerson[];
+}
+
+/** One guide / tour leader / assistant guide on a booking, with the details the Budget sheet needs. */
+export interface BookingGuidePerson {
+  name: string;
+  /** Assistant guides are listed apart from the CEO / leader / guide drop-down. */
+  isAssistant: boolean;
+  phone: string;
+  panNo: string;
+  /** "Bank name, A/C no: …, Branch: …" — empty when the guide has no bank details saved. */
+  bankDetails: string;
 }
 
 /** "2026-01-03" from a `date` column, whether the driver hands back a string or a Date. */
@@ -911,10 +928,12 @@ export class ExtraSalesService {
         name: (p?.paxName ?? '').toString().trim(),
       }))
       .filter((p) => p.name);
-    const [leader, agentCompany, assignedGuides] = await Promise.all([
+    const [leader, agentCompany, assignedGuides, agentExtras, guidePeople] = await Promise.all([
       this.tourLeaderFor(b),
       this.agentCompanyFor(b),
       this.assignedGuidesFor(b),
+      this.agentExtrasFor(b),
+      this.guidePeopleFor(b),
     ]);
     // Tour leaders first, then every other assigned guide (no duplicates).
     const guideNames = [...new Map([...leader.names, ...assignedGuides].map((n) => [n.trim().toLowerCase(), n.trim()])).values()].filter(Boolean);
@@ -927,7 +946,109 @@ export class ExtraSalesService {
       tourLeaderNames: leader.names,
       guideNames,
       ...agentCompany,
+      ...agentExtras,
+      guidePeople,
     };
+  }
+
+  /** The booking's agent (by id, else by name for older bookings), or null. Never throws. */
+  private async agentOf(booking: Booking): Promise<Agent | null> {
+    try {
+      const agentRepo = this.bookingRepo.manager.getRepository(Agent);
+      let agent: Agent | null = booking.agentId ? await agentRepo.findOne({ where: { id: booking.agentId } }) : null;
+      if (!agent && booking.agentName?.trim()) {
+        agent = await agentRepo
+          .createQueryBuilder('a')
+          .where('LOWER(TRIM(a.name)) = LOWER(TRIM(:n))', { n: booking.agentName })
+          .getOne();
+      }
+      return agent;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The agent's company ("Invoicing Company") and payment terms, as typed on the agent. Never throws. */
+  private async agentExtrasFor(booking: Booking): Promise<{ agentInvoicingCompany: string | null; agentPaymentTerms: string | null }> {
+    const agent = await this.agentOf(booking);
+    return {
+      agentInvoicingCompany: agent?.invoicingCompany?.trim() || null,
+      agentPaymentTerms: agent?.paymentTerms?.trim() || null,
+    };
+  }
+
+  /**
+   * Every guide on the booking — the tour leaders typed on the Itinerary table, then each person assigned to a guide line
+   * (Itinerary table → Guide) — with the phone, PAN and bank details saved for that name in Inventory → Guide Staff.
+   * Porters and guide-transport lines are not people for the budget and are left out. A line (or a person's inventory
+   * role) that says "assistant" makes the person an assistant guide. Never throws — a problem reads as "no guides".
+   */
+  private async guidePeopleFor(booking: Booking): Promise<BookingGuidePerson[]> {
+    try {
+      const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+      const [leader, staff, rows] = await Promise.all([
+        this.tourLeaderFor(booking),
+        this.guideRepo.find().catch(() => [] as GuideStaffMember[]),
+        this.supplierStatus.list(booking.id),
+      ]);
+      const staffByName = new Map<string, GuideStaffMember>();
+      for (const m of staff) if (norm(m.guideName) && !staffByName.has(norm(m.guideName))) staffByName.set(norm(m.guideName), m);
+
+      const guideRows = rows.filter((r) => r.supplierType === SupplierType.GUIDE);
+      const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+      const slotText = (g: any) => {
+        const role = String(g?.roleName ?? g?._guideRole?.name ?? '').trim();
+        const rateRoles = role ? [] : (Array.isArray(g?.guideStaffRates) ? g.guideStaffRates : []).map((r: any) => String(r?.roleName ?? '').trim());
+        return norm([role, g?.serviceName, ...rateRoles].join(' '));
+      };
+      const hasAssistant = (t: string) => /\bassistants?\b|\basst\b|\basst\./.test(t);
+
+      const out = new Map<string, { name: string; isAssistant: boolean }>();
+      const add = (name: string, isAssistant: boolean) => {
+        const key = norm(name);
+        if (!key) return;
+        const have = out.get(key);
+        // The same person on several lines: a non-assistant line wins (a person is listed once).
+        if (!have) out.set(key, { name: name.trim(), isAssistant });
+        else if (have.isAssistant && !isAssistant) have.isAssistant = false;
+      };
+      // Tour leaders first (typed on the Itinerary table + leader / CEO / escort lines).
+      for (const n of leader.names) add(n, false);
+
+      days.forEach((day, idx) => {
+        const dayNumber: number = day?.dayNumber ?? idx + 1;
+        const rowsForDay = guideRows.filter((r) => r.dayNumber === dayNumber);
+        (day?.guideSelections ?? []).forEach((g: any, i: number) => {
+          const row = rowsForDay[i]; // pairing is positional: count every selection before skipping any
+          if (Array.isArray(g?.guideStaffRates) && g.guideStaffRates.some((r: any) => !!r?.isGuideTransport)) return;
+          if (row && row.status === SupplierBookingStatusValue.CANCELLED) return;
+          const saved = (row?.supplierName ?? '').trim();
+          if (!saved || norm(saved) === norm(g?.serviceName)) return; // nobody picked for this line yet
+          const text = slotText(g);
+          const personRole = norm(staffByName.get(norm(saved))?.roleName);
+          if (text.includes('porter') || personRole.includes('porter')) return;
+          add(saved, hasAssistant(text) || hasAssistant(personRole));
+        });
+      });
+
+      return [...out.values()].map(({ name, isAssistant }) => {
+        const m = staffByName.get(norm(name));
+        const bank = [
+          (m?.bankName ?? '').trim(),
+          (m?.bankNumber ?? '').trim() ? `A/C No: ${(m?.bankNumber ?? '').trim()}` : '',
+          (m?.bankBranch ?? '').trim() ? `Branch: ${(m?.bankBranch ?? '').trim()}` : '',
+        ].filter(Boolean).join(', ');
+        return {
+          name,
+          isAssistant,
+          phone: (m?.contactNumber ?? '').trim(),
+          panNo: (m?.panNo ?? '').trim(),
+          bankDetails: bank,
+        };
+      });
+    } catch {
+      return [];
+    }
   }
 
   /**

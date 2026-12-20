@@ -143,6 +143,22 @@ export interface ExtraSaleBookingDetail extends ExtraSaleBookingHit {
   agentBrandIds?: string[];
   /** The brand to select for the agent's company. */
   agentBrandId?: string | null;
+  /** The agent's "Invoicing Company" as stored on the agent (company legal name or brand name). */
+  agentInvoicingCompany?: string | null;
+  /** The agent's payment terms. */
+  agentPaymentTerms?: string | null;
+  /** Every guide on the booking (leaders first) with phone / PAN / bank details from Inventory → Guide Staff. */
+  guidePeople?: BookingGuidePerson[];
+}
+
+export interface BookingGuidePerson {
+  name: string;
+  /** Assistant guides are listed apart from the CEO / leader / guide drop-down. */
+  isAssistant: boolean;
+  phone: string;
+  panNo: string;
+  /** "Bank name, A/C No: …, Branch: …" ('' when none is saved). */
+  bankDetails: string;
 }
 
 export interface ExtraSaleBrandOption {
