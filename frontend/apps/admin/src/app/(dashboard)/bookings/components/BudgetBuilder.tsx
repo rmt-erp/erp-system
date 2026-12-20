@@ -483,8 +483,14 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       const g = groups.get(id) ?? { id, items: [], selections: new Set<string>(), days: new Set<number>() };
       g.items.push(it);
       // One day selection can hold several lines (one per room type): they are still ONE selection of the item.
-      g.selections.add(it.key.split(':').slice(0, 3).join(':'));
-      if (it.dayNumber) g.days.add(it.dayNumber);
+      if (it.dayNumbers && it.dayNumbers.length > 0) {
+        // A hotel stay merged over several days: one selection per day it was booked.
+        it.dayNumbers.forEach((d, n) => g.selections.add(`${it.key}#${n}`));
+        it.dayNumbers.forEach((d) => g.days.add(d));
+      } else {
+        g.selections.add(it.key.split(':').slice(0, 3).join(':'));
+        if (it.dayNumber) g.days.add(it.dayNumber);
+      }
       groups.set(id, g);
     }
     return [...groups.values()].map((g) => {
@@ -648,11 +654,18 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   const rows = (section: BudgetSection) => budgetItems.filter((i) => budgetSectionOfItem(i) === section);
 
+  /** "Day 3", or "Days 3, 4" for a hotel stay booked on several days. */
+  const budgetDayText = (it: BudgetItem) => {
+    const ds = it.dayNumbers && it.dayNumbers.length > 1 ? [...new Set(it.dayNumbers)].sort((a, b) => a - b) : [];
+    if (ds.length > 1) return `Days ${ds.join(', ')}`;
+    return it.dayNumber ? `Day ${it.dayNumber}` : '—';
+  };
+
   const renderRow = (it: BudgetItem) => {
     const amt = computeItem(it);
     return (
       <tr key={it.key} className="border-t border-slate-100 align-top">
-        <td className="px-2 py-2 text-xs text-slate-500 whitespace-nowrap">{it.dayNumber ? `Day ${it.dayNumber}` : '—'}</td>
+        <td className="px-2 py-2 text-xs text-slate-500 whitespace-nowrap">{budgetDayText(it)}</td>
         <td className="px-2 py-2 min-w-[200px]">
           {it.key.startsWith('custom:') ? (
             <div className="space-y-1">
@@ -692,7 +705,18 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             </label>
           )}
         </td>
-        <td className="px-2 py-2 w-16"><input type="number" min={0} className={field} value={it.quantity} onChange={(e) => patch(it.key, { quantity: num(e.target.value) })} /></td>
+        <td className="px-2 py-2 w-16">
+          <input type="number" min={0} className={field} value={it.quantity} onChange={(e) => patch(it.key, { quantity: num(e.target.value) })} />
+          {it.paxMult && it.paxMult > 1 && (
+            <div className="mt-1 text-[10px] leading-tight text-slate-500 whitespace-nowrap" title="Amount = quantity × days × base rate × pax size">× {it.paxMult} pax</div>
+          )}
+          {it.roomLines && it.roomLines.length > 0 && (
+            <div className="mt-1 space-y-0.5 text-[10px] leading-tight text-slate-500 whitespace-nowrap" title="Rooms of the stay × nett price per room, per night. Quantity = pax.">
+              <div className="font-medium text-slate-400">pax ×</div>
+              {it.roomLines.map((l) => <div key={l.name}>{l.qty} {l.name} @ {l.nett}</div>)}
+            </div>
+          )}
+        </td>
         <td className="px-2 py-2 w-16"><input type="number" min={0} className={field} value={it.days} onChange={(e) => patch(it.key, { days: num(e.target.value) })} /></td>
         <td className="px-2 py-2 w-28"><input type="number" min={0} className={field} value={it.rate} onChange={(e) => patch(it.key, { rate: num(e.target.value), baseSource: it.baseSource === 'missing' ? 'manual' : it.baseSource })} /></td>
         <td className="px-2 py-2 w-40">
