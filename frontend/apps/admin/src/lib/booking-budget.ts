@@ -352,8 +352,20 @@ export function collectBudgetCandidates(
   tourLeaders?: BudgetTourLeaders | null,
   /** The agents the pricing sheet is priced for (a hotel row says "Agent Price" when one of them has a markup on it). */
   agentNames: string[] = [],
+  /**
+   * The rooms the booking's pax were actually put in (Edit / Amend → Room sharing: "3 × Twin Room, 1 × Double Room").
+   * When there are any, every hotel stay is priced for THESE rooms — the same rule the booking page's "No. of Rooms"
+   * column follows — instead of the itinerary's own default rooms.
+   */
+  bookedRooms: { roomTypeName?: string | null }[] = [],
 ): BudgetCandidate[] {
   const pax = Math.max(1, paxSize || 1);
+  // Booked rooms by type, e.g. [{ name: 'Twin Room', count: 3 }, { name: 'Double Room', count: 1 }].
+  const bookedCounts = new Map<string, number>();
+  for (const r of bookedRooms ?? []) {
+    const n = String(r?.roomTypeName ?? '').trim();
+    if (n) bookedCounts.set(n, (bookedCounts.get(n) ?? 0) + 1);
+  }
   const out: BudgetCandidate[] = [];
   /** Hotel stays already listed, by stay id — so the same stay on another day is merged into the first line. */
   const stays = new Map<string, BudgetCandidate>();
@@ -404,13 +416,47 @@ export function collectBudgetCandidates(
       } else {
         rooms.set('', 1);
       }
+      // Rooms the booking really holds. Follows the booking page's rule: not for a package stay, a pre / post night with
+      // its own rooms, a stay whose rooms were deliberately left empty, or a services-only line next to the real stay.
+      const assignedNames = (list: unknown): string[] =>
+        Array.isArray(list) ? list.map((r: any) => String(r?.roomTypeName ?? '').trim()).filter(Boolean) : [];
+      const ownNames = assignedNames(assigned);
+      const isPackageStay = Array.isArray(h?._assignedPackages) && h._assignedPackages.length > 0;
+      const hasOwnRooms = h?._nightRoomsChosen === true;
+      const dayHasRoomStay = ((day.hotelSelections ?? []) as any[]).some((o, oi) => oi !== si && assignedNames(o?._assignedRoomTypes ?? o?._assignedRooms).length > 0);
+      const noRoomSelected = !isPackageStay && !hasOwnRooms && Array.isArray(assigned) && ownNames.length === 0;
+      const isServicesOnly = dayHasRoomStay && ownNames.length === 0 && !(Array.isArray(h?._nightRooms) && h._nightRooms.length > 0);
+      const useBooked = bookedCounts.size > 0 && !isPackageStay && !hasOwnRooms && !noRoomSelected && !isServicesOnly;
+      if (useBooked) {
+        // The room sharing names rooms by type ("Twin Room"); the rates are by tier ("Twin EP"). Use the tier the stay was
+        // costed with for that kind of room (twin / double / single…); when the stay has none, the name is tried as it is.
+        const kindOf = (n: string) => n.toLowerCase().match(/single|twin|double|triple|quad|family|suite|dorm/)?.[0] ?? '';
+        const ownCounts = new Map<string, number>();
+        if (Array.isArray(assigned)) {
+          for (const r of assigned) {
+            const n = String(r?.roomTypeName ?? '').trim();
+            if (!n) continue;
+            const q = Number(r?._quantity);
+            ownCounts.set(n, (ownCounts.get(n) ?? 0) + (Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1));
+          }
+        }
+        rooms.clear();
+        for (const [bookedName, bookedQty] of bookedCounts) {
+          const tier =
+            ownNames.find((n) => n.toLowerCase() === bookedName.toLowerCase()) ??
+            (kindOf(bookedName) ? ownNames.find((n) => kindOf(n) === kindOf(bookedName)) : undefined) ??
+            bookedName;
+          // Like the booking page: the stay's own quantity wins when it is higher than the room sharing's.
+          rooms.set(tier, (rooms.get(tier) ?? 0) + Math.max(bookedQty, ownCounts.get(bookedName) ?? 0));
+        }
+      }
       // Room category = the hotel's room inventory the rooms were picked from (e.g. "Deluxe 1").
       const category = String(h.selectedInventoryName ?? '').trim();
       const basis = usesAgentPrice(h) ? 'Agent Price' : 'Selling Price';
       const inventoryLabel = String(h.selectedInventoryName ?? h.hotelInventory?.[0]?.name ?? '').trim();
       // The sheet's room row names every room type of the stay: "Hotel – Inventory / Double BB, Single BB · Selling Price".
-      const roomLabel = Array.isArray(assigned)
-        ? [...new Set((assigned as any[]).map((r) => String(r?.roomTypeName ?? '').trim()).filter(Boolean))].join(', ')
+      const roomLabel = Array.isArray(assigned) || useBooked
+        ? [...rooms.keys()].filter(Boolean).join(', ')
         : '';
       const roomSheetLabel = `${h.vendorName ?? 'Hotel'}${roomLabel ? ` – ${inventoryLabel ? `${inventoryLabel} / ` : ''}${roomLabel}` : ''} · ${basis}`;
       // ONE line per hotel stay: all room types of the stay are priced together (rooms × nett, summed), then × pax.
@@ -648,8 +694,11 @@ function priceHotelRoom(c: BudgetCandidate, record: any, ctx: BaseLookupContext,
   const tier = normName(c.sel?._roomName);
   for (const season of ordered) {
     const types: any[] = season.roomTypes ?? [];
+    const kind = tier.match(/single|twin|double|triple|quad|family|suite|dorm/)?.[0] ?? '';
     const hit = tier
-      ? types.find((t) => normName(t.roomTypeName) === tier)
+      // Exact tier name; a room-sharing name that is not a tier ("Twin Room") falls back to the tier of the same kind.
+      ? (types.find((t) => normName(t.roomTypeName) === tier) ??
+          (kind ? types.find((t) => !isExtraBedName(t.roomTypeName) && normName(t.roomTypeName).includes(kind) && num(t.nettPayable?.[t.roomTypeName]) > 0) : undefined))
       : (types.find((t) => !isExtraBedName(t.roomTypeName) && num(t.nettPayable?.[t.roomTypeName]) > 0) ?? types.find((t) => num(t.nettPayable?.[t.roomTypeName]) > 0));
     if (!hit) continue;
     const nett = num(hit.nettPayable?.[hit.roomTypeName]);
