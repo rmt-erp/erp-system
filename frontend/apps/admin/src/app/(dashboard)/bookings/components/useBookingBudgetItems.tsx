@@ -24,7 +24,7 @@ import { useBookingLatestPricing } from './useBookingLatestPricing';
  */
 export function useBookingBudgetItems(booking: Booking | null | undefined) {
   const pricing = useBookingLatestPricing(booking);
-  const { itinerary, ready, nprPerUsd, paxSize } = pricing;
+  const { itinerary, ready, nprPerUsd, paxSize, agentNames } = pricing;
 
   // Tour leaders on the itinerary (only counted when the itinerary has them).
   const tourLeaderCount = (itinerary as any)?.hasTourLeader
@@ -35,9 +35,11 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     () => {
       if (!ready || !itinerary) return [];
       const rooms = Array.isArray((itinerary as any).tourLeaderRooms) ? (itinerary as any).tourLeaderRooms : [];
-      return collectBudgetCandidates(itinerary.days ?? [], paxSize, tourLeaderCount > 0 ? { count: tourLeaderCount, rooms } : null);
+      // The pricing sheet words a hotel row by the agents it is priced for (itinerary agent ids when no agent name is known).
+      const agents = agentNames.length > 0 ? agentNames : ((itinerary as any).selectedAgentIds ?? []);
+      return collectBudgetCandidates(itinerary.days ?? [], paxSize, tourLeaderCount > 0 ? { count: tourLeaderCount, rooms } : null, agents);
     },
-    [ready, itinerary, paxSize, tourLeaderCount],
+    [ready, itinerary, paxSize, tourLeaderCount, agentNames],
   );
 
   // Unique ids to fetch, per module.
