@@ -23,8 +23,18 @@ import { useIsAdmin } from '@/hooks/use-is-admin';
 import { isSalesDepartment } from '@/hooks/use-is-sales';
 import { useAuthStore } from '@/store/auth.store';
 
+/** Hides the up/down arrows of number inputs (rendered once as a <style> in the page). */
+const NO_SPIN_CSS = `
+.no-spin::-webkit-outer-spin-button,.no-spin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.no-spin[type=number]{-moz-appearance:textfield;appearance:textfield}`;
+/** Inputs of the budget tables: larger, clearer, numbers right-aligned. */
+const cellField =
+  'no-spin h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-200 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400';
+const numCell = `${cellField} text-right tabular-nums`;
+/** Amount without the "NPR" prefix (the column headers already say NPR). */
+const money = (n: number) => fmtNpr(n).replace(/^NPR\s*/, '');
 const field =
-  'w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:bg-slate-50 disabled:text-slate-400';
+  'no-spin w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:bg-slate-50 disabled:text-slate-400';
 
 const SOURCE_STYLE: Record<BudgetItem['baseSource'], string> = {
   service: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -663,15 +673,15 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   const renderRow = (it: BudgetItem) => {
     const amt = computeItem(it);
+    const isCustom = it.key.startsWith('custom:');
     return (
-      <tr key={it.key} className="border-t border-slate-100 align-top">
-        <td className="px-2 py-2 text-xs text-slate-500 whitespace-nowrap">{budgetDayText(it)}</td>
-        <td className="px-2 py-2 min-w-[200px]">
-          {it.key.startsWith('custom:') ? (
-            <div className="space-y-1">
-              <input className={field} value={it.label} onChange={(e) => patch(it.key, { label: e.target.value })} />
+      <tr key={it.key} className="border-t border-slate-100 align-top transition-colors hover:bg-slate-50/70">
+        <td className="min-w-[280px] px-4 py-3">
+          {isCustom ? (
+            <div className="space-y-1.5">
+              <input className={cellField} value={it.label} onChange={(e) => patch(it.key, { label: e.target.value })} />
               <select
-                className={field}
+                className={cellField}
                 value={it.category}
                 onChange={(e) => {
                   const cat = e.target.value as BudgetCategory;
@@ -684,57 +694,70 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             </div>
           ) : (
             <>
-              <div className="text-xs font-medium text-slate-800">{it.label}</div>
-              <div className="text-[11px] text-slate-400">{it.detail}</div>
+              <div className="text-sm font-semibold leading-snug text-slate-900">{it.label}</div>
+              {it.detail && <div className="mt-0.5 text-xs leading-snug text-slate-500">{it.detail}</div>}
             </>
           )}
-          <span
-            title={it.baseNote}
-            className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] ${SOURCE_STYLE[it.baseSource]}`}
-          >
-            {SOURCE_LABEL[it.baseSource]}
-          </span>
-          {it.category === 'permit' && (
-            <label className="ml-2 mt-1 inline-flex items-center gap-1 text-[10px] text-slate-500" title="Special (restricted) area permits are printed in section C">
-              <input
-                type="checkbox" className="h-3 w-3"
-                checked={budgetSectionOfItem(it) === 'C'}
-                onChange={(e) => patch(it.key, { special: e.target.checked })}
-              />
-              Special area (C)
-            </label>
-          )}
-        </td>
-        <td className="px-2 py-2 w-16">
-          <input type="number" min={0} className={field} value={it.quantity} onChange={(e) => patch(it.key, { quantity: num(e.target.value) })} />
-          {it.paxMult && it.paxMult > 1 && (
-            <div className="mt-1 text-[10px] leading-tight text-slate-500 whitespace-nowrap" title="Amount = quantity × days × base rate × pax size">× {it.paxMult} pax</div>
-          )}
           {it.roomLines && it.roomLines.length > 0 && (
-            <div className="mt-1 space-y-0.5 text-[10px] leading-tight text-slate-500 whitespace-nowrap" title="Rooms of the stay × nett price per room, per night. Quantity = pax.">
-              <div className="font-medium text-slate-400">pax ×</div>
-              {it.roomLines.map((l) => <div key={l.name}>{l.qty} {l.name} @ {l.nett}</div>)}
+            <div className="mt-2 flex flex-wrap gap-1.5" title="Rooms of the stay × nett price per room, per night">
+              {it.roomLines.map((l) => (
+                <span key={l.name} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs tabular-nums text-slate-700">
+                  <b className="font-semibold">{l.qty}</b> × {l.name} @ {money(l.nett)}
+                </span>
+              ))}
             </div>
           )}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span
+              title={it.baseNote}
+              className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-medium ${SOURCE_STYLE[it.baseSource]}`}
+            >
+              {SOURCE_LABEL[it.baseSource]}
+            </span>
+            {it.category === 'permit' && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-600" title="Special (restricted) area permits are printed in section C">
+                <input
+                  type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300"
+                  checked={budgetSectionOfItem(it) === 'C'}
+                  onChange={(e) => patch(it.key, { special: e.target.checked })}
+                />
+                Special area (C)
+              </label>
+            )}
+          </div>
         </td>
-        <td className="px-2 py-2 w-16"><input type="number" min={0} className={field} value={it.days} onChange={(e) => patch(it.key, { days: num(e.target.value) })} /></td>
-        <td className="px-2 py-2 w-28"><input type="number" min={0} className={field} value={it.rate} onChange={(e) => patch(it.key, { rate: num(e.target.value), baseSource: it.baseSource === 'missing' ? 'manual' : it.baseSource })} /></td>
-        <td className="px-2 py-2 w-40">
-          <select className={field} value={it.tdsMode} onChange={(e) => patch(it.key, { tdsMode: e.target.value as TdsMode })}>
+        <td className="w-28 px-2 py-3">
+          <input type="number" min={0} className={numCell} value={it.quantity} onChange={(e) => patch(it.key, { quantity: num(e.target.value) })} />
+          {(it.roomLines && it.roomLines.length > 0) ? (
+            <div className="mt-1 text-right text-[11px] text-slate-500">pax</div>
+          ) : it.paxMult && it.paxMult > 1 ? (
+            <div className="mt-1 text-right text-[11px] text-slate-500" title="Amount = quantity × days × base rate × pax size">× {it.paxMult} pax</div>
+          ) : null}
+        </td>
+        <td className="w-28 px-2 py-3">
+          <input type="number" min={0} className={numCell} value={it.days} title={budgetDayText(it)} onChange={(e) => patch(it.key, { days: num(e.target.value) })} />
+          <div className="mt-1 text-right text-[11px] text-slate-500">{it.days === 1 ? 'day' : 'days'}</div>
+        </td>
+        <td className="w-36 px-2 py-3">
+          <input type="number" min={0} className={numCell} value={it.rate} onChange={(e) => patch(it.key, { rate: num(e.target.value), baseSource: it.baseSource === 'missing' ? 'manual' : it.baseSource })} />
+        </td>
+        <td className="w-48 px-2 py-3">
+          <select className={cellField} value={it.tdsMode} onChange={(e) => patch(it.key, { tdsMode: e.target.value as TdsMode })}>
             {TDS_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
           </select>
         </td>
-        <td className="px-2 py-2 w-16">
+        <td className="w-24 px-2 py-3">
           <div className="relative">
-            <input type="number" min={0} max={99} disabled={it.tdsMode === 'none'} className={field} value={it.tdsRate} onChange={(e) => patch(it.key, { tdsRate: num(e.target.value) })} />
+            <input type="number" min={0} max={99} disabled={it.tdsMode === 'none'} className={`${numCell} pr-6`} value={it.tdsRate} onChange={(e) => patch(it.key, { tdsRate: num(e.target.value) })} />
+            <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
           </div>
         </td>
-        <td className="px-2 py-2 text-right text-xs tabular-nums text-slate-700 whitespace-nowrap">{fmtNpr(amt.gross)}</td>
-        <td className="px-2 py-2 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap">{fmtNpr(amt.tds)}</td>
-        <td className="px-2 py-2 text-right text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap">{fmtNpr(amt.payable)}</td>
-        <td className="px-2 py-2 w-8">
-          <button type="button" onClick={() => remove(it.key)} title="Remove from budget" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
-            <Trash2 className="h-3.5 w-3.5" />
+        <td className="whitespace-nowrap px-3 pb-3 pt-[18px] text-right text-sm tabular-nums text-slate-700">{money(amt.gross)}</td>
+        <td className="whitespace-nowrap px-3 pb-3 pt-[18px] text-right text-sm tabular-nums text-slate-500">{money(amt.tds)}</td>
+        <td className="whitespace-nowrap px-3 pb-3 pt-[18px] text-right text-sm font-semibold tabular-nums text-slate-900">{money(amt.payable)}</td>
+        <td className="w-10 px-2 py-3">
+          <button type="button" onClick={() => remove(it.key)} title="Remove from budget" className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600">
+            <Trash2 className="h-4 w-4" />
           </button>
         </td>
       </tr>
@@ -744,27 +767,50 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const renderSection = (section: BudgetSection, title: string) => {
     const list = rows(section);
     const sub = section === 'A' ? totals.sectionA : section === 'B' ? totals.sectionB : totals.sectionC;
+    const th = 'px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500';
     return (
-      <div className="rounded-xl border border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
-          <h3 className="text-sm font-semibold text-slate-800">{section}. {title}</h3>
-          <span className="text-xs text-slate-500">{list.length} item{list.length === 1 ? '' : 's'} · payable <b className="text-slate-800">{fmtNpr(sub.payable)}</b></span>
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
+          <div className="flex items-center gap-3">
+            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-xs font-bold text-white">{section}</span>
+            <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+          </div>
+          <div className="flex items-center gap-3 text-sm text-slate-500">
+            <span>{list.length} item{list.length === 1 ? '' : 's'}</span>
+            <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-600">
+              Payable <b className="font-semibold tabular-nums text-slate-900">{fmtNpr(sub.payable)}</b>
+            </span>
+          </div>
         </div>
         {list.length === 0 ? (
-          <div className="px-4 py-6 text-center text-xs text-slate-400">Nothing added yet.</div>
+          <div className="px-5 py-8 text-center text-sm text-slate-400">Nothing added yet.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left">
+            <table className="w-full min-w-[1180px] text-left">
               <thead>
-                <tr className="text-[11px] uppercase tracking-wide text-slate-400">
-                  <th className="px-2 py-2 font-medium">Day</th><th className="px-2 py-2 font-medium">Item</th>
-                  <th className="px-2 py-2 font-medium">Qty</th><th className="px-2 py-2 font-medium">Days</th>
-                  <th className="px-2 py-2 font-medium">Base rate (NPR)</th><th className="px-2 py-2 font-medium">TDS</th>
-                  <th className="px-2 py-2 font-medium">%</th><th className="px-2 py-2 text-right font-medium">Amount</th>
-                  <th className="px-2 py-2 text-right font-medium">TDS</th><th className="px-2 py-2 text-right font-medium">Payable</th><th />
+                <tr className="border-b border-slate-200 bg-white">
+                  <th className={`${th} px-4`}>Item</th>
+                  <th className={`${th} text-right`}>Qty</th>
+                  <th className={`${th} text-right`}>Days</th>
+                  <th className={`${th} text-right`}>Base rate (NPR)</th>
+                  <th className={th}>TDS</th>
+                  <th className={`${th} text-right`}>TDS %</th>
+                  <th className={`${th} text-right`}>Amount (NPR)</th>
+                  <th className={`${th} text-right`}>TDS (NPR)</th>
+                  <th className={`${th} text-right`}>Payable (NPR)</th>
+                  <th className="w-10" />
                 </tr>
               </thead>
               <tbody>{list.map(renderRow)}</tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50">
+                  <td colSpan={6} className="px-4 py-3 text-sm font-semibold text-slate-700">Sub total {section}</td>
+                  <td className="px-3 py-3 text-right text-sm font-semibold tabular-nums text-slate-800">{money(sub.gross)}</td>
+                  <td className="px-3 py-3 text-right text-sm font-semibold tabular-nums text-slate-600">{money(sub.tds)}</td>
+                  <td className="px-3 py-3 text-right text-sm font-bold tabular-nums text-slate-900">{money(sub.payable)}</td>
+                  <td />
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}
@@ -799,6 +845,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   return (
     <div className="mx-auto max-w-[1500px] space-y-4 p-4 md:p-6">
+      <style>{NO_SPIN_CSS}</style>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-slate-900">{kindLabel}</h1>
@@ -993,23 +1040,28 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           )}
 
           {presentCategories.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">TDS by category</h3>
-              <p className="mb-2 text-[11px] text-slate-500">
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h3 className="text-base font-semibold text-slate-900">TDS by category</h3>
+              <p className="mb-4 mt-1 text-sm text-slate-500">
                 Pick how TDS is worked out for each kind of item, then apply it to that category’s rows. You can still change any single row below.
                 The defaults follow the workbook: 15% deducted on guide salary, none on permits.
               </p>
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {presentCategories.map((c) => {
                   const t = catTdsOf(c.key);
                   return (
-                    <div key={c.key} className="flex items-center gap-1.5 rounded-lg border border-slate-100 bg-slate-50 p-2">
-                      <span className="w-24 shrink-0 text-[11px] font-medium text-slate-700">{c.label}</span>
-                      <select className={field} value={t.mode} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), mode: e.target.value as TdsMode } }))}>
-                        {TDS_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
-                      </select>
-                      <input type="number" min={0} max={99} disabled={t.mode === 'none'} className={`${field} w-14`} value={t.rate} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), rate: num(e.target.value) || DEFAULT_TDS_RATE } }))} />
-                      <button type="button" onClick={() => applyTdsToCategory(c.key, t.mode, t.rate)} className="shrink-0 rounded-md bg-slate-900 px-2 py-1 text-[11px] text-white hover:bg-slate-700">Apply</button>
+                    <div key={c.key} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="mb-2 text-sm font-semibold text-slate-800">{c.label}</div>
+                      <div className="flex items-center gap-2">
+                        <select className={cellField} value={t.mode} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), mode: e.target.value as TdsMode } }))}>
+                          {TDS_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
+                        </select>
+                        <div className="relative w-24 shrink-0">
+                          <input type="number" min={0} max={99} disabled={t.mode === 'none'} className={`${numCell} pr-6`} value={t.rate} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), rate: num(e.target.value) || DEFAULT_TDS_RATE } }))} />
+                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
+                        </div>
+                        <button type="button" onClick={() => applyTdsToCategory(c.key, t.mode, t.rate)} className="h-9 shrink-0 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-700">Apply</button>
+                      </div>
                     </div>
                   );
                 })}
