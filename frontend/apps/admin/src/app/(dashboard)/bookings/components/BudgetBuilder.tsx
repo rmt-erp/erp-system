@@ -676,7 +676,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     const isCustom = it.key.startsWith('custom:');
     return (
       <tr key={it.key} className="border-t border-slate-100 align-top transition-colors hover:bg-slate-50/70">
-        <td className="min-w-[280px] px-4 py-3">
+        <td className="min-w-[210px] px-4 py-3">
           {isCustom ? (
             <div className="space-y-1.5">
               <input className={cellField} value={it.label} onChange={(e) => patch(it.key, { label: e.target.value })} />
@@ -726,7 +726,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             )}
           </div>
         </td>
-        <td className="w-28 px-2 py-3">
+        <td className="w-20 px-2 py-3">
           <input type="number" min={0} className={numCell} value={it.quantity} onChange={(e) => patch(it.key, { quantity: num(e.target.value) })} />
           {(it.roomLines && it.roomLines.length > 0) ? (
             <div className="mt-1 text-right text-[11px] text-slate-500">pax</div>
@@ -734,19 +734,19 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             <div className="mt-1 text-right text-[11px] text-slate-500" title="Amount = quantity × days × base rate × pax size">× {it.paxMult} pax</div>
           ) : null}
         </td>
-        <td className="w-28 px-2 py-3">
+        <td className="w-20 px-2 py-3">
           <input type="number" min={0} className={numCell} value={it.days} title={budgetDayText(it)} onChange={(e) => patch(it.key, { days: num(e.target.value) })} />
           <div className="mt-1 text-right text-[11px] text-slate-500">{it.days === 1 ? 'day' : 'days'}</div>
         </td>
-        <td className="w-36 px-2 py-3">
+        <td className="w-28 px-2 py-3">
           <input type="number" min={0} className={numCell} value={it.rate} onChange={(e) => patch(it.key, { rate: num(e.target.value), baseSource: it.baseSource === 'missing' ? 'manual' : it.baseSource })} />
         </td>
-        <td className="w-48 px-2 py-3">
+        <td className="w-36 px-2 py-3">
           <select className={cellField} value={it.tdsMode} onChange={(e) => patch(it.key, { tdsMode: e.target.value as TdsMode })}>
             {TDS_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
           </select>
         </td>
-        <td className="w-24 px-2 py-3">
+        <td className="w-20 px-2 py-3">
           <div className="relative">
             <input type="number" min={0} max={99} disabled={it.tdsMode === 'none'} className={`${numCell} pr-6`} value={it.tdsRate} onChange={(e) => patch(it.key, { tdsRate: num(e.target.value) })} />
             <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
@@ -769,7 +769,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     const sub = section === 'A' ? totals.sectionA : section === 'B' ? totals.sectionB : totals.sectionC;
     const th = 'px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500';
     return (
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
           <div className="flex items-center gap-3">
             <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-xs font-bold text-white">{section}</span>
@@ -785,8 +785,8 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         {list.length === 0 ? (
           <div className="px-5 py-8 text-center text-sm text-slate-400">Nothing added yet.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1180px] text-left">
+          <div className="w-full max-w-full overflow-x-auto [contain:inline-size]">
+            <table className="w-full min-w-[960px] text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-white">
                   <th className={`${th} px-4`}>Item</th>
@@ -844,7 +844,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   }
 
   return (
-    <div className="mx-auto max-w-[1500px] space-y-4 p-4 md:p-6">
+    <div className="mx-auto w-full min-w-0 max-w-[1500px] space-y-4 p-4 md:p-6">
       <style>{NO_SPIN_CSS}</style>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
