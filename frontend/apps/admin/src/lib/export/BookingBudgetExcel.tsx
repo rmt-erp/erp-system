@@ -297,6 +297,21 @@ export function budgetHeaderLayout(model: BudgetExcelModel): HeaderLayout {
   const box = (c1: number, c2: number, text: string | number, tone: 'gray' | 'white', size = 10): HeaderCell =>
     ({ c1, c2, text, tone, align: 'center', size });
 
+  // The assistant guide prints as "NAME / PAN NO / PHONE" (only the parts that are filled).
+  const assistantText = [up(h.assistantGuide), h.assistantPan.trim(), h.assistantPhone.trim()].filter(Boolean).join(' / ');
+  // The CEO / leader / guide's "PAN NO / MOBILE NUMBER" box.
+  const ceoContact = [h.ceoPan.trim(), h.ceoPhone.trim()].filter(Boolean).join(' / ');
+  // The banking-details box starts with the CEO / leader / guide's name (unless the details already begin with it).
+  const bankText = (() => {
+    const bank = h.bankDetails.trim();
+    const name = h.ceoLeader.trim();
+    if (!name) return bank;
+    if (!bank) return name;
+    return bank.toLowerCase().startsWith(name.toLowerCase()) ? bank : `${name} – ${bank}`;
+  })();
+  // Several tour leaders are listed in one box: make the row taller so the names are not cut off.
+  const tourLeaderRowHeight = Math.max(21, Math.min(60, Math.ceil(h.tourLeader.length / 28) * 14 + 7));
+
   const rows: HeaderRow[] = [
     {
       height: 26,
@@ -332,17 +347,17 @@ export function budgetHeaderLayout(model: BudgetExcelModel): HeaderLayout {
       ],
     },
     {
-      height: 21,
+      height: tourLeaderRowHeight,
       cells: [
-        label(1, 2, 'NAME OF THE TOURLEADER', 'right', 9), box(3, 3, up(h.tourLeader), 'white'),
-        label(4, 7, 'NAME OF THE ASSISTANT GUIDE & PAN NO'), box(8, 10, up(h.assistantGuide) || 'NOT REQUIRED', 'white'),
+        label(1, 2, 'NAME OF THE TOURLEADER', 'right', 9), box(3, 3, up(h.tourLeader), 'white', h.tourLeader.length > 40 ? 8 : 10),
+        label(4, 7, 'NAME OF THE ASSISTANT GUIDE & PAN NO'), box(8, 10, assistantText || 'NOT REQUIRED', 'white', assistantText.length > 45 ? 8 : 10),
       ],
     },
     {
       height: 32,
       cells: [
-        label(1, 2, 'PAN NO / MOBILE NUMBER', 'right', 9), box(3, 3, h.tourLeaderPan.trim(), 'gray'),
-        label(4, 6, 'CEO/ LEADER/ GUIDE BANKING DETAILS', 'center'), box(7, 10, h.bankDetails.trim(), 'gray', 8),
+        label(1, 2, 'PAN NO / MOBILE NUMBER', 'right', 9), box(3, 3, ceoContact, 'gray'),
+        label(4, 6, 'CEO/ LEADER/ GUIDE BANKING DETAILS', 'center'), box(7, 10, bankText, 'gray', 8),
       ],
     },
     {

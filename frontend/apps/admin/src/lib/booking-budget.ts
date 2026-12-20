@@ -108,6 +108,47 @@ export function defaultTdsFor(category: BudgetCategory): { mode: TdsMode; rate: 
 
 // ── Items ────────────────────────────────────────────────────────────────────
 
+/** The sections of the Pricing Sheet's left column, in the order the sheet prints them. */
+export type SheetSection = 'transport' | 'airline' | 'hotel' | 'guide' | 'permit' | 'activity' | 'supplier' | 'inbound';
+
+export const SHEET_SECTIONS: { key: SheetSection; title: string }[] = [
+  { key: 'transport', title: 'Transportation' },
+  { key: 'airline', title: 'Flights' },
+  { key: 'hotel', title: 'Accommodation' },
+  { key: 'guide', title: 'Guide & Staff' },
+  { key: 'permit', title: 'Permits & Fees' },
+  { key: 'activity', title: 'Activities' },
+  { key: 'supplier', title: 'Activity Suppliers' },
+  { key: 'inbound', title: 'Partner Inbound' },
+];
+
+export const sheetSectionTitle = (k: SheetSection | undefined) => SHEET_SECTIONS.find((x) => x.key === k)?.title ?? 'Other';
+
+/**
+ * Puts the lines in the order of the Pricing Sheet's left column: Transportation, Flights, Accommodation, Guide & Staff,
+ * Permits & Fees, Activities, Activity Suppliers, Partner Inbound — and inside a section in the order the sheet meets
+ * them (day by day), with lines that carry the same name next to each other (the sheet merges those into one row).
+ * Tour leader lines follow the group's lines of their section. Lines without sheet info keep their place at the end.
+ */
+export function sortLikePricingSheet<T extends BudgetItem>(items: T[]): T[] {
+  const sec = (it: T) => {
+    const i = SHEET_SECTIONS.findIndex((x) => x.key === it.sheetSection);
+    return i < 0 ? SHEET_SECTIONS.length : i;
+  };
+  const seq = (it: T) => it.sheetSeq ?? Number.MAX_SAFE_INTEGER;
+  const bySeq = items.map((it, i) => ({ it, i })).sort((a, b) => seq(a.it) - seq(b.it) || a.i - b.i);
+  const firstSeen = new Map<string, number>();
+  bySeq.forEach(({ it }, n) => {
+    const k = `${sec(it)}|${it.sheetTl ? 1 : 0}|${it.sheetLabel ?? it.label}`;
+    if (!firstSeen.has(k)) firstSeen.set(k, n);
+  });
+  const first = (it: T) => firstSeen.get(`${sec(it)}|${it.sheetTl ? 1 : 0}|${it.sheetLabel ?? it.label}`) ?? 0;
+  return bySeq
+    .map((x, n) => ({ ...x, n }))
+    .sort((a, b) => sec(a.it) - sec(b.it) || Number(!!a.it.sheetTl) - Number(!!b.it.sheetTl) || first(a.it) - first(b.it) || a.n - b.n)
+    .map((x) => x.it);
+}
+
 export type BaseSource = 'service' | 'vendor' | 'manual' | 'missing';
 
 export interface BudgetItem {
@@ -131,6 +172,16 @@ export interface BudgetItem {
   tdsRate: number;
   /** Permits only: true = section C (special area permit), false = section B. Unset = decided by the name. */
   special?: boolean;
+  /**
+   * How the Pricing Sheet lists this line (left column): its section, its name, whether it is an add-on under the
+   * stay (meals / extras) and its position. Only used to list the "Cost breakdown items" like the sheet — never saved.
+   */
+  sheetSection?: SheetSection;
+  sheetLabel?: string;
+  sheetAddOn?: boolean;
+  sheetSeq?: number;
+  /** A tour leader line (listed after the group's lines of the same section). */
+  sheetTl?: boolean;
 }
 
 export interface BudgetItemAmounts {
@@ -198,6 +249,12 @@ export interface BudgetCandidate {
   recordId: string | null;
   /** The raw day selection this line came from. */
   sel: any;
+  /** How the Pricing Sheet lists this line (see BudgetItem.sheet*). */
+  sheetSection: SheetSection;
+  sheetLabel: string;
+  sheetAddOn?: boolean;
+  seq: number;
+  tl?: boolean;
 }
 
 const num = (v: unknown, fallback = 0) => {
@@ -215,16 +272,37 @@ export interface BudgetTourLeaders {
   rooms: { roomTypeName?: string; capacity?: number; quantity?: number }[];
 }
 
+/** Pricing-sheet section + name of an activity supplier line (Partner Inbound / ticked packages / plain supplier). */
+function supplierSheet(s: any, inbound: boolean): { sheetSection: SheetSection; sheetLabel: string } {
+  if (inbound) return { sheetSection: 'inbound', sheetLabel: `${s.vendorName} – Partner Inbound` };
+  const pkgNames: string[] = (Array.isArray(s?._assignedPackages) ? s._assignedPackages : [])
+    .filter((p: any) => p && (p.packageId != null || p.packageName))
+    .map((p: any) => String(p.packageName ?? 'Package'));
+  if (pkgNames.length) return { sheetSection: 'supplier', sheetLabel: `${s.vendorName} – Package: ${pkgNames.join(', ')}` };
+  return { sheetSection: 'supplier', sheetLabel: s.activityName ? `${s.vendorName} – ${s.activityName}` : String(s.vendorName ?? 'Activity supplier') };
+}
+
 /**
  * Reads every priced line of the booking's days — the same selections the Cost Breakdown prices.
  * When the itinerary has tour leaders, their hotel rooms, permits and activity suppliers are listed as well (one line
  * each, quantity = the number of tour leaders / tour leader rooms), the same items the tour leader costing covers.
  */
-export function collectBudgetCandidates(days: any[], paxSize: number, tourLeaders?: BudgetTourLeaders | null): BudgetCandidate[] {
+export function collectBudgetCandidates(
+  days: any[],
+  paxSize: number,
+  tourLeaders?: BudgetTourLeaders | null,
+  /** The agents the pricing sheet is priced for (a hotel row says "Agent Price" when one of them has a markup on it). */
+  agentNames: string[] = [],
+): BudgetCandidate[] {
   const pax = Math.max(1, paxSize || 1);
   const out: BudgetCandidate[] = [];
   const tlCount = Math.max(0, Math.floor(Number(tourLeaders?.count) || 0));
   const tlRooms = tlCount > 0 && Array.isArray(tourLeaders?.rooms) ? tourLeaders!.rooms : [];
+
+  // Same wording / order as the Pricing Sheet's left column, so the item names read exactly the same.
+  const usesAgentPrice = (h: any) =>
+    agentNames.length > 0 && !!(h?.agentPricing as Array<{ agent: string }> | null | undefined)?.some((ap) => agentNames.includes(ap.agent));
+  const seqOf = (di: number, si: number, part = 0) => (di * 1000 + si) * 1000 + part;
 
   (days ?? []).forEach((day: any, di: number) => {
     const dayNumber = di + 1;
@@ -247,15 +325,25 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
       }
       // Room category = the hotel's room inventory the rooms were picked from (e.g. "Deluxe 1").
       const category = String(h.selectedInventoryName ?? '').trim();
+      const basis = usesAgentPrice(h) ? 'Agent Price' : 'Selling Price';
+      const inventoryLabel = String(h.selectedInventoryName ?? h.hotelInventory?.[0]?.name ?? '').trim();
+      // The sheet's room row names every room type of the stay: "Hotel – Inventory / Double BB, Single BB · Selling Price".
+      const roomLabel = Array.isArray(assigned)
+        ? [...new Set((assigned as any[]).map((r) => String(r?.roomTypeName ?? '').trim()).filter(Boolean))].join(', ')
+        : '';
+      const roomSheetLabel = `${h.vendorName ?? 'Hotel'}${roomLabel ? ` – ${inventoryLabel ? `${inventoryLabel} / ` : ''}${roomLabel}` : ''} · ${basis}`;
+      let roomRank = 0;
       for (const [roomName, count] of rooms) {
         out.push({
           key: `hotel:${di}:${si}:${roomName}`, category: 'hotel',
           label: String(h.vendorName ?? 'Hotel'),
           detail: `${[category, roomName].filter(Boolean).join(' · ') || 'Room'} · per room per night`,
           dayNumber, quantity: count, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _roomName: roomName },
+          sheetSection: 'hotel', sheetLabel: roomSheetLabel, seq: seqOf(di, si, roomRank++),
         });
       }
       const selectedIds: string[] = h._selectedMealExtraIds ?? [];
+      let mealRank = 0;
       for (const m of (h._vendorMealExtras ?? []) as any[]) {
         const id = m?.id ?? m?.name;
         if (!selectedIds.includes(id)) continue;
@@ -263,6 +351,8 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
           key: `meal:${di}:${si}:${String(id)}`, category: 'meal',
           label: `${h.vendorName ?? 'Hotel'} – ${m?.name ?? 'Meal / Extra'}`, detail: `${m?.unit ?? 'per person'}`,
           dayNumber, quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _mealName: m?.name },
+          sheetSection: 'hotel', sheetLabel: `${h.vendorName ?? 'Hotel'} – ${m?.name ?? 'Meal / Extra'} (Meal/Extra) · ${basis}`,
+          sheetAddOn: true, seq: seqOf(di, si, 600 + mealRank++),
         });
       }
       // Packages ticked on the stay (with at least one pricing row selected) — priced per person at the package's nett rate.
@@ -273,6 +363,8 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
           key: `package:${di}:${si}:${pi}`, category: 'hotel',
           label: `${h.vendorName ?? 'Hotel'} – ${pkg.packageName ?? 'Package'}`, detail: 'Package · per person',
           dayNumber, quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _pkg: pkg },
+          sheetSection: 'hotel', sheetLabel: `${h.vendorName ?? 'Hotel'} – Package: ${pkg.packageName ?? 'Package'} · ${basis}`,
+          seq: seqOf(di, si, 300 + pi),
         });
       });
     });
@@ -283,6 +375,7 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
         key: `transport:${di}:${si}`, category: 'transport',
         label: String(t.vendorName ?? 'Transport'), detail: t.vehicleTypeName ? String(t.vehicleTypeName) : 'Vehicle',
         dayNumber, quantity: 1, days: 1, recordKind: 'either', recordId: t.vendorId, sel: t,
+        sheetSection: 'transport', sheetLabel: String(t.vendorName ?? 'Transport'), seq: seqOf(di, si),
       });
     });
 
@@ -292,6 +385,7 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
         key: `airline:${di}:${si}`, category: 'airline',
         label: `${a.vendorName ?? 'Flight'}${a.sectorName ? ` – ${a.sectorName}` : ''}`, detail: 'Per person',
         dayNumber, quantity: pax, days: 1, recordKind: 'either', recordId: a.vendorId, sel: a,
+        sheetSection: 'airline', sheetLabel: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ''}`, seq: seqOf(di, si),
       });
     });
 
@@ -301,6 +395,7 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
         key: `guide:${di}:${si}`, category: 'guide',
         label: String(g.serviceName ?? 'Guide / Staff'), detail: g.roleName ? String(g.roleName) : 'Per day',
         dayNumber, quantity: 1, days: 1, recordKind: 'service', recordId: g.serviceId, sel: g,
+        sheetSection: 'guide', sheetLabel: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ''}`, seq: seqOf(di, si),
       });
     });
 
@@ -310,6 +405,7 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
         key: `permit:${di}:${si}`, category: 'permit',
         label: p.permitName ? `${p.serviceName} – ${p.permitName}` : String(p.serviceName ?? 'Permit'), detail: 'Per person',
         dayNumber, quantity: pax, days: 1, recordKind: 'service', recordId: p.serviceId, sel: p,
+        sheetSection: 'permit', sheetLabel: p.permitName ? `${p.serviceName} – ${p.permitName}` : String(p.serviceName ?? 'Permit'), seq: seqOf(di, si),
       });
     });
 
@@ -320,6 +416,7 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
         label: String(ac.activityName ?? 'Activity'), detail: 'Per person',
         dayNumber, quantity: pax, days: 1,
         recordKind: ac._serviceId ? 'service' : 'none', recordId: ac._serviceId ?? null, sel: ac,
+        sheetSection: 'activity', sheetLabel: String(ac.activityName ?? 'Activity'), seq: seqOf(di, si),
       });
     });
 
@@ -332,6 +429,7 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
         dayNumber, quantity: pax, days: 1,
         // Partner Inbound prices are typed by hand on the itinerary — there is no base price on a record.
         recordKind: inbound ? 'none' : 'vendor', recordId: inbound ? null : s.vendorId, sel: s,
+        ...supplierSheet(s, inbound), seq: seqOf(di, si),
       });
     });
 
@@ -349,6 +447,7 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
             label: `Tour leader – ${String(h.vendorName ?? 'Hotel')}`,
             detail: `${[category, roomName].filter(Boolean).join(' · ') || 'Room'} · per room per night`,
             dayNumber, quantity: qty, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _roomName: roomName },
+            sheetSection: 'hotel', sheetLabel: `Tour leader – ${String(h.vendorName ?? 'Hotel')}`, tl: true, seq: seqOf(di, si, 900 + ri),
           });
         });
       });
@@ -360,6 +459,8 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
           label: `Tour leader – ${p.permitName ? `${p.serviceName} – ${p.permitName}` : String(p.serviceName ?? 'Permit')}`,
           detail: `× ${tlCount} · per person`,
           dayNumber, quantity: tlCount, days: 1, recordKind: 'service', recordId: p.serviceId, sel: p,
+          sheetSection: 'permit', sheetLabel: `Tour leader – ${p.permitName ? `${p.serviceName} – ${p.permitName}` : String(p.serviceName ?? 'Permit')}`,
+          tl: true, seq: seqOf(di, si),
         });
       });
 
@@ -372,6 +473,8 @@ export function collectBudgetCandidates(days: any[], paxSize: number, tourLeader
           detail: `× ${tlCount} · per person`,
           dayNumber, quantity: tlCount, days: 1,
           recordKind: inbound ? 'none' : 'vendor', recordId: inbound ? null : s.vendorId, sel: s,
+          sheetSection: inbound ? 'inbound' : 'supplier', sheetLabel: `Tour leader – ${s.vendorName ?? 'Activity supplier'}${inbound ? ' – Partner Inbound' : ''}`,
+          tl: true, seq: seqOf(di, si),
         });
       });
     }
@@ -730,6 +833,7 @@ export function resolveBudgetItem(
     baseSource: priced.source, baseNote: priced.note,
     tdsMode: tds.mode, tdsRate: tds.rate,
     special: c.category === 'permit' ? isSpecialAreaPermit(`${c.label} ${c.detail}`) : undefined,
+    sheetSection: c.sheetSection, sheetLabel: c.sheetLabel, sheetAddOn: c.sheetAddOn, sheetSeq: c.seq, sheetTl: c.tl,
   };
 }
 
@@ -750,14 +854,17 @@ export interface BudgetHeaderFields {
   /** "BUDGET PREPARED BY" / "BUDGET FINALIZED BY". */
   preparedBy: string;
   finalizedBy: string;
-  /** "NAME OF THE ASSISTANT GUIDE & PAN NO" (blank prints NOT REQUIRED). */
+  /** The assistant guide picked from the booking's assistant guides (blank prints NOT REQUIRED). */
   assistantGuide: string;
-  /** Tour leader's "PAN NO / MOBILE NUMBER". */
-  tourLeaderPan: string;
-  /** "CEO/ LEADER/ GUIDE BANKING DETAILS". */
-  bankDetails: string;
-  /** The CEO / leader / guide picked from the list (its name also starts the banking-details box). */
+  /** The assistant guide's phone number / PAN no (filled from the guide picked above). */
+  assistantPhone: string;
+  assistantPan: string;
+  /** The CEO / leader / guide picked from the booking's guides, with that guide's phone number and PAN no. */
   ceoLeader: string;
+  ceoPhone: string;
+  ceoPan: string;
+  /** The picked CEO / leader / guide's bank details (filled from the guide; "CEO/ LEADER/ GUIDE BANKING DETAILS" in the sheet). */
+  bankDetails: string;
 }
 
 /**
@@ -783,7 +890,7 @@ export interface SavedBudget {
 export const EMPTY_HEADER: BudgetHeaderFields = {
   company: '', supplierAgency: '', qtNumber: '', tourLeader: '', paymentTerms: '',
   roomRequired: '', porterRequired: '', receiptNo: '', preparedBy: '', finalizedBy: '',
-  assistantGuide: '', tourLeaderPan: '', bankDetails: '', ceoLeader: '',
+  assistantGuide: '', assistantPhone: '', assistantPan: '', ceoLeader: '', ceoPhone: '', ceoPan: '', bankDetails: '',
 };
 
 // ── Header values taken from the booking ─────────────────────────────────────
@@ -791,15 +898,18 @@ export const EMPTY_HEADER: BudgetHeaderFields = {
 const toCount = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
 
 /**
- * "ROOM REQUIRED": the booking's total rooms — the rooms its travellers are in (Edit / Amend → Room sharing).
- * A block booking that has no room sharing yet uses the rooms it holds (single + double/twin + tour leader).
+ * "ROOM REQUIRED": counted the way the booking page counts it.
+ *  • A block booking shows "Rooms Blocked": single + double/twin + tour leader rooms — that total is used.
+ *  • Any other booking shows "Rooms": the rooms its travellers were put in (Edit / Amend → Room sharing).
+ * Whichever of the two is empty falls back to the other, so a booking never reads 0 while it holds rooms.
  */
 export function countBookingRooms(
-  booking: Pick<Booking, 'roomAssignments' | 'blockSingleRooms' | 'blockDoubleTwinRooms' | 'blockTourLeaderRooms'>,
+  booking: Pick<Booking, 'bookingType' | 'roomAssignments' | 'blockSingleRooms' | 'blockDoubleTwinRooms' | 'blockTourLeaderRooms'>,
 ): number {
   const assigned = Array.isArray(booking.roomAssignments) ? booking.roomAssignments.length : 0;
-  if (assigned > 0) return assigned;
-  return toCount(booking.blockSingleRooms) + toCount(booking.blockDoubleTwinRooms) + toCount(booking.blockTourLeaderRooms);
+  const blocked = toCount(booking.blockSingleRooms) + toCount(booking.blockDoubleTwinRooms) + toCount(booking.blockTourLeaderRooms);
+  if (booking.bookingType === 'block') return blocked > 0 ? blocked : assigned;
+  return assigned > 0 ? assigned : blocked;
 }
 
 /**
@@ -844,9 +954,12 @@ export function normaliseSavedBudget(raw: unknown): SavedBudget {
       preparedBy: String(header.preparedBy ?? ''),
       finalizedBy: String(header.finalizedBy ?? ''),
       assistantGuide: String(header.assistantGuide ?? ''),
-      tourLeaderPan: String(header.tourLeaderPan ?? ''),
-      bankDetails: String(header.bankDetails ?? ''),
+      assistantPhone: String(header.assistantPhone ?? ''),
+      assistantPan: String(header.assistantPan ?? ''),
       ceoLeader: String(header.ceoLeader ?? ''),
+      ceoPhone: String(header.ceoPhone ?? ''),
+      ceoPan: String(header.ceoPan ?? ''),
+      bankDetails: String(header.bankDetails ?? ''),
     },
     catTds: isObj(r.catTds) ? (r.catTds as SavedBudget['catTds']) : {},
     removed: strings(r.removed),
