@@ -111,6 +111,44 @@ function addDays(iso: string, n: number): string {
   return formatDateForDisplay(d);
 }
 
+/**
+ * Same item on several days = ONE row (like the costing sheet and the editor's "Cost breakdown items" list, which group by
+ * the sheet's own row name). Only lines that are identical in everything that prices them — same sheet row, detail,
+ * quantity, rate, TDS — and that sit on DIFFERENT days are joined: their days are added up, so every amount, subtotal and
+ * total stays exactly as it was. Two identical lines on the SAME day stay two rows. Custom and removed lines are never joined.
+ * `mergedKeys` lists the budget lines a joined row stands for (the final budget adds their preliminary figures).
+ */
+export function mergeSheetItems(list: BudgetItem[]): (BudgetItem & { mergedKeys: string[] })[] {
+  type Bucket = { item: BudgetItem & { mergedKeys: string[] }; days: Set<number> };
+  const buckets: Bucket[] = [];
+  const byGroup = new Map<string, Bucket[]>();
+  for (const it of list) {
+    const own = it.dayNumbers && it.dayNumbers.length > 0 ? it.dayNumbers : it.dayNumber ? [it.dayNumber] : [];
+    const joinable = own.length > 0 && !it.key.startsWith('custom:') && !/ \(removed\)$/.test(it.label);
+    const base = { ...it, mergedKeys: [it.key] };
+    if (!joinable) { buckets.push({ item: base, days: new Set() }); continue; }
+    const group = [
+      budgetSectionOfItem(it), it.sheetTl ? 1 : 0, it.sheetLabel ?? it.label, it.label, it.category,
+      (it.detail ?? '').replace(/^\s*×\s*\d+\s*·?\s*/, ''), effectiveQty(it), it.rate, it.tdsMode, it.tdsRate,
+    ].join('|');
+    const list2 = byGroup.get(group) ?? [];
+    const hit = list2.find((b) => own.every((d) => !b.days.has(d)));
+    if (hit) {
+      hit.item.days += it.days;
+      hit.item.dayNumbers = [...(hit.item.dayNumbers ?? (hit.item.dayNumber ? [hit.item.dayNumber] : [])), ...own];
+      hit.item.dayNumber = Math.min(...hit.item.dayNumbers);
+      hit.item.mergedKeys.push(it.key);
+      own.forEach((d) => hit.days.add(d));
+    } else {
+      const b: Bucket = { item: { ...base, dayNumbers: [...own] }, days: new Set(own) };
+      list2.push(b);
+      byGroup.set(group, list2);
+      buckets.push(b);
+    }
+  }
+  return buckets.map((b) => b.item);
+}
+
 export function buildBudgetExcelModel(
   kind: BudgetKind,
   booking: Booking,
@@ -136,8 +174,13 @@ export function buildBudgetExcelModel(
   const removedRows: BudgetItem[] = kind === 'final'
     ? removed.map((b) => ({ ...b, quantity: 0, label: `${b.label} (removed)` }))
     : [];
-  const inSection = (sec: BudgetSection) =>
-    [...items, ...removedRows].filter((i) => budgetSectionOfItem(i) === sec);
+  const prelimByKey: Record<string, number> = kind === 'final' ? Object.fromEntries(baseline.map((b) => [b.key, computeItem(b).payable])) : {};
+  const inSection = (sec: BudgetSection) => {
+    const merged = mergeSheetItems([...items, ...removedRows].filter((i) => budgetSectionOfItem(i) === sec));
+    // A joined row's preliminary figure = the sum of the lines it stands for.
+    for (const m of merged) if (m.mergedKeys.length > 1) prelimByKey[m.key] = m.mergedKeys.reduce((n, k) => n + (prelimByKey[k] ?? 0), 0);
+    return merged;
+  };
 
   // Tour leader lines show their number in the CEO/ TL/ GUIDE column; their item names are listed in the ITINERARY column without the "Tour leader" wording.
   const tlOnDay = (day: number) => {
@@ -180,7 +223,7 @@ export function buildBudgetExcelModel(
     sectionB: inSection('B'),
     sectionC: inSection('C'),
     preparedOn: formatDateForDisplay(new Date()),
-    prelim: kind === 'final' ? Object.fromEntries(baseline.map((b) => [b.key, computeItem(b).payable])) : {},
+    prelim: prelimByKey,
   };
 }
 
@@ -208,7 +251,7 @@ export interface SheetTotals { amount: number; tds: number; payable: number; pre
 export interface SheetSection { key: BudgetSection; heading: string; rows: SheetRow[]; sub: SheetTotals }
 export interface BudgetSheet { sections: SheetSection[]; total: SheetTotals }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
+const r2 = (n: number) => Math.round(n);
 
 /**
  * The numbers of the workbook, worked out in code (the file itself holds live formulas that give the same values).
@@ -290,6 +333,18 @@ export interface HeaderLayout {
   /** The 6 header rows followed by the column-header row (DAY … DINNER). */
   rows: HeaderRow[];
 }
+
+/** Width of each worksheet column A…M (Excel character units). Shared by the file and the row-height maths below. */
+const COL_WIDTHS = [8, 18, 44, 12, 11, 14, 16, 18, 11, 14, 16, 18, 16];
+const widthOfCols = (c1: number, c2: number) => COL_WIDTHS.slice(c1 - 1, c2).reduce((a, b) => a + b, 0);
+/**
+ * Lines a text needs in a cell `widthChars` wide at `size` pt (wrapped text, a little spare for word breaks / bold).
+ * Merged cells are NOT auto-fitted by Excel, so every row height is worked out here — nothing may run out of its cell.
+ */
+const linesNeeded = (text: string, widthChars: number, size = 10) => {
+  const perLine = Math.max(4, Math.floor(widthChars * (11 / Math.max(6, size)) * 0.8));
+  return String(text).split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0);
+};
 
 const up = (v: string | null | undefined) => (v ?? '').trim().toUpperCase();
 /** A plain whole number is written as a number (so it is a real cell value in the sheet); anything else stays text. */
@@ -379,6 +434,16 @@ export function budgetHeaderLayout(model: BudgetExcelModel): HeaderLayout {
     },
   ];
 
+  // A row is as tall as its fullest cell needs (long names, bank details, labels…), never shorter than designed.
+  for (const row of rows) {
+    for (const c of row.cells) {
+      const text = String(c.text ?? '');
+      if (!text) continue;
+      const need = linesNeeded(text, widthOfCols(c.c1, c.c2), c.size) * c.size * 1.4 + 6;
+      if (need > row.height) row.height = Math.ceil(need);
+    }
+  }
+
   return {
     banner: isFinal
       ? {
@@ -404,14 +469,14 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   // Columns A…J are the sheet's grid (DAY … DINNER). The A / B / C tables below it need one more column for
   // "Payable" (K), and the Final budget two more for the reconciliation (L, M).
   const LAST = isFinal ? 13 : 11;
-  const WIDTHS = [8, 18, 41, 11, 11, 12, 15, 17, 11, 12, 16, 18, 16];
+  const WIDTHS = COL_WIDTHS;
   ws.columns = WIDTHS.slice(0, LAST).map((width) => ({ width }));
 
   const thin = { style: 'thin' as const, color: { argb: 'FF000000' } };
   const box = { top: thin, left: thin, bottom: thin, right: thin };
   const black = { style: 'thin' as const, color: { argb: 'FF000000' } };
   const blackBox = { top: black, left: black, bottom: black, right: black };
-  const money = '#,##0.00';
+  const money = '#,##0';
   const solid = (rgb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: `FF${rgb}` } });
   const toneFill = (tone: HeaderCell['tone']) =>
     solid(tone === 'label' ? (isFinal ? HEADER_FILL.labelFinal : HEADER_FILL.labelPre) : tone === 'gray' ? HEADER_FILL.gray : HEADER_FILL.white);
@@ -461,7 +526,7 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     row.getCell(1).value = d.day; row.getCell(2).value = d.date; row.getCell(3).value = text;
     model.priceCols.forEach((k, i) => {
       const cell = row.getCell(itLast + 1 + i);
-      cell.value = dayPriceCell(d, k, (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+      cell.value = dayPriceCell(d, k, (n) => n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }));
       cell.numFmt = money;
     });
     for (let c = 1; c <= GRID_COLS; c++) row.getCell(c).border = box;
@@ -470,8 +535,10 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     row.getCell(3).alignment = { wrapText: true, vertical: 'top' };
     for (let c = itLast + 1; c <= GRID_COLS; c++) row.getCell(c).alignment = { vertical: 'top', wrapText: true };
     // Merged cells are not auto-fitted: give every line (and its wrapping) the height it needs.
-    const lines = text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / Math.max(10, itChars * 0.95))), 0);
-    row.height = Math.max(15, lines * 14, d.tourLeaders > 0 && d.guide > 0 ? 28 : 0);
+    const lines = linesNeeded(text, itChars, 11);
+    // The price columns may hold two lines too (e.g. the tour leader count above the amount).
+    const priceLines = Math.max(1, ...model.priceCols.map((k) => String(dayPriceCell(d, k, (n) => n.toLocaleString('en-US', { maximumFractionDigits: 0 })) ?? '').split('\n').length));
+    row.height = Math.max(16, lines * 15 + 2, priceLines * 15 + 2, d.tourLeaders > 0 && d.guide > 0 ? 30 : 0);
     r++;
   }
   r++;
@@ -502,7 +569,7 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     const h = ws.getCell(r, 1); h.value = heading; h.font = { bold: true, size: 12 }; r++;
     const hr = ws.getRow(r); cols.forEach(([c, v]) => (hr.getCell(c).value = v));
     ws.mergeCells(r, 2, r, 3);
-    head(r); hr.height = 30; r++;
+    head(r); hr.height = isFinal ? 46 : 32; r++;
     const first = r;
     if (!list.length) {
       ws.mergeCells(r, 1, r, LAST);
@@ -517,15 +584,15 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
       row.getCell(1).value = idx + 1;
       row.getCell(2).value = desc;
       row.getCell(4).value = effectiveQty(it); row.getCell(5).value = it.days; row.getCell(6).value = it.rate;
-      row.getCell(7).value = { formula: `D${r}*E${r}*F${r}`, result: effectiveQty(it) * it.days * it.rate };
+      row.getCell(7).value = { formula: `ROUND(D${r}*E${r}*F${r},0)`, result: r2(effectiveQty(it) * it.days * it.rate) };
       row.getCell(8).value = modeLabel; row.getCell(9).value = it.tdsMode === 'none' ? 0 : it.tdsRate;
       const amt = computeItem(it);
       // Mirrors computeItem(): "deduct" takes TDS out of the amount; "add on top" grosses the amount up.
       if (it.tdsMode === 'deduct') {
-        row.getCell(10).value = { formula: `ROUND(G${r}*I${r}/100,2)`, result: amt.tds };
+        row.getCell(10).value = { formula: `ROUND(G${r}*I${r}/100,0)`, result: amt.tds };
         row.getCell(11).value = { formula: `G${r}-J${r}`, result: amt.payable };
       } else if (it.tdsMode === 'add_on') {
-        row.getCell(10).value = { formula: `ROUND(G${r}/(1-I${r}/100)-G${r},2)`, result: amt.tds };
+        row.getCell(10).value = { formula: `ROUND(G${r}/(1-I${r}/100)-G${r},0)`, result: amt.tds };
         row.getCell(11).value = { formula: `G${r}`, result: amt.payable };
       } else {
         row.getCell(10).value = 0; row.getCell(11).value = { formula: `G${r}`, result: amt.payable };
@@ -539,13 +606,14 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
       row.getCell(1).alignment = { horizontal: 'center', vertical: 'top' };
       row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
       row.getCell(8).alignment = { wrapText: true, vertical: 'top' };
-      for (const c of [4, 5, 6, 7, 9, 10, 11, 12, 13]) row.getCell(c).alignment = { vertical: 'top' };
-      // Merged cells are not auto-fitted, so give long descriptions the height they need (≈ 68 characters per line).
-      row.height = Math.max(15, Math.ceil(desc.length / 68) * 15);
+      for (const c of [4, 5, 6, 7, 9, 10, 11, 12, 13]) row.getCell(c).alignment = { vertical: 'top', horizontal: 'right' };
+      // Merged cells are not auto-fitted: the row is as tall as the description (B:C) or the TDS mode (H) needs.
+      row.height = Math.max(16, linesNeeded(desc, widthOfCols(2, 3), 11) * 15 + 2, linesNeeded(modeLabel, WIDTHS[7], 11) * 15 + 2);
       r++;
     });
     const last = r - 1;
     const sub = ws.getRow(r);
+    ws.mergeCells(r, 2, r, 3);
     sub.getCell(2).value = `Sub total ${heading.charAt(0)}`;
     const has = list.length > 0;
     for (const col of sumCols) sub.getCell(col.charCodeAt(0) - 64).value = has ? { formula: `SUM(${col}${first}:${col}${last})` } : 0;
@@ -561,6 +629,7 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
 
   // ── Grand total + dates ──
   const tot = ws.getRow(r);
+  ws.mergeCells(r, 2, r, 3);
   tot.getCell(2).value = 'Total A + B + C';
   for (const col of sumCols) {
     tot.getCell(col.charCodeAt(0) - 64).value = { formula: subtotalCells.map((s) => `${col}${s}`).join('+') };
