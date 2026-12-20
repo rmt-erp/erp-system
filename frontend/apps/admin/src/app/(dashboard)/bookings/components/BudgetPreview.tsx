@@ -24,7 +24,8 @@ export function BudgetPreview({
   model: BudgetExcelModel;
   /** Omitted for a view-only user: there is no editor to go back to. */
   onBack?: () => void;
-  onDownload: () => void;
+  /** Omitted while downloading is not allowed (the preliminary budget): no button is shown. */
+  onDownload?: () => void;
   downloading: boolean;
 }) {
   const sheet = useMemo(() => computeSheet(model), [model]);
@@ -64,12 +65,14 @@ export function BudgetPreview({
         ) : <span />}
         <div className="flex items-center gap-3">
           <span className="text-[11px] text-slate-500">Preview of the Excel file — {model.statusLabel}</span>
-          <button
-            type="button" onClick={onDownload} disabled={downloading}
-            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
-          >
-            <Download className="h-3.5 w-3.5" /> {downloading ? 'Creating…' : 'Download Excel'}
-          </button>
+          {onDownload && (
+            <button
+              type="button" onClick={onDownload} disabled={downloading}
+              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" /> {downloading ? 'Creating…' : 'Download Excel'}
+            </button>
+          )}
         </div>
       </div>
 
