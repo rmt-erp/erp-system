@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, PlusCircle, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw } from 'lucide-react';
+import { Plus, PlusCircle, ArrowRight, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { bookingBudgetApi, type BookingBudgets } from '@/lib/api/bookingBudgetApi';
 import { extraSalesApi, type BookingGuidePerson } from '@/lib/api/extraSalesApi';
@@ -458,6 +458,54 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   }, [source, filter, search]);
   const pool = visibleSource.filter((s) => !addedSet.has(s.key));
 
+  /**
+   * The list shows an item once, like the Pricing Sheet: the same item picked several times (on several days) is ONE row
+   * with "× N". A guide is merged across days ("× N (N Days)"), but the same guide added twice on one day stays two rows;
+   * porters merge whatever the day. Clicking a merged row adds every line behind it to the budget.
+   */
+  const sourceGroups = useMemo(() => {
+    type Group = { id: string; items: BudgetItem[]; selections: Set<string>; days: Set<number> };
+    const groups = new Map<string, Group>();
+    const perDay = new Map<string, number>();
+    for (const it of visibleSource) {
+      const label = it.sheetLabel ?? it.label;
+      let lane = 1;
+      let porter = false;
+      if (it.sheetSection === 'guide') {
+        porter = label.toLowerCase().includes('porter');
+        if (!porter) {
+          const dk = `${it.dayNumber}|${it.sheetTl ? 1 : 0}|${label}`;
+          lane = (perDay.get(dk) ?? 0) + 1;
+          perDay.set(dk, lane);
+        }
+      }
+      const id = `${it.sheetSection}|${it.sheetTl ? 1 : 0}|${label}|${it.sheetAddOn ? 1 : 0}|${porter ? 'p' : lane}`;
+      const g = groups.get(id) ?? { id, items: [], selections: new Set<string>(), days: new Set<number>() };
+      g.items.push(it);
+      // One day selection can hold several lines (one per room type): they are still ONE selection of the item.
+      g.selections.add(it.key.split(':').slice(0, 3).join(':'));
+      if (it.dayNumber) g.days.add(it.dayNumber);
+      groups.set(id, g);
+    }
+    return [...groups.values()].map((g) => {
+      const first = g.items[0];
+      const count = g.selections.size;
+      const label = first.sheetLabel ?? first.label;
+      const suffix = count > 1 ? (first.sheetSection === 'guide' ? ` × ${count} (${count} Days)` : ` × ${count}`) : '';
+      const rates = new Set(g.items.map((i) => i.rate));
+      return {
+        id: g.id,
+        items: g.items,
+        keys: g.items.map((i) => i.key),
+        first,
+        title: `${label}${suffix}`,
+        days: [...g.days].sort((a, b) => a - b),
+        rateText: rates.size > 1 ? 'Various' : first.rate ? fmtNpr(first.rate) : '—',
+        source: g.items.find((i) => i.baseSource === 'missing') ?? first,
+      };
+    });
+  }, [visibleSource]);
+
   const presentCategories = useMemo(
     () => BUDGET_CATEGORIES.filter((c) => budgetItems.some((i) => i.category === c.key)),
     [budgetItems],
@@ -545,8 +593,11 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount],
   );
 
+  // The Excel download is switched off for the preliminary budget for now (the preview still works); the final budget keeps it.
+  const canDownload = kind === 'final';
+
   async function handleExport() {
-    if (budgetItems.length === 0) return;
+    if (!canDownload || budgetItems.length === 0) return;
     setExporting(true);
     try {
       await downloadBudgetExcel(excelModel());
@@ -717,7 +768,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             {canEdit ? saveBadge : <span className="text-slate-500">View only — only the Sales department or an Admin can edit this budget.</span>}
           </p>
         </div>
-        <BudgetPreview model={previewModel} onBack={canEdit ? () => setView('build') : undefined} onDownload={handleExport} downloading={exporting} />
+        <BudgetPreview model={previewModel} onBack={canEdit ? () => setView('build') : undefined} onDownload={canDownload ? handleExport : undefined} downloading={exporting} />
       </div>
     );
   }
@@ -843,34 +894,52 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           </div>
           <div className="max-h-[60vh] divide-y divide-slate-100 overflow-y-auto">
             {visibleSource.length === 0 && <div className="p-4 text-center text-xs text-slate-400">No items match.</div>}
-            {visibleSource.map((s, idx) => {
-              const isAdded = addedSet.has(s.key);
-              const startsSection = idx === 0 || visibleSource[idx - 1].sheetSection !== s.sheetSection;
+            {sourceGroups.map((g, idx) => {
+              const s = g.first;
+              const allAdded = g.keys.every((k) => addedSet.has(k));
+              const someAdded = !allAdded && g.keys.some((k) => addedSet.has(k));
+              const startsSection = idx === 0 || sourceGroups[idx - 1].first.sheetSection !== s.sheetSection;
+              const addGroup = () => add(g.keys.filter((k) => !addedSet.has(k)));
               return (
-                <Fragment key={s.key}>
+                <Fragment key={g.id}>
                   {startsSection && (
                     <div className="sticky top-0 z-10 flex items-center justify-between bg-slate-100 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
                       <span>{sheetSectionTitle(s.sheetSection)}</span>
                       <span className="font-normal normal-case text-slate-400">
-                        {visibleSource.filter((x) => x.sheetSection === s.sheetSection).length}
+                        {sourceGroups.filter((x) => x.first.sheetSection === s.sheetSection).length}
                       </span>
                     </div>
                   )}
-                  <div className={`flex items-start gap-2 px-3 py-2 ${isAdded ? 'bg-slate-50' : ''} ${s.sheetAddOn ? 'pl-7' : ''}`}>
+                  <div
+                    role={allAdded ? undefined : 'button'}
+                    tabIndex={allAdded ? undefined : 0}
+                    title={allAdded ? undefined : 'Click to add to the budget'}
+                    onClick={allAdded ? undefined : addGroup}
+                    onKeyDown={allAdded ? undefined : (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addGroup(); } }}
+                    className={`flex items-start gap-2 px-3 py-2 ${allAdded ? 'bg-slate-50' : 'cursor-pointer hover:bg-emerald-50/60 focus:outline-none focus-visible:bg-emerald-50'} ${s.sheetAddOn ? 'pl-7' : ''}`}
+                  >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-slate-800" title={s.sheetLabel ?? s.label}>{s.sheetLabel ?? s.label}</div>
+                      <div className="truncate text-xs font-medium text-slate-800" title={g.title}>{g.title}</div>
                       <div className="text-[11px] text-slate-400">
-                        Day {s.dayNumber} · {s.detail} · {categoryLabel(s.category)}
+                        {g.days.length > 1 ? `Days ${g.days.join(', ')}` : `Day ${s.dayNumber}`} · {s.detail} · {categoryLabel(s.category)}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-600">
-                        <span className="tabular-nums">{s.rate ? fmtNpr(s.rate) : '—'}</span>
-                        <span className={`rounded border px-1 text-[10px] ${SOURCE_STYLE[s.baseSource]}`} title={s.baseNote}>{SOURCE_LABEL[s.baseSource]}</span>
+                        <span className="tabular-nums">{g.rateText}</span>
+                        <span className={`rounded border px-1 text-[10px] ${SOURCE_STYLE[g.source.baseSource]}`} title={g.source.baseNote}>{SOURCE_LABEL[g.source.baseSource]}</span>
+                        {someAdded && <span className="rounded border border-slate-200 bg-white px-1 text-[10px] text-slate-500">Partly added</span>}
                       </div>
                     </div>
-                    {isAdded ? (
-                      <button type="button" onClick={() => remove(s.key)} title="Remove from budget" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><X className="h-4 w-4" /></button>
+                    {allAdded || someAdded ? (
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); g.keys.filter((k) => addedSet.has(k)).forEach(remove); }}
+                        title="Remove from budget"
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                     ) : (
-                      <button type="button" onClick={() => add([s.key])} title="Add to budget" className="rounded p-1 text-slate-500 hover:bg-emerald-50 hover:text-emerald-600"><Plus className="h-4 w-4" /></button>
+                      <span aria-hidden className="mt-0.5 rounded p-1 text-slate-500"><ArrowRight className="h-4 w-4" /></span>
                     )}
                   </div>
                 </Fragment>
@@ -969,15 +1038,17 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
               >
                 <Eye className="h-3.5 w-3.5" /> Preview
               </button>
-              <button
-                type="button"
-                disabled={budgetItems.length === 0 || exporting}
-                onClick={handleExport}
-                title={budgetItems.length === 0 ? 'Add items first' : kind === 'final' ? 'Download the final budget' : 'Download the preliminary budget'}
-                className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
-              >
-                {exporting ? 'Creating…' : 'Generate Excel'}
-              </button>
+              {canDownload && (
+                <button
+                  type="button"
+                  disabled={budgetItems.length === 0 || exporting}
+                  onClick={handleExport}
+                  title={budgetItems.length === 0 ? 'Add items first' : 'Download the final budget'}
+                  className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
+                >
+                  {exporting ? 'Creating…' : 'Generate Excel'}
+                </button>
+              )}
             </div>
           </div>
         </div>
