@@ -8,9 +8,9 @@ import {
 } from '@/lib/export/BookingBudgetExcel';
 
 const money = (n: number) =>
-  new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n || 0);
+  new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Math.round(n || 0));
 
-const cell = 'border border-black px-2 py-1 text-xs text-slate-900 align-top';
+const cell = 'border border-black px-2 py-1 text-xs text-slate-900 align-top break-words';
 const headCell = `${cell} text-center font-bold`;
 const num = `${cell} text-right tabular-nums`;
 
@@ -37,7 +37,7 @@ export function BudgetPreview({
     `#${tone === 'label' ? (isFinal ? HEADER_FILL.labelFinal : HEADER_FILL.labelPre) : tone === 'gray' ? HEADER_FILL.gray : HEADER_FILL.white}`;
   // Same sizes as the file: points → CSS pixels.
   const px = (pt: number) => Math.round(pt * 1.33);
-  const gridCell = 'border border-black px-1.5 font-bold leading-tight text-black';
+  const gridCell = 'border border-black px-1.5 font-bold leading-tight text-black break-words';
 
   const totalLine = (label: string, t: { amount: number; tds: number; payable: number; prelim: number; diff: number }, strong = false) => (
     <tr className={strong ? 'font-bold' : 'font-semibold'} style={{ backgroundColor: strong ? toneBg('label') : toneBg('gray') }}>

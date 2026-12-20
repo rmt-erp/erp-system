@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, PlusCircle, ArrowRight, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw } from 'lucide-react';
+import { Plus, PlusCircle, ArrowRight, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { bookingBudgetApi, type BookingBudgets } from '@/lib/api/bookingBudgetApi';
 import { extraSalesApi, type BookingGuidePerson } from '@/lib/api/extraSalesApi';
@@ -239,6 +239,10 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const [removed, setRemoved] = useState<string[]>([]);                   // final budget: lines taken out
   const [filter, setFilter] = useState<BudgetCategory | 'all'>('all');
   const [search, setSearch] = useState('');
+  // "Cost breakdown items" panel: collapse the whole panel (the budget gets the full width) or single sections of it.
+  const [sourceOpen, setSourceOpen] = useState(true);
+  const [collapsedSections, setCollapsedSections] = useState<string[]>([]);
+  const toggleSection = (id: string) => setCollapsedSections((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   // Edit mode vs preview lives in the URL (?view=preview), so the browser's Back button and the page's Back link return
   // from the preview to edit mode instead of leaving the budget page. Going back to editing replaces the preview entry.
   const router = useRouter();
@@ -935,12 +939,20 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(320px,380px)_1fr]">
+      <div className={`grid gap-4 ${sourceOpen ? 'lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]' : 'grid-cols-1'}`}>
         {/* ── Available items ── */}
-        <div className="rounded-xl border border-slate-200 bg-white lg:sticky lg:top-4 lg:self-start">
-          <div className="space-y-2 border-b border-slate-100 p-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-800">Cost breakdown items</h2>
+        <div className={`rounded-xl border border-slate-200 bg-white ${sourceOpen ? 'lg:sticky lg:top-4 lg:self-start' : ''}`}>
+          <div className={`space-y-2 p-3 ${sourceOpen ? 'border-b border-slate-100' : ''}`}>
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button" onClick={() => setSourceOpen((o) => !o)} aria-expanded={sourceOpen}
+                title={sourceOpen ? 'Collapse to give the budget more space' : 'Show the cost breakdown items'}
+                className="flex items-center gap-1.5 rounded-md text-left hover:text-slate-950"
+              >
+                {sourceOpen ? <ChevronDown className="h-4 w-4 text-slate-500" /> : <ChevronRight className="h-4 w-4 text-slate-500" />}
+                <h2 className="text-sm font-semibold text-slate-800">Cost breakdown items</h2>
+                {!sourceOpen && <span className="text-xs font-normal text-slate-500">· {pool.length} not added yet · {budgetItems.length} in the budget</span>}
+              </button>
               <button
                 type="button" disabled={pool.length === 0} onClick={() => add(pool.map((p) => p.key))}
                 className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
@@ -948,6 +960,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
                 <PlusCircle className="h-3.5 w-3.5" /> Add all{filter !== 'all' || search ? ' shown' : ''} ({pool.length})
               </button>
             </div>
+            {sourceOpen && (<>
             <div className="relative">
               <Search className="absolute left-2 top-1.5 h-3.5 w-3.5 text-slate-400" />
               <input className={`${field} pl-7`} placeholder="Search items" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -962,7 +975,9 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
                 </button>
               ))}
             </div>
+            </>)}
           </div>
+          {sourceOpen && (
           <div className="max-h-[60vh] divide-y divide-slate-100 overflow-y-auto">
             {visibleSource.length === 0 && <div className="p-4 text-center text-xs text-slate-400">No items match.</div>}
             {sourceGroups.map((g, idx) => {
@@ -974,13 +989,21 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
               return (
                 <Fragment key={g.id}>
                   {startsSection && (
-                    <div className="sticky top-0 z-10 flex items-center justify-between bg-slate-100 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                      <span>{sheetSectionTitle(s.sheetSection)}</span>
+                    <button
+                      type="button" onClick={() => toggleSection(s.sheetSection)} aria-expanded={!collapsedSections.includes(s.sheetSection)}
+                      title={collapsedSections.includes(s.sheetSection) ? 'Expand this section' : 'Collapse this section'}
+                      className="sticky top-0 z-10 flex w-full items-center justify-between bg-slate-100 px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600 hover:bg-slate-200/70"
+                    >
+                      <span className="flex items-center gap-1">
+                        {collapsedSections.includes(s.sheetSection) ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                        {sheetSectionTitle(s.sheetSection)}
+                      </span>
                       <span className="font-normal normal-case text-slate-400">
                         {sourceGroups.filter((x) => x.first.sheetSection === s.sheetSection).length}
                       </span>
-                    </div>
+                    </button>
                   )}
+                  {!collapsedSections.includes(s.sheetSection) && (
                   <div
                     role={allAdded ? undefined : 'button'}
                     tabIndex={allAdded ? undefined : 0}
@@ -1013,14 +1036,16 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
                       <span aria-hidden className="mt-0.5 rounded p-1 text-slate-500"><ArrowRight className="h-4 w-4" /></span>
                     )}
                   </div>
+                  )}
                 </Fragment>
               );
             })}
           </div>
+          )}
         </div>
 
         {/* ── Budget ── */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <Info className="h-3.5 w-3.5" /> {budgetItems.length} item{budgetItems.length === 1 ? '' : 's'} in the budget. Every value is editable.
