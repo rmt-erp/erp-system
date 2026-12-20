@@ -108,6 +108,37 @@ export function defaultTdsFor(category: BudgetCategory): { mode: TdsMode; rate: 
 
 // ── Items ────────────────────────────────────────────────────────────────────
 
+/** "YYYY-MM-DD" of a booking date string (a plain date or an ISO timestamp), read as the calendar day it names. */
+function calendarDay(v: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? '').trim());
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  const d = v ? new Date(v) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * The Final budget opens only once the trip is over: from the day AFTER the booking's departure (the last day of travel —
+ * the return / departure date). Returns that first open day as "YYYY-MM-DD", or null when the booking has no travel dates
+ * (then nothing can be judged and the budget stays locked).
+ */
+export function finalBudgetUnlockDay(booking: Pick<Booking, 'departureDate' | 'returnDate'>): string | null {
+  const last = calendarDay(booking.returnDate) ?? calendarDay(booking.departureDate);
+  if (!last) return null;
+  const [y, m, d] = last.split('-').map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  return next.toISOString().slice(0, 10);
+}
+
+/** True from the day after the travel ends (today, on the user's clock, is that day or later). */
+export function isFinalBudgetUnlocked(booking: Pick<Booking, 'departureDate' | 'returnDate'>, now: Date = new Date()): boolean {
+  const unlock = finalBudgetUnlockDay(booking);
+  // Today on the user's own clock (the calendar day they are in), not UTC.
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return !!unlock && today >= unlock;
+}
+
 /** The sections of the Pricing Sheet's left column, in the order the sheet prints them. */
 export type SheetSection = 'transport' | 'airline' | 'hotel' | 'guide' | 'permit' | 'activity' | 'supplier' | 'inbound';
 
