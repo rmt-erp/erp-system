@@ -31,15 +31,18 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     ? Math.max(0, Math.floor(Number((itinerary as any)?.tourLeaderCount) || 0))
     : 0;
 
+  // The rooms the booking's pax were put in (Edit / Amend → Room sharing) — the hotel rows are priced for these.
+  const bookedRooms = useMemo(() => (Array.isArray(booking?.roomAssignments) ? booking!.roomAssignments : []), [booking?.roomAssignments]);
+
   const candidates: BudgetCandidate[] = useMemo(
     () => {
       if (!ready || !itinerary) return [];
       const rooms = Array.isArray((itinerary as any).tourLeaderRooms) ? (itinerary as any).tourLeaderRooms : [];
       // The pricing sheet words a hotel row by the agents it is priced for (itinerary agent ids when no agent name is known).
       const agents = agentNames.length > 0 ? agentNames : ((itinerary as any).selectedAgentIds ?? []);
-      return collectBudgetCandidates(itinerary.days ?? [], paxSize, tourLeaderCount > 0 ? { count: tourLeaderCount, rooms } : null, agents);
+      return collectBudgetCandidates(itinerary.days ?? [], paxSize, tourLeaderCount > 0 ? { count: tourLeaderCount, rooms } : null, agents, bookedRooms);
     },
-    [ready, itinerary, paxSize, tourLeaderCount, agentNames],
+    [ready, itinerary, paxSize, tourLeaderCount, agentNames, bookedRooms],
   );
 
   // Unique ids to fetch, per module.
