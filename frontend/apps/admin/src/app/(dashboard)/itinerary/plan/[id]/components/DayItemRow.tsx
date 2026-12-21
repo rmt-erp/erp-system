@@ -15,7 +15,7 @@ import { PackageSelectionEditor } from "./PackageSelectionEditor";
 import { PartnerInboundEditor } from "./PartnerInboundEditor";
 import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor, AirlineFareEditor, TransportFlightFields, AirlineFlightFields } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
-import { extractVendorPackages } from "./planHelpers";
+import { extractVendorPackages, buildPackageRoomPatch, getPackageRoom, packageRoomLabel } from "./planHelpers";
 import { toUSD, buildHotelPricing } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -552,6 +552,9 @@ export function DayItemRow({
       _selectedSeasonName: newSeasonName,
       _roomsAutoAssigned: autoAssigned ?? false,
       _usePackagePricing: false,
+      // A manual room change takes over from any package-bundled room.
+      _packageRoomApplied: false,
+      _prePackageRoomState: null,
     };
     // Rebuild the hotel's price snapshot from the NEW inventory/season/room-type selection — without this,
     // the costing page keeps using whatever room-type pricing was captured at add-time.
@@ -877,7 +880,26 @@ export function DayItemRow({
                   (the default tab when there are no packages/meals), so both
                   blocks rendered at the same time — the duplicate
                   room-inventory table bug. Keeping only one block fixes it. */}
+              {hotelTab === "rooms" && hasRoomEditor && (sel as any)._packageRoomApplied && getPackageRoom(sel._assignedPackages) && (
+                <div
+                  style={{
+                    marginBottom: 8, padding: "8px 10px", borderRadius: 8,
+                    background: "#ECFDF5", border: "1px solid #A7F3D0",
+                    fontSize: 11, color: "#047857", fontWeight: 600,
+                  }}
+                >
+                  Room provided by package “{getPackageRoom(sel._assignedPackages)!.packageName}”:{" "}
+                  {packageRoomLabel(getPackageRoom(sel._assignedPackages)!.room)}.
+                  <span style={{ fontWeight: 400, marginLeft: 4 }}>
+                    Deselect the package to choose a different room.
+                  </span>
+                </div>
+              )}
               {hotelTab === "rooms" && hasRoomEditor && (
+                <div
+                  style={(sel as any)._packageRoomApplied ? { pointerEvents: "none", opacity: 0.6 } : undefined}
+                  aria-disabled={(sel as any)._packageRoomApplied ? true : undefined}
+                >
                 <RoomAssignmentEditor
                   hotelInventory={
                     sel.hotelInventory && sel.hotelInventory.length > 0
@@ -893,6 +915,7 @@ export function DayItemRow({
                   groupSize={groupSize}
                   onUpdate={commitRoomSelection}
                 />
+                </div>
               )}
 
               {/* Packages tab */}
@@ -902,13 +925,21 @@ export function DayItemRow({
                   assignedPackages={(sel._assignedPackages as AssignedPackage[]) ?? []}
                   groupSize={groupSize}
                   gitFitType={gitFitType}
-                  onUpdate={(assigned) =>
-                    onUpdateSelection({
+                  onUpdate={(assigned) => {
+                    const merged: any = {
                       ...sel,
                       _assignedPackages: assigned,
                       _usePackagePricing: assigned.length > 0,
-                    })
-                  }
+                    };
+                    // A package that bundles a room replaces the auto-assigned room (and
+                    // deselecting it restores the previous room). {} when no room is involved.
+                    const roomPatch = buildPackageRoomPatch(sel, assigned, groupSize);
+                    if (Object.keys(roomPatch).length > 0) {
+                      Object.assign(merged, roomPatch);
+                      merged._pricing = buildHotelPricing(merged, merged._nprPerUsd);
+                    }
+                    onUpdateSelection(merged);
+                  }}
                   vendorAgentPricing={(sel.agentPricing as Array<{ agent: string; currency: string; markup: number }>) ?? null}
                   selectedAgentNames={selectedAgentNames}
                 />

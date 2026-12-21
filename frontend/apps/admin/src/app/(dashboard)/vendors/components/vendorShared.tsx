@@ -38,7 +38,22 @@ export interface MealService {
 }
 export interface PackageDay { id: string; dayNumber: number; title: string; activities: string[]; }
 export interface PackagePricingRow { id: string; label: string; nett: number; fit: number; git: number; }
+/** Room bundled with a hotel package. Rates are per room, per night. */
+export interface PackageAssignedRoom {
+  roomName: string;  // room inventory (basic details step), '' when the hotel has none
+  roomType: string;
+  nett: number; fit: number; git: number;
+}
+/** The assigned room covers every day except the last one (2N/3D → days 1 and 2). */
+export function packageDayHasRoom(dayIndex: number, totalDays: number): boolean {
+  return dayIndex < totalDays - 1;
+}
+/** Only persist an assignment once a room type has been chosen. */
+export function serializeAssignedRoom(room?: PackageAssignedRoom | null): PackageAssignedRoom | null {
+  return room?.roomType ? room : null;
+}
 export interface VendorPackage {
+  assignedRoom?: PackageAssignedRoom | null;
   id: string; name: string; duration: string; description: string;
   inclusions: string[]; pricing: PackagePricingRow[]; days: PackageDay[];
   validFrom?: string;
@@ -1450,6 +1465,7 @@ export function buildVendorPayload({
         inclusions:  p.inclusions  ?? [],
         pricing:     p.pricing.map(({ id: _, ...r }) => r),
         days:        p.days,
+        assignedRoom: serializeAssignedRoom(p.assignedRoom),
         validFrom:   p.validFrom  || null,
         validUntil:  p.validUntil || null,
       }));
@@ -1578,6 +1594,7 @@ export function serializeHotelProducts(s4Hotel: S4Hotel) {
       inclusions: p.inclusions ?? [],
       pricing: p.pricing.map(({ id: _, ...r }) => r),
       days: p.days,
+      assignedRoom: serializeAssignedRoom(p.assignedRoom),
       validFrom: p.validFrom || null, validUntil: p.validUntil || null,
     }));
   return { roomTypeRates, mealExtraServices, additionalProducts };
@@ -1626,6 +1643,7 @@ export function cloneHotelValidity(
       mealServices: d.mealServices.map(m => ({ ...m, id: uid() })),
       packages: d.packages.map(p => ({
         ...p, id: uid(),
+        assignedRoom: p.assignedRoom ? { ...p.assignedRoom } : null,
         inclusions: [...(p.inclusions ?? [])],
         pricing: p.pricing.map(r => ({ ...r, id: uid() })),
         days: p.days.map(day => ({ ...day, id: uid(), activities: [...day.activities] })),

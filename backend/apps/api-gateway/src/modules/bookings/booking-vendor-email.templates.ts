@@ -1272,11 +1272,13 @@ export function buildStayPackageServicesHtml(lines: VendorEmailLine[]): string {
   if (packages.length === 0) return '';
   const blocks = packages.map((p) => {
     const head = `<strong>${escapeHtml(p.duration ? `${p.name} (${p.duration})` : p.name)}</strong>`;
+    const roomText = p.room ? [p.room.roomName, p.room.roomType].filter(Boolean).join(' · ') : '';
+    const roomLine = roomText ? [`Room included: ${escapeHtml(roomText)}`] : [];
     const days = p.days.map((d) => {
       const content = [d.title, ...(d.activities ?? [])].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
       return `Day ${d.dayIndex}${content ? `: ${escapeHtml(content)}` : ''}`;
     });
-    return [head, ...days].join('<br/>');
+    return [head, ...roomLine, ...days].join('<br/>');
   });
   return `<p><strong>Services:</strong><br/>${blocks.join('<br/><br/>')}</p>`;
 }
@@ -1298,11 +1300,13 @@ export function buildStayPackageServicesText(lines: VendorEmailLine[]): string {
   if (packages.length === 0) return '';
   const blocks = packages.map((p) => {
     const head = p.duration ? `${p.name} (${p.duration})` : p.name;
+    const roomText = p.room ? [p.room.roomName, p.room.roomType].filter(Boolean).join(' · ') : '';
+    const roomLine = roomText ? [`Room included: ${roomText}`] : [];
     const days = p.days.map((d) => {
       const content = [d.title, ...(d.activities ?? [])].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
       return `Day ${d.dayIndex}${content ? `: ${content}` : ''}`;
     });
-    return [head, ...days].join('\n');
+    return [head, ...roomLine, ...days].join('\n');
   });
   return `Services:\n${blocks.join('\n\n')}`;
 }

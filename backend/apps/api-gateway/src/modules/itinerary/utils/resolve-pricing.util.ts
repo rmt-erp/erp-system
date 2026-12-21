@@ -1821,6 +1821,94 @@ export function resolveExtraMealCostPerPerson(
  * The double room price is constant regardless of group size — 3 pax still pays
  * the same per-person rate as 2 pax (double room / 2).
  */
+// ── Package-included room ──────────────────────────────────────────────────
+// A hotel package can bundle a room (vendor "Assign Room": room inventory + room type, nett/FIT/GIT
+// per room, per night). Such a package is priced from that room ONLY —
+//     room price per night × nights covered (every day but the last)
+// — and its per-person pricing rows are not used. The room is also what the plan page assigned to
+// the hotel, so the normal room line must not be charged on top (that would count the room twice).
+
+/** True when this assigned package bundles a room that covers at least one night. */
+export function isPackageRoomPriced(pkg: any): boolean {
+  return !!String(pkg?.assignedRoom?.roomType ?? "").trim() && Number(pkg?.assignedRoomNights ?? 0) > 0;
+}
+
+/** A package counts when it has per-person rows selected, or bundles a room. */
+export function isPricedHotelPackage(pkg: any): boolean {
+  return isPackageRoomPriced(pkg) || (pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0);
+}
+
+export interface PackageRoomCharge {
+  roomLabel: string;
+  nightlyUsd: number;   // one room, one night
+  nights: number;
+  roomTotalUsd: number; // one room, all nights
+  capacity: number;
+  roomsNeeded: number;
+  perPersonUsd: number; // this pax column
+  divisor: number;
+  groupA: boolean;
+}
+
+/**
+ * Per-person cost of a package's bundled room for a pax column. Follows the same per-person
+ * convention as normal room pricing: 1 pax = the whole room; 2+ pax share it (room ÷ 2 for a
+ * double); Partner Group A scales the number of rooms with the group.
+ */
+export function packageRoomCharge(
+  sel: any,
+  pkg: any,
+  pax: number,
+  isGit: boolean,
+  isFit: boolean,
+  nprRate: number,
+  agentMarkupPct: number | null,
+): PackageRoomCharge | null {
+  if (!isPackageRoomPriced(pkg)) return null;
+  const room = pkg.assignedRoom;
+  const vendorCurrency: string = (sel.vendorCurrency ?? sel.currency ?? "NPR").toUpperCase();
+  const isVendorNPR = vendorCurrency !== "USD";
+
+  const assigned: Array<{ roomTypeName: string; capacity: number }> =
+    sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
+  const match = assigned.find(
+    (r) => String(r?.roomTypeName ?? "").trim().toLowerCase() === String(room.roomType).trim().toLowerCase(),
+  );
+  const capacity = Math.max(Number(match?.capacity) || 2, 1);
+
+  const line: RoomPriceLine = {
+    roomTypeName: String(room.roomType),
+    capacity,
+    nett: Number(room.nett) || 0,
+    fit: Number(room.fit) || 0,
+    git: Number(room.git) || 0,
+  };
+  const nightlyUsd = resolveRoomUsdPrice(line, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+  const nights = Number(pkg.assignedRoomNights) || 0;
+  const roomTotalUsd = nightlyUsd * nights;
+  const safePax = Math.max(pax, 1);
+
+  const groupA = String(sel.partnerGroupName ?? "").trim().toLowerCase() === "group a";
+  let roomsNeeded = 1;
+  let divisor = 1;
+  let perPersonUsd: number;
+  if (safePax === 1) {
+    perPersonUsd = roomTotalUsd;
+  } else if (groupA) {
+    roomsNeeded = Math.max(1, Math.ceil(safePax / capacity));
+    divisor = safePax;
+    perPersonUsd = (roomTotalUsd * roomsNeeded) / safePax;
+  } else {
+    divisor = capacity <= 1 ? 1 : Math.min(Math.max(capacity, 2), safePax);
+    perPersonUsd = roomTotalUsd / divisor;
+  }
+
+  return {
+    roomLabel: [room.roomName, room.roomType].filter(Boolean).join(" · "),
+    nightlyUsd, nights, roomTotalUsd, capacity, roomsNeeded, perPersonUsd, divisor, groupA,
+  };
+}
+
 function hotelCostPerPax(
   pricing: Extract<SelectionPricing, { type: "hotel" }>,
   sel: any,
@@ -1864,9 +1952,10 @@ function hotelCostPerPax(
   // (`_usePackagePricing` is still written by the plan page but no longer decides which of the
   // two is charged — whatever is selected is charged.)
   const assignedPackages: any[] = sel._assignedPackages ?? [];
-  const hasAssignedPackages = assignedPackages.some(
-    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
-  );
+  const hasAssignedPackages = assignedPackages.some(isPricedHotelPackage);
+  // A package that bundles a room already includes the room: it is priced from that room, so the
+  // normal room line must not be charged as well.
+  const hasPackageRoom = assignedPackages.some(isPackageRoomPriced);
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
   // ── Room cost on its own (no meals/extras) ───────────────────────────────
@@ -1933,7 +2022,7 @@ function hotelCostPerPax(
     // the package, plus the room(s) when any are selected (untick the room to charge the package
     // alone). Previously a selected package silently replaced a selected room.
     const packageCost = packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPct, packageBases);
-    const roomCost = assignedRooms.length > 0 ? roomCostExcludingMeals() : 0;
+    const roomCost = assignedRooms.length > 0 && !hasPackageRoom ? roomCostExcludingMeals() : 0;
     return roomCost + packageCost + extraMealCostPerPerson;
   }
 
@@ -2014,8 +2103,9 @@ export function hotelCostParts(
 
   // ── Package-priced hotel: one part per priced package ──────────────────
   const assignedPackages: any[] = sel._assignedPackages ?? [];
-  const isPricedPackage = (pkg: any) => pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0;
+  const isPricedPackage = isPricedHotelPackage;
   const hasAssignedPackages = assignedPackages.some(isPricedPackage);
+  const hasPackageRoom = assignedPackages.some(isPackageRoomPriced);
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
   if (hasAssignedPackages) {
@@ -2026,12 +2116,16 @@ export function hotelCostParts(
         { ...sel, _assignedPackages: [pkg] },
         pax, isGit, isFit, nprRate, agentMarkupPct, packageBases,
       );
-      pkgParts.push({ key: `package:${idx}`, kind: "package", label: String(pkg.packageName ?? "Package"), cost });
+      const roomLabel = isPackageRoomPriced(pkg)
+        ? [pkg.assignedRoom?.roomName, pkg.assignedRoom?.roomType].filter(Boolean).join(" · ")
+        : "";
+      const baseLabel = String(pkg.packageName ?? "Package");
+      pkgParts.push({ key: `package:${idx}`, kind: "package", label: roomLabel ? `${baseLabel} — ${roomLabel}` : baseLabel, cost });
     });
     if (pkgParts.length) {
       // The hotel has room rates and a room is selected as well as the package(s): the room is
       // charged too (see hotelCostPerPax), so it gets its own row ahead of the package row(s).
-      if (hasRoomPrices && assignedRooms.length > 0) {
+      if (hasRoomPrices && assignedRooms.length > 0 && !hasPackageRoom) {
         let roomCost = base - pkgParts.reduce((sum, p) => sum + p.cost, 0);
         if (Math.abs(roomCost) < 1e-9) roomCost = 0;
         return [{ key: "room", kind: "room", label: "", cost: roomCost }, ...pkgParts, ...meals];
@@ -2204,7 +2298,14 @@ export function packageCostPerPax(
   let totalUsd = 0;
 
   for (const pkg of assignedPackages) {
-    const selectedRows = pkg.pricingRows.filter(r =>
+    // Package with a bundled room: priced from that room only (nett per room per night × nights),
+    // never from the per-person rows below.
+    const roomCharge = packageRoomCharge(sel, pkg, pax, isGit, isFit, nprRate, agentMarkupPct);
+    if (roomCharge) {
+      totalUsd += roomCharge.perPersonUsd;
+      continue;
+    }
+    const selectedRows = (pkg.pricingRows ?? []).filter(r =>
       pkg.selectedPricingRowIds.includes(r.id),
     );
     if (!selectedRows.length) continue;
@@ -2469,6 +2570,14 @@ function packageSingleSupplementContribution(
   let double = 0;
 
   for (const pkg of assignedPackages) {
+    // Package with a bundled room: single occupancy pays the whole room, twin sharing pays half of
+    // it per person — so the supplement is the other half (room ÷ 2), same as room-priced hotels.
+    const roomCharge = packageRoomCharge(sel, pkg, 1, isGit, isFit, nprRate, agentMarkupPct);
+    if (roomCharge) {
+      single += roomCharge.roomTotalUsd;
+      double += roomCharge.roomTotalUsd / 2;
+      continue;
+    }
     const selectedRows = (pkg.pricingRows ?? []).filter(r =>
       pkg.selectedPricingRowIds?.includes(r.id),
     );
@@ -2571,9 +2680,9 @@ export function computeHotelSingleSupplementContribution(
   // from a package's pricing rows lines up with whichever rate the
   // Accommodation section itself is actually charging.
   const assignedPackages: any[] = h._assignedPackages ?? [];
-  const hasAssignedPackages = assignedPackages.some(
-    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
-  );
+  const hasAssignedPackages = assignedPackages.some(isPricedHotelPackage);
+  // A package-bundled room is priced from the package, not the rate card — always use the package path.
+  const hasPackageRoom = assignedPackages.some(isPackageRoomPriced);
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
   // Rooms the office actually selected for this hotel — the SAME source (and the
@@ -2588,7 +2697,7 @@ export function computeHotelSingleSupplementContribution(
   // A package with no room selected is charged on its own (see hotelCostPerPax), so
   // its supplement comes from the package rows even when the hotel also has room
   // rates and `_usePackagePricing` was reset to false by the room editor.
-  if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices || noRoomSelected)) {
+  if (hasAssignedPackages && (hasPackageRoom || h._usePackagePricing || !hasRoomPrices || noRoomSelected)) {
     const { predefined, single, double } = packageSingleSupplementContribution(
       h, isGit, isFit, nprRate, agentMarkupPct,
     );
@@ -2973,12 +3082,11 @@ export function computeTourLeaderHotelCosting(
       // — or, since package hotels often have no room-price lines at all,
       // entirely missing — a room-price-based line.
       const assignedPackages: any[] = h._assignedPackages ?? [];
-      const hasAssignedPackages = assignedPackages.some(
-        (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
-      );
+      const hasAssignedPackages = assignedPackages.some(isPricedHotelPackage);
+      const hasPackageRoom = assignedPackages.some(isPackageRoomPriced);
       const hasRoomPrices = Object.keys(pricing.roomPrices ?? {}).length > 0;
 
-      if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
+      if (hasAssignedPackages && (hasPackageRoom || h._usePackagePricing || !hasRoomPrices)) {
         // Meals & Extras selected on this hotel apply to the tour leader(s)
         // too, exactly like the accommodation rows — a per-person charge,
         // multiplied by how many tour leaders are actually staying here.
