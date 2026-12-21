@@ -10,6 +10,10 @@ import { vehicleQty } from '../utils/booking-vehicle.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { RoadCaptain } from '../../inventory/entities/inventory.entity';
 
+/** Status of one transport line in the Itinerary table. 'pending' also stands for a line that has no status row yet. */
+export type TransportLineStatus = 'pending' | 'booked' | 'planned' | 'confirmed' | 'cancelled';
+const LINE_STATUS_ORDER: TransportLineStatus[] = ['booked', 'confirmed', 'pending', 'planned', 'cancelled'];
+
 /** One road captain / vehicle type / vehicle number on a booking, and the itinerary days it covers. */
 export interface TransportPlanningItem {
   name: string;
@@ -48,9 +52,10 @@ export interface TransportPlanningRow {
   salesTeam: string | null;
   /**
    * Status of each transport line shown on this row, as set in the booking's Itinerary table (Transport → Status).
-   * Only 'booked' and 'confirmed' lines are on the sheet. `count` = how many transport lines have that status.
+   * Every transport line is on the sheet whatever its status ('pending' also covers a line with no status row yet).
+   * `count` = how many transport lines have that status.
    */
-  transportStatus: { status: 'booked' | 'confirmed'; count: number }[];
+  transportStatus: { status: TransportLineStatus; count: number }[];
   /** Invoice tracking status of the booking, or null (no longer shown on the sheet; kept for API compatibility). */
   invoiceStatus: Booking['invoiceStatus'];
   /** The booking's own status (draft / confirmed / …). */
@@ -69,8 +74,8 @@ const emptyCell = (): TransportPlanningCell => ({ slots: 0, items: [], unassigne
  *
  * READ-ONLY. Nothing here writes to the database.
  *
- * Only transport lines whose Itinerary-table status is Booked or Confirmed are on the sheet — Pending ones (and
- * bookings that have no Booked / Confirmed transport line at all) are left out.
+ * EVERY transport line is on the sheet, whatever its Itinerary-table status (Pending, Booked, Confirmed, Cancelled …).
+ * Only bookings that have no transport line at all are left out.
  *
  * Bookings: every booking except cancelled and trashed ones (all booking types), for every user — like the Guide
  * Planning sheet, it is NOT narrowed to "my bookings" the way the All Bookings list is. Vehicles are worked
@@ -145,7 +150,7 @@ export class TransportPlanningService {
     const out: TransportPlanningRow[] = [];
     for (const b of ordered) {
       const { roadCaptain, vehicle, vehicleNumber, transportStatus } = this.vehiclesOf(b, rowsByBooking.get(b.id) ?? [], captainNameById);
-      // No Booked / Confirmed transport line → nothing to plan for this booking.
+      // No transport line at all on the itinerary → nothing to plan for this booking.
       if (transportStatus.length === 0) continue;
       out.push({
         bookingId: b.id,
@@ -175,9 +180,9 @@ export class TransportPlanningService {
     roadCaptain: TransportPlanningCell;
     vehicle: TransportPlanningCell;
     vehicleNumber: TransportPlanningCell;
-    transportStatus: { status: 'booked' | 'confirmed'; count: number }[];
+    transportStatus: { status: TransportLineStatus; count: number }[];
   } {
-    const lineStatuses = new Map<'booked' | 'confirmed', number>();
+    const lineStatuses = new Map<TransportLineStatus, number>();
     const roadCaptain = emptyCell();
     const vehicle = emptyCell();
     const vehicleNumber = emptyCell();
@@ -220,9 +225,9 @@ export class TransportPlanningService {
       (day?.transportSelections ?? []).forEach((t: any, i: number) => {
         // Pairing is positional: the Nth selection of the day ↔ the Nth transport row of the day.
         const row = rowsForDay[i];
-        // Only lines the office has Booked or Confirmed in the Itinerary table (Pending / Cancelled / no row yet are left out).
-        const status = String(row?.status);
-        if (status !== 'booked' && status !== 'confirmed') return;
+        // Every transport line counts, whatever its status. A line with no status row yet is treated as pending.
+        const raw = norm(row?.status);
+        const status: TransportLineStatus = (LINE_STATUS_ORDER as string[]).includes(raw) ? (raw as TransportLineStatus) : 'pending';
         lineStatuses.set(status, (lineStatuses.get(status) ?? 0) + 1);
 
         const assignments = Array.isArray(row?.vehicleAssignments) ? row!.vehicleAssignments! : [];
@@ -242,7 +247,7 @@ export class TransportPlanningService {
       });
     });
 
-    const transportStatus = (['booked', 'confirmed'] as const)
+    const transportStatus = LINE_STATUS_ORDER
       .filter((s) => lineStatuses.has(s))
       .map((s) => ({ status: s, count: lineStatuses.get(s)! }));
 
