@@ -6,6 +6,9 @@ import type { InvoiceTrackingStatus } from './bookingApi';
  * Mirrors backend/.../bookings/services/transport-planning.service.ts.
  */
 
+/** Status of one transport line ('pending' also covers a line with no status yet). */
+export type TransportLineStatus = 'pending' | 'booked' | 'planned' | 'confirmed' | 'cancelled';
+
 /** One road captain / vehicle type / vehicle number planned on a booking, and the itinerary days it covers. */
 export interface TransportPlanningItem {
   name: string;
@@ -40,8 +43,8 @@ export interface TransportPlanningRow {
   vehicleNumber: TransportPlanningCell;
   /** Sales team member = the booking's creator. */
   salesTeam: string | null;
-  /** Status of each transport line on this row (Itinerary table → Transport → Status). Only Booked / Confirmed lines are listed. */
-  transportStatus: { status: 'booked' | 'confirmed'; count: number }[];
+  /** Status of each transport line on this row (Itinerary table → Transport → Status). Every status is listed. */
+  transportStatus: { status: TransportLineStatus; count: number }[];
   /** Invoice tracking status of the booking (no longer shown on the sheet). */
   invoiceStatus: InvoiceTrackingStatus | null;
   /** The booking's own status (draft / confirmed / …). */
