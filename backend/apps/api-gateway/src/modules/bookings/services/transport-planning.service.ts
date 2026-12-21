@@ -74,8 +74,8 @@ const emptyCell = (): TransportPlanningCell => ({ slots: 0, items: [], unassigne
  *
  * READ-ONLY. Nothing here writes to the database.
  *
- * EVERY transport line is on the sheet, whatever its Itinerary-table status (Pending, Booked, Confirmed, Cancelled …).
- * Only bookings that have no transport line at all are left out.
+ * EVERY transport line is on the sheet, whatever its Itinerary-table status (Pending, Booked, Planned, Confirmed) —
+ * except Cancelled lines. Cancelled and trashed bookings, and bookings with no transport line at all, are left out.
  *
  * Bookings: every booking except cancelled and trashed ones (all booking types), for every user — like the Guide
  * Planning sheet, it is NOT narrowed to "my bookings" the way the All Bookings list is. Vehicles are worked
@@ -227,6 +227,8 @@ export class TransportPlanningService {
         const row = rowsForDay[i];
         // Every transport line counts, whatever its status. A line with no status row yet is treated as pending.
         const raw = norm(row?.status);
+        // Cancelled transport lines are not part of the plan — left out.
+        if (/^cancel+ed$/.test(raw)) return;
         const status: TransportLineStatus = (LINE_STATUS_ORDER as string[]).includes(raw) ? (raw as TransportLineStatus) : 'pending';
         lineStatuses.set(status, (lineStatuses.get(status) ?? 0) + 1);
 
