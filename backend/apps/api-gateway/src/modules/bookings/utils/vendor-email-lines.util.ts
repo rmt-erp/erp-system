@@ -129,6 +129,8 @@ export interface VendorPackageService {
   duration: string;
   /** Day-by-day titles of the package (1-based `dayIndex`); `title` is '' when the day has no title of its own. */
   days: { dayIndex: number; title: string; activities: string[] }[];
+  /** Room included in the package (vendor package → Assign Room): its room inventory / category and room type. */
+  room?: { roomName: string; roomType: string } | null;
 }
 
 /** What one hotel stay needs for the "Booking details" table of the stay email. */
@@ -230,6 +232,20 @@ export function stayCheckOutOf(l: Pick<VendorEmailLine, 'date' | 'endDate' | 'st
  * made), so reading it made the emails show the old / unbooked room types after an amendment.
  * Falls back to `selection.rooms` only for legacy rows saved before assignment tracking existed.
  */
+/**
+ * The room bundled with a selected hotel package (`_assignedPackages[].assignedRoom`, copied from the vendor's package when it
+ * was picked on the itinerary). null when no selected package includes a room.
+ */
+function packageRoomOf(h: any): { roomName: string; roomType: string } | null {
+  for (const a of Array.isArray(h?._assignedPackages) ? h._assignedPackages : []) {
+    const roomType = typeof a?.assignedRoom?.roomType === 'string' ? a.assignedRoom.roomType.trim() : '';
+    if (!roomType) continue;
+    const roomName = typeof a.assignedRoom.roomName === 'string' ? a.assignedRoom.roomName.trim() : '';
+    return { roomName, roomType };
+  }
+  return null;
+}
+
 function bookedRooms(selection: any): { name: string; count: number }[] {
   const assigned = Array.isArray(selection?._assignedRoomTypes)
     ? selection._assignedRoomTypes
@@ -244,6 +260,11 @@ function bookedRooms(selection: any): { name: string; count: number }[] {
     if (!name) continue;
     const qty = isAssigned ? Math.max(1, Math.floor(Number(r?._quantity)) || 1) : 1;
     byName.set(name, (byName.get(name) ?? 0) + qty);
+  }
+  // A package that includes a room always has that room, even when the stay's own room list came back empty.
+  if (byName.size === 0) {
+    const pkgRoom = packageRoomOf(selection);
+    if (pkgRoom) byName.set(pkgRoom.roomType, 1);
   }
   return [...byName.entries()].map(([name, count]) => ({ name, count }));
 }
@@ -318,6 +339,10 @@ function stayHeldRooms(h: any): Map<string, number> {
   } else if (Array.isArray(h?.rooms) && h.rooms.length === 1 && typeof h.rooms[0]?.roomTypeName === 'string' && h.rooms[0].roomTypeName.trim()) {
     counts.set(h.rooms[0].roomTypeName.trim(), 1);
   }
+  if (counts.size === 0) {
+    const pkgRoom = packageRoomOf(h);
+    if (pkgRoom) counts.set(pkgRoom.roomType, 1);
+  }
   return counts;
 }
 
@@ -354,6 +379,9 @@ function roomCounts(booking: Booking, h: any, dayHotels: any[]): { name: string;
  */
 function roomCategoryOf(h: any, hasRooms: boolean): string | null {
   if (!hasRooms) return null;
+  // The package's own room inventory first (the one its room was assigned from).
+  const pkgInventory = packageRoomOf(h)?.roomName;
+  if (pkgInventory) return pkgInventory;
   const chosen = typeof h?.selectedInventoryName === 'string' ? h.selectedInventoryName.trim() : '';
   if (chosen) return chosen;
   const inventory: any[] = Array.isArray(h?.hotelInventory) ? h.hotelInventory : [];
@@ -443,7 +471,9 @@ function packageServicesOf(h: any): VendorPackageService[] {
             title: titles[i] ?? '',
             activities: activitiesOf(listed[i]),
           }));
-    out.push({ packageId: id, name, duration, days });
+    const roomType = typeof a?.assignedRoom?.roomType === 'string' ? a.assignedRoom.roomType.trim() : '';
+    const roomName = typeof a?.assignedRoom?.roomName === 'string' ? a.assignedRoom.roomName.trim() : '';
+    out.push({ packageId: id, name, duration, days, room: roomType ? { roomName, roomType } : null });
   }
   return out;
 }

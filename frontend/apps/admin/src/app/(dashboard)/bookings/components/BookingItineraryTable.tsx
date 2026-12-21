@@ -494,8 +494,32 @@ const SECTION_MIN_WIDTH: Record<"day" | SectionKey, number> = {
  * when nothing was ever assigned and there's just one to choose from; for
  * package stays with no rooms, shows the selected package name(s).
  */
+/**
+ * Room bundled with a selected hotel package (vendor package → Assign Room), copied onto the stay as
+ * `_assignedPackages[].assignedRoom` when the package was picked on the itinerary. null when no selected package has one.
+ */
+function packageRoomOf(h: any): { roomName: string; roomType: string; packageName: string } | null {
+  for (const p of Array.isArray(h?._assignedPackages) ? h._assignedPackages : []) {
+    const roomType = typeof p?.assignedRoom?.roomType === "string" ? p.assignedRoom.roomType.trim() : "";
+    if (!roomType) continue;
+    const roomName = typeof p.assignedRoom.roomName === "string" ? p.assignedRoom.roomName.trim() : "";
+    return { roomName, roomType, packageName: String(p?.packageName ?? "").trim() };
+  }
+  return null;
+}
+
 function selectedRoomLabel(h: any): string | undefined {
   const explicit = h?._assignedRoomTypes ?? h?._assignedRooms;
+  const pkgRoom = packageRoomOf(h);
+
+  if (pkgRoom) {
+    // The room comes with the package: show that room type, then the package it belongs to.
+    const names = Array.isArray(explicit)
+      ? Array.from(new Set(explicit.map((r: any) => r?.roomTypeName).filter(Boolean)))
+      : [];
+    const room = names.length ? names.join(", ") : pkgRoom.roomType;
+    return pkgRoom.packageName ? `${room} · ${pkgRoom.packageName}` : room;
+  }
 
   if (Array.isArray(explicit)) {
     const names = Array.from(new Set(explicit.map((r: any) => r?.roomTypeName).filter(Boolean)));
@@ -529,6 +553,12 @@ function selectedRoomLines(h: any): string[] {
     counts.set(h.rooms[0].roomTypeName, 1);
   }
 
+  // A package that includes a room always has that room, even if the stay's own room list came back empty.
+  if (counts.size === 0) {
+    const pkgRoom = packageRoomOf(h);
+    if (pkgRoom) counts.set(pkgRoom.roomType, 1);
+  }
+
   return Array.from(counts.entries()).map(([name, qty]) => `${qty} × ${name}`);
 }
 
@@ -558,7 +588,8 @@ function stayRoomCounts(h: any): Map<string, number> {
 function roomCategoryOf(h: any): string | undefined {
   if (selectedRoomLines(h).length === 0) return undefined;
   const inventory: any[] = Array.isArray(h?.hotelInventory) ? h.hotelInventory : [];
-  const name = h?.selectedInventoryName || inventory[0]?.name;
+  // The package's own room inventory first (it is the one its room was assigned from).
+  const name = packageRoomOf(h)?.roomName || h?.selectedInventoryName || inventory[0]?.name;
   return name ? String(name) : undefined;
 }
 

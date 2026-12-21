@@ -30,6 +30,9 @@ import {
   resolveRoomUsdPrice,
   resolveExtraMealCostPerPerson,
   packageCostPerPax,
+  packageRoomCharge,
+  isPackageRoomPriced,
+  isPricedHotelPackage,
   isExtraBed,
   findHotelRoomLine,
   permitCostPerPax,
@@ -264,15 +267,40 @@ function breakdownHotel(
 
   // ── Package pricing path ────────────────────────────────────────────
   const assignedPackages: any[] = sel._assignedPackages ?? [];
-  const hasAssignedPackages = assignedPackages.some(
-    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
-  );
+  const hasAssignedPackages = assignedPackages.some(isPricedHotelPackage);
+  const hasPackageRoom = assignedPackages.some(isPackageRoomPriced);
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
-  // Package only: the hotel has no room rates, or no room is selected alongside the package.
-  if (hasAssignedPackages && (!hasRoomPrices || assignedRooms.length === 0)) {
+  // Package only: the hotel has no room rates, no room is selected alongside the package, or the
+  // package itself bundles the room (priced from that room, never charged as a second room).
+  if (hasAssignedPackages && (hasPackageRoom || !hasRoomPrices || assignedRooms.length === 0)) {
     const pkgTotal = packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPct, packageBases ?? null);
     const pkgNames = assignedPackages.map((p: any) => p.packageName).filter(Boolean).join(", ");
+    // Packages with an included room: show the room working instead of the per-person row text.
+    const roomPkgLines: string[] = [];
+    for (const pkg of assignedPackages) {
+      const c = packageRoomCharge(sel, pkg, pax, isGit, isFit, nprRate, agentMarkupPct);
+      if (!c) continue;
+      roomPkgLines.push(
+        `Package "${pkg.packageName}" includes room "${c.roomLabel}" (cap ${c.capacity}) — ${basisLabel}. Per-person package rates are not used.`,
+        agentMarkupPct != null
+          ? `Agent nett ${fmtUSD(pkg.assignedRoom?.nett ?? 0)} × 1+${agentMarkupPct}% markup = ${fmtUSD(c.nightlyUsd)} per room per night`
+          : `${isGit ? "GIT" : isFit ? "FIT" : "Nett"} rate for this room: ${fmtUSD(c.nightlyUsd)} per room per night`,
+        `${fmtUSD(c.nightlyUsd)} × ${c.nights} night${c.nights !== 1 ? "s" : ""} = ${fmtUSD(c.roomTotalUsd)} per room`,
+        pax === 1
+          ? `1 pax takes the whole room → ${fmtUSD(c.perPersonUsd)} (not divided).`
+          : c.groupA
+          ? `Partner Group A: ${c.roomsNeeded} room(s) for ${pax} pax → ${fmtUSD(c.roomTotalUsd)} × ${c.roomsNeeded} ÷ ${pax} = ${fmtUSD(c.perPersonUsd)}`
+          : `Per-person share: ${fmtUSD(c.roomTotalUsd)} ÷ ${c.divisor} = ${fmtUSD(c.perPersonUsd)}`,
+      );
+    }
+    if (roomPkgLines.length > 0 && assignedPackages.every((p: any) => !isPricedHotelPackage(p) || isPackageRoomPriced(p))) {
+      return [
+        ...roomPkgLines,
+        ...mealLine,
+        `= ${fmtUSD(pkgTotal + extraMealCostPerPerson)} for this column.`,
+      ];
+    }
     return [
       `Package pricing (${pkgNames || "assigned package"}) — ${basisLabel}.`,
       agentMarkupPct != null

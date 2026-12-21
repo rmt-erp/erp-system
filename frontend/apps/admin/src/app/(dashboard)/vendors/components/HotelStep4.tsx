@@ -20,6 +20,7 @@ import {
   // helpers
   uid, calcFIT, calcGIT, getCurrSymbol, detectInclusions,
   resolveInclusionLabel, isRoomInclusionMeal, parseDurationDays,
+  packageDayHasRoom, PackageAssignedRoom,
   useCurrencyConverter,
   // ui primitives
   inputCls, Sec, PricingTable, PriceCell,
@@ -349,8 +350,10 @@ export function AgentPricingSection({
 
 export function PackagesSection({
   packages, onChange, fitMargin, gitMargin, toUsd, currency, mealPlanCodes = [],
-  inventoryPackageBases = [],
+  inventoryPackageBases = [], hotelRooms = [], roomTypeOptions = [],
 }: {
+  hotelRooms?: HotelRoomInventory[];
+  roomTypeOptions?: string[];
   packages: VendorPackage[]; onChange: (updated: VendorPackage[]) => void;
   fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null;
@@ -452,6 +455,76 @@ export function PackagesSection({
       }
     ));
     setSelectedBasis(prev => ({ ...prev, [pkgId]: '' }));
+  };
+
+  const roomNames = Array.from(new Set(hotelRooms.map(r => r.name.trim()).filter(Boolean)));
+  const emptyRoom: PackageAssignedRoom = { roomName: '', roomType: '', nett: 0, fit: 0, git: 0 };
+
+  const renderAssignRoom = (pkg: VendorPackage) => {
+    const room = pkg.assignedRoom;
+    const set = (patch: Partial<PackageAssignedRoom>) =>
+      updatePackage(pkg.id, { assignedRoom: { ...(room ?? emptyRoom), ...patch } });
+    const nights = Math.max(pkg.days.length - 1, 0);
+    // keep a previously saved value selectable even if it was since removed from inventory
+    const names = room?.roomName && !roomNames.includes(room.roomName) ? [...roomNames, room.roomName] : roomNames;
+    const types = room?.roomType && !roomTypeOptions.includes(room.roomType) ? [...roomTypeOptions, room.roomType] : roomTypeOptions;
+    const needsName = names.length > 0;
+    const selectCls = 'w-full border border-stone-200 rounded-lg px-3 py-2 text-xs bg-white text-stone-700 focus:outline-none focus:ring-1 focus:ring-slate-300 disabled:opacity-50';
+    const labelCls = 'text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1 block';
+
+    return (
+      <div className="border border-stone-200 rounded-xl p-3 mb-3 bg-stone-50/50">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+            <BedDouble className="w-3.5 h-3.5 text-stone-400" /> Assign Room
+            <span className="font-normal text-stone-400">
+              {nights > 0 ? `applies to ${nights} night${nights > 1 ? 's' : ''} (not the last day)` : 'add at least 2 days'}
+            </span>
+          </p>
+          {room && (
+            <button type="button" onClick={() => updatePackage(pkg.id, { assignedRoom: null })}
+              className="text-[11px] text-stone-400 hover:text-red-500">Remove</button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {needsName && (
+            <div>
+              <label className={labelCls}>Room Inventory</label>
+              <select value={room?.roomName ?? ''} onChange={e => set({ roomName: e.target.value })} className={selectCls}>
+                <option value="">— select —</option>
+                {names.map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
+          )}
+          <div>
+            <label className={labelCls}>Room Type</label>
+            <select value={room?.roomType ?? ''} disabled={needsName && !room?.roomName && !room?.roomType}
+              onChange={e => set({ roomType: e.target.value })} className={selectCls}>
+              <option value="">— select —</option>
+              {types.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Nett / night ({currency})</label>
+            <input type="number" min={0} value={room?.nett || ''} placeholder="0" disabled={!room?.roomType}
+              onChange={e => {
+                const nett = parseFloat(e.target.value) || 0;
+                set({ nett, fit: nett ? calcFIT(nett, fitMargin) : 0, git: nett ? calcGIT(nett, gitMargin) : 0 });
+              }} className={selectCls} />
+          </div>
+          <div>
+            <label className={labelCls}>FIT</label>
+            <PriceCell amount={room?.fit ?? 0} currency={currency} toUsd={toUsd}
+              colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+          </div>
+          <div>
+            <label className={labelCls}>GIT</label>
+            <PriceCell amount={room?.git ?? 0} currency={currency} toUsd={toUsd}
+              colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const toggleDuration = (pkgId: string) => setDurationOpen(prev => ({ ...prev, [pkgId]: !prev[pkgId] }));
@@ -787,14 +860,21 @@ export function PackagesSection({
                   {/* Itinerary */}
                   <div className="px-4 py-4">
                     <p className="text-[10px] font-bold text-stone-500 uppercase tracking-widest mb-4">Day-by-Day Itinerary</p>
+                    {renderAssignRoom(pkg)}
                     <div className="space-y-3">
-                      {pkg.days.map(day => (
+                      {pkg.days.map((day, dayIdx) => (
                         <div key={day.id} className="border border-stone-100 rounded-xl overflow-hidden">
                           <div className="flex items-center gap-3 px-4 py-3 bg-stone-50/70 border-b border-stone-100">
                             <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-bold shrink-0">{day.dayNumber}</div>
                             <input value={day.title} onChange={e => updateDay(pkg.id, day.id, { title: e.target.value })}
                               placeholder={`Day ${day.dayNumber} — title or location…`}
                               className="flex-1 bg-transparent border-0 text-sm font-semibold text-stone-700 focus:outline-none placeholder-stone-300" />
+                            {pkg.assignedRoom?.roomType && packageDayHasRoom(dayIdx, pkg.days.length) && (
+                              <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border border-slate-200 bg-white text-slate-600">
+                                <BedDouble className="w-3 h-3" />
+                                {[pkg.assignedRoom.roomName, pkg.assignedRoom.roomType].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
                             {pkg.days.length > 1 && (
                               <button type="button" onClick={() => removeDay(pkg.id, day.id)}
                                 className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
@@ -1338,6 +1418,7 @@ export function Step4Hotel({
         fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency}
         mealPlanCodes={mealPlanCodes}
         inventoryPackageBases={inventoryPackageBases}
+        hotelRooms={hotelRooms} roomTypeOptions={allAvailableTiers}
       />
 
       {/* Agent Pricing */}

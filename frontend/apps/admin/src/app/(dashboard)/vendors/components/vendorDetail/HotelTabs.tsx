@@ -15,7 +15,7 @@ import {
 } from './Shared';
 import {
   useCurrencyConverter, getCurrSymbol, PriceCell, calcFIT, calcGIT,
-  type DetectedInclusion,
+  type DetectedInclusion, packageDayHasRoom,
 } from '@/app/(dashboard)/vendors/components/vendorShared';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { InventoryRoomTypeItem } from '@/lib/api/vendorApi';
@@ -631,6 +631,30 @@ export function PackagesTab({
               </div>
             )}
 
+            {/* Assigned room */}
+            {pkg.assignedRoom?.roomType && (
+              <div className="px-5 py-4 border-b border-slate-100">
+                <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-3">Assigned Room · per night</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700">
+                    <BedDouble className="w-4 h-4 text-slate-400" />
+                    {[pkg.assignedRoom.roomName, pkg.assignedRoom.roomType].filter(Boolean).join(' · ')}
+                  </span>
+                  {!isSales && (
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                      Nett <NetCell value={Number(pkg.assignedRoom.nett) || null} currency={currency} />
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5 text-[10px] text-amber-600">
+                    FIT <PriceCell amount={Number(pkg.assignedRoom.fit ?? 0)} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10px] text-blue-600">
+                    GIT <PriceCell amount={Number(pkg.assignedRoom.git ?? 0)} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Itinerary */}
             <div className="divide-y divide-slate-100">
               {(pkg.days ?? []).map((day: any, dIdx: number) => (
@@ -640,6 +664,12 @@ export function PackagesTab({
                       {day.dayNumber}
                     </div>
                     <span className="text-sm font-medium text-slate-800">{day.title || `Day ${day.dayNumber}`}</span>
+                    {pkg.assignedRoom?.roomType && packageDayHasRoom(dIdx, pkg.days.length) && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-600">
+                        <BedDouble className="w-3 h-3" />
+                        {[pkg.assignedRoom.roomName, pkg.assignedRoom.roomType].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
                   </div>
                   <ul className="ml-10 space-y-1.5">
                     {(day.activities ?? []).filter(Boolean).map((act: string, aIdx: number) => (
