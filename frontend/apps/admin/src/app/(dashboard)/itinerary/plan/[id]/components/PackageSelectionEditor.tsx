@@ -7,7 +7,7 @@ import {
   PackagePricingRow,
   AssignedPackage,
 } from "./types";
-import { autoSelectPackagePricingRows } from "./planHelpers";
+import { autoSelectPackagePricingRows, packageRoomLabel, packageRoomNights } from "./planHelpers";
 import { activityPackageRowUsd, extractPaxRangeFromLabel } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -122,6 +122,11 @@ export function PackageSelectionEditor({
         packageName: pkg.name,
         selectedPricingRowIds: defaultRowIds,
         pricingRows: pkg.pricing,
+        // Hotel packages can bundle a room — carried onto the selection so the plan
+        // page, pricing sheet and booking all read the same room.
+        ...(!isActivity && pkg.assignedRoom?.roomType
+          ? { assignedRoom: pkg.assignedRoom, assignedRoomNights: packageRoomNights(pkg) }
+          : {}),
       };
       onUpdate([...assignedPackages, newAssigned]);
       // Expand when selected
@@ -270,6 +275,12 @@ export function PackageSelectionEditor({
                   >
                     {pkg.name}
                   </div>
+                  {!isActivity && pkg.assignedRoom?.roomType && (
+                    <div style={{ fontSize: 10, color: "#059669", fontWeight: 600, marginTop: 1 }}>
+                      Room included: {packageRoomLabel(pkg.assignedRoom)}
+                      {packageRoomNights(pkg) > 0 && ` · ${packageRoomNights(pkg)} night${packageRoomNights(pkg) !== 1 ? "s" : ""}`}
+                    </div>
+                  )}
                   {(pkg.duration || pkg.validFrom) && (
                     <div style={{ fontSize: 10, color: "#94A3B8", marginTop: 1 }}>
                       {pkg.duration && <span>{pkg.duration}</span>}
@@ -318,8 +329,29 @@ export function PackageSelectionEditor({
                 )}
               </div>
 
+              {/* Package with an included room: priced from the room, per-person rows are not used */}
+              {isSel && isExp && !isActivity && assigned?.assignedRoom?.roomType && (
+                <div
+                  style={{
+                    padding: "8px 10px 10px",
+                    borderTop: "1px solid #E2E8F0",
+                    background: "#F8FAFC",
+                    fontSize: 11,
+                    color: "#047857",
+                    fontWeight: 600,
+                  }}
+                >
+                  Priced from the included room ({packageRoomLabel(assigned.assignedRoom)})
+                  {(assigned.assignedRoomNights ?? 0) > 0 &&
+                    ` × ${assigned.assignedRoomNights} night${assigned.assignedRoomNights !== 1 ? "s" : ""}`}
+                  <div style={{ fontWeight: 400, color: "#64748B", marginTop: 2 }}>
+                    The per-person package rates are not used for this package.
+                  </div>
+                </div>
+              )}
+
               {/* Pricing rows — shown when selected + expanded */}
-              {isSel && isExp && pkg.pricing.length > 0 && (
+              {isSel && isExp && pkg.pricing.length > 0 && !(!isActivity && assigned?.assignedRoom?.roomType) && (
                 <div
                   style={{
                     padding: "0 10px 10px 10px",

@@ -85,6 +85,16 @@ export interface PackageDay {
   activities: string[];
 }
 
+// Room bundled with a hotel package (set on the vendor's package, "Assign Room").
+// Rates are per room, per night, in the vendor's currency.
+export interface PackageAssignedRoom {
+  roomName: string;  // room inventory / category (basic details step), "" when the hotel has none
+  roomType: string;
+  nett: number;
+  fit: number;
+  git: number;
+}
+
 // Vendor package
 export interface VendorPackage {
   id: string;
@@ -96,6 +106,7 @@ export interface VendorPackage {
   days: PackageDay[];
   validFrom?: string;
   validUntil?: string;
+  assignedRoom?: PackageAssignedRoom | null;
 }
 
 // A selected/assigned package with chosen pricing rows
@@ -104,6 +115,10 @@ export interface AssignedPackage {
   packageName: string;
   selectedPricingRowIds: string[]; // which PackagePricingRow ids are selected
   pricingRows: PackagePricingRow[];
+  /** Room bundled with the package, copied from the vendor package when it is selected. */
+  assignedRoom?: PackageAssignedRoom | null;
+  /** Nights the bundled room covers (package days - 1), copied at selection time. */
+  assignedRoomNights?: number;
 }
 
 // One "child" activity + its pricing living under an Activity Supplier vendor

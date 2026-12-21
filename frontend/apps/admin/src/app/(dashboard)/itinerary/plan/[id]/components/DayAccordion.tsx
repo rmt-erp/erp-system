@@ -35,6 +35,7 @@ import {
   calcGuideQty,
   extractVendorPackages,
   extractActivitySupplierRates,
+  summarizeAssignedPackages,
 } from "./planHelpers";
 import { EditableDayTitle, DayItemRow } from "./DayItemRow";
 import {
@@ -250,7 +251,7 @@ export function DayAccordion({
       const assignedPkgs: any[] = (h as any)._assignedPackages ?? [];
       let summary: string;
       if (assignedPkgs.length > 0) {
-        summary = assignedPkgs.map((p: any) => p.packageName).join(", ");
+        summary = summarizeAssignedPackages(assignedPkgs);
       } else if (assigned.length > 0) {
         summary = assigned
           .map((r) => `${r._quantity ?? 1}× ${r.roomTypeName} (cap ${r.capacity ?? "?"})`)

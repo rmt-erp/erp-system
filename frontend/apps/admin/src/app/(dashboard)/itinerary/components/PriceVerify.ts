@@ -29,6 +29,7 @@ import { apiClient } from "@/lib/api/client";
 import {
   buildHotelPricing,
   computeHotelSingleSupplementContribution,
+  isPricedHotelPackage,
   pickVehiclesForPax,
   getLocalManualTransport,
   localManualTransportCost,
@@ -630,9 +631,7 @@ export async function fetchLiveSingleSupplementContribution(
     // comes from `_assignedPackages`, frozen on the selection, so there's no
     // vendor-side rate card to re-fetch and compare it against.
     const assignedPackages: any[] = h._assignedPackages ?? [];
-    const hasAssignedPackages = assignedPackages.some(
-      (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
-    );
+    const hasAssignedPackages = assignedPackages.some(isPricedHotelPackage);
     if (hasAssignedPackages) {
       throw new VerifyUnavailableError(
         "no-rate-card",

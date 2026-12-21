@@ -13,6 +13,7 @@
 
 import { ItineraryDay } from "@/lib/api/itineraryApi";
 import { AddItemType } from "./types";
+import { summarizeAssignedPackages } from "./planHelpers";
 import { localManualSummaryLabel } from "../../../components/ResolvePricing";
 
 export interface DayScheduleItem {
@@ -31,7 +32,7 @@ export function buildDayScheduleItems(day: ItineraryDay): DayScheduleItem[] {
     const assignedPkgs: any[] = (h as any)._assignedPackages ?? [];
     let summary: string;
     if (assignedPkgs.length > 0) {
-      summary = assignedPkgs.map((p: any) => p.packageName).join(", ");
+      summary = summarizeAssignedPackages(assignedPkgs);
     } else if (assigned.length > 0) {
       summary = assigned
         .map((r: any) => `${r._quantity ?? 1}× ${r.roomTypeName} (cap ${r.capacity ?? "?"})`)
