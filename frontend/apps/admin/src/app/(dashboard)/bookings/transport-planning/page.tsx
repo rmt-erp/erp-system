@@ -4,7 +4,7 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, RefreshCw, Search, Truck } from "lucide-react";
-import { transportPlanningApi, type TransportPlanningCell, type TransportPlanningRow } from "@/lib/api/transportPlanningApi";
+import { transportPlanningApi, type TransportLineStatus, type TransportPlanningCell, type TransportPlanningRow } from "@/lib/api/transportPlanningApi";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Transport Planning — a VIEW-ONLY allocation sheet, laid out like Guide Planning.
@@ -12,7 +12,7 @@ import { transportPlanningApi, type TransportPlanningCell, type TransportPlannin
 // One row per booking (grouped by the month the trip starts), pulled from every booking's
 // itinerary through GET /transport-planning. Nothing on this page can be edited: the booked vehicle,
 // vehicle number and road captain are chosen on the booking's Itinerary table, and so is each transport's status
-// (Booked / Confirmed) — this page only shows them. Transports that are still Pending are not listed.
+// — this page only shows them. Every transport is listed, whatever its status.
 //
 // Order: the NEW / UPCOMING trips come first (this month onward, soonest first), then trips that have
 // already started (most recent first), then bookings with no travel date.
@@ -48,9 +48,12 @@ function currentMonthKey(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-const TRANSPORT_STATUS_STYLE: Record<"booked" | "confirmed", { label: string; bg: string; color: string }> = {
+const TRANSPORT_STATUS_STYLE: Record<TransportLineStatus, { label: string; bg: string; color: string }> = {
+  pending: { label: "Pending", bg: "#FEF3C7", color: "#B45309" },
   booked: { label: "Booked", bg: "#E0F2FE", color: "#0369A1" },
+  planned: { label: "Planned", bg: "#EDE9FE", color: "#6D28D9" },
   confirmed: { label: "Confirmed", bg: "#D1FAE5", color: "#047857" },
+  cancelled: { label: "Cancelled", bg: "#FEE2E2", color: "#B91C1C" },
 };
 
 /** "Day 2", "Days 2–5", "Days 1, 3, 4" */
@@ -367,7 +370,7 @@ export default function TransportPlanningPage() {
           <div>
             <h1 className="text-lg font-bold text-slate-900">Transport Planning</h1>
             <p className="text-xs text-slate-500">
-              Road captain and vehicle of every Booked or Confirmed transport, by month, upcoming trips first — view only. Vehicles and statuses are set on each booking&apos;s Itinerary table.
+              Road captain and vehicle of every transport on every booking, by month, upcoming trips first — view only. Vehicles and statuses are set on each booking&apos;s Itinerary table.
             </p>
           </div>
         </div>
