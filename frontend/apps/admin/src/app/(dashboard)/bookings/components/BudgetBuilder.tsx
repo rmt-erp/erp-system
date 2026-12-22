@@ -138,7 +138,7 @@ function loadLocal(bookingId: string, kind: string): unknown | null {
  * downloads it.
  */
 export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'preliminary' | 'final' }) {
-  const { items: source, isLoading, hasDays, paxSize, days, porterCount, tourLeaderCount } = useBookingBudgetItems(booking);
+  const { items: source, isLoading, hasDays, paxSize, days, tourLeaderCount } = useBookingBudgetItems(booking);
   const { toast } = useToast();
   const { user } = useAuth();
   // Super Admin / Admin, Sales Admin and the Sales department may edit the budget (add / remove items, TDS, header boxes,
@@ -248,6 +248,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     ...h,
     ...(fixedTerms ? { paymentTerms: fixedTerms } : {}),
     ...(fixedReceiptNo ? { receiptNo: fixedReceiptNo } : {}),
+    ...(porterQty ? { porterRequired: porterQty } : {}),
   });
 
   const [hydrated, setHydrated] = useState(false);
@@ -352,7 +353,8 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   // ── Header boxes taken from the booking ──
   // Company ← the agent's company / brand · Supplier agency ← booking agent · Payment terms ← the agent's payment terms ·
   // QT reference ← booking QT · Room required ← Itinerary tab → Stay → "No. of Rooms" (first stay; the booking's room count
-  // when no stay lists rooms) · Porter required ← 1 porter per 2 pax, only when the booking has porters ·
+  // when no stay lists rooms) · Assistant guide ← the booking's first assistant guide ·
+  // ("Porter required" is not filled here: it always follows the porter line's Qty, see `porterQty`.)
   // Name of the tour leader ← every tour leader of the booking · CEO / leader / guide ← the booking's first leader, and its
   // phone / PAN / bank details ← that guide's Inventory record.
   const bookingDefaults = useMemo(() => {
@@ -370,12 +372,11 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     const rooms = countBookingRooms(booking);
     if (roomLines.length) d.roomRequired = roomLines.join(', ');
     else if (rooms > 0) d.roomRequired = String(rooms);
-    // One porter carries for 2 pax: 5 pax → 3, 10 pax → 5.
-    if (!isLoading && porterCount > 0) d.porterRequired = String(Math.ceil(paxSize / 2));
     if (bookingLeaders.length) d.tourLeader = bookingLeaders.join(', ');
     if (ceoOptions[0]) d.ceoLeader = ceoOptions[0];
+    if (assistantOptions[0]) d.assistantGuide = assistantOptions[0];
     return d;
-  }, [booking, isLoading, porterCount, paxSize, bookingLeaders, ceoOptions, agentCompany, agentPaymentTerms]);
+  }, [booking, bookingLeaders, ceoOptions, assistantOptions, agentCompany, agentPaymentTerms]);
 
   // Fills a box only while it is empty and the user has not typed in it, so a saved or hand-typed value is never replaced.
   useEffect(() => {
@@ -465,6 +466,18 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     [addedAll, sourceByKey, edits, custom],
   );
   const totals = useMemo(() => computeTotals(budgetItems), [budgetItems]);
+
+  /**
+   * "Porter required" = the Qty of the porter line in the budget (before it is added: of the porter in the cost
+   * breakdown list), so the two always match, also on budgets saved earlier with another number. Blank when the
+   * booking has no porter line: the box can then be typed by hand.
+   */
+  const porterQty = useMemo(() => {
+    const isPorter = (i: BudgetItem) => i.category === 'guide' && (i.sheetLabel ?? i.label).toLowerCase().includes('porter');
+    const inBudget = budgetItems.filter(isPorter);
+    const lines = inBudget.length ? inBudget : source.filter(isPorter);
+    return lines.length ? String(Math.max(...lines.map((i) => Number(i.quantity) || 0))) : '';
+  }, [budgetItems, source]);
 
   /** Saved lines whose cost-breakdown line no longer exists (the itinerary changed since). */
   const orphaned = useMemo(
@@ -675,7 +688,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const previewModel = useMemo(
     () => (effectiveView === 'preview' ? excelModel() : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount, fixedTerms, fixedReceiptNo],
+    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount, fixedTerms, fixedReceiptNo, porterQty],
   );
 
   // The Excel download is switched off for the preliminary budget for now (the preview still works); the final budget keeps it.
@@ -1030,6 +1043,8 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
               )
             ) : k === 'paymentTerms' && fixedTerms ? (
               <input className={`${field} bg-slate-50`} value={fixedTerms} readOnly title="Set on the agent (Settings → Inventory Setup → Agents)" />
+            ) : k === 'porterRequired' && porterQty ? (
+              <input className={`${field} bg-slate-50`} value={porterQty} readOnly title="Follows the porter Qty in the budget" />
             ) : (
               <input
                 className={field} value={header[k]} placeholder={hint}

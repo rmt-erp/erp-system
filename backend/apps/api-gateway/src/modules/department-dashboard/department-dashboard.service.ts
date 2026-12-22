@@ -12,6 +12,7 @@ import {
   SupplierBookingStatusValue,
 } from '../bookings/entities/booking-supplier-status.entity';
 import { BookingSupplierStatusService } from '../bookings/services/booking-supplier-status.service';
+import { LOCKED_BOOKING_STATUSES } from '../bookings/services/bookings.service';
 import { BookingTaskService, prettyStatus } from '../bookings/services/booking-task.service';
 import { BookingHotelFinalTaskService } from '../bookings/services/booking-hotel-final-task.service';
 import { BookingAutoConfirmService } from '../bookings/services/booking-auto-confirm.service';
@@ -518,6 +519,11 @@ export class DepartmentDashboardService {
       if (!bookingIdsWithItems.has(booking.id)) {
         throw new ForbiddenException('This booking is not part of your department\'s dashboard');
       }
+    }
+
+    // A status that locks the booking is only allowed once every itinerary line is Confirmed / Issued.
+    if (LOCKED_BOOKING_STATUSES.includes(status)) {
+      await this.supplierStatusService.assertReadyToConfirm(bookingId);
     }
 
     const previousStatus = booking.status;

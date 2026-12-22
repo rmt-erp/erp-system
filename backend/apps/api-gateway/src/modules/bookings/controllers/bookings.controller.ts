@@ -22,7 +22,7 @@ import { extname, join } from 'path';
 import * as fs from 'fs';
 import type { Response, Request as ExpressRequest } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
-import { BookingsService } from '../services/bookings.service';
+import { BookingsService, LOCKED_BOOKING_STATUSES } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
 import { BookingTaskService, prettyStatus } from '../services/booking-task.service';
 import { BookingHotelFinalTaskService } from '../services/booking-hotel-final-task.service';
@@ -154,11 +154,16 @@ export class BookingsController {
   // bookings.edit in Settings → Roles. The real rule (creator / super admin /
   // admin / sales admin) is enforced in BookingsService#assertCanEdit.
   @RequirePermission('bookings.view')
-  update(
+  async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateBookingDto,
     @CurrentUser() user: RequestUser | null,
   ) {
+    // Saving a status that locks the booking goes through the same gate as the Confirm button.
+    if (dto.status && LOCKED_BOOKING_STATUSES.includes(dto.status)) {
+      await this.bookingsService.findOne(id, user ?? undefined);
+      await this.supplierStatusService.assertReadyToConfirm(id);
+    }
     return this.bookingsService.update(id, dto, user ?? undefined);
   }
 
@@ -196,6 +201,10 @@ export class BookingsController {
     // Existence / ownership first, then the vehicle-number rule, then the status change.
     const before = await this.bookingsService.findOne(id, user ?? undefined);
     await this.supplierStatusService.assertVehicleNumbersForConfirm(id);
+    // Every line must be Confirmed / Issued — checked here too, not only by the screen's Confirm button.
+    if (before.status === 'draft' || before.status === 'tentative') {
+      await this.supplierStatusService.assertReadyToConfirm(id);
+    }
     const confirmed = await this.bookingsService.confirmBooking(id, user ?? undefined);
     // Tell everyone on the booking's tasks (creator + assignees, except the person who confirmed it).
     void this.taskService.notifyBookingStatusChange(
