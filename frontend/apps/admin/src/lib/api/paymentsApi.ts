@@ -27,4 +27,8 @@ export const paymentsApi = {
 
   get: (id: string) =>
     apiClient.get<BookingPayment>(`/bookings/payments/${id}`).then((r) => r.data),
+
+  /** `revenue` is set when the booking's revenue entry had to be posted again. */
+  remove: (id: string) =>
+    apiClient.delete<{ revenue?: { status: string; reason?: string } }>(`/bookings/payments/${id}`).then((r) => r.data),
 };

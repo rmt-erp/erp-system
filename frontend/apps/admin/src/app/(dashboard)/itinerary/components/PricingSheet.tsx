@@ -1166,6 +1166,50 @@ export function buildPricing(
   };
 }
 
+/** A comparison narrowed to one pax column (for a sheet that shows only that column). */
+function pickVerifyColumn(entry: VerifyEntry, col: number): VerifyEntry {
+  const pick = <T,>(list: T[]): T[] => [list[col]];
+  const { fetchReal } = entry;
+  return {
+    ...entry,
+    paxList: pick(entry.paxList),
+    usedCosts: pick(entry.usedCosts),
+    usedWorkings: entry.usedWorkings && pick(entry.usedWorkings),
+    realCosts: entry.realCosts && pick(entry.realCosts),
+    fingerprint: `${entry.fingerprint ?? ""}|column ${col}`,
+    fetchReal: fetchReal && (async () => {
+      const real = await fetchReal();
+      if (!real) return real;
+      if (Array.isArray(real)) return pick(real);
+      return { costs: pick(real.costs), workings: real.workings && pick(real.workings) };
+    }),
+  };
+}
+
+/** The same sheet with only pax column `col`: every figure is taken as it is, nothing is recalculated. */
+function pickPaxColumn(data: PricingData, col: number): PricingData {
+  const rows = (list: LineItem[]): LineItem[] =>
+    list.map((item) => ({
+      ...item,
+      costs: [item.costs[col] ?? 0],
+      breakdowns: item.breakdowns && [item.breakdowns[col] ?? []],
+      _editedCols: item._editedCols && [!!item._editedCols[col]],
+      verify: item.verify?.map((v) => pickVerifyColumn(v, col)),
+    }));
+  return {
+    transport: rows(data.transport),
+    hotels: rows(data.hotels),
+    guides: rows(data.guides),
+    permits: rows(data.permits),
+    airlines: rows(data.airlines),
+    additionalAirlines: rows(data.additionalAirlines),
+    activities: rows(data.activities),
+    activitySuppliers: rows(data.activitySuppliers),
+    partnerInbound: rows(data.partnerInbound),
+    paxList: [data.paxList[col]],
+  };
+}
+
 export function sectionTotal(items: LineItem[], paxIdx: number): number {
   return items.reduce((s, item) => s + (item.costs[paxIdx] ?? 0), 0);
 }
@@ -2557,6 +2601,11 @@ export interface PricingSheetProps {
    * headcount, not the itinerary's original design capacity.
    */
   forcePax?: number;
+  /**
+   * With `forcePax`: show only that pax size's column (4 pax → just the "4" column). The figures are the same as on the
+   * full sheet. Read-only sheets only — ignored when the sheet is editable, as its edits are by column position.
+   */
+  onlyForcePaxColumn?: boolean;
   onDeleteGuideCell?: (item: LineItem, paxIdx: number) => void;
   /**
    * Guide-transport rows: set (or, with `null`, clear) the manual price of one pax column.
@@ -2627,7 +2676,7 @@ export interface PricingSheetProps {
   onSetTourLeaderItemPrice?: (line: TourLeaderItemLine, value: number | null) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, onSetTransportCellPrice, onSetPartnerInboundCellPrice, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice, onSetTourLeaderItemPrice }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, onSetTransportCellPrice, onSetPartnerInboundCellPrice, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice, onSetTourLeaderItemPrice, onlyForcePaxColumn = false }: PricingSheetProps) {
   const isAdminTier = useIsAdminTier();
   const isSuperAdmin = useIsSuperAdmin();
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
@@ -2665,10 +2714,16 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // parent doesn't rebuild the sheet either. Parents replace `itinerary`
   // immutably on every edit, so its identity is a safe cache key.
   const agentKey = agentNames.join("\u0001");
-  const pricing = useMemo(
+  const fullPricing = useMemo(
     () => buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13, forcePax, guideTransportById),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [itinerary, nprPerUsd, agentKey, vatRate, forcePax, guideTransportById],
+  );
+  // The one column to show (the booking's own pax size), or null for every column.
+  const onlyColumn = onlyForcePaxColumn && readOnly && forcePax ? fullPricing.paxList.length - 1 : null;
+  const pricing = useMemo(
+    () => (onlyColumn === null ? fullPricing : pickPaxColumn(fullPricing, onlyColumn)),
+    [fullPricing, onlyColumn],
   );
   const groupSize = forcePax ?? (itinerary.groupSize ?? 1);
   const { paxList } = pricing;
@@ -2738,20 +2793,22 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
   const tourLeaderHotelLines: TourLeaderHotelLine[] = useMemo(
     () => hasTourLeader
-      ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, paxList)
+      ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, fullPricing.paxList)
+          .map((l) => (onlyColumn === null ? l : { ...l, costs: [l.costs[onlyColumn] ?? 0] }))
       : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [itinerary, hasTourLeader, nprPerUsd, gitFitType, agentKey, paxList],
+    [itinerary, hasTourLeader, nprPerUsd, gitFitType, agentKey, fullPricing, onlyColumn],
   );
   const tourLeaderHotelTotal = tourLeaderHotelLines.reduce((sum, l) => sum + l.totalUsd, 0);
 
   const hasTourLeaderCount: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderCount ?? 0) > 0;
   const tourLeaderItemLines: TourLeaderItemLine[] = useMemo(
     () => hasTourLeaderCount
-      ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxList)
+      ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, fullPricing.paxList)
+          .map((l) => (onlyColumn === null ? l : { ...l, costs: [l.costs[onlyColumn] ?? 0] }))
       : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [itinerary, hasTourLeaderCount, agentKey, paxList],
+    [itinerary, hasTourLeaderCount, agentKey, fullPricing, onlyColumn],
   );
   const tourLeaderItemsTotal = tourLeaderItemLines.reduce((sum, l) => sum + l.totalUsd, 0);
   const tourLeaderTotalCost = tourLeaderHotelTotal + tourLeaderItemsTotal;
@@ -2875,7 +2932,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
         {/* Title bar */}
         <div style={{ background: STYLE.header.bg, color: STYLE.header.text, padding: "8px 14px", fontSize: 13, fontWeight: 700, letterSpacing: "0.04em", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-          <span>{itinerary.title.toUpperCase()} — PRICING QUOTE {year}{forcePax ? ` — UP TO ${forcePax} PAX` : ""}</span>
+          <span>{itinerary.title.toUpperCase()} — PRICING QUOTE {year}{forcePax ? (onlyColumn === null ? ` — UP TO ${forcePax} PAX` : ` — ${forcePax} PAX`) : ""}</span>
 
           {/* ── Check Pricing ──────────────────────────────────────────────
               Each row can be verified on its own by clicking its icon, but a
@@ -3423,7 +3480,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                 <td style={{ height: ROW_H, padding: "0 5px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #D0D0D0", textAlign: "right", verticalAlign: "middle" }}>
                   ${hotelSingleSup.toFixed(2)}
                 </td>
-                <td colSpan={Math.max(colCount - 1, 1) + extraCols} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                <td colSpan={Math.max(colCount - 1 + extraCols, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
                 </td>
               </tr>
 
@@ -3438,7 +3495,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     <td style={{ height: ROW_H, padding: "0 5px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #D0D0D0", textAlign: "right", verticalAlign: "middle" }}>
                       ${partnerInboundSingleSup.toFixed(2)}
                     </td>
-                    <td colSpan={Math.max(colCount - 1, 1) + extraCols} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                    <td colSpan={Math.max(colCount - 1 + extraCols, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
                     </td>
                   </tr>
                   <tr>
@@ -3448,7 +3505,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     <td style={{ height: ROW_H, padding: "0 5px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, textAlign: "right", verticalAlign: "middle" }}>
                       ${singleSup.toFixed(2)}
                     </td>
-                    <td colSpan={Math.max(colCount - 1, 1) + extraCols} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                    <td colSpan={Math.max(colCount - 1 + extraCols, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
                     </td>
                   </tr>
                 </>

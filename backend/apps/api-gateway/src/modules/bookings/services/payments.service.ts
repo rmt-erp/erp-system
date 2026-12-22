@@ -48,4 +48,9 @@ export class PaymentsService {
     const ledgerPosting = await this.autoPosting.postBookingPayment(saved.id, actor);
     return Object.assign(saved, { ledgerPosting });
   }
+
+  /** Delete a payment; its ledger entry is reversed first (see AutoPostingService#deleteBookingPayment). */
+  remove(id: string, actor: FinanceActor | null = null) {
+    return this.autoPosting.deleteBookingPayment(id, actor);
+  }
 }

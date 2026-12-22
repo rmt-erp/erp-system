@@ -3,16 +3,19 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import type { Booking } from '@/lib/api/bookingApi';
-import { serviceApi } from '@/lib/api/serviceApi';
+import { serviceApi, servicePartnerGroupApi } from '@/lib/api/serviceApi';
 import { vendorApi } from '@/lib/api/vendorApi';
 import {
   collectBudgetCandidates,
   countBudgetPorters,
+  guideGroupTdsRate,
   resolveBudgetItem,
   type BudgetCandidate,
   type BudgetItem,
 } from '@/lib/booking-budget';
+import { useFinancialPolicy } from '@/lib/api/financial-policy';
 import { useBookingLatestPricing } from './useBookingLatestPricing';
+import { pricingSheetChecker } from './budgetSheetPrices';
 
 /**
  * The booking's cost-breakdown lines, each priced at its BASE price:
@@ -25,6 +28,10 @@ import { useBookingLatestPricing } from './useBookingLatestPricing';
 export function useBookingBudgetItems(booking: Booking | null | undefined) {
   const pricing = useBookingLatestPricing(booking);
   const { itinerary, ready, nprPerUsd, paxSize, agentNames } = pricing;
+
+  // Same VAT rate (and fallback) as the Pricing Sheet.
+  const { data: financialPolicy } = useFinancialPolicy();
+  const vatRate: number = financialPolicy?.vatRate ?? 13;
 
   // Tour leaders on the itinerary (only counted when the itinerary has them).
   const tourLeaderCount = (itinerary as any)?.hasTourLeader
@@ -40,9 +47,11 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
       const rooms = Array.isArray((itinerary as any).tourLeaderRooms) ? (itinerary as any).tourLeaderRooms : [];
       // The pricing sheet words a hotel row by the agents it is priced for (itinerary agent ids when no agent name is known).
       const agents = agentNames.length > 0 ? agentNames : ((itinerary as any).selectedAgentIds ?? []);
-      return collectBudgetCandidates(itinerary.days ?? [], paxSize, tourLeaderCount > 0 ? { count: tourLeaderCount, rooms } : null, agents, bookedRooms);
+      // Lines the Pricing Sheet shows as 0 for this pax size are not budget lines (activities excepted).
+      const isPriced = pricingSheetChecker(itinerary, nprPerUsd, agentNames, vatRate, paxSize);
+      return collectBudgetCandidates(itinerary.days ?? [], paxSize, tourLeaderCount > 0 ? { count: tourLeaderCount, rooms } : null, agents, bookedRooms, isPriced);
     },
-    [ready, itinerary, paxSize, tourLeaderCount, agentNames, bookedRooms],
+    [ready, itinerary, paxSize, tourLeaderCount, agentNames, bookedRooms, nprPerUsd, vatRate],
   );
 
   // Unique ids to fetch, per module.
@@ -75,9 +84,28 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     })),
   });
 
-  const recordsLoading = serviceQueries.some((q) => q.isLoading) || vendorQueries.some((q) => q.isLoading);
+  // Guide groups: the group name is on the service record. Only when it does not say the TDS is the group's code read.
+  const guideCategoryIds = [...new Set(
+    candidates.flatMap((c) => {
+      if (c.category !== 'guide' || !c.recordId) return [];
+      const rec: any = serviceQueries[serviceIds.indexOf(c.recordId)]?.data;
+      return rec?.partnerGroupId && rec.categoryId && guideGroupTdsRate(rec.partnerGroupName) === null
+        ? [String(rec.categoryId)]
+        : [];
+    }),
+  )];
+  const groupQueries = useQueries({
+    queries: guideCategoryIds.map((id) => ({
+      queryKey: ['budget-guide-groups', id],
+      queryFn: () => servicePartnerGroupApi.listByCat(id).catch(() => []),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+
+  const recordsLoading = [...serviceQueries, ...vendorQueries, ...groupQueries].some((q) => q.isLoading);
   const recordsKey =
-    serviceQueries.map((q) => q.dataUpdatedAt).join(',') + '|' + vendorQueries.map((q) => q.dataUpdatedAt).join(',');
+    [serviceQueries, vendorQueries, groupQueries].map((list) => list.map((q) => q.dataUpdatedAt).join(',')).join('|');
 
   const items: BudgetItem[] = useMemo(() => {
     if (!ready || recordsLoading) return [];
@@ -86,7 +114,11 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     const vendors = new Map<string, any>();
     vendorIds.forEach((id, i) => vendors.set(id, vendorQueries[i]?.data ?? null));
 
+    const groupCodes = new Map<string, string>(
+      groupQueries.flatMap((q) => (q.data ?? []) as any[]).map((g) => [String(g.id), String(g.code ?? '')]),
+    );
     const ctx = {
+      groupCodes,
       nprPerUsd,
       paxSize,
       tourLeaderCount: Math.max(0, Number((itinerary as any)?.tourLeaderCount ?? 0) || 0),

@@ -1,0 +1,218 @@
+import { randomUUID } from 'crypto';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { User, Role, UserRole, hasAdminTierRole } from '@app/auth';
+import { NotificationService } from '@app/notification';
+import { Booking } from '../entities/booking.entity';
+import { BookingTask, BookingTaskPriority, BookingTaskStatus } from '../entities/booking-task.entity';
+import { BookingsService } from './bookings.service';
+import { BookingBudgetService } from './booking-budget.service';
+import { RequestUser } from '../../itinerary/services/itinerary.service';
+import { ApplyBudgetEditDto, CreateBudgetEditRequestDto } from '../dto/budget-edit-request.dto';
+import { LockedBudgetField } from '../utils/budget-edit-lock.util';
+import { updateBudgetData } from '../utils/budget-data.util';
+
+export interface BudgetEditRequest {
+  id: string;
+  kind: 'preliminary' | 'final';
+  rowKey: string;
+  rowLabel: string;
+  fields: LockedBudgetField[];
+  /** Approved columns not yet updated — the only ones still unlocked. */
+  remaining: LockedBudgetField[];
+  /** What was saved through this approval. */
+  applied: Partial<Record<LockedBudgetField, number | string>>;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected' | 'used';
+  requestedById: string;
+  requestedByName: string;
+  requestedAt: string;
+  decidedByName?: string;
+  decidedAt?: string;
+  taskId?: string;
+}
+
+const FIELD_LABEL: Record<LockedBudgetField, string> = {
+  quantity: 'Qty', days: 'Days', rate: 'Base rate', tdsMode: 'TDS', tdsRate: 'TDS %',
+};
+const labels = (fields: LockedBudgetField[]) => fields.map((f) => FIELD_LABEL[f]).join(', ');
+
+/** Closed requests kept on a booking. */
+const MAX_CLOSED = 100;
+
+const userIdOf = (user?: RequestUser) => String((user as any)?.id ?? '');
+
+function checkValue(field: LockedBudgetField, value: unknown): number | string {
+  if (field === 'tdsMode') {
+    if (value === 'none' || value === 'deduct' || value === 'add_on') return value;
+    throw new BadRequestException('Unknown TDS option');
+  }
+  const max = field === 'tdsRate' ? 99.99 : 1_000_000_000;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
+    throw new BadRequestException(`Enter a valid value for ${FIELD_LABEL[field]}`);
+  }
+  return value;
+}
+
+/** Request → approve → update once → locked again, for the locked columns of a budget row. */
+@Injectable()
+export class BookingBudgetEditRequestService {
+  private readonly logger = new Logger(BookingBudgetEditRequestService.name);
+
+  constructor(
+    @InjectRepository(Booking) private readonly bookingRepo: Repository<Booking>,
+    @InjectRepository(BookingTask) private readonly taskRepo: Repository<BookingTask>,
+    @InjectRepository(User) private readonly userRepo: Repository<User>,
+    @InjectRepository(Role) private readonly roleRepo: Repository<Role>,
+    @InjectRepository(UserRole) private readonly userRoleRepo: Repository<UserRole>,
+    private readonly bookingsService: BookingsService,
+    private readonly budgetService: BookingBudgetService,
+    private readonly notificationService: NotificationService,
+  ) {}
+
+  private requestsOf(data: Record<string, any>): BudgetEditRequest[] {
+    return Array.isArray(data.editRequests) ? (data.editRequests as BudgetEditRequest[]) : [];
+  }
+
+  private async admins() {
+    const roleIds = (await this.roleRepo.find()).filter((r) => hasAdminTierRole([r.name])).map((r) => r.id);
+    const links = roleIds.length ? await this.userRoleRepo.find({ where: { roleId: In(roleIds) }, select: ['userId'] }) : [];
+    const ids = [...new Set(links.map((l) => l.userId))];
+    return ids.length ? this.userRepo.find({ where: { id: In(ids), isActive: true } }) : [];
+  }
+
+  private nameOf(u?: User | null): string {
+    return [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim() || u?.email || 'A user';
+  }
+
+  /** A notification that fails must not undo what was already saved. */
+  private async notify(userId: string, type: string, title: string, message: string, link: string) {
+    try {
+      await this.notificationService.notifyUser({ userId, type, title, message, link });
+    } catch (err) {
+      this.logger.warn(`Budget edit notification failed: ${(err as Error).message}`);
+    }
+  }
+
+  async create(bookingId: string, dto: CreateBudgetEditRequestDto, user?: RequestUser) {
+    await this.budgetService.assertMayEdit(user as any);
+    const booking = await this.bookingsService.findOne(bookingId, user);
+    const admins = await this.admins();
+    if (!admins.length) throw new BadRequestException('No active Super Admin / Admin user was found');
+    const me = await this.userRepo.findOne({ where: { id: userIdOf(user) } });
+    const by = this.nameOf(me);
+
+    const request: BudgetEditRequest = {
+      id: randomUUID(), kind: dto.kind, rowKey: dto.rowKey, rowLabel: dto.rowLabel,
+      fields: dto.fields, remaining: [], applied: {}, note: dto.note?.trim() ?? '',
+      status: 'pending', requestedById: userIdOf(user), requestedByName: by, requestedAt: new Date().toISOString(),
+    };
+    await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      const all = this.requestsOf(data);
+      if (all.some((r) => r.status === 'pending' && r.kind === dto.kind && r.rowKey === dto.rowKey && r.requestedById === request.requestedById)) {
+        throw new BadRequestException('A request for this row is already waiting for approval');
+      }
+      const open = all.filter((r) => r.status === 'pending' || r.status === 'approved');
+      const closed = all.filter((r) => r.status === 'rejected' || r.status === 'used').slice(-MAX_CLOSED);
+      data.editRequests = [...closed, ...open, request];
+    });
+
+    const ref = booking.bookingNumber || 'a booking';
+    const message = `${by} asks to update ${labels(dto.fields)} on “${dto.rowLabel}” (${dto.kind} budget).${request.note ? ` Reason: ${request.note}` : ''}`;
+    const task = await this.taskRepo.save(
+      this.taskRepo.create({
+        bookingId,
+        title: `Budget edit request – ${ref}`,
+        description: message,
+        status: BookingTaskStatus.TODO,
+        priority: BookingTaskPriority.HIGH,
+        departmentIds: [],
+        departmentNames: [],
+        assignees: admins.map((a) => ({ id: a.id, name: this.nameOf(a), email: a.email ?? null })),
+        assigneeId: admins[0].id,
+        assigneeName: this.nameOf(admins[0]),
+        assigneeEmail: admins[0].email ?? null,
+        authorId: request.requestedById,
+        authorName: by,
+        authorEmail: me?.email ?? null,
+      }),
+    );
+    await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      data.editRequests = this.requestsOf(data).map((r) => (r.id === request.id ? { ...r, taskId: task.id } : r));
+    });
+    for (const admin of admins) {
+      await this.notify(admin.id, 'budget_edit_request', `Budget edit request – ${ref}`, message, `/bookings/${bookingId}/budget?kind=${dto.kind}`);
+    }
+    return { ...request, taskId: task.id };
+  }
+
+  async decide(bookingId: string, requestId: string, approve: boolean, user?: RequestUser) {
+    if (!hasAdminTierRole((user as any)?.roles)) throw new ForbiddenException('Only Super Admin / Admin can approve a request');
+    const booking = await this.bookingsService.findOne(bookingId, user);
+    const by = this.nameOf(await this.userRepo.findOne({ where: { id: userIdOf(user) } }));
+
+    const done = await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      const found = this.requestsOf(data).find((r) => r.id === requestId);
+      if (!found) throw new NotFoundException('Request not found');
+      if (found.status !== 'pending') throw new BadRequestException('This request has already been decided');
+      const next: BudgetEditRequest = {
+        ...found, status: approve ? 'approved' : 'rejected', remaining: approve ? found.fields : [],
+        decidedByName: by, decidedAt: new Date().toISOString(),
+      };
+      data.editRequests = this.requestsOf(data).map((r) => (r.id === requestId ? next : r));
+      return next;
+    });
+
+    if (done.taskId) {
+      await this.taskRepo.update(done.taskId, {
+        status: approve ? BookingTaskStatus.DONE : BookingTaskStatus.CANCELLED,
+        completedAt: new Date(),
+        resolvedById: userIdOf(user),
+        resolvedByName: by,
+      });
+    }
+    await this.notify(
+      done.requestedById,
+      'budget_edit_decision',
+      `Budget edit ${approve ? 'approved' : 'rejected'} – ${booking.bookingNumber || 'booking'}`,
+      `${by} ${approve ? 'approved' : 'rejected'} your request to update ${labels(done.fields)} on “${done.rowLabel}”.`,
+      `/bookings/${bookingId}/budget?kind=${done.kind}`,
+    );
+    return done;
+  }
+
+  /** Saves one approved value and locks that column again. */
+  async apply(bookingId: string, requestId: string, dto: ApplyBudgetEditDto, user?: RequestUser) {
+    await this.budgetService.assertMayEdit(user as any);
+    await this.bookingsService.findOne(bookingId, user);
+    // Refused while the budget is locked for a missing receipt number.
+    if ((await this.budgetService.get(bookingId, user)).receiptLock.locked) {
+      throw new ForbiddenException('The budget is locked until the receipt number is entered');
+    }
+    const value = checkValue(dto.field, dto.value);
+
+    return updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      const found = this.requestsOf(data).find((r) => r.id === requestId);
+      if (!found) throw new NotFoundException('Request not found');
+      if (found.requestedById !== userIdOf(user) || found.status !== 'approved' || !found.remaining.includes(dto.field)) {
+        throw new ForbiddenException('This column is locked. Send a new request to update it.');
+      }
+      const budget = { ...(data[found.kind] ?? {}) };
+      if (found.rowKey.startsWith('custom:')) {
+        const custom: any[] = Array.isArray(budget.custom) ? budget.custom : [];
+        if (!custom.some((c) => c?.key === found.rowKey)) throw new BadRequestException('This row is no longer in the budget');
+        budget.custom = custom.map((c) => (c?.key === found.rowKey ? { ...c, [dto.field]: value } : c));
+      } else {
+        budget.edits = { ...budget.edits, [found.rowKey]: { ...budget.edits?.[found.rowKey], [dto.field]: value } };
+      }
+      data[found.kind] = budget;
+      const remaining = found.remaining.filter((f) => f !== dto.field);
+      const next: BudgetEditRequest = {
+        ...found, remaining, applied: { ...found.applied, [dto.field]: value }, status: remaining.length ? 'approved' : 'used',
+      };
+      data.editRequests = this.requestsOf(data).map((r) => (r.id === requestId ? next : r));
+      return next;
+    });
+  }
+}
