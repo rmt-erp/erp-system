@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import { JournalEntry } from '../entities/journal-entry.entity';
@@ -158,6 +158,48 @@ export class AutoPostingService {
       this.logger.warn(`Could not post booking payment ${paymentId}: ${text}`);
       return { status: 'failed', reason: text };
     }
+  }
+
+  /**
+   * Delete a booking payment and take it out of the ledger, in ONE transaction: if the ledger entry cannot be
+   * reversed (closed period …) the payment is kept and the error reaches the user.
+   * A payment that had been applied to booked revenue also has that revenue entry reversed and posted again.
+   */
+  async deleteBookingPayment(paymentId: string, actor: FinanceActor | null): Promise<{ revenue?: PostingOutcome }> {
+    const repostBookingId = await this.dataSource.transaction(async (manager) => {
+      const rows: Array<{ booking_id: string; payment_number: string }> = await manager.query(
+        `SELECT booking_id, payment_number FROM "booking_schema"."booking_payments" WHERE id = $1 FOR UPDATE`,
+        [paymentId],
+      );
+      const p = rows[0];
+      if (!p) throw new NotFoundException(`Payment with ID ${paymentId} not found`);
+
+      let repost: string | null = null;
+      const live = await this.findLive(manager, SOURCE_BOOKING_PAYMENT, paymentId);
+      if (live?.status === 'posted') {
+        const revenue = await this.findLive(manager, SOURCE_BOOKING_REVENUE, p.booking_id);
+        if (revenue) {
+          const advances = await this.accounts.findBySystemKey('CUSTOMER_ADVANCES');
+          const applied: unknown[] = await manager.query(
+            `SELECT 1 FROM "finance_schema"."journal_lines"
+              WHERE journal_entry_id = $1 AND account_id = $2 AND credit > 0 LIMIT 1`,
+            [live.id, advances.id],
+          );
+          if (applied.length) {
+            await this.journal.reverse(revenue.id, { reason: `Payment ${p.payment_number} deleted` }, actor, { force: true, manager });
+            repost = p.booking_id;
+          }
+        }
+        await this.journal.reverse(live.id, { reason: `Payment ${p.payment_number} deleted` }, actor, { force: true, manager });
+      } else if (live) {
+        await manager.delete(JournalEntry, live.id); // a draft: nothing was posted
+      }
+
+      await manager.query(`DELETE FROM "booking_schema"."booking_payments" WHERE id = $1`, [paymentId]);
+      this.logger.log(`Booking payment ${p.payment_number} deleted by ${actor?.id ?? 'unknown'}`);
+      return repost;
+    });
+    return repostBookingId ? { revenue: await this.syncBookingRevenue(repostBookingId, actor) } : {};
   }
 
   /** Completed payments that have no live journal entry yet (oldest first). */

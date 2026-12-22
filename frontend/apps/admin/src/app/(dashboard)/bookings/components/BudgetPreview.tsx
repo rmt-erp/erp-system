@@ -15,7 +15,7 @@ const headCell = `${cell} text-center font-bold`;
 const num = `${cell} text-right tabular-nums`;
 
 /**
- * On-page preview of the Excel file: the same header block, day-by-day table, sections A / B / C, totals and (final
+ * On-page preview of the Excel file: the same header block, day-by-day table, sections A to H, totals and (final
  * budget) reconciliation that "Generate Excel" writes — read from the same model, so nothing differs from the file.
  */
 export function BudgetPreview({
@@ -124,7 +124,7 @@ export function BudgetPreview({
             </tbody>
           </table>
 
-          {/* Sections A / B / C */}
+          {/* Sections A to H */}
           {sheet.sections.map((sec) => (
             <div key={sec.key} className="mb-5">
               <h3 className="mb-1 text-sm font-bold text-slate-900">{sec.heading}</h3>
@@ -163,7 +163,7 @@ export function BudgetPreview({
           ))}
 
           <table className="mb-5 w-full border-collapse">
-            <tbody>{totalLine('Total A + B + C', sheet.total, true)}</tbody>
+            <tbody>{totalLine('Total A to H', sheet.total, true)}</tbody>
           </table>
 
           {isFinal && (

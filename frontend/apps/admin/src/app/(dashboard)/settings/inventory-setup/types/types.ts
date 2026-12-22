@@ -48,6 +48,20 @@ export const ALL_INVENTORY_SETUP_VIEW_PERMISSIONS = Object.values(TAB_PERMISSION
 
 export const CURRENCY_OPTIONS = ["USD", "NPR", "INR", "EUR", "GBP"] as const;
 
+export const PAYMENT_DAY_OPTIONS = Array.from({ length: 100 }, (_, i) => String(i + 1));
+export const PAYMENT_TIMING_OPTIONS = ["before arrival", "after departure"] as const;
+
+/** ("30", "before arrival") → "30 days before arrival". */
+export const formatPaymentTerms = (days: string, timing: string) =>
+  `${days} ${days === "1" ? "day" : "days"} ${timing}`;
+
+/** The two drop-down values of a saved text, or null when the text was not made by them. */
+export function parsePaymentTerms(text: string | null | undefined) {
+  const m = /^\s*(\d+)\s+days?\s+(before arrival|after departure)\s*$/i.exec(text ?? "");
+  if (!m || !PAYMENT_DAY_OPTIONS.includes(m[1])) return null;
+  return { days: m[1], timing: m[2].toLowerCase() };
+}
+
 export const EMPTY_AGENT = {
   name: "",
   agencyAddress: "",
@@ -60,7 +74,11 @@ export const EMPTY_AGENT = {
   creditFacility: false,
   creditTerms: "",
   invoicingTerms: "",
+  /** Payment terms saved as free text before the drop-downs existed; empty otherwise. */
   paymentTerms: "",
+  /** The two Payment Terms drop-downs (saved together as e.g. "30 days before arrival"). */
+  paymentDays: "",
+  paymentTiming: "",
   invoicingCompany: "",
   salesPersonIds: [] as string[],
   pricingType: "default" as "default" | "agent",

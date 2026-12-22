@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Query, ParseUUIDPipe } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, Post, Body, Param, Query, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { CurrentUser, RequirePermission } from '@app/auth';
 import { PaymentsService } from '../services/payments.service';
@@ -28,6 +28,16 @@ export class PaymentsController {
     @RequirePermission('payments.collect')
     @ApiOperation({ summary: 'Create a new payment' })
     create(@Body() dto: any, @CurrentUser() user: FinanceActor | null) {
-        return this.paymentsService.create(dto, user);
+        const referenceNumber = String(dto?.referenceNumber ?? '').trim();
+        if (!referenceNumber) throw new BadRequestException('Receipt no is required');
+        return this.paymentsService.create({ ...dto, referenceNumber }, user);
+    }
+
+    // Whoever may record a payment may delete it.
+    @Delete(':id')
+    @RequirePermission('payments.collect')
+    @ApiOperation({ summary: 'Delete a payment and reverse its ledger entry' })
+    remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: FinanceActor | null) {
+        return this.paymentsService.remove(id, user);
     }
 }
