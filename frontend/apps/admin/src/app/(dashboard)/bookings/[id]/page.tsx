@@ -14,7 +14,7 @@ import { EditBookingNumberDialog } from '../components/EditBookingNumberDialog';
 // import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
 import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
 import { GuestListDownloadMenu } from '../components/GuestListDownloadMenu';
-import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
+import { ConfirmBookingButton, UnlockBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
 import { BookingMemoPanel } from '../components/BookingMemoPanel';
 import { EditableTravellersStat, EditableRoomsStat } from '../components/EditableStatCards';
@@ -355,8 +355,11 @@ export default function BookingDetailPage() {
                 </button>
               </Link>
             )}
-            {/* A block booking is confirmed through its own steps (Block booking — next steps), not this button. */}
-            {!isBlock && <ConfirmBookingButton booking={booking} />}
+            {/* A block booking is first confirmed through its own steps (Block booking — next steps). Once its QT exists,
+                it is only draft / tentative again after an unlock, so this button confirms it again. */}
+            {(!isBlock || blockQtDone) && <ConfirmBookingButton booking={booking} />}
+            {/* Super Admin only, on a confirmed booking. */}
+            <UnlockBookingButton booking={booking} />
             {/* Move to Trash (soft delete, restorable) — Super Admin / Admin only; the dialog also checks bookings.delete. */}
             {isAdmin && (
               <DeleteBookingDialog
