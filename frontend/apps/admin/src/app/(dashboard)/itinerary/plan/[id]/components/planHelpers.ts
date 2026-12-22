@@ -59,58 +59,40 @@ export function extractVendorPackages(vendor: any): import("./types").VendorPack
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Package-included room ("Assign Room" on the vendor's package)
+// Package room category ("Assign Room" on the vendor's package)
 //
-// A hotel package can bundle a room (room inventory + room type, nett/FIT/GIT per
-// room per night). When such a package is selected on the plan page, that room
-// REPLACES the auto-assigned capacity-2 room. The room is stored on the assigned
-// package (`_assignedPackages[].assignedRoom`) so the pricing sheet, booking and
-// vendor email can read it from one place.
+// A hotel package can name the room inventory / category it is based in. When such a
+// package is selected on the plan page, the hotel switches to that inventory (with its
+// default capacity-2 room) instead of the auto-assigned one. There is NO room price:
+// the package's own per-person rows are what the pricing sheet uses. The category is
+// stored on the assigned package (`_assignedPackages[].assignedRoom`) so the pricing
+// sheet, booking and vendor email can read it from one place.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function normalizePackageAssignedRoom(raw: any): PackageAssignedRoom | null {
   if (!raw || typeof raw !== "object") return null;
-  const roomType = String(raw.roomType ?? raw.room_type ?? "").trim();
-  if (!roomType) return null;
-  return {
-    roomName: String(raw.roomName ?? raw.room_name ?? "").trim(),
-    roomType,
-    nett: Number(raw.nett ?? 0) || 0,
-    fit: Number(raw.fit ?? 0) || 0,
-    git: Number(raw.git ?? 0) || 0,
-  };
+  const roomName = String(raw.roomName ?? raw.room_name ?? "").trim();
+  if (!roomName) return null;
+  return { roomName };
 }
 
-/** Nights a package's bundled room covers: every day except the last (2N/3D → 2). */
-export function packageRoomNights(pkg: { days?: unknown[] | null }): number {
-  const days = Array.isArray(pkg?.days) ? pkg.days.length : 0;
-  return Math.max(days - 1, 0);
-}
-
-/** First selected package that bundles a room, or null. */
+/** First selected package that names a room category, or null. */
 export function getPackageRoom(
   assignedPackages: AssignedPackage[] | null | undefined,
-): { room: PackageAssignedRoom; packageId: string; packageName: string; nights: number } | null {
+): { room: PackageAssignedRoom; packageId: string; packageName: string } | null {
   for (const a of assignedPackages ?? []) {
     const room = normalizePackageAssignedRoom(a?.assignedRoom);
-    if (room) {
-      return {
-        room,
-        packageId: a.packageId,
-        packageName: a.packageName,
-        nights: Number(a.assignedRoomNights ?? 0) || 0,
-      };
-    }
+    if (room) return { room, packageId: a.packageId, packageName: a.packageName };
   }
   return null;
 }
 
-/** "Room Inventory · Room Type" label, e.g. "Sun 1 · Deluxe Twin". */
+/** The room category label, e.g. "Sun 1". */
 export function packageRoomLabel(room: PackageAssignedRoom | null | undefined): string {
-  return room ? [room.roomName, room.roomType].filter(Boolean).join(" · ") : "";
+  return room?.roomName ?? "";
 }
 
-/** One-line summary of the selected packages, with the bundled room appended when there is one. */
+/** One-line summary of the selected packages, with the room category appended when there is one. */
 export function summarizeAssignedPackages(assignedPackages: AssignedPackage[] | null | undefined): string {
   return (assignedPackages ?? [])
     .map((p) => {
@@ -120,31 +102,14 @@ export function summarizeAssignedPackages(assignedPackages: AssignedPackage[] | 
     .join(", ");
 }
 
-function findInventoryRoomCapacity(sel: any, roomType: string): number | null {
-  const target = roomType.trim().toLowerCase();
-  const matchIn = (list: any[] | undefined | null) =>
-    (list ?? []).find((r: any) => String(r?.roomTypeName ?? "").trim().toLowerCase() === target);
-
-  for (const slot of sel?.hotelInventory ?? []) {
-    for (const season of slot?.seasons ?? []) {
-      const hit = matchIn(season?.roomTypes);
-      if (hit && Number(hit.capacity) > 0) return Number(hit.capacity);
-    }
-    const hit = matchIn(slot?.roomTypes);
-    if (hit && Number(hit.capacity) > 0) return Number(hit.capacity);
-  }
-  const flat = matchIn(sel?.rooms);
-  if (flat && Number(flat.capacity) > 0) return Number(flat.capacity);
-  return null;
-}
-
 /**
  * Returns the fields to merge onto a hotel selection after its packages change.
  *
- *  • A selected package bundles a room → that room (inventory + room type) replaces the
- *    auto-assigned one. The previous room choice is remembered so it can be restored.
- *  • The bundled package is no longer selected → the remembered room choice is restored.
- *  • Nothing room-related is involved → returns {} (selection untouched, old behaviour).
+ *  • A selected package names a room category → the hotel switches to that inventory and gets the
+ *    default room of it (capacity 2, else the first), like picking the inventory in the Rooms tab.
+ *    The previous room choice is remembered so it can be restored.
+ *  • The package is no longer selected → the remembered room choice is restored.
+ *  • The hotel is already on that category, or does not have it → returns {} (selection untouched).
  */
 export function buildPackageRoomPatch(
   sel: any,
@@ -154,27 +119,41 @@ export function buildPackageRoomPatch(
   const pkgRoom = getPackageRoom(nextAssigned);
 
   if (pkgRoom) {
-    const { room } = pkgRoom;
-    const capacity = findInventoryRoomCapacity(sel, room.roomType) ?? inferCapacityFromTierName(room.roomType, 2);
-    const quantity = Math.max(1, Math.ceil(Math.max(groupSize, 1) / Math.max(capacity, 1)));
-    const rooms: AssignedRoomType[] = [
-      { roomTypeName: room.roomType, capacity, _quantity: quantity },
-    ];
-    const inventoryExists =
-      !!room.roomName && (sel?.hotelInventory ?? []).some((slot: any) => slot?.name === room.roomName);
+    const inventory: any[] = Array.isArray(sel?.hotelInventory) ? sel.hotelInventory : [];
+    const slot = inventory.find((s: any) => s?.name === pkgRoom.room.roomName);
+    if (!slot) return {};
+
+    const currentName = sel?.selectedInventoryName ?? inventory[0]?.name ?? null;
+    if (currentName === slot.name) return {};
+
     const alreadyApplied = !!sel?._packageRoomApplied;
+    const seasons: any[] = Array.isArray(slot.seasons) ? slot.seasons : [];
+    const season = seasons.find((s: any) => s?.name === sel?._selectedSeasonName) ?? seasons[0] ?? null;
+    const roomTypes: any[] = Array.isArray(season?.roomTypes) ? season.roomTypes : [];
+    const usable = roomTypes.filter((r: any) => !String(r?.roomTypeName ?? "").toLowerCase().includes("extra"));
+    const pool = usable.length ? usable : roomTypes;
+    const defaultRoom = pool.find((r: any) => r.capacity === 2) ?? pool[0];
+    const rooms: AssignedRoomType[] = defaultRoom
+      ? [{
+          roomTypeName: defaultRoom.roomTypeName,
+          capacity: defaultRoom.capacity,
+          _quantity: Math.max(1, Math.ceil(Math.max(groupSize, 1) / Math.max(Number(defaultRoom.capacity) || 1, 1))),
+        }]
+      : [];
 
     return {
-      selectedInventoryName: inventoryExists ? room.roomName : (sel?.selectedInventoryName ?? null),
+      selectedInventoryName: slot.name,
+      _selectedSeasonName: season?.name ?? null,
       _assignedRoomTypes: rooms,
       _assignedRooms: rooms,
-      // Marked done so RoomAssignmentEditor's auto-assign never swaps a default room back in.
-      _roomsAutoAssigned: true,
+      // Done only when a room was found; otherwise the Rooms tab's auto-assign picks one.
+      _roomsAutoAssigned: rooms.length > 0,
       _packageRoomApplied: true,
       _prePackageRoomState: alreadyApplied
         ? sel._prePackageRoomState ?? null
         : {
             selectedInventoryName: sel?.selectedInventoryName ?? null,
+            _selectedSeasonName: sel?._selectedSeasonName ?? null,
             _assignedRoomTypes: sel?._assignedRoomTypes ?? sel?._assignedRooms ?? [],
             _roomsAutoAssigned: sel?._roomsAutoAssigned ?? false,
           },
@@ -185,6 +164,7 @@ export function buildPackageRoomPatch(
     const prev = sel._prePackageRoomState;
     return {
       selectedInventoryName: prev ? prev.selectedInventoryName ?? null : sel.selectedInventoryName ?? null,
+      _selectedSeasonName: prev ? prev._selectedSeasonName ?? null : sel._selectedSeasonName ?? null,
       _assignedRoomTypes: prev ? prev._assignedRoomTypes ?? [] : [],
       _assignedRooms: prev ? prev._assignedRoomTypes ?? [] : [],
       _roomsAutoAssigned: prev ? !!prev._roomsAutoAssigned : false,

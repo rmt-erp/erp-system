@@ -38,19 +38,18 @@ export interface MealService {
 }
 export interface PackageDay { id: string; dayNumber: number; title: string; activities: string[]; }
 export interface PackagePricingRow { id: string; label: string; nett: number; fit: number; git: number; }
-/** Room bundled with a hotel package. Rates are per room, per night. */
+/** Room inventory / category a hotel package is based in (picked from the basic details step). No pricing — the package's own per-person rows are used. */
 export interface PackageAssignedRoom {
-  roomName: string;  // room inventory (basic details step), '' when the hotel has none
-  roomType: string;
-  nett: number; fit: number; git: number;
+  roomName: string;
 }
 /** The assigned room covers every day except the last one (2N/3D → days 1 and 2). */
 export function packageDayHasRoom(dayIndex: number, totalDays: number): boolean {
   return dayIndex < totalDays - 1;
 }
-/** Only persist an assignment once a room type has been chosen. */
+/** Only persist an assignment once a room inventory / category has been chosen (older saves with a room type / rates are reduced to the category). */
 export function serializeAssignedRoom(room?: PackageAssignedRoom | null): PackageAssignedRoom | null {
-  return room?.roomType ? room : null;
+  const roomName = typeof room?.roomName === 'string' ? room.roomName.trim() : '';
+  return roomName ? { roomName } : null;
 }
 export interface VendorPackage {
   assignedRoom?: PackageAssignedRoom | null;

@@ -85,8 +85,8 @@ export interface AdditionalProduct {
   /** Package-only: pricing validity window */
   validFrom?:  string | null;
   validUntil?: string | null;
-  /** Package-only: room bundled for every night (all days but the last). Rates are per night. */
-  assignedRoom?: { roomName: string; roomType: string; nett: number; fit: number; git: number } | null;
+  /** Package-only: room inventory / category the package is based in (every day but the last). No pricing. */
+  assignedRoom?: { roomName: string } | null;
 }
 
 export interface HotelValidity {

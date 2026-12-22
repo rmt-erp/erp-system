@@ -13,7 +13,7 @@
 // Everything here is pure (no React, no network) so it can be reused by the Excel writers.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { pickVehiclesForPax, packageCostPerPax, isPackageRoomPriced } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
+import { pickVehiclesForPax, packageCostPerPax, packageCoversRoom } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
 import { applyRateValidity } from '@/app/(dashboard)/itinerary/components/vendorValidity';
 import { uniqueSeasons } from '@/app/(dashboard)/itinerary/components/HotelSeasons';
 import type { VehicleRate } from '@/app/(dashboard)/itinerary/components/ResolvePricing';
@@ -472,25 +472,18 @@ export function collectBudgetCandidates(
       // The same stay booked on several days (same hotel, rooms, season…) is merged into that one line; its `days` = how
       // many times it was booked. Meals / packages below stay per day, as before.
       const roomList = [...rooms.entries()].map(([name, count]) => ({ name, count }));
-      // A package that includes a room: the room is priced from the package's own room nett (per room, per night) for the
-      // nights the package covers — the package's per-person rows are not charged on top (see the package lines below).
-      const pkgRoomPkg: any = (Array.isArray(h._assignedPackages) ? h._assignedPackages : []).find((p: any) => isPackageRoomPriced(p));
-      const pkgRoom = pkgRoomPkg
-        ? {
-            roomType: String(pkgRoomPkg.assignedRoom.roomType ?? '').trim(),
-            nett: num(pkgRoomPkg.assignedRoom.nett),
-            packageId: String(pkgRoomPkg.packageId ?? ''),
-            nights: Math.max(1, Number(pkgRoomPkg.assignedRoomNights) || 1),
-          }
-        : null;
+      // A package that names a room category covers the room: the stay's room line is not charged on top of the
+      // package's per-person line (same rule as the pricing sheet).
+      const roomCoveredByPackage = (Array.isArray(h._assignedPackages) ? h._assignedPackages : []).some((p: any) => packageCoversRoom(p));
       const stayId = [
         String(h.vendorId), category, String(h._selectedSeasonName ?? ''), String(h._rateValidityId ?? ''), basis,
         roomList.map((r) => `${r.name}x${r.count}`).sort().join('+'),
-        pkgRoom ? `pkg:${pkgRoom.packageId}` : '',
       ].join('|');
       const roomsText = roomList.filter((r) => r.name).map((r) => `${r.count} × ${r.name}`).join(' + ');
-      const existing = stays.get(stayId);
-      if (existing) {
+      const existing = roomCoveredByPackage ? undefined : stays.get(stayId);
+      if (roomCoveredByPackage) {
+        // room line left out — the package line below carries the stay
+      } else if (existing) {
         existing.days += 1;
         existing.dayNumbers = [...(existing.dayNumbers ?? []), dayNumber];
       } else {
@@ -498,8 +491,8 @@ export function collectBudgetCandidates(
           key: `hotel:${di}:${si}:${stayId.length}-${hashStr(stayId)}`, category: 'hotel',
           label: String(h.vendorName ?? 'Hotel'),
           detail: `${[category, roomsText].filter(Boolean).join(' · ') || 'Room'} · per pax per night`,
-          dayNumber, dayNumbers: [dayNumber], quantity: pax, days: pkgRoom ? pkgRoom.nights : 1, recordKind: 'vendor', recordId: h.vendorId,
-          sel: { ...h, _roomGroup: roomList, ...(pkgRoom ? { _pkgRoom: pkgRoom } : {}) },
+          dayNumber, dayNumbers: [dayNumber], quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId,
+          sel: { ...h, _roomGroup: roomList },
           sheetSection: 'hotel', sheetLabel: roomSheetLabel, seq: seqOf(di, si, 0),
         };
         stays.set(stayId, cand);
@@ -522,8 +515,6 @@ export function collectBudgetCandidates(
       const pkgs: any[] = Array.isArray(h._assignedPackages) ? h._assignedPackages : [];
       pkgs.forEach((pkg: any, pi: number) => {
         if (!(pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0)) return;
-        // A package that includes a room is charged through the room line of the stay (above), not per person.
-        if (isPackageRoomPriced(pkg)) return;
         out.push({
           key: `package:${di}:${si}:${pi}`, category: 'hotel',
           label: `${h.vendorName ?? 'Hotel'} – ${pkg.packageName ?? 'Package'}`, detail: 'Package · per person',
@@ -689,12 +680,6 @@ const isExtraBedName = (v: unknown) => normName(v).includes('extra');
  */
 function priceHotelRoom(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced {
   const vendor = applyRateValidity(record, c.sel?._rateValidityId);
-  // The room that comes with a package is priced from the package's own room nett (per room, per night), not the rate card.
-  const pkgRoom = c.sel?._pkgRoom;
-  if (pkgRoom && pkgRoom.nett > 0 && normName(pkgRoom.roomType) === normName(c.sel?._roomName)) {
-    const currency = vendor?.currency ?? record?.currency ?? c.sel?.vendorCurrency;
-    return { rate: toNpr(pkgRoom.nett, currency, ctx.nprPerUsd), source: src, note: `${where} · package room nett, ${pkgRoom.roomType}` };
-  }
   const entries: any[] = Array.isArray(vendor?.roomTypeRates) ? vendor.roomTypeRates : [];
   if (!entries.length) return MISSING(`${where}: the hotel has no room rates`);
 
