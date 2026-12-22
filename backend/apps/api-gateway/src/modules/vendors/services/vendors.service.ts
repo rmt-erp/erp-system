@@ -63,15 +63,8 @@ function normalizeAdditionalProducts(arr: any[]): any[] {
       if (Array.isArray(p.inclusions)) base.inclusions  = p.inclusions;
       if (Array.isArray(p.days))       base.days        = p.days;
       const room = p.assignedRoom ?? p.assigned_room;
-      if (room && (room.roomType ?? room.room_type)) {
-        base.assignedRoom = {
-          roomName: room.roomName ?? room.room_name ?? '',
-          roomType: room.roomType ?? room.room_type,
-          nett: Number(room.nett ?? 0),
-          fit:  Number(room.fit  ?? 0),
-          git:  Number(room.git  ?? 0),
-        };
-      }
+      const roomName = String(room?.roomName ?? room?.room_name ?? '').trim();
+      if (roomName) base.assignedRoom = { roomName };
       if (Array.isArray(p.pricing)) {
         base.pricing = p.pricing.map((r: any) => ({
           id:    r.id    ?? undefined,

@@ -143,11 +143,8 @@ function hydratePackages(rawAdditional: any[]): VendorPackage[] {
         ],
     days: (p.days ?? []).map((d: any) => ({ ...d, id: d.id || uid(), activities: Array.isArray(d.activities) ? d.activities : [''] })),
     validFrom: p.validFrom || '', validUntil: p.validUntil || '',
-    assignedRoom: p.assignedRoom?.roomType
-      ? {
-          roomName: p.assignedRoom.roomName || '', roomType: p.assignedRoom.roomType,
-          nett: Number(p.assignedRoom.nett ?? 0), fit: Number(p.assignedRoom.fit ?? 0), git: Number(p.assignedRoom.git ?? 0),
-        }
+    assignedRoom: typeof p.assignedRoom?.roomName === 'string' && p.assignedRoom.roomName.trim()
+      ? { roomName: p.assignedRoom.roomName.trim() }
       : null,
   }));
 }

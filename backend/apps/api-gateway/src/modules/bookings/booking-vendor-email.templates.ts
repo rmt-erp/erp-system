@@ -1272,8 +1272,8 @@ export function buildStayPackageServicesHtml(lines: VendorEmailLine[]): string {
   if (packages.length === 0) return '';
   const blocks = packages.map((p) => {
     const head = `<strong>${escapeHtml(p.duration ? `${p.name} (${p.duration})` : p.name)}</strong>`;
-    const roomText = p.room ? [p.room.roomName, p.room.roomType].filter(Boolean).join(' · ') : '';
-    const roomLine = roomText ? [`Room included: ${escapeHtml(roomText)}`] : [];
+    const roomText = p.room?.roomName ?? '';
+    const roomLine = roomText ? [`Room category: ${escapeHtml(roomText)}`] : [];
     const days = p.days.map((d) => {
       const content = [d.title, ...(d.activities ?? [])].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
       return `Day ${d.dayIndex}${content ? `: ${escapeHtml(content)}` : ''}`;
@@ -1300,8 +1300,8 @@ export function buildStayPackageServicesText(lines: VendorEmailLine[]): string {
   if (packages.length === 0) return '';
   const blocks = packages.map((p) => {
     const head = p.duration ? `${p.name} (${p.duration})` : p.name;
-    const roomText = p.room ? [p.room.roomName, p.room.roomType].filter(Boolean).join(' · ') : '';
-    const roomLine = roomText ? [`Room included: ${roomText}`] : [];
+    const roomText = p.room?.roomName ?? '';
+    const roomLine = roomText ? [`Room category: ${roomText}`] : [];
     const days = p.days.map((d) => {
       const content = [d.title, ...(d.activities ?? [])].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
       return `Day ${d.dayIndex}${content ? `: ${content}` : ''}`;

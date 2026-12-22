@@ -888,18 +888,15 @@ export function DayItemRow({
                     fontSize: 11, color: "#047857", fontWeight: 600,
                   }}
                 >
-                  Room provided by package “{getPackageRoom(sel._assignedPackages)!.packageName}”:{" "}
+                  Room category set by package “{getPackageRoom(sel._assignedPackages)!.packageName}”:{" "}
                   {packageRoomLabel(getPackageRoom(sel._assignedPackages)!.room)}.
                   <span style={{ fontWeight: 400, marginLeft: 4 }}>
-                    Deselect the package to choose a different room.
+                    Deselect the package to go back to the previous room.
                   </span>
                 </div>
               )}
               {hotelTab === "rooms" && hasRoomEditor && (
-                <div
-                  style={(sel as any)._packageRoomApplied ? { pointerEvents: "none", opacity: 0.6 } : undefined}
-                  aria-disabled={(sel as any)._packageRoomApplied ? true : undefined}
-                >
+                <div>
                 <RoomAssignmentEditor
                   hotelInventory={
                     sel.hotelInventory && sel.hotelInventory.length > 0
@@ -931,8 +928,8 @@ export function DayItemRow({
                       _assignedPackages: assigned,
                       _usePackagePricing: assigned.length > 0,
                     };
-                    // A package that bundles a room replaces the auto-assigned room (and
-                    // deselecting it restores the previous room). {} when no room is involved.
+                    // A package that names a room category moves the hotel to that inventory (and
+                    // deselecting it restores the previous room). {} when no category is involved.
                     const roomPatch = buildPackageRoomPatch(sel, assigned, groupSize);
                     if (Object.keys(roomPatch).length > 0) {
                       Object.assign(merged, roomPatch);
