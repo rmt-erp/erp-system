@@ -731,6 +731,18 @@ function eachInOrder<T extends RowItem, R>(items: T[], fn: (item: T, i: number) 
   return displayIdx(items).map((i) => fn(items[i], i));
 }
 
+/**
+ * The "No. of Rooms" lines ("2 × Twin", "1 × Double") of the first hotel stay that has any, exactly as the Stay column
+ * shows them (used by the budget's "Room required" box). Empty when no stay lists rooms.
+ */
+export function firstStayRoomLines(days: any[], bookedRooms: BookingRoomAssignment[] = []): string[] {
+  for (const row of buildRows(days, bookedRooms)) {
+    const stay = row.accommodation.find((it) => (it.roomLines?.length ?? 0) > 0);
+    if (stay?.roomLines) return stay.roomLines;
+  }
+  return [];
+}
+
 /** Build the flattened per-day rows this table renders, from the raw itinerary days. */
 function buildRows(days: any[], bookedRooms: BookingRoomAssignment[] = []): DayRow[] {
   // Rooms the pax were actually put in (Edit / Amend → Room sharing). When there are any, every hotel stay of the

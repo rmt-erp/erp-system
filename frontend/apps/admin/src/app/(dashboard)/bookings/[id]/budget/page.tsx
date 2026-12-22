@@ -6,7 +6,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { bookingApi } from '@/lib/api/bookingApi';
-import { BudgetBuilder } from '../../components/BudgetBuilder';
+import { BudgetReceiptGate } from '../../components/BudgetReceiptGate';
 import { finalBudgetUnlockDay, isFinalBudgetUnlocked } from '@/lib/booking-budget';
 
 function BudgetPageInner() {
@@ -50,7 +50,7 @@ function BudgetPageInner() {
           </Link>
         </div>
       ) : (
-        <BudgetBuilder key={`${booking.id}:${kind}`} booking={booking} kind={kind} />
+        <BudgetReceiptGate key={`${booking.id}:${kind}`} booking={booking} kind={kind} />
       )}
     </div>
   );

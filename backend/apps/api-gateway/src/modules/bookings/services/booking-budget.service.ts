@@ -1,8 +1,13 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { User, hasAdminTierRole, hasSalesAdminRole } from '@app/auth';
+import { In, Repository } from 'typeorm';
+import { User, Role, UserRole, hasAdminTierRole, hasSalesAdminRole } from '@app/auth';
+import { NotificationService } from '@app/notification';
+import { Agent } from '../../inventory/entities/inventory.entity';
+import { isUsableReceiptNo, receiptNoOf, requiresReceiptNumber } from '../utils/budget-receipt-lock.util';
 import { Booking } from '../entities/booking.entity';
+import { keepLockedValues } from '../utils/budget-edit-lock.util';
+import { updateBudgetData } from '../utils/budget-data.util';
 import { BookingsService } from './bookings.service';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BUDGET_KINDS, BudgetKindValue } from '../dto/update-booking-budget.dto';
@@ -16,6 +21,9 @@ const isSalesDepartment = (dept: { code?: string | null; name?: string | null } 
 
 /** Biggest budget JSON accepted per kind (a trip with hundreds of rows is still far below this). */
 const MAX_BUDGET_BYTES = 1_000_000;
+
+/** A second "please enter the receipt number" request for a booking is not sent within this time. */
+const REQUEST_COOLDOWN_MS = 60 * 60 * 1000;
 
 /**
  * The Preliminary / Final budget of a booking ("Generate budget" on the booking page).
@@ -31,6 +39,9 @@ export class BookingBudgetService {
     @InjectRepository(Booking) private readonly bookingRepository: Repository<Booking>,
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     private readonly bookingsService: BookingsService,
+    @InjectRepository(Role) private readonly roleRepo: Repository<Role>,
+    @InjectRepository(UserRole) private readonly userRoleRepo: Repository<UserRole>,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -50,10 +61,49 @@ export class BookingBudgetService {
     }
   }
 
+  /**
+   * The agent's payment terms (agent by id, else by name for older bookings — as ExtraSalesService#agentOf does).
+   * Errors are not swallowed: if the agent cannot be read, the budget must not open unlocked.
+   */
+  private async agentPaymentTerms(booking: Booking): Promise<string> {
+    const agents = this.bookingRepository.manager.getRepository(Agent);
+    let agent: Agent | null = booking.agentId ? await agents.findOne({ where: { id: booking.agentId } }) : null;
+    if (!agent && booking.agentName?.trim()) {
+      agent = await agents
+        .createQueryBuilder('a')
+        .where('LOWER(TRIM(a.name)) = LOWER(TRIM(:n))', { n: booking.agentName })
+        .getOne();
+    }
+    return agent?.paymentTerms?.trim() ?? '';
+  }
+
+  private async receiptLockOf(booking: Booking) {
+    const data = (booking.budgetData ?? {}) as Record<string, any>;
+    const paymentTerms = await this.agentPaymentTerms(booking);
+    const applies = requiresReceiptNumber(paymentTerms);
+    const receiptNo = receiptNoOf(data);
+    return {
+      paymentTerms,
+      applies,
+      locked: applies && !receiptNo,
+      receiptNo,
+      request: (data.receiptRequest ?? null) as { at: string; by: string } | null,
+    };
+  }
+
+  private async userName(user?: RequestUser): Promise<string> {
+    const id = (user as any)?.id;
+    const u = id ? await this.userRepo.findOne({ where: { id } }) : null;
+    return [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim() || u?.email || 'A user';
+  }
+
   async get(id: string, currentUser?: RequestUser) {
     const booking = await this.bookingsService.findOne(id, currentUser);
     const data = (booking.budgetData ?? {}) as Record<string, any>;
-    return { preliminary: data.preliminary ?? null, final: data.final ?? null };
+    const receiptLock = await this.receiptLockOf(booking);
+    // While locked the budgets themselves are not sent at all.
+    if (receiptLock.locked) return { preliminary: null, final: null, receiptLock, editRequests: [] };
+    return { preliminary: data.preliminary ?? null, final: data.final ?? null, receiptLock, editRequests: data.editRequests ?? [] };
   }
 
   async save(id: string, kind: string, budget: Record<string, any> | null | undefined, currentUser?: RequestUser) {
@@ -62,18 +112,85 @@ export class BookingBudgetService {
       throw new BadRequestException('Budget is too large to save');
     }
     const booking = await this.bookingsService.findOne(id, currentUser);
-    const next: Record<string, any> = { ...((booking.budgetData ?? {}) as Record<string, any>) };
-    if (budget) {
-      next[kind] = {
-        ...budget,
-        savedAt: new Date().toISOString(),
-        savedBy: currentUser ? ((currentUser as any).name ?? (currentUser as any).email ?? (currentUser as any).id ?? null) : null,
-      };
-    } else {
-      delete next[kind];
+    const lock = await this.receiptLockOf(booking);
+    if (lock.locked) {
+      throw new ForbiddenException('Payment terms conflict: the budget is locked until Super Admin / Admin enters the receipt number');
     }
-    booking.budgetData = Object.keys(next).length ? next : null;
+    const isAdmin = hasAdminTierRole((currentUser as any)?.roles);
+    if (!budget && !isAdmin) throw new ForbiddenException('Only Super Admin / Admin can clear a budget');
+    return updateBudgetData(this.bookingRepository, id, (next) => {
+      if (lock.applies) {
+        // Kept apart from the two budgets, so clearing or re-saving a budget cannot lose or change it.
+        next.receipt = { ...next.receipt, number: lock.receiptNo };
+        if (budget) budget = { ...budget, header: { ...budget.header, receiptNo: lock.receiptNo } };
+      }
+      if (budget) {
+        // Locked columns (Qty, Days, Base rate, TDS, TDS %) change only for admins or through an approved request.
+        if (!isAdmin) budget = keepLockedValues(budget, next[kind] ?? null, kind === 'final' ? next.preliminary ?? null : null);
+        next[kind] = {
+          ...budget,
+          savedAt: new Date().toISOString(),
+          savedBy: currentUser ? ((currentUser as any).name ?? (currentUser as any).email ?? (currentUser as any).id ?? null) : null,
+        };
+      } else {
+        delete next[kind];
+      }
+      return { [kind]: next[kind] ?? null };
+    });
+  }
+
+  async setReceiptNumber(id: string, receiptNo: string, currentUser?: RequestUser) {
+    if (!hasAdminTierRole((currentUser as any)?.roles)) {
+      throw new ForbiddenException('Only Super Admin / Admin can update the receipt number');
+    }
+    const number = receiptNo.trim();
+    if (!isUsableReceiptNo(number)) throw new BadRequestException('Enter a valid receipt number');
+
+    const booking = await this.bookingsService.findOne(id, currentUser);
+    if (!requiresReceiptNumber(await this.agentPaymentTerms(booking))) {
+      throw new BadRequestException('This booking does not have "before arrival" payment terms');
+    }
+    const next: Record<string, any> = { ...((booking.budgetData ?? {}) as Record<string, any>) };
+    next.receipt = { number, updatedAt: new Date().toISOString(), updatedBy: await this.userName(currentUser) };
+    delete next.receiptRequest;
+    // Budgets already saved show the same number.
+    for (const kind of BUDGET_KINDS) {
+      if (next[kind]) next[kind] = { ...next[kind], header: { ...next[kind].header, receiptNo: number } };
+    }
+    booking.budgetData = next;
     await this.bookingRepository.save(booking);
-    return { [kind]: next[kind] ?? null };
+    return this.receiptLockOf(booking);
+  }
+
+  async requestReceiptNumber(id: string, currentUser?: RequestUser) {
+    const booking = await this.bookingsService.findOne(id, currentUser);
+    const lock = await this.receiptLockOf(booking);
+    if (!lock.locked) throw new BadRequestException('This budget is not locked');
+    if (lock.request && Date.now() - new Date(lock.request.at).getTime() < REQUEST_COOLDOWN_MS) return lock;
+
+    const roleIds = (await this.roleRepo.find()).filter((r) => hasAdminTierRole([r.name])).map((r) => r.id);
+    const links = roleIds.length ? await this.userRoleRepo.find({ where: { roleId: In(roleIds) }, select: ['userId'] }) : [];
+    const userIds = [...new Set(links.map((l) => l.userId))];
+    const admins = userIds.length
+      ? await this.userRepo.find({ where: { id: In(userIds), isActive: true }, select: ['id'] })
+      : [];
+    if (!admins.length) throw new BadRequestException('No active Super Admin / Admin user was found');
+
+    const by = await this.userName(currentUser);
+    const label = booking.bookingNumber || 'a booking';
+    for (const admin of admins) {
+      await this.notificationService.notifyUser({
+        userId: admin.id,
+        type: 'budget_receipt_request',
+        title: `Receipt number needed for ${label}`,
+        message: `${by} asks you to update the receipt number. Payment terms are "${lock.paymentTerms}", so the budget is locked.`,
+        link: `/bookings/${booking.id}/budget?kind=preliminary`,
+      });
+    }
+    const next: Record<string, any> = { ...((booking.budgetData ?? {}) as Record<string, any>) };
+    next.receiptRequest = { at: new Date().toISOString(), by };
+    booking.budgetData = next;
+    await this.bookingRepository.save(booking);
+    return this.receiptLockOf(booking);
   }
 }

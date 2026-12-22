@@ -58,9 +58,7 @@ export interface BudgetExcelModel {
   }[];
   /** The price columns that have an amount on at least one day — only these are printed, in this order. */
   priceCols: DayColKey[];
-  sectionA: BudgetItem[];
-  sectionB: BudgetItem[];
-  sectionC: BudgetItem[];
+  sections: Record<BudgetSection, BudgetItem[]>;
   preparedOn: string;
   /** Final budget only: the preliminary payable amount per item key (the unedited base-price figure). */
   prelim: Record<string, number>;
@@ -78,7 +76,7 @@ const onDay = (i: BudgetItem, day: number) => (i.dayNumbers && i.dayNumbers.leng
 /** One selected item as a short line for the ITINERARY column: its name, plus its detail without the "per person" style unit. */
 export function budgetItemLine(it: BudgetItem): string {
   const detail = (it.detail ?? '')
-    .replace(/\s*·?\s*\b(per room per night|per pax per night|per person|per day)\s*$/i, '')
+    .replace(/\s*·?\s*\b(per room per night|per pax per night|per night|per person|per day)\s*$/i, '')
     .replace(/[\s·]+$/, '')
     .trim();
   return detail ? `${it.label} (${detail})` : it.label;
@@ -219,9 +217,7 @@ export function buildBudgetExcelModel(
     departureDate: booking.departureDate,
     days: dayRows,
     priceCols,
-    sectionA: inSection('A'),
-    sectionB: inSection('B'),
-    sectionC: inSection('C'),
+    sections: Object.fromEntries(BUDGET_SECTIONS.map((x) => [x.key, inSection(x.key)])) as unknown as Record<BudgetSection, BudgetItem[]>,
     preparedOn: formatDateForDisplay(new Date()),
     prelim: prelimByKey,
   };
@@ -258,7 +254,7 @@ const r2 = (n: number) => Math.round(n);
  * The on-page preview reads this, so what you see is what the file contains.
  */
 export function computeSheet(model: BudgetExcelModel): BudgetSheet {
-  const lists: Record<BudgetSection, BudgetItem[]> = { A: model.sectionA, B: model.sectionB, C: model.sectionC };
+  const lists = model.sections;
   const isFinal = model.kind === 'final';
   const zero = (): SheetTotals => ({ amount: 0, tds: 0, payable: 0, prelim: 0, diff: 0 });
   const add = (a: SheetTotals, b: SheetTotals): SheetTotals => ({
@@ -384,7 +380,8 @@ export function budgetHeaderLayout(model: BudgetExcelModel): HeaderLayout {
       ],
     },
     {
-      height: 21,
+      // Grows when "Room required" lists several room types, so the wrapped text is not cut off.
+      height: Math.max(21, Math.ceil(h.roomRequired.trim().length / 13) * 14),
       cells: [
         label(1, 2, 'BOOKING FILE NO/ TRIP CODE', 'right', 9), box(3, 3, model.tripCode, 'white', 12),
         label(4, 5, 'ROOM REQUIRED'), box(6, 6, numish(h.roomRequired || '0'), 'gray'),
@@ -466,7 +463,7 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   const ws = wb.addWorksheet(model.statusLabel.slice(0, 31), { views: [{ showGridLines: false }] });
   const isFinal = model.kind === 'final';
 
-  // Columns A…J are the sheet's grid (DAY … DINNER). The A / B / C tables below it need one more column for
+  // Columns A…J are the sheet's grid (DAY … DINNER). The section tables below it need one more column for
   // "Payable" (K), and the Final budget two more for the reconciliation (L, M).
   const LAST = isFinal ? 13 : 11;
   const WIDTHS = COL_WIDTHS;
@@ -623,14 +620,12 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     subtotalCells.push(String(r));
     r += 2;
   };
-  section('A. Trip expense details', model.sectionA);
-  section('B. Permit & entrance fees', model.sectionB);
-  section('C. Special area permits', model.sectionC);
+  for (const { key, title } of BUDGET_SECTIONS) section(`${key}. ${title}`, model.sections[key]);
 
   // ── Grand total + dates ──
   const tot = ws.getRow(r);
   ws.mergeCells(r, 2, r, 3);
-  tot.getCell(2).value = 'Total A + B + C';
+  tot.getCell(2).value = 'Total A to H';
   for (const col of sumCols) {
     tot.getCell(col.charCodeAt(0) - 64).value = { formula: subtotalCells.map((s) => `${col}${s}`).join('+') };
   }

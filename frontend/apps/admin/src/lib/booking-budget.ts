@@ -55,16 +55,24 @@ export const BUDGET_CATEGORIES: { key: BudgetCategory; label: string }[] = [
 
 export const categoryLabel = (c: BudgetCategory) => BUDGET_CATEGORIES.find((x) => x.key === c)?.label ?? c;
 
-/** Which budget section a category is printed in (matches the workbook: A = trip expenses, B = permits & entrance fees). */
-export const budgetSectionOf = (c: BudgetCategory): 'A' | 'B' => (c === 'permit' ? 'B' : 'A');
-
-export type BudgetSection = 'A' | 'B' | 'C';
+/** The budget's sections, one per kind of cost, in the order they are printed. */
+export type BudgetSection = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
 
 export const BUDGET_SECTIONS: { key: BudgetSection; title: string }[] = [
-  { key: 'A', title: 'Trip expense details' },
+  { key: 'A', title: 'Guide / Staff' },
   { key: 'B', title: 'Permit & entrance fees' },
   { key: 'C', title: 'Special area permits' },
+  { key: 'D', title: 'Accommodation' },
+  { key: 'E', title: 'Activity suppliers & activities' },
+  { key: 'F', title: 'Other expenses' },
+  { key: 'G', title: 'Transport' },
+  { key: 'H', title: 'Flights' },
 ];
+
+/** Which section each category is printed in (special area permits move from B to C). */
+const CATEGORY_SECTION: Record<BudgetCategory, BudgetSection> = {
+  guide: 'A', permit: 'B', hotel: 'D', meal: 'D', activity: 'E', other: 'F', transport: 'G', airline: 'H',
+};
 
 /**
  * Special (restricted) area permits — printed in section C instead of B. A permit has no field that marks it, so the
@@ -78,7 +86,7 @@ export const isSpecialAreaPermit = (text: string) => SPECIAL_AREA_RE.test(text);
 
 /** Section of one budget row: A (trip expenses), B (permits & entrance fees) or C (special area permits). */
 export function budgetSectionOfItem(it: Pick<BudgetItem, 'category' | 'label' | 'detail' | 'special'>): BudgetSection {
-  if (it.category !== 'permit') return 'A';
+  if (it.category !== 'permit') return CATEGORY_SECTION[it.category] ?? 'F';
   const special = it.special ?? isSpecialAreaPermit(`${it.label} ${it.detail}`);
   return special ? 'C' : 'B';
 }
@@ -139,25 +147,24 @@ export function isFinalBudgetUnlocked(booking: Pick<Booking, 'departureDate' | '
   return !!unlock && today >= unlock;
 }
 
-/** The sections of the Pricing Sheet's left column, in the order the sheet prints them. */
+/** The sections of the budget's "Cost breakdown items" list (same names as the Pricing Sheet), in the budget's order. */
 export type SheetSection = 'transport' | 'airline' | 'hotel' | 'guide' | 'permit' | 'activity' | 'supplier' | 'inbound';
 
 export const SHEET_SECTIONS: { key: SheetSection; title: string }[] = [
-  { key: 'transport', title: 'Transportation' },
-  { key: 'airline', title: 'Flights' },
-  { key: 'hotel', title: 'Accommodation' },
   { key: 'guide', title: 'Guide & Staff' },
   { key: 'permit', title: 'Permits & Fees' },
-  { key: 'activity', title: 'Activities' },
+  { key: 'hotel', title: 'Accommodation' },
   { key: 'supplier', title: 'Activity Suppliers' },
+  { key: 'activity', title: 'Activities' },
   { key: 'inbound', title: 'Partner Inbound' },
+  { key: 'transport', title: 'Transportation' },
+  { key: 'airline', title: 'Flights' },
 ];
 
 export const sheetSectionTitle = (k: SheetSection | undefined) => SHEET_SECTIONS.find((x) => x.key === k)?.title ?? 'Other';
 
 /**
- * Puts the lines in the order of the Pricing Sheet's left column: Transportation, Flights, Accommodation, Guide & Staff,
- * Permits & Fees, Activities, Activity Suppliers, Partner Inbound — and inside a section in the order the sheet meets
+ * Puts the lines in the order of SHEET_SECTIONS, and inside a section in the order the Pricing Sheet meets
  * them (day by day), with lines that carry the same name next to each other (the sheet merges those into one row).
  * Tour leader lines follow the group's lines of their section. Lines without sheet info keep their place at the end.
  */
@@ -203,6 +210,8 @@ export interface BudgetItem {
   paxMult?: number;
   /** Hotel stays only: the rooms of the stay with their nett price — shown under the quantity (not saved). */
   roomLines?: BudgetRoomLine[];
+  /** Hotel rooms only: the room inventory / category the rooms belong to (shown as a tag; not saved). */
+  roomCategory?: string;
   /** Persons / rooms / vehicles. */
   quantity: number;
   /** Days / nights the quantity is charged for. */
@@ -258,9 +267,7 @@ export function computeItem(item: Pick<BudgetItem, 'quantity' | 'days' | 'rate' 
 }
 
 export interface BudgetTotals {
-  sectionA: BudgetItemAmounts;
-  sectionB: BudgetItemAmounts;
-  sectionC: BudgetItemAmounts;
+  sections: Record<BudgetSection, BudgetItemAmounts>;
   all: BudgetItemAmounts;
 }
 
@@ -269,17 +276,15 @@ export function computeTotals(items: BudgetItem[]): BudgetTotals {
   const sum = (a: BudgetItemAmounts, b: BudgetItemAmounts): BudgetItemAmounts => ({
     gross: r2(a.gross + b.gross), tds: r2(a.tds + b.tds), payable: r2(a.payable + b.payable),
   });
-  let a = zero();
-  let b = zero();
-  let c = zero();
+  const sections = Object.fromEntries(BUDGET_SECTIONS.map((x) => [x.key, zero()])) as Record<BudgetSection, BudgetItemAmounts>;
+  let all = zero();
   for (const it of items) {
     const amt = computeItem(it);
     const sec = budgetSectionOfItem(it);
-    if (sec === 'B') b = sum(b, amt);
-    else if (sec === 'C') c = sum(c, amt);
-    else a = sum(a, amt);
+    sections[sec] = sum(sections[sec], amt);
+    all = sum(all, amt);
   }
-  return { sectionA: a, sectionB: b, sectionC: c, all: sum(sum(a, b), c) };
+  return { sections, all };
 }
 
 // ── Cost-breakdown → candidates ──────────────────────────────────────────────
@@ -297,6 +302,8 @@ export interface BudgetCandidate {
   paxMult?: number;
   quantity: number;
   days: number;
+  /** Hotel rooms only (see BudgetItem.roomCategory). */
+  roomCategory?: string;
   /** Which module holds the base price. `either` = try the service module first, then the vendor module. */
   recordKind: 'service' | 'vendor' | 'either' | 'none';
   recordId: string | null;
@@ -313,6 +320,69 @@ export interface BudgetCandidate {
 /** A pre / post night or an airport arrival / departure day — an additional booking, not a day of the main itinerary. */
 const isAdditionalDay = (day: any): boolean =>
   !!day && typeof day === 'object' && (day._nightExtension === 'pre' || day._nightExtension === 'post' || !!day._airportTransfer);
+
+/** The room inventory / category of a hotel line (none picked = the first one, as the plan page shows it). */
+const roomCategoryName = (h: any): string =>
+  String(h?.selectedInventoryName || h?.hotelInventory?.[0]?.name || '').trim();
+
+/** The hotel line's own rooms: room type name → how many. */
+function ownRoomCounts(h: any): Map<string, number> {
+  const counts = new Map<string, number>();
+  const assigned = h?._assignedRoomTypes ?? h?._assignedRooms;
+  for (const r of Array.isArray(assigned) ? assigned : []) {
+    const name = String(r?.roomTypeName ?? '').trim();
+    if (!name) continue;
+    const q = Number(r?._quantity);
+    counts.set(name, (counts.get(name) ?? 0) + (Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1));
+  }
+  return counts;
+}
+
+const roomKind = (n: string) => n.toLowerCase().match(/single|twin|double|triple|quad|family|suite|dorm/)?.[0] ?? n.toLowerCase();
+
+/**
+ * One hotel entered more than once on a day (one line per room category): each line keeps its OWN rooms, so the
+ * booking's rooms are never charged once per line. Only booked rooms beyond what the lines hold together are added
+ * (to the first line with that kind of room). Returns line index → rooms; hotels with a single line are not listed.
+ */
+function splitStayRooms(hotels: any[], booked: Map<string, number>): Map<number, Map<string, number>> {
+  const byVendor = new Map<string, number[]>();
+  hotels.forEach((h, i) => {
+    if (!h?.vendorId || h._nightRoomsChosen === true || h._assignedPackages?.length || !ownRoomCounts(h).size) return;
+    byVendor.set(String(h.vendorId), [...(byVendor.get(String(h.vendorId)) ?? []), i]);
+  });
+  const out = new Map<number, Map<string, number>>();
+  const total = (m: Map<string, number>) => [...m.values()].reduce((s, n) => s + n, 0);
+  for (const lines of byVendor.values()) {
+    if (lines.length < 2) continue;
+    lines.forEach((i) => out.set(i, ownRoomCounts(hotels[i])));
+    let spare = total(booked) - lines.reduce((s, i) => s + total(out.get(i)!), 0);
+    const bookedByKind = new Map<string, { name: string; count: number }>();
+    for (const [name, count] of booked) {
+      const k = roomKind(name);
+      bookedByKind.set(k, { name, count: (bookedByKind.get(k)?.count ?? 0) + count });
+    }
+    for (const [kind, b] of bookedByKind) {
+      if (spare <= 0) break;
+      let held = 0;
+      let target: { line: number; name: string } | null = null;
+      for (const i of lines) {
+        for (const [name, count] of out.get(i)!) {
+          if (roomKind(name) !== kind) continue;
+          held += count;
+          target ??= { line: i, name };
+        }
+      }
+      const extra = Math.min(spare, b.count - held);
+      if (extra <= 0) continue;
+      const rooms = out.get(target?.line ?? lines[0])!;
+      const name = target?.name ?? b.name;
+      rooms.set(name, (rooms.get(name) ?? 0) + extra);
+      spare -= extra;
+    }
+  }
+  return out;
+}
 
 /** Small stable hash (keeps line keys short and free of odd characters). */
 const hashStr = (v: string) => {
@@ -346,6 +416,32 @@ function supplierSheet(s: any, inbound: boolean): { sheetSection: SheetSection; 
   return { sheetSection: 'supplier', sheetLabel: s.activityName ? `${s.vendorName} – ${s.activityName}` : String(s.vendorName ?? 'Activity supplier') };
 }
 
+/** One cost-breakdown line the budget asks about: "does the Pricing Sheet price this above 0?" (activities are not asked). */
+export interface BudgetLineRef {
+  kind: 'room' | 'meal' | 'package' | 'transport' | 'airline' | 'guide' | 'permit' | 'supplier' | 'tl-room' | 'tl-permit' | 'tl-supplier';
+  day: any;
+  sel: any;
+  /** `meal` only: the meal / extra. */
+  meal?: any;
+  /** `package` only: the hotel package. */
+  pkg?: any;
+  /** `tl-room` only: the tour leader room. */
+  room?: any;
+}
+
+// ── Guide groups → TDS ───────────────────────────────────────────────────────
+
+/** TDS % of a guide service's group (Service module): RMT Regular (GDE-G1) 1%, Freelance (GDE-G2) 15%, else null. */
+export function guideGroupTdsRate(name?: string | null, code?: string | null): number | null {
+  const key = (v?: string | null) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  // The code decides when there is one; the name is for records without a readable code.
+  if (key(code) === 'gdeg1') return 1;
+  if (key(code) === 'gdeg2') return 15;
+  if (key(name).includes('rmtregular')) return 1;
+  if (key(name).includes('freelance')) return 15;
+  return null;
+}
+
 /**
  * Reads every priced line of the booking's days — the same selections the Cost Breakdown prices.
  * When the itinerary has tour leaders, their hotel rooms, permits and activity suppliers are listed as well (one line
@@ -363,6 +459,11 @@ export function collectBudgetCandidates(
    * column follows — instead of the itinerary's own default rooms.
    */
   bookedRooms: { roomTypeName?: string | null }[] = [],
+  /**
+   * Lines the Pricing Sheet shows as 0 for the booking's pax are left out (activities are always listed, so the user can
+   * still add them). Not given → every line is listed.
+   */
+  isPriced: (line: BudgetLineRef) => boolean = () => true,
 ): BudgetCandidate[] {
   const pax = Math.max(1, paxSize || 1);
   // Booked rooms by type, e.g. [{ name: 'Twin Room', count: 3 }, { name: 'Double Room', count: 1 }].
@@ -376,11 +477,12 @@ export function collectBudgetCandidates(
   const stays = new Map<string, BudgetCandidate>();
   /**
    * Lines that repeat over several days (permit, guide, flight, transport, activity supplier) are ONE line: quantity 1,
-   * days = how many days it appears on, × pax. The same item picked twice on one SAME day stays two lines.
+   * days = how many days it appears on. The same item picked twice on one SAME day stays two lines.
    * The first occurrence keeps its own key, so a budget saved with a single-day line still matches it.
    */
   const merged = new Map<string, BudgetCandidate>();
   const lanes = new Map<string, number>();
+  const porterDays = new Set<string>();
   const pushMerged = (idBase: string, cand: BudgetCandidate) => {
     const dayKey = `${idBase}@${cand.dayNumber}`;
     const lane = lanes.get(dayKey) ?? 0;
@@ -409,6 +511,10 @@ export function collectBudgetCandidates(
     if (isAdditionalDay(day)) return;
     const dayNumber = ++mainDayCount;
 
+    // The day's room lines: one per hotel + room category (+ season / rate), filled below, listed after the loop.
+    const dayRooms = new Map<string, { h: any; si: number; rooms: Map<string, number>; category: string; basis: string; hasList: boolean; lines: number }>();
+    const splitRooms = splitStayRooms(day.hotelSelections ?? [], bookedCounts);
+
     (day.hotelSelections ?? []).forEach((h: any, si: number) => {
       if (!h?.vendorId) return;
       const assigned = h._assignedRoomTypes ?? h._assignedRooms;
@@ -435,7 +541,8 @@ export function collectBudgetCandidates(
       const dayHasRoomStay = ((day.hotelSelections ?? []) as any[]).some((o, oi) => oi !== si && assignedNames(o?._assignedRoomTypes ?? o?._assignedRooms).length > 0);
       const noRoomSelected = !isPackageStay && !hasOwnRooms && Array.isArray(assigned) && ownNames.length === 0;
       const isServicesOnly = dayHasRoomStay && ownNames.length === 0 && !(Array.isArray(h?._nightRooms) && h._nightRooms.length > 0);
-      const useBooked = bookedCounts.size > 0 && !isPackageStay && !hasOwnRooms && !noRoomSelected && !isServicesOnly;
+      const split = splitRooms.get(si);
+      const useBooked = !split && bookedCounts.size > 0 && !isPackageStay && !hasOwnRooms && !noRoomSelected && !isServicesOnly;
       if (useBooked) {
         // The room sharing names rooms by type ("Twin Room"); the rates are by tier ("Twin EP"). Use the tier the stay was
         // costed with for that kind of room (twin / double / single…); when the stay has none, the name is tried as it is.
@@ -459,54 +566,41 @@ export function collectBudgetCandidates(
           rooms.set(tier, (rooms.get(tier) ?? 0) + Math.max(bookedQty, ownCounts.get(bookedName) ?? 0));
         }
       }
+      if (split) {
+        rooms.clear();
+        split.forEach((count, name) => rooms.set(name, count));
+      }
       // Room category = the hotel's room inventory the rooms were picked from (e.g. "Deluxe 1").
       const category = String(h.selectedInventoryName ?? '').trim();
       const basis = usesAgentPrice(h) ? 'Agent Price' : 'Selling Price';
       const inventoryLabel = String(h.selectedInventoryName ?? h.hotelInventory?.[0]?.name ?? '').trim();
-      // The sheet's room row names every room type of the stay: "Hotel – Inventory / Double BB, Single BB · Selling Price".
-      const roomLabel = Array.isArray(assigned) || useBooked
-        ? [...rooms.keys()].filter(Boolean).join(', ')
-        : '';
-      const roomSheetLabel = `${h.vendorName ?? 'Hotel'}${roomLabel ? ` – ${inventoryLabel ? `${inventoryLabel} / ` : ''}${roomLabel}` : ''} · ${basis}`;
-      // ONE line per hotel stay: all room types of the stay are priced together (rooms × nett, summed), then × pax.
-      // The same stay booked on several days (same hotel, rooms, season…) is merged into that one line; its `days` = how
-      // many times it was booked. Meals / packages below stay per day, as before.
-      const roomList = [...rooms.entries()].map(([name, count]) => ({ name, count }));
       // A package that names a room category covers the room: the stay's room line is not charged on top of the
       // package's per-person line (same rule as the pricing sheet).
       const roomCoveredByPackage = (Array.isArray(h._assignedPackages) ? h._assignedPackages : []).some((p: any) => packageCoversRoom(p));
-      const stayId = [
-        String(h.vendorId), category, String(h._selectedSeasonName ?? ''), String(h._rateValidityId ?? ''), basis,
-        roomList.map((r) => `${r.name}x${r.count}`).sort().join('+'),
-      ].join('|');
-      const roomsText = roomList.filter((r) => r.name).map((r) => `${r.count} × ${r.name}`).join(' + ');
-      const existing = roomCoveredByPackage ? undefined : stays.get(stayId);
-      if (roomCoveredByPackage) {
-        // room line left out — the package line below carries the stay
-      } else if (existing) {
-        existing.days += 1;
-        existing.dayNumbers = [...(existing.dayNumbers ?? []), dayNumber];
-      } else {
-        const cand: BudgetCandidate = {
-          key: `hotel:${di}:${si}:${stayId.length}-${hashStr(stayId)}`, category: 'hotel',
-          label: String(h.vendorName ?? 'Hotel'),
-          detail: `${[category, roomsText].filter(Boolean).join(' · ') || 'Room'} · per pax per night`,
-          dayNumber, dayNumbers: [dayNumber], quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId,
-          sel: { ...h, _roomGroup: roomList },
-          sheetSection: 'hotel', sheetLabel: roomSheetLabel, seq: seqOf(di, si, 0),
-        };
-        stays.set(stayId, cand);
-        out.push(cand);
+      // Left out → the package line carries the stay, or the sheet prices the room at 0.
+      if (!roomCoveredByPackage && isPriced({ kind: 'room', day, sel: h })) {
+        // Room types of the same category share one line; a different category gets its own line.
+        const groupKey = [
+          String(h.vendorId), roomCategoryName(h), String(h._selectedSeasonName ?? ''), String(h._rateValidityId ?? ''), basis,
+        ].join('|');
+        const seen = dayRooms.get(groupKey);
+        if (seen) {
+          seen.lines += 1;
+          rooms.forEach((count, name) => seen.rooms.set(name, (seen.rooms.get(name) ?? 0) + count));
+        } else {
+          dayRooms.set(groupKey, { h, si, rooms: new Map(rooms), category, basis, hasList: Array.isArray(assigned) || useBooked, lines: 1 });
+        }
       }
       const selectedIds: string[] = h._selectedMealExtraIds ?? [];
       let mealRank = 0;
       for (const m of (h._vendorMealExtras ?? []) as any[]) {
         const id = m?.id ?? m?.name;
         if (!selectedIds.includes(id)) continue;
+        if (!isPriced({ kind: 'meal', day, sel: h, meal: m })) continue;
         out.push({
           key: `meal:${di}:${si}:${String(id)}`, category: 'meal',
           label: `${h.vendorName ?? 'Hotel'} – ${m?.name ?? 'Meal / Extra'}`, detail: `${m?.unit ?? 'per person'}`,
-          dayNumber, quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _mealName: m?.name },
+          dayNumber, quantity: 1, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _mealName: m?.name },
           sheetSection: 'hotel', sheetLabel: `${h.vendorName ?? 'Hotel'} – ${m?.name ?? 'Meal / Extra'} (Meal/Extra) · ${basis}`,
           sheetAddOn: true, seq: seqOf(di, si, 600 + mealRank++),
         });
@@ -515,48 +609,93 @@ export function collectBudgetCandidates(
       const pkgs: any[] = Array.isArray(h._assignedPackages) ? h._assignedPackages : [];
       pkgs.forEach((pkg: any, pi: number) => {
         if (!(pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0)) return;
+        if (!isPriced({ kind: 'package', day, sel: h, pkg })) return;
         out.push({
           key: `package:${di}:${si}:${pi}`, category: 'hotel',
           label: `${h.vendorName ?? 'Hotel'} – ${pkg.packageName ?? 'Package'}`, detail: 'Package · per person',
-          dayNumber, quantity: pax, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _pkg: pkg },
+          dayNumber, quantity: 1, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _pkg: pkg },
           sheetSection: 'hotel', sheetLabel: `${h.vendorName ?? 'Hotel'} – Package: ${pkg.packageName ?? 'Package'} · ${basis}`,
           seq: seqOf(di, si, 300 + pi),
         });
       });
     });
 
+    // One line per hotel stay + room category: its room types are priced together (rooms × nett, summed).
+    // The same stay on several days is merged into one line; its `days` = how many times it was booked.
+    for (const { h, si, rooms, category, basis, hasList, lines } of dayRooms.values()) {
+      const roomList = [...rooms.entries()].map(([name, count]) => ({ name, count }));
+      const stayId = [
+        String(h.vendorId), category, String(h._selectedSeasonName ?? ''), String(h._rateValidityId ?? ''), basis,
+        roomList.map((r) => `${r.name}x${r.count}`).sort().join('+'),
+      ].join('|');
+      const existing = stays.get(stayId);
+      if (existing) {
+        existing.days += 1;
+        existing.dayNumbers = [...(existing.dayNumbers ?? []), dayNumber];
+        continue;
+      }
+      const shownCategory = roomCategoryName(h);
+      const roomsText = roomList.filter((r) => r.name).map((r) => `${r.count} × ${r.name}`).join(' + ');
+      // The sheet's room row names every room type of the stay: "Hotel – Inventory / Double BB, Single BB · Selling Price".
+      const roomLabel = hasList ? [...rooms.keys()].filter(Boolean).join(', ') : '';
+      const cand: BudgetCandidate = {
+        key: `hotel:${di}:${si}:${stayId.length}-${hashStr(stayId)}`, category: 'hotel',
+        label: String(h.vendorName ?? 'Hotel'),
+        detail: `${[shownCategory, roomsText].filter(Boolean).join(' · ') || 'Room'} · per night`,
+        roomCategory: shownCategory || undefined,
+        dayNumber, dayNumbers: [dayNumber], quantity: 1, days: 1, recordKind: 'vendor', recordId: h.vendorId,
+        // Two lines joined here: name the category, so both are priced from that category's rates.
+        sel: { ...h, ...(lines > 1 ? { selectedInventoryName: shownCategory } : {}), _roomGroup: roomList },
+        sheetSection: 'hotel',
+        sheetLabel: `${h.vendorName ?? 'Hotel'}${roomLabel ? ` – ${shownCategory ? `${shownCategory} / ` : ''}${roomLabel}` : ''} · ${basis}`,
+        seq: seqOf(di, si, 0),
+      };
+      stays.set(stayId, cand);
+      out.push(cand);
+    }
+
     (day.transportSelections ?? []).forEach((t: any, si: number) => {
-      if (!t?.vendorId) return;
+      if (!t?.vendorId || !isPriced({ kind: 'transport', day, sel: t })) return;
       pushMerged(`transport|${String(t.vendorId)}|${String(t.vehicleTypeId ?? '')}|${String(t.vehicleTypeName ?? '')}`, {
         key: `transport:${di}:${si}`, category: 'transport',
         label: String(t.vendorName ?? 'Transport'), detail: t.vehicleTypeName ? String(t.vehicleTypeName) : 'Vehicle',
-        dayNumber, dayNumbers: [dayNumber], paxMult: pax, quantity: 1, days: 1, recordKind: 'either', recordId: t.vendorId, sel: t,
+        dayNumber, dayNumbers: [dayNumber], quantity: 1, days: 1, recordKind: 'either', recordId: t.vendorId, sel: t,
         sheetSection: 'transport', sheetLabel: String(t.vendorName ?? 'Transport'), seq: seqOf(di, si),
       });
     });
 
     (day.airlineSelections ?? []).forEach((a: any, si: number) => {
-      if (!a?.vendorId) return;
+      if (!a?.vendorId || !isPriced({ kind: 'airline', day, sel: a })) return;
       pushMerged(`airline|${String(a.vendorId)}|${String(a.sectorId ?? '')}|${String(a.sectorName ?? '')}|${String(a._selectedAirlineType ?? '')}`, {
         key: `airline:${di}:${si}`, category: 'airline',
         label: `${a.vendorName ?? 'Flight'}${a.sectorName ? ` – ${a.sectorName}` : ''}`, detail: 'Per person',
-        dayNumber, dayNumbers: [dayNumber], paxMult: pax, quantity: 1, days: 1, recordKind: 'either', recordId: a.vendorId, sel: a,
+        dayNumber, dayNumbers: [dayNumber], quantity: 1, days: 1, recordKind: 'either', recordId: a.vendorId, sel: a,
         sheetSection: 'airline', sheetLabel: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ''}`, seq: seqOf(di, si),
       });
     });
 
     (day.guideSelections ?? []).forEach((g: any, si: number) => {
-      if (!g?.serviceId) return;
-      pushMerged(`guide|${String(g.serviceId)}|${String(g.roleId ?? '')}|${String(g.roleName ?? '')}|${String(g.serviceName ?? '')}`, {
+      if (!g?.serviceId || !isPriced({ kind: 'guide', day, sel: g })) return;
+      // Guide: quantity × days × base rate. Porter: one porter per 2 pax (10 pax → 5, 11 pax → 6).
+      const porter = isPorterGuideSelection(g);
+      const quantity = porter ? Math.ceil(pax / 2) : Math.max(1, Math.floor(Number(g._guideQty) || 1));
+      const guideId = `guide|${String(g.serviceId)}|${String(g.roleId ?? '')}|${String(g.roleName ?? '')}|${String(g.serviceName ?? '')}`;
+      // The porter quantity already covers the whole group, so the same porter picked twice on a day counts once.
+      if (porter) {
+        const seenKey = `${guideId}@${dayNumber}`;
+        if (porterDays.has(seenKey)) return;
+        porterDays.add(seenKey);
+      }
+      pushMerged(`${guideId}|${quantity}`, {
         key: `guide:${di}:${si}`, category: 'guide',
         label: String(g.serviceName ?? 'Guide / Staff'), detail: g.roleName ? String(g.roleName) : 'Per day',
-        dayNumber, dayNumbers: [dayNumber], paxMult: pax, quantity: 1, days: 1, recordKind: 'service', recordId: g.serviceId, sel: g,
+        dayNumber, dayNumbers: [dayNumber], quantity, days: 1, recordKind: 'service', recordId: g.serviceId, sel: g,
         sheetSection: 'guide', sheetLabel: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ''}`, seq: seqOf(di, si),
       });
     });
 
     (day.permitSelections ?? []).forEach((p: any, si: number) => {
-      if (!p?.serviceId) return;
+      if (!p?.serviceId || !isPriced({ kind: 'permit', day, sel: p })) return;
       // The same permit on several days is ONE line: quantity 1, days = how many days it appears, × pax.
       const cand: BudgetCandidate = {
         key: `permit:${di}:${si}`, category: 'permit',
@@ -572,20 +711,20 @@ export function collectBudgetCandidates(
       out.push({
         key: `activity:${di}:${si}`, category: 'activity',
         label: String(ac.activityName ?? 'Activity'), detail: 'Per person',
-        dayNumber, quantity: pax, days: 1,
+        dayNumber, quantity: 1, days: 1,
         recordKind: ac._serviceId ? 'service' : 'none', recordId: ac._serviceId ?? null, sel: ac,
         sheetSection: 'activity', sheetLabel: String(ac.activityName ?? 'Activity'), seq: seqOf(di, si),
       });
     });
 
     (day.activitySupplierSelections ?? []).forEach((s: any, si: number) => {
-      if (!s?.vendorId) return;
+      if (!s?.vendorId || !isPriced({ kind: 'supplier', day, sel: s })) return;
       const inbound = s._isPartnerInbound === true;
       const pkgIds = (Array.isArray(s?._assignedPackages) ? s._assignedPackages : []).map((x: any) => `${x?.packageId ?? ''}:${x?.packageName ?? ''}`).join(',');
       pushMerged(`supplier|${String(s.vendorId)}|${inbound ? 1 : 0}|${String(s.activityName ?? '')}|${pkgIds}`, {
         key: `supplier:${di}:${si}`, category: 'activity',
         label: `${s.vendorName ?? 'Activity supplier'}${inbound ? ' – Partner Inbound' : ''}`, detail: 'Per person',
-        dayNumber, dayNumbers: [dayNumber], paxMult: pax, quantity: 1, days: 1,
+        dayNumber, dayNumbers: [dayNumber], quantity: 1, days: 1,
         // Partner Inbound prices are typed by hand on the itinerary — there is no base price on a record.
         recordKind: inbound ? 'none' : 'vendor', recordId: inbound ? null : s.vendorId, sel: s,
         ...supplierSheet(s, inbound), seq: seqOf(di, si),
@@ -601,10 +740,12 @@ export function collectBudgetCandidates(
         tlRooms.forEach((r, ri) => {
           const roomName = String(r?.roomTypeName ?? '').trim();
           const qty = Math.max(1, Math.floor(Number(r?.quantity) || 1));
+          if (!isPriced({ kind: 'tl-room', day, sel: h, room: r })) return;
           out.push({
             key: `tl-hotel:${di}:${si}:${ri}`, category: 'hotel',
             label: `Tour leader – ${String(h.vendorName ?? 'Hotel')}`,
             detail: `${[category, roomName].filter(Boolean).join(' · ') || 'Room'} · per room per night`,
+            roomCategory: roomCategoryName(h) || undefined,
             dayNumber, quantity: qty, days: 1, recordKind: 'vendor', recordId: h.vendorId, sel: { ...h, _roomName: roomName },
             sheetSection: 'hotel', sheetLabel: `Tour leader – ${String(h.vendorName ?? 'Hotel')}`, tl: true, seq: seqOf(di, si, 900 + ri),
           });
@@ -613,6 +754,7 @@ export function collectBudgetCandidates(
 
       (day.permitSelections ?? []).forEach((p: any, si: number) => {
         if (!p?.serviceId || p._tourLeaderExcluded || p._tourLeaderZeroed) return;
+        if (!isPriced({ kind: 'tl-permit', day, sel: p })) return;
         out.push({
           key: `tl-permit:${di}:${si}`, category: 'permit',
           label: `Tour leader – ${p.permitName ? `${p.serviceName} – ${p.permitName}` : String(p.serviceName ?? 'Permit')}`,
@@ -625,6 +767,7 @@ export function collectBudgetCandidates(
 
       (day.activitySupplierSelections ?? []).forEach((s: any, si: number) => {
         if (!s?.vendorId || s._tourLeaderExcluded || s._tourLeaderZeroed) return;
+        if (!isPriced({ kind: 'tl-supplier', day, sel: s })) return;
         const inbound = s._isPartnerInbound === true;
         out.push({
           key: `tl-supplier:${di}:${si}`, category: 'activity',
@@ -648,6 +791,8 @@ export interface BaseLookupContext {
   nprPerUsd: number;
   paxSize: number;
   tourLeaderCount: number;
+  /** Partner group id → code, for guide services whose group name alone does not say the TDS. */
+  groupCodes?: Map<string, string>;
 }
 
 interface Priced {
@@ -728,7 +873,7 @@ function priceHotelRoom(c: BudgetCandidate, record: any, ctx: BaseLookupContext,
 
 /**
  * Hotel stay → the TOTAL base rate of all its rooms: Σ (rooms of a type × that room type's nett price).
- * e.g. 3 twin at 10 + 1 single at 8 = 38. The budget line then charges  pax × 38 × days  (quantity = pax).
+ * e.g. 3 twin at 10 + 1 single at 8 = 38. The budget line then charges  38 × days  (quantity = 1).
  * A room type with no nett price is left out of the sum and named in the note (and shown as missing when none is priced).
  */
 function priceHotelStay(c: BudgetCandidate, record: any, ctx: BaseLookupContext, where: string, src: BaseSource): Priced {
@@ -746,7 +891,7 @@ function priceHotelStay(c: BudgetCandidate, record: any, ctx: BaseLookupContext,
   const sum = lines.map((l) => `${l.qty} × ${l.nett}`).join(' + ');
   return {
     rate: Math.round(total), source: src, roomLines: lines,
-    note: `${where} · nett rate: ${sum} = ${Math.round(total)} per pax per night${unpriced.length ? ` — no nett rate for ${unpriced.join(', ')}, not included` : ''}`,
+    note: `${where} · nett rate: ${sum} = ${Math.round(total)} per night${unpriced.length ? ` — no nett rate for ${unpriced.join(', ')}, not included` : ''}`,
   };
 }
 
@@ -887,6 +1032,12 @@ function priceSupplierPackages(c: BudgetCandidate, record: any, ctx: BaseLookupC
   };
 }
 
+/** Seats of the selected vehicle: saved on the itinerary selection, else on the record's rate. 0 = not known. */
+function vehicleSeats(sel: any, rate: any): number {
+  const saved = ((sel?.allVehicleRates ?? []) as any[]).find((r) => r?.vehicleTypeId === sel?.vehicleTypeId);
+  return Math.max(0, num(saved?._inventoryCap) || num(sel?._vehicleCap) || num(rate?._inventoryCap));
+}
+
 /** Reads the BASE price of a candidate from its service / vendor record. Never uses the selling price. */
 function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext, kind: 'service' | 'vendor'): Priced {
   const src: BaseSource = kind;
@@ -924,10 +1075,18 @@ function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext
       const row = chosen[0] ?? rates[0];
       const rate = baseOf(row);
       if (!rate) return MISSING(`${where}: no base rate for ${row?.vehicleTypeName ?? 'the vehicle'}`);
-      const count = wantedId ? 1 : Math.max(1, chosen.length);
+      // A selected vehicle: as many of it as it takes to seat everyone (4 pax in a 2-seat car → 2 cars), tour leaders
+      // included as on the Pricing Sheet. Local vehicles are priced per person / reservation, so they are not counted.
+      const seats = wantedId && row.partnerType !== 'LOCAL_VEHICLE' ? vehicleSeats(c.sel, row) : 0;
+      const travellers = ctx.paxSize + ctx.tourLeaderCount;
+      const count = !wantedId
+        ? Math.max(1, chosen.length)
+        : seats > 0 ? Math.ceil(travellers / seats)
+        : row.partnerType === 'LOCAL_VEHICLE' ? 1 : Math.max(1, Math.floor(num(c.sel?._vehicleQty, 1)));
       return {
-        rate, source: src, quantity: count, detail: row.vehicleTypeName,
-        note: `${where} · base rate${row.partnerType === 'RATE_WITH_KM' ? ' × km' : ''}`,
+        rate, source: src, quantity: count,
+        detail: seats > 0 ? `${row.vehicleTypeName} · ${seats} seats` : row.vehicleTypeName,
+        note: `${where} · base rate${row.partnerType === 'RATE_WITH_KM' ? ' × km' : ''}${seats > 0 ? ` · ${travellers} travellers ÷ ${seats} seats = ${count} vehicle(s)` : ''}`,
       };
     }
     case 'airline': {
@@ -1013,11 +1172,14 @@ export function resolveBudgetItem(
     const p = priceSupplierPackages(c, null, ctx, 'Vendor module', 'vendor');
     if (p && p.source !== 'missing') priced = p;
   }
-  const tds = defaultTdsFor(c.category);
+  const guideRate = c.category === 'guide'
+    ? guideGroupTdsRate(records.service?.partnerGroupName, ctx.groupCodes?.get(records.service?.partnerGroupId))
+    : null;
+  const tds = guideRate === null ? defaultTdsFor(c.category) : { mode: 'deduct' as const, rate: guideRate };
   return {
     key: c.key, category: c.category, label: c.label,
     detail: priced.detail ?? c.detail, dayNumber: c.dayNumber,
-    dayNumbers: c.dayNumbers, paxMult: c.paxMult, roomLines: priced.roomLines,
+    dayNumbers: c.dayNumbers, paxMult: c.paxMult, roomLines: priced.roomLines, roomCategory: c.roomCategory,
     quantity: priced.quantity ?? c.quantity, days: c.days,
     rate: Math.round(priced.rate),
     baseSource: priced.source, baseNote: priced.note,

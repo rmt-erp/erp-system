@@ -23,7 +23,10 @@ import {
   DrawerShell, DrawerHeader, DrawerFooter, Field, SectionHeading,
   inputCls, textareaCls, selectCls,
 } from "./UIPrimitives";
-import { CURRENCY_OPTIONS, EMPTY_AGENT } from "../types/types";
+import {
+  CURRENCY_OPTIONS, EMPTY_AGENT, PAYMENT_DAY_OPTIONS, PAYMENT_TIMING_OPTIONS,
+  formatPaymentTerms, parsePaymentTerms,
+} from "../types/types";
 
 interface AgentFormDrawerProps {
   open: boolean;
@@ -112,6 +115,14 @@ export const AgentFormDrawer = React.memo(function AgentFormDrawer({
 
   const handleSubmit = async () => {
     if (!canManage || !form.name.trim()) return;
+    if (!!form.paymentDays !== !!form.paymentTiming) {
+      toast.error("Payment Terms: select both the number of days and before arrival / after departure");
+      return;
+    }
+    // Nothing picked keeps an older free-text value as it is (empty when there is none).
+    const paymentTerms = form.paymentDays
+      ? formatPaymentTerms(form.paymentDays, form.paymentTiming)
+      : form.paymentTerms;
     setPending(true);
     try {
       const payload = {
@@ -128,7 +139,7 @@ export const AgentFormDrawer = React.memo(function AgentFormDrawer({
         creditFacility:   form.creditFacility,
         creditTerms:      form.creditTerms || undefined,
         invoicingTerms:   form.invoicingTerms || undefined,
-        paymentTerms:     form.paymentTerms || undefined,
+        paymentTerms:     initial ? paymentTerms : paymentTerms || undefined,
         invoicingCompany: form.invoicingCompany || undefined,
         salesPersonId:    form.salesPersonIds[0] || undefined,
         salesPersonIds:   form.salesPersonIds,
@@ -367,7 +378,25 @@ export const AgentFormDrawer = React.memo(function AgentFormDrawer({
               <textarea value={form.invoicingTerms} onChange={set("invoicingTerms")} placeholder="e.g. Invoice on booking confirmation…" rows={2} className={textareaCls} disabled={!canManage} />
             </Field>
             <Field label="Payment Terms">
-              <textarea value={form.paymentTerms} onChange={set("paymentTerms")} placeholder="e.g. 50% advance, balance 30 days before departure…" rows={2} className={textareaCls} disabled={!canManage} />
+              <div className="grid grid-cols-2 gap-2">
+                <select value={form.paymentDays} onChange={set("paymentDays")} disabled={!canManage} className={selectCls} aria-label="Payment terms: days">
+                  <option value="">— Days —</option>
+                  {PAYMENT_DAY_OPTIONS.map((d) => (
+                    <option key={d} value={d}>{d} {d === "1" ? "day" : "days"}</option>
+                  ))}
+                </select>
+                <select value={form.paymentTiming} onChange={set("paymentTiming")} disabled={!canManage} className={selectCls} aria-label="Payment terms: when">
+                  <option value="">— Before / after —</option>
+                  {PAYMENT_TIMING_OPTIONS.map((t) => (
+                    <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
+                  ))}
+                </select>
+              </div>
+              {form.paymentTerms && !form.paymentDays && !form.paymentTiming && (
+                <p className="mt-1.5 text-xs text-amber-600">
+                  Currently saved: “{form.paymentTerms}”. It is kept until you select both options.
+                </p>
+              )}
             </Field>
           </div>
         </div>
@@ -444,6 +473,7 @@ export const AgentFormDrawer = React.memo(function AgentFormDrawer({
 });
 
 function mapInitialToForm(initial: InventoryAgent): typeof EMPTY_AGENT {
+  const terms = parsePaymentTerms(initial.paymentTerms);
   return {
     name:              initial.name ?? "",
     agencyAddress:     initial.agencyAddress ?? "",
@@ -456,7 +486,9 @@ function mapInitialToForm(initial: InventoryAgent): typeof EMPTY_AGENT {
     creditFacility:    initial.creditFacility ?? false,
     creditTerms:       initial.creditTerms ?? "",
     invoicingTerms:    initial.invoicingTerms ?? "",
-    paymentTerms:      initial.paymentTerms ?? "",
+    paymentTerms:      terms ? "" : initial.paymentTerms ?? "",
+    paymentDays:       terms?.days ?? "",
+    paymentTiming:     terms?.timing ?? "",
     invoicingCompany:  initial.invoicingCompany ?? "",
     salesPersonIds:    initial.salesPersonIds ?? (initial.salesPersonId ? [initial.salesPersonId] : []),
     pricingType:       (initial as any).pricingType ?? "default",

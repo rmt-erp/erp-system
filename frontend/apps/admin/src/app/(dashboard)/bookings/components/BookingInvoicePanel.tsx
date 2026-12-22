@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Receipt, CreditCard, Plus, CheckCircle2, Clock, Package, Table2, Users } from 'lucide-react';
+import { Receipt, CreditCard, Plus, CheckCircle2, Clock, Package, Table2, Users, Trash2 } from 'lucide-react';
 import { Booking, bookingApi } from '@/lib/api/bookingApi';
-import { paymentsApi } from '@/lib/api/paymentsApi';
+import { paymentsApi, type BookingPayment } from '@/lib/api/paymentsApi';
+import { ConfirmDialog } from '@/components/confirm-model';
+import { RecordPaymentForm } from './RecordPaymentForm';
 import { resolveStaticUrl } from '@/lib/api/companyApi';
 import { Can } from '@/components/can';
 import { useToast } from '@/hooks/use-toast';
@@ -13,8 +15,6 @@ import { InvoiceMarginsCard, useInvoiceMargins } from './InvoiceMarginCard';
 import { BookingTotalInvoiceDocument } from './BookingTotalInvoiceDocument';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { useBookingLatestPricing } from './useBookingLatestPricing';
-
-const PAYMENT_METHODS = ['Bank Transfer', 'Credit Card', 'Cash', 'Cheque', 'Online Gateway'] as const;
 
 function money(amount: number, currency: string) {
   return `${currency} ${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -29,18 +29,15 @@ function money(amount: number, currency: string) {
  * version (readOnly) has no live sheet, so it shows the costing stored with
  * that version instead. Payments are backed by PaymentsController (payments.view/collect
  * permissions) via paymentsApi (listing — already used by the CRM funnel
- * timeline) and bookingApi.createPayment (recording a new one).
+ * timeline) RecordPaymentForm (recording a new one) and paymentsApi.remove.
  */
 export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Booking; readOnly?: boolean }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [view, setView] = useState<'package' | 'breakdown'>('package');
   const [showForm, setShowForm] = useState(false);
-  const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState<string>(PAYMENT_METHODS[0]);
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [referenceNumber, setReferenceNumber] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [toDelete, setToDelete] = useState<BookingPayment | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // RMT margins (agent bookings only): saved in this browser per booking, they stay on until the user switches them off.
   const hasAgent = !!booking.agentId;
@@ -79,40 +76,23 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
   const invoicePax = useLatest ? latest.paxSize : (booking.paxSize ?? booking.adultsCount);
   const pricingLoading = !readOnly && latest.isLoading;
 
-  async function handleRecordPayment() {
-    const amt = Number(amount);
-    if (!amt || amt <= 0) {
-      toast({ title: 'Enter a valid amount', variant: 'destructive' });
-      return;
-    }
-    setSaving(true);
+  async function handleDeletePayment() {
+    if (!toDelete) return;
+    setDeleting(true);
     try {
-      await bookingApi.createPayment({
-        bookingId: booking.id,
-        // No backend "next payment number" endpoint exists (unlike booking
-        // ref numbers) — a client-generated, sufficiently unique number is
-        // fine here since BookingPayment.paymentNumber only needs to be
-        // unique, not sequential/human-picked.
-        paymentNumber: `PMT-${Date.now().toString(36).toUpperCase()}`,
-        amount: amt,
-        currency: booking.currency,
-        paymentMethod: method,
-        paymentDate,
-        referenceNumber: referenceNumber.trim() || undefined,
-      });
-      setAmount('');
-      setReferenceNumber('');
-      setShowForm(false);
+      const res = await paymentsApi.remove(toDelete.id);
       qc.invalidateQueries({ queryKey });
-      // Balance/paidAmount on the booking itself are recalculated server-side
-      // when a payment is recorded — refresh the booking so the header stat
-      // cards and status badge (draft → partially_paid → fully_paid) reflect it.
       qc.invalidateQueries({ queryKey: ['booking', booking.id] });
-      toast({ title: 'Payment recorded' });
+      toast(
+        res.revenue?.status === 'failed'
+          ? { title: 'Payment deleted', description: `Booking revenue still has to be posted in Finance: ${res.revenue.reason}`, variant: 'destructive' }
+          : { title: 'Payment deleted' },
+      );
+      setToDelete(null);
     } catch (e: any) {
-      toast({ title: 'Failed to record payment', description: e?.response?.data?.message ?? e?.message, variant: 'destructive' });
+      toast({ title: 'Could not delete the payment', description: e?.response?.data?.message ?? e?.message, variant: 'destructive' });
     } finally {
-      setSaving(false);
+      setDeleting(false);
     }
   }
 
@@ -219,50 +199,9 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
         </div>
 
         {showForm && !readOnly && (
-          <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-            <div>
-              <label className="text-[10px] text-slate-400 uppercase tracking-wide">Amount ({booking.currency})</label>
-              <input
-                type="number" min="0" step="0.01" value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="mt-1 w-full text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"
-                placeholder="0.00"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-400 uppercase tracking-wide">Method</label>
-              <select
-                value={method} onChange={(e) => setMethod(e.target.value)}
-                className="mt-1 w-full text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"
-              >
-                {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-400 uppercase tracking-wide">Date</label>
-              <input
-                type="date" value={paymentDate}
-                onChange={(e) => setPaymentDate(e.target.value)}
-                className="mt-1 w-full text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-400 uppercase tracking-wide">Reference No.</label>
-              <input
-                type="text" value={referenceNumber}
-                onChange={(e) => setReferenceNumber(e.target.value)}
-                className="mt-1 w-full text-sm rounded-lg border border-slate-200 px-2.5 py-1.5"
-                placeholder="Optional"
-              />
-            </div>
-            <button
-              onClick={handleRecordPayment}
-              disabled={saving}
-              className="text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg px-3 py-1.5 transition-colors"
-            >
-              {saving ? 'Saving…' : 'Save Payment'}
-            </button>
-          </div>
+          <Can permission="payments.collect">
+            <RecordPaymentForm booking={booking} onSaved={() => setShowForm(false)} />
+          </Can>
         )}
 
         {isLoading ? (
@@ -284,16 +223,39 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
                     <p className="text-sm font-semibold text-slate-800 truncate">{p.paymentNumber}</p>
                     <p className="text-[11px] text-slate-400">
                       {p.paymentMethod} · {new Date(p.paymentDate).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
-                      {p.referenceNumber ? ` · Ref: ${p.referenceNumber}` : ''}
+                      {p.referenceNumber ? ` · Receipt no: ${p.referenceNumber}` : ''}
                     </p>
                   </div>
                 </div>
-                <span className="text-sm font-bold text-slate-900 shrink-0">{money(p.amount, p.currency)}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-sm font-bold text-slate-900">{money(p.amount, p.currency)}</span>
+                  {!readOnly && (
+                    <Can permission="payments.collect">
+                      <button
+                        type="button" onClick={() => setToDelete(p)} title="Delete payment" aria-label={`Delete payment ${p.paymentNumber}`}
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </Can>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={!!toDelete}
+        variant="danger"
+        title="Delete this payment?"
+        description={toDelete ? `${toDelete.paymentNumber}, ${money(toDelete.amount, toDelete.currency)}. This cannot be undone.` : undefined}
+        confirmLabel="Delete"
+        isLoading={deleting}
+        onConfirm={handleDeletePayment}
+        onCancel={() => setToDelete(null)}
+      />
     </div>
   );
 }

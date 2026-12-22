@@ -166,6 +166,9 @@ export default function BookingDetailPage() {
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
+    // Cost Breakdown follows the booking's pax size: coming back to this browser tab re-reads the booking, so a pax
+    // change made in another tab (or by someone else) shows without a manual reload.
+    refetchOnWindowFocus: activeTab === 'Cost Breakdown' ? 'always' : false,
   });
 
   // Who may open the Edit page: the user who created the booking, Super Admin,
@@ -614,6 +617,7 @@ export default function BookingDetailPage() {
                   agentNames={latestPricing.agentNames}
                   readOnly
                   forcePax={latestPricing.paxSize}
+                  onlyForcePaxColumn
                 />
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-200 py-12 text-center text-sm text-slate-400">
