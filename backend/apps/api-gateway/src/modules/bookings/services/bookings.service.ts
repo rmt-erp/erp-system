@@ -1784,6 +1784,20 @@ export class BookingsService {
   // locked (see assertNotLocked). The Confirm button only enables once every
   // itinerary item is sorted — see getConfirmBlockers on the frontend.
 
+  async unlockBooking(id: string, currentUser?: RequestUser): Promise<Booking> {
+    // Super Admin only — Admin and Sales Admin may not unlock.
+    if (!hasSuperAdminRole(currentUser?.roles)) {
+      throw new ForbiddenException('Only the Super Admin can unlock a booking');
+    }
+    const booking = await this.findOne(id, currentUser);
+    // Only "confirmed": the later statuses (partially / fully paid, in progress, completed) carry their own history.
+    if (booking.status !== BookingStatus.CONFIRMED) {
+      throw new BadRequestException(`Only a confirmed booking can be unlocked — this one is "${booking.status}".`);
+    }
+    booking.status = BookingStatus.TENTATIVE;
+    return this.bookingRepository.save(booking);
+  }
+
   async confirmBooking(id: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
     // Confirming locks the booking, so it needs the same right as editing it:

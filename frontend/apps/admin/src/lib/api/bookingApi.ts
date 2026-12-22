@@ -1262,6 +1262,10 @@ export const bookingApi = {
     apiClient.post<Booking>(`/bookings/${id}/unfreeze`).then((r) => r.data),
 
   /** One-click convert an accepted (draft/tentative) booking into a confirmed booking — no re-entry required. */
+  /** Super Admin only — puts a confirmed booking back to tentative so it can be worked again. */
+  unlock: (id: string) =>
+    apiClient.post<Booking>(`/bookings/${id}/unlock`).then((r) => r.data),
+
   confirm: (id: string) =>
     apiClient.post<Booking>(`/bookings/${id}/confirm`).then((r) => r.data),
 

@@ -216,6 +216,20 @@ export class BookingsController {
     return confirmed;
   }
 
+  @Post(':id/unlock')
+  @ApiOperation({ summary: 'Unlock a confirmed booking (back to tentative) — Super Admin only' })
+  // Route-level gate is bookings.view only; the real rule (Super Admin) is enforced in BookingsService#unlockBooking.
+  @RequirePermission('bookings.view')
+  async unlockBooking(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    const unlocked = await this.bookingsService.unlockBooking(id, user ?? undefined);
+    // Tell everyone on the booking's tasks (except the Super Admin who unlocked it).
+    void this.taskService.notifyBookingStatusChange(
+      { bookingId: id, from: 'Confirmed', to: prettyStatus(unlocked.status) ?? unlocked.status },
+      user,
+    );
+    return unlocked;
+  }
+
   @Patch(':id/booking-number')
   @ApiOperation({ summary: 'Change a booking number (QT) — Super Admin only; the number must be unique' })
   // Route-level gate is bookings.view only; the real rule (Super Admin) is enforced in
