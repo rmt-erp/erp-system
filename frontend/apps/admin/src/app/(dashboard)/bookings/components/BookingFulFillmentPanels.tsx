@@ -1,10 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useIsSuperAdmin } from '@/hooks/use-is-super-admin';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Hotel, Bus, UserRound, Plane, CheckCircle2, Clock, Ban,
-  RefreshCw, FileText, Download, Send, Plus, History, CalendarClock, Users2, AlertTriangle,
+  RefreshCw, FileText, Download, Send, Plus, History, CalendarClock, Users2, AlertTriangle, LockOpen,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
@@ -59,6 +60,49 @@ function Shell({
 // Admin / Administrator and Sales Admin ever see any of this (the API enforces
 // the same rule). Once confirmed the booking is locked (see '@/lib/booking-lock')
 // — changes are then made through an amendment.
+
+export function UnlockBookingButton({ booking }: { booking: Booking }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const isSuperAdmin = useIsSuperAdmin();
+
+  const mutation = useMutation({
+    mutationFn: () => bookingApi.unlock(booking.id),
+    onSuccess: () => {
+      toast({ title: 'Booking unlocked', description: `${booking.bookingNumber || 'The booking'} is tentative again and can be edited.` });
+      qc.invalidateQueries({ queryKey: ['booking', booking.id] });
+      qc.invalidateQueries({ queryKey: ['booking-suppliers', booking.id] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      setOpen(false);
+    },
+    onError: (e: any) => {
+      toast({ title: 'Could not unlock booking', description: e?.response?.data?.message ?? e?.message, variant: 'destructive' });
+      setOpen(false);
+    },
+  });
+
+  if (!isSuperAdmin || booking.status !== 'confirmed') return null;
+
+  return (
+    <>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)} className="gap-1.5">
+        <LockOpen className="w-4 h-4" />
+        Unlock
+      </Button>
+      <ConfirmDialog
+        open={open}
+        title="Unlock this booking?"
+        description="It goes back to Tentative and can be edited again. Line statuses are not changed. It has to be confirmed again once every line is Confirmed."
+        confirmLabel="Unlock Booking"
+        variant="info"
+        isLoading={mutation.isPending}
+        onConfirm={() => mutation.mutate()}
+        onCancel={() => setOpen(false)}
+      />
+    </>
+  );
+}
 
 export function ConfirmBookingButton({ booking }: { booking: Booking }) {
   const { toast } = useToast();
