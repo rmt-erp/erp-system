@@ -16,6 +16,13 @@ import { RequestUser } from '../../itinerary/services/itinerary.service';
 export class TransportPlanningController {
   constructor(private readonly service: TransportPlanningService) {}
 
+  @Get('movements')
+  @ApiOperation({ summary: 'Transport movement: every transport of every booking, one row per movement' })
+  @RequirePermission('bookings.view')
+  movements() {
+    return this.service.movements();
+  }
+
   @Get()
   @ApiOperation({ summary: 'Transport planning sheet: every booking with the road captain, vehicle and vehicle number planned on it' })
   @RequirePermission('bookings.view')

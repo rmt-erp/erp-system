@@ -9,6 +9,7 @@ import { toIsoDate } from '../utils/booking-trip-amend.util';
 import { vehicleQty } from '../utils/booking-vehicle.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { RoadCaptain } from '../../inventory/entities/inventory.entity';
+import { Service } from '../../services/entities/service.entity';
 
 /** Status of one transport line in the Itinerary table. 'pending' also stands for a line that has no status row yet. */
 export type TransportLineStatus = 'pending' | 'booked' | 'planned' | 'confirmed' | 'cancelled';
@@ -93,7 +94,100 @@ export class TransportPlanningService {
     private readonly statusRepo: Repository<BookingSupplierStatus>,
     @InjectRepository(RoadCaptain)
     private readonly roadCaptainRepo: Repository<RoadCaptain>,
+    @InjectRepository(Service)
+    private readonly serviceRepo: Repository<Service>,
   ) {}
+
+  /** Transport Movement page: one row per transport line per day (split when its vehicles differ). Read-only. */
+  async movements() {
+    const all = await this.bookingRepo.find();
+    const live: any[] = all.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
+    const rowsByBooking = new Map<string, BookingSupplierStatus[]>();
+    for (let i = 0; i < live.length; i += 500) {
+      const rows = await this.statusRepo.find({
+        where: { bookingId: In(live.slice(i, i + 500).map((b) => b.id)), supplierType: SupplierType.TRANSPORT },
+        order: { dayNumber: 'ASC', createdAt: 'ASC', id: 'ASC' },
+      });
+      for (const r of rows) rowsByBooking.set(r.bookingId, [...(rowsByBooking.get(r.bookingId) ?? []), r]);
+    }
+    const times = new Map<string, string>();
+    for (const s of await this.serviceRepo.find({ select: { id: true, pickupTime: true } })) {
+      if (s.pickupTime) times.set(s.id, s.pickupTime);
+    }
+
+    const out: any[] = [];
+    for (const b of live) {
+      let days: any[] = [];
+      try {
+        days = resolveBookingWorkingDays(b);
+      } catch {
+        continue; // unreadable days must not break the whole page
+      }
+      const byNumber = new Map<number, any>(days.map((d, i) => [Number(d?.dayNumber ?? i + 1), d]));
+      const last = Math.max(0, ...byNumber.keys());
+      const hotels = (day: any) =>
+        [...new Set((day?.hotelSelections ?? []).map((h: any) => String(h?.vendorName ?? '').trim()).filter(Boolean))].join(', ');
+
+      for (const [dayNumber, day] of byNumber) {
+        const dayRows = (rowsByBooking.get(b.id) ?? []).filter((r) => r.dayNumber === dayNumber);
+        (day?.transportSelections ?? []).forEach((t: any, i: number) => {
+          const row = dayRows[i]; // Nth selection of the day ↔ Nth transport row, as on the Itinerary table
+          const status = norm(row?.status) || 'pending';
+          if (/^cancel+ed$/.test(status)) return;
+
+          const serviceId = t?.serviceId ? String(t.serviceId) : '';
+          const override =
+            row?.pickupTime && (!row.pickupTimeServiceId || row.pickupTimeServiceId === serviceId) ? row.pickupTime : '';
+
+          const assignments: any[] = Array.isArray(row?.vehicleAssignments) ? row!.vehicleAssignments! : [];
+          const vehicles = new Map<string, { type: string; number: string; vendor: string; count: number }>();
+          for (let k = 0; k < Math.max(vehicleQty(t?._vehicleQty), assignments.length); k++) {
+            const a = assignments[k] ?? {};
+            const type = String(a.vehicleTypeName || t?.vehicleTypeName || '').trim();
+            const number = String(a.vehicleNumber ?? '').trim();
+            const vendor = number ? '' : String(a.vendorName ?? '').trim();
+            const key = `${type}|${number}|${vendor}`.toLowerCase();
+            const found = vehicles.get(key);
+            if (found) found.count += 1;
+            else vehicles.set(key, { type, number, vendor, count: 1 });
+          }
+
+          // Date, worked out the same way as on the Itinerary table.
+          let date: string | null = String(day?._additionalDate ?? '').slice(0, 10) || null;
+          const start = toIsoDate(b.departureDate);
+          if (!date && start) {
+            const post = day?._nightExtension === 'post';
+            const end = toIsoDate(b.returnDate);
+            const d = new Date(`${start}T00:00:00Z`);
+            d.setUTCDate(d.getUTCDate() + Math.max(0, dayNumber - (post ? 2 : 1)));
+            date = end && dayNumber === last && !post ? end : d.toISOString().slice(0, 10);
+          }
+
+          [...vehicles.values()].forEach((v, n) =>
+            out.push({
+              id: `${b.id}:${dayNumber}:${i}:${n}`,
+              bookingId: b.id,
+              bookingNumber: b.bookingNumber || null,
+              bookingFileName: b.bookingFileName || null,
+              agencyName: b.agentName || null,
+              date,
+              time: override || times.get(serviceId) || null,
+              from: hotels(byNumber.get(dayNumber - 1)),
+              to: hotels(day),
+              serviceName: t?.serviceName || null,
+              pax: Number(b.paxSize ?? b.adultsCount ?? 0) || 0,
+              vehicleType: v.type,
+              vehicleNumber: v.number,
+              vendorName: v.vendor,
+              count: v.count,
+              status,
+            }),
+          );
+        });
+      }
+    }
+    return out.sort((a, b) => `${a.date ?? '9999'} ${a.time ?? '99'}`.localeCompare(`${b.date ?? '9999'} ${b.time ?? '99'}`));
+  }
 
   // `_currentUser` is accepted for the controller but no longer narrows the sheet: the planning sheet lists every booking.
   async list(_currentUser?: RequestUser): Promise<TransportPlanningRow[]> {

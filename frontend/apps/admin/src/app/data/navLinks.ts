@@ -291,6 +291,12 @@ export const navLinks: NavLink[] = [
         requiredPermission: "bookings.view",
       },
       {
+        id: "transport-movement",
+        name: "Transport Movement",
+        href: "/bookings/transport-movement",
+        requiredPermission: "bookings.view",
+      },
+      {
         // View-only monthly guide allocation sheet built from every booking's itinerary.
         id: "guide-planning",
         name: "Guide Planning",
