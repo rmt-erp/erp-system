@@ -158,12 +158,16 @@ const SECTIONS: { category: string; label: string }[] = [
   { category: 'custom', label: 'Total Tour Leader Cost' },
 ];
 
-/** One row per section instead of one per item. Per pax = the section's total shared across the group. */
-function sectionRows(lines: InvoiceTableLine[], pax: number) {
+/**
+ * One row per section instead of one per item. Per pax = the section's total shared across the group.
+ * `accommodationExtra` (the single supplements) is added to the accommodation section.
+ */
+function sectionRows(lines: InvoiceTableLine[], pax: number, accommodationExtra = 0) {
   const known = new Set(SECTIONS.map((s) => s.category));
   return [...SECTIONS, { category: 'other', label: 'Other Charges' }].flatMap(({ category, label }) => {
     const own = lines.filter((l) => (l.category && known.has(l.category) ? l.category : 'other') === category);
-    const total = Math.round(own.reduce((sum, l) => sum + Number(l.total || 0), 0) * 100) / 100;
+    const extra = category === 'hotel' ? accommodationExtra : 0;
+    const total = Math.round((own.reduce((sum, l) => sum + Number(l.total || 0), 0) + extra) * 100) / 100;
     return total ? [{ label, perPax: total / pax, total }] : [];
   });
 }
@@ -177,6 +181,7 @@ export function BookingInvoiceTableView({
   currency: currencyProp,
   logoUrl: logoUrlProp,
   margins,
+  singleSupplementTotal = 0,
 }: {
   booking: Booking;
   company?: InvoiceCompanyInfo;
@@ -190,6 +195,8 @@ export function BookingInvoiceTableView({
   logoUrl?: string;
   /** RMT margins switched on for the agent: each is added as a row just above the Total Amount and counted in the total. */
   margins?: InvoiceMargin[];
+  /** Single supplements of all single-room travellers. Counted in Total Accommodation Charge and the total. */
+  singleSupplementTotal?: number;
 }) {
   const logoSrc = logoUrlProp;
   const [logoFailed, setLogoFailed] = useState(false);
@@ -197,13 +204,13 @@ export function BookingInvoiceTableView({
   const currency = currencyProp ?? booking.currency;
   const lines: InvoiceTableLine[] = linesProp ?? booking.costing?.lines ?? [];
   const paxCount = Math.max(1, booking.paxSize ?? booking.adultsCount ?? 1);
-  const rows = sectionRows(lines, paxCount);
+  const rows = sectionRows(lines, paxCount, singleSupplementTotal);
   const tripCode = booking.bookingNumber ?? booking.itineraryId?.slice(0, 8).toUpperCase();
   const invoiceNo = booking.bookingNumber;
   const invoiceDate = formatDate(booking.createdAt);
   const arrivalDate = formatDate(booking.departureDate);
   const departureDate = formatDate(booking.returnDate);
-  const baseAmount = totalAmountProp ?? booking.totalAmount ?? 0;
+  const baseAmount = Math.round(((totalAmountProp ?? booking.totalAmount ?? 0) + singleSupplementTotal) * 100) / 100;
   const marginRows = marginAmounts(baseAmount, margins);
   const totalAmount = Math.round((baseAmount + marginRows.reduce((s, m) => s + m.amount, 0)) * 100) / 100;
   const amountInWords = `${currency} ${numberToWords(totalAmount)} Only`;

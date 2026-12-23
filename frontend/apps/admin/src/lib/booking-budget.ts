@@ -235,6 +235,49 @@ export interface BudgetItem {
   sheetSeq?: number;
   /** A tour leader line (listed after the group's lines of the same section). */
   sheetTl?: boolean;
+  /** Guide lines only: the itinerary guide slot of every day in this line, to look up who was assigned. Never saved. */
+  guideSlots?: GuideSlot[];
+}
+
+/** One guide line of one day: the day's number on the booking and the line's position among that day's guides. */
+export interface GuideSlot {
+  dayNumber: number;
+  index: number;
+}
+
+export const UNASSIGNED_GUIDE = 'Unassigned';
+
+/**
+ * The name of a guide line in the "Cost breakdown items" list: "CEO – <who>" instead of "CEO – CEO".
+ * `who` is the guide picked for the line on the Itinerary table (Guide column), day by day. A CEO / leader / escort line
+ * with nobody picked takes the tour leader name typed for that day. Days with neither read "Unassigned".
+ */
+export function guideLineTitle(
+  items: Pick<BudgetItem, 'label' | 'detail' | 'guideSlots'>[],
+  suppliers: { supplierType: string; dayNumber: number | null; supplierName: string; status?: string }[],
+  /** Day number (as text) → the tour leader names typed for that day. */
+  tourLeaderNames: Record<string, string[]> = {},
+): string {
+  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  const service = items[0].label.trim();
+  const role = items[0].detail === 'Per day' ? '' : items[0].detail.trim();
+  const prefix = !role || norm(role) === norm(service) ? service : `${service} – ${role}`;
+  const isLeader = /leader|ceo|escort/i.test(`${service} ${role}`);
+
+  const names = new Map<string, string>();
+  let unassigned = false;
+  for (const { dayNumber, index } of items.flatMap((i) => i.guideSlots ?? [])) {
+    // Same pairing as the Itinerary table: the Nth guide of a day ↔ the Nth guide status row of that day.
+    const row = suppliers.filter((r) => r.supplierType === 'guide' && r.dayNumber === dayNumber)[index];
+    const saved = row && row.status !== 'cancelled' ? String(row.supplierName ?? '').trim() : '';
+    // The row starts out with the service's own name — that is not a chosen person.
+    let found = saved && norm(saved) !== norm(service) ? [saved] : [];
+    if (!found.length && isLeader) found = (tourLeaderNames[String(dayNumber)] ?? []).map((n) => n.trim()).filter(Boolean);
+    if (!found.length) unassigned = true;
+    for (const n of found) names.set(norm(n), n);
+  }
+  const who = [...names.values(), ...(unassigned || !names.size ? [UNASSIGNED_GUIDE] : [])];
+  return `${prefix} – ${who.join(', ')}`;
 }
 
 export interface BudgetItemAmounts {
@@ -309,6 +352,8 @@ export interface BudgetCandidate {
   recordId: string | null;
   /** The raw day selection this line came from. */
   sel: any;
+  /** Guide lines only (see BudgetItem.guideSlots). */
+  guideSlots?: GuideSlot[];
   /** How the Pricing Sheet lists this line (see BudgetItem.sheet*). */
   sheetSection: SheetSection;
   sheetLabel: string;
@@ -490,6 +535,7 @@ export function collectBudgetCandidates(
     const seen = merged.get(`${idBase}#${lane}`);
     if (seen) {
       seen.days += 1;
+      if (cand.guideSlots) seen.guideSlots = [...(seen.guideSlots ?? []), ...cand.guideSlots];
       seen.dayNumbers = [...(seen.dayNumbers ?? []), cand.dayNumber];
       return;
     }
@@ -690,6 +736,8 @@ export function collectBudgetCandidates(
         key: `guide:${di}:${si}`, category: 'guide',
         label: String(g.serviceName ?? 'Guide / Staff'), detail: g.roleName ? String(g.roleName) : 'Per day',
         dayNumber, dayNumbers: [dayNumber], quantity, days: 1, recordKind: 'service', recordId: g.serviceId, sel: g,
+        // The booking's own day number (pre / post nights counted), which the guide status rows are filed under.
+        guideSlots: porter ? undefined : [{ dayNumber: Number(day.dayNumber ?? di + 1), index: si }],
         sheetSection: 'guide', sheetLabel: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ''}`, seq: seqOf(di, si),
       });
     });
@@ -1038,6 +1086,15 @@ function vehicleSeats(sel: any, rate: any): number {
   return Math.max(0, num(saved?._inventoryCap) || num(sel?._vehicleCap) || num(rate?._inventoryCap));
 }
 
+/** The 1 pax rate row. Without one: the row with no pax set, else the row for the fewest pax. */
+function onePaxGuideRate(rows: any[]): any {
+  return (
+    rows.find((r) => num(r?.pax) === 1) ??
+    rows.find((r) => !r?.pax) ??
+    [...rows].sort((a, b) => num(a?.pax) - num(b?.pax))[0]
+  );
+}
+
 /** Reads the BASE price of a candidate from its service / vendor record. Never uses the selling price. */
 function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext, kind: 'service' | 'vendor'): Priced {
   const src: BaseSource = kind;
@@ -1102,10 +1159,16 @@ function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext
       const rows: any[] = record?.guideStaffRates ?? [];
       const byRole = c.sel?.roleId ? rows.filter((r) => r?.roleId === c.sel.roleId) : rows;
       const pool = byRole.length ? byRole : rows;
-      const row = pool.find((r) => num(r?.pax) === ctx.paxSize) ?? pool.find((r) => !r?.pax) ?? pool[0];
+      // Porters are priced on the booking's pax size. Every other guide / staff (CEO guide, leader, assistant …) is
+      // budgeted at the role's 1 pax base rate, whatever the group size.
+      const porter = isPorterGuideSelection(c.sel);
+      const row = porter
+        ? pool.find((r) => num(r?.pax) === ctx.paxSize) ?? pool.find((r) => !r?.pax) ?? pool[0]
+        : onePaxGuideRate(pool);
       const pay = num(row?.paymentPerDay);
       if (!pay) return MISSING(`${where}: no payment per day`);
-      return { rate: pay, source: src, note: `${where} · payment per day` };
+      const paxNote = !porter && num(row?.pax) ? ` (${num(row.pax)} pax rate)` : '';
+      return { rate: pay, source: src, note: `${where} · payment per day${paxNote}` };
     }
     case 'permit': {
       const rows: any[] = record?.permitRates ?? [];
@@ -1186,6 +1249,7 @@ export function resolveBudgetItem(
     tdsMode: tds.mode, tdsRate: tds.rate,
     special: c.category === 'permit' ? isSpecialAreaPermit(`${c.label} ${c.detail}`) : undefined,
     sheetSection: c.sheetSection, sheetLabel: c.sheetLabel, sheetAddOn: c.sheetAddOn, sheetSeq: c.seq, sheetTl: c.tl,
+    guideSlots: c.guideSlots,
   };
 }
 

@@ -12,7 +12,7 @@ import { Can } from '@/components/can';
 import { useToast } from '@/hooks/use-toast';
 import { BookingInvoiceTableView } from './BookingInvoiceTableView';
 import { InvoiceMarginsCard, useInvoiceMargins } from './InvoiceMarginCard';
-import { BookingTotalInvoiceDocument } from './BookingTotalInvoiceDocument';
+import { BookingTotalInvoiceDocument, getSingleSupplementCharges } from './BookingTotalInvoiceDocument';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { useBookingLatestPricing } from './useBookingLatestPricing';
 
@@ -76,6 +76,16 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
   const invoicePax = useLatest ? latest.paxSize : (booking.paxSize ?? booking.adultsCount);
   const pricingLoading = !readOnly && latest.isLoading;
 
+  // Single supplements of all single-room travellers: the Product Wise Invoice adds them to the accommodation charge.
+  const singleSupplementTotal = useLatest
+    ? getSingleSupplementCharges({
+        booking,
+        itinerary: latest.itinerary,
+        nprPerUsd: latest.nprPerUsd,
+        agentNames: latest.agentNames,
+      }).total
+    : 0;
+
   async function handleDeletePayment() {
     if (!toDelete) return;
     setDeleting(true);
@@ -135,6 +145,7 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
           booking={booking}
           logoUrl={invoiceLogo?.logoUrl ? resolveStaticUrl(invoiceLogo.logoUrl) : undefined}
           margins={margins}
+          singleSupplementTotal={singleSupplementTotal}
           {...(useLatest ? { lines: latest.lines, totalAmount: latest.total, currency: latest.currency } : {})}
         />
       ) : (
