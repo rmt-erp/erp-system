@@ -74,7 +74,8 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     queries: serviceIds.map((id) => ({
       queryKey: ['budget-service', id],
       queryFn: () => serviceApi.get(id).catch(() => null),
-      staleTime: 60_000,
+      staleTime: 0,
+      refetchOnMount: 'always' as const,
       retry: false,
     })),
   });
@@ -82,7 +83,8 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     queries: vendorIds.map((id) => ({
       queryKey: ['budget-vendor', id],
       queryFn: () => vendorApi.get(id).catch(() => null),
-      staleTime: 60_000,
+      staleTime: 0,
+      refetchOnMount: 'always' as const,
       retry: false,
     })),
   });
@@ -101,12 +103,13 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     queries: guideCategoryIds.map((id) => ({
       queryKey: ['budget-guide-groups', id],
       queryFn: () => servicePartnerGroupApi.listByCat(id).catch(() => []),
-      staleTime: 60_000,
+      staleTime: 0,
+      refetchOnMount: 'always' as const,
       retry: false,
     })),
   });
 
-  const recordsLoading = [...serviceQueries, ...vendorQueries, ...groupQueries].some((q) => q.isLoading);
+  const recordsLoading = [...serviceQueries, ...vendorQueries, ...groupQueries].some((q) => q.isLoading || !q.isFetchedAfterMount);
   const recordsKey =
     [serviceQueries, vendorQueries, groupQueries].map((list) => list.map((q) => q.dataUpdatedAt).join(',')).join('|');
 
@@ -124,6 +127,7 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
       groupCodes,
       nprPerUsd,
       paxSize,
+      departureDate: booking?.departureDate,
       tourLeaderCount: Math.max(0, Number((itinerary as any)?.tourLeaderCount ?? 0) || 0),
     };
     return candidates.map((c) =>
@@ -134,7 +138,7 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
       ),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, recordsLoading, candidates, recordsKey, nprPerUsd, paxSize]);
+  }, [ready, recordsLoading, candidates, recordsKey, nprPerUsd, paxSize, booking?.departureDate]);
 
   // Who is on each guide line (Itinerary table → Guide column). Same query as the Itinerary table, re-read on every visit
   // so a guide picked there shows here.
@@ -162,7 +166,8 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
      *  airport transfers are left out and not counted, the same way the budget lines number their days. */
     days: ((itinerary?.days ?? []) as any[]).filter((d: any) => !isAdditionalDay(d)).map((d: any, i: number) => ({
       dayNumber: i + 1,
-      title: String(d?.title ?? d?.dayTitle ?? d?.name ?? ''),
+      // The day accordion's name; an unnamed day reads "Day N", as on the accordion.
+      title: String(d?.title ?? d?.dayTitle ?? d?.name ?? '').trim() || `Day ${i + 1}`,
     })),
     paxSize,
     nprPerUsd,

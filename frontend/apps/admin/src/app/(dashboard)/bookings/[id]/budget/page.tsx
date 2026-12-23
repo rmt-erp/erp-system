@@ -17,10 +17,13 @@ function BudgetPageInner() {
   // In the preview, Back returns to the budget's edit mode; from edit mode it returns to the booking.
   const inPreview = search.get('view') === 'preview';
 
-  const { data: booking, isLoading } = useQuery({
+  // The budget is always built from the booking as it is now, never from a copy cached by an earlier page.
+  const { data: booking, isFetchedAfterMount } = useQuery({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
+    refetchOnMount: 'always',
   });
+  const isLoading = !isFetchedAfterMount;
 
   return (
     <div className="min-h-screen bg-slate-50">

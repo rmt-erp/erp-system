@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
 import { dayDateOffset } from "@/lib/booking-nights";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Eye, Loader2, PlaneLanding, PlaneTakeoff, ExternalLink } from "lucide-react";
+import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Eye, Loader2, PlaneLanding, PlaneTakeoff, ExternalLink, X } from "lucide-react";
 import { paxFlightLeg, type PaxFlightKind } from "@/lib/booking-pax";
 import { collectItineraryFlights, paxOfFlight } from "@/lib/booking-pax-flights";
 import { Button } from "@/components/ui/button";
@@ -2777,6 +2777,7 @@ function GuideCell({
   notice,
   emptyText,
   onSelect,
+  onClear,
   disabled,
   loading,
 }: {
@@ -2787,6 +2788,8 @@ function GuideCell({
   notice?: string;
   emptyText: string;
   onSelect: (guide: GuideStaff) => void;
+  /** Empties this slot again (offered only while a guide is selected). */
+  onClear: () => void;
   disabled: boolean;
   loading: boolean;
 }) {
@@ -2831,6 +2834,22 @@ function GuideCell({
         {notice && (
           <div className="border-b border-amber-100 bg-amber-50 px-2.5 py-1.5 text-[10px] leading-snug text-amber-700">
             {notice}
+          </div>
+        )}
+        {currentName && (
+          <div className="border-b border-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setQuery("");
+                onClear();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-rose-600 hover:bg-rose-50"
+            >
+              <X className="h-3.5 w-3.5 shrink-0" />
+              Clear selection
+            </button>
           </div>
         )}
         <div className="max-h-64 overflow-y-auto p-1">
@@ -4045,6 +4064,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       return;
     }
     assignGuideMutation.mutate({ id: supplier.id, guideName: guide.name });
+  }
+
+  /**
+   * Empties one guide slot. The line goes back to the value it was seeded with (the guide SERVICE name), which the
+   * whole app already reads as "no guide selected". Only this line changes: other days keep their guide.
+   */
+  function handleClearGuide(dayNumber: number, index: number, serviceName: string) {
+    if (!canEditGuide) return;
+    const supplier = supplierFor("guide" as SupplierType, dayNumber, index);
+    if (!supplier) return;
+    assignGuideMutation.mutate({ id: supplier.id, guideName: serviceName ?? "" });
   }
 
   /**
@@ -5456,6 +5486,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     : "No guides found in the inventory"
                                 }
                                 onSelect={(g) => handleSelectGuide(row.dayNumber, i, g)}
+                                onClear={() => handleClearGuide(row.dayNumber, i, item.name)}
                                 disabled={!canEditGuide}
                                 loading={guidesLoading}
                               />
