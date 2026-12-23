@@ -5,11 +5,23 @@ import { useAuthStore } from "@/store/auth.store";
 import { navLinks } from "@/app/data/navLinks";
 import type { NavLink } from "@/app/types/types";
 import { useIsReservation } from "@/hooks/use-is-reservation";
+import { sectionForDepartment } from "@/lib/task-sections";
 
 // Reservation keeps the full Itinerary menu (itineraries, sent emails, email templates, ...).
 // Only creating new bookings is hidden — it is a Sales job. (The Itinerary tab on the booking
 // detail page is hidden for Reservation inside that page itself, not here.)
 const HIDDEN_FOR_RESERVATION_SUBLINKS = new Set(["new-bookings"]);
+
+// Transport Movement: Transport department only (Super Admin / Admin keep access). The API enforces the same rule.
+export function canViewTransportMovement(
+  user: { roles?: string[] | null; department?: { code?: string | null; name?: string | null } | null } | null | undefined,
+): boolean {
+  if (!user) return false;
+  const isAdmin = (user.roles ?? []).some((r) =>
+    ["superadmin", "superadministrator", "admin", "administrator"].includes(r.toLowerCase().replace(/[^a-z0-9]/g, "")),
+  );
+  return isAdmin || sectionForDepartment(user.department) === "transport";
+}
 
 export function useFilteredNav() {
   const [mounted, setMounted] = useState(false);
@@ -40,7 +52,8 @@ export function useFilteredNav() {
     if (!mounted) return navLinks;
 
     const canSee = (nav: NavLink) =>
-      !nav.requiredPermission || hasPermission(nav.requiredPermission);
+      (nav.id !== "transport-movement" || canViewTransportMovement(user)) &&
+      (!nav.requiredPermission || hasPermission(nav.requiredPermission));
 
     // Applies the permission / role filters to one item (and its sub-links).
     const filterItem = (nav: NavLink): NavLink => ({

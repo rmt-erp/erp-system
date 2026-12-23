@@ -720,6 +720,18 @@ export class InventoryService {
     }
 
     async createGuideStaffMember(dto: CreateGuideStaffMemberDto) {
+        const email = dto.email?.trim().toLowerCase();
+        if (email) {
+            // Soft-deleted members are excluded, so a deleted guide's email can be reused.
+            const existing = await this.guideStaffRepo
+                .createQueryBuilder('guide')
+                .where('LOWER(TRIM(guide.email)) = :email', { email })
+                .getOne();
+            if (existing) {
+                throw new ConflictException(`Email \"${dto.email}\" is already used by \"${existing.guideName}\"`);
+            }
+        }
+
         const count = await this.guideStaffRepo.count();
         const item  = this.guideStaffRepo.create({
             guideName:     dto.guideName,

@@ -4720,7 +4720,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             </div>
           )}
 
-          {hasAnyTrackableItems && !readOnly && !salesView && access.mode !== "none" && (
+          {hasAnyTrackableItems && !readOnly && (
             <Button
               size="sm"
               variant="outline"

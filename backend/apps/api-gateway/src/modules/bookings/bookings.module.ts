@@ -55,6 +55,7 @@ import { BookingTablePermissionService } from './services/booking-table-permissi
 import { BookingMemoService } from './services/booking-memo.service';
 import { GuidePlanningService } from './services/guide-planning.service';
 import { TransportPlanningService } from './services/transport-planning.service';
+import { Service } from '../services/entities/service.entity';
 import { ExtraSalesService } from './services/extra-sales.service';
 import { ExtraSaleAmendmentsService } from './services/extra-sales-amendments.service';
 import { BookingTourLeaderService } from './services/booking-tour-leader.service';
@@ -100,6 +101,7 @@ import { NotificationsModule } from '@app/notification';
 @Module({
     imports: [
         TypeOrmModule.forFeature([
+            Service, // Transport Movement: default pick-up times
             Booking,
             BookingPayment,
             BookingPdfImage,

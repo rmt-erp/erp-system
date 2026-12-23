@@ -16,6 +16,8 @@ import {
   type BudgetCategory, type BudgetItem, type BudgetSection, type SavedBudget, type TdsMode,
 } from '@/lib/booking-budget';
 import { BudgetCommentButton } from './BudgetComments';
+import { apiClient } from '@/lib/api/client';
+import type { BookingTourLeaders } from './TourLeaderFields';
 import { useBookingBudgetItems } from './useBookingBudgetItems';
 import { firstStayRoomLines } from './BookingItineraryTable';
 import { additionalKindOfDay } from '@/lib/booking-additional';
@@ -220,7 +222,22 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   /** The agent's payment terms. */
   const agentPaymentTerms = (bookingPeopleQ.data?.agentPaymentTerms ?? '').trim();
 
-  /** Every tour leader on the booking (Itinerary table → Guide column, incl. the typed tour leader fields), once each. */
+  // The names typed into the tour leader fields (Itinerary table → Guide column), and nothing else.
+  const tourLeadersQ = useQuery({
+    queryKey: ['booking-tour-leaders', booking.id],
+    queryFn: () => apiClient.get<BookingTourLeaders>(`/bookings/${booking.id}/tour-leaders`).then((r) => r.data),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  /** "Name of the tour leader": Tour Leader 1 (all days), then 2, …, each name once. Guides are never listed here. */
+  const typedTourLeaders = useMemo(() => {
+    const { count = 0, assignments = {} } = tourLeadersQ.data ?? {};
+    const days = Object.keys(assignments).sort((a, b) => Number(a) - Number(b));
+    return uniqueNames(Array.from({ length: count }, (_, slot) => days.map((d) => assignments[d]?.[slot])).flat());
+  }, [tourLeadersQ.data]);
+  /** Every tour leader on the booking (typed, or assigned to a leader guide line): choices for CEO / leader / guide. */
   const bookingLeaders = useMemo(
     () => uniqueNames([...(bookingPeopleQ.data?.tourLeaderNames ?? []), bookingPeopleQ.data?.tourLeaderName]),
     [bookingPeopleQ.data],
@@ -368,7 +385,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   // QT reference ← booking QT · Room required ← Itinerary tab → Stay → "No. of Rooms" (first stay; the booking's room count
   // when no stay lists rooms) · Assistant guide ← the booking's first assistant guide ·
   // ("Porter required" is not filled here: it always follows the porter line's Qty, see `porterQty`.)
-  // Name of the tour leader ← every tour leader of the booking · CEO / leader / guide ← the booking's first leader, and its
+  // Name of the tour leader ← the typed tour leader names only · CEO / leader / guide ← the booking's first leader, and its
   // phone / PAN / bank details ← that guide's Inventory record.
   const bookingDefaults = useMemo(() => {
     const d: Partial<Record<keyof BudgetHeaderInput, string>> = {};
@@ -385,11 +402,11 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     const rooms = countBookingRooms(booking);
     if (roomLines.length) d.roomRequired = roomLines.join(', ');
     else if (rooms > 0) d.roomRequired = String(rooms);
-    if (bookingLeaders.length) d.tourLeader = bookingLeaders.join(', ');
+    if (typedTourLeaders.length) d.tourLeader = typedTourLeaders.join(', ');
     if (ceoOptions[0]) d.ceoLeader = ceoOptions[0];
     if (assistantOptions[0]) d.assistantGuide = assistantOptions[0];
     return d;
-  }, [booking, bookingLeaders, ceoOptions, assistantOptions, agentCompany, agentPaymentTerms]);
+  }, [booking, typedTourLeaders, ceoOptions, assistantOptions, agentCompany, agentPaymentTerms]);
 
   // Fills a box only while it is empty and the user has not typed in it, so a saved or hand-typed value is never replaced.
   useEffect(() => {
@@ -411,7 +428,13 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       state.changed = true;
     };
     const listed = (names: string[], v: string) => names.some((n) => nameKey(n) === nameKey(v));
-    if (fresh && bookingLeaders.length) replace('tourLeader', bookingLeaders.join(', '));
+    if (tourLeadersQ.isFetchedAfterMount && tourLeadersQ.isSuccess) {
+      if (typedTourLeaders.length) replace('tourLeader', typedTourLeaders.join(', '));
+      // Nothing typed: clear a saved value made only of this booking's guides (filled in by the earlier behaviour).
+      else if (fresh && next.tourLeader.trim() && next.tourLeader.split(',').every((n) => listed(guidePeople.map((g) => g.name), n))) {
+        replace('tourLeader', '');
+      }
+    }
     if (fresh && ceoOptions.length && !listed(ceoOptions, next.ceoLeader)) replace('ceoLeader', ceoOptions[0]);
     if (fresh && guidePeople.length && !listed(assistantOptions, next.assistantGuide)) {
       replace('assistantGuide', assistantOptions[0] ?? '');
@@ -450,7 +473,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     if (snapshot === lastSaved.current) lastSaved.current = JSON.stringify({ ...data, header: next });
     setHeader(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, bookingDefaults, personByName, bookingPeopleQ.isFetchedAfterMount]);
+  }, [hydrated, bookingDefaults, personByName, bookingPeopleQ.isFetchedAfterMount, tourLeadersQ.isFetchedAfterMount]);
 
   const setField = (k: keyof BudgetHeaderInput, v: string) => {
     touched.current.add(k);

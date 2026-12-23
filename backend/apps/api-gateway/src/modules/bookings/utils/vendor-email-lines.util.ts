@@ -466,6 +466,54 @@ function packageServicesOf(h: any): VendorPackageService[] {
   return out;
 }
 
+const isBlankPackageDay = (d: { title?: string; activities?: string[] }) => !d.title && !(d.activities ?? []).length;
+
+/** True when any selected package of these lines has a day with no content, or no day list at all. */
+export function hasBlankPackageDays(lines: VendorEmailLine[]): boolean {
+  return lines.some((l) => (l.packageServices ?? []).some((p) => p.days.length === 0 || p.days.some(isBlankPackageDay)));
+}
+
+/**
+ * A stay keeps the COPY of the hotel's packages taken when the hotel was added to the itinerary. Days written on the vendor
+ * after that are blank in the copy, so ONLY those blank days are filled from the vendor's current package of the same name
+ * (and duration). Days that already have content are never touched. The rate validity covering the stay date is read first,
+ * then the vendor's base packages. Packages are matched by name because saved vendor packages carry no id.
+ */
+export function fillBlankPackageDays(
+  lines: VendorEmailLine[],
+  vendor: { additionalProducts?: any[] | null; rateValidities?: any[] | null } | null,
+): void {
+  if (!vendor) return;
+  const key = (v: unknown) => String(v ?? '').replace(/\s+/g, '').toLowerCase();
+  for (const line of lines) {
+    const validities: any[] = Array.isArray(vendor.rateValidities) ? vendor.rateValidities : [];
+    const covering = validities.filter((v) => line.date && v?.validFrom && v?.validTo && v.validFrom <= line.date && line.date <= v.validTo);
+    const pool: any[] = [
+      ...covering.flatMap((v) => v.additionalProducts ?? []),
+      ...(vendor.additionalProducts ?? []),
+    ].filter((p) => p?.unit === '__package__');
+
+    for (const pkg of line.packageServices ?? []) {
+      const matches = pool.filter(
+        (p) => key(p.name) === key(pkg.name) && (!pkg.duration || !p.duration || key(p.duration) === key(pkg.duration)),
+      );
+      for (const match of matches) {
+        const listed: any[] = [...(Array.isArray(match.days) ? match.days : [])].sort((x, y) => (x?.dayNumber ?? 0) - (y?.dayNumber ?? 0));
+        listed.forEach((d, i) => {
+          const rawTitle = String(d?.title ?? '').trim();
+          const title = isGenericDayTitle(rawTitle) ? '' : rawTitle;
+          const activities: string[] = (Array.isArray(d?.activities) ? d.activities : [])
+            .map((a: any) => String((typeof a === 'string' ? a : a?.title ?? a?.name) ?? '').trim())
+            .filter(Boolean);
+          if (!title && !activities.length) return;
+          while (pkg.days.length <= i) pkg.days.push({ dayIndex: pkg.days.length + 1, title: '', activities: [] });
+          if (isBlankPackageDay(pkg.days[i])) pkg.days[i] = { ...pkg.days[i], title, activities };
+        });
+      }
+    }
+  }
+}
+
 /** The room-by-room pax list a Pre / Post night keeps on its hotel line, cleaned up; null when it has none. */
 function nightRoomsOfHotel(h: any): { roomNo: number; roomTypeName: string; paxIds: string[] }[] | null {
   if (!Array.isArray(h?._nightRooms)) return null;

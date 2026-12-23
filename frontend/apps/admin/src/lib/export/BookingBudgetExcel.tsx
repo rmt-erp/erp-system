@@ -14,6 +14,7 @@
 
 import type { Booking } from '@/lib/api/bookingApi';
 import { formatDateForDisplay } from '@/lib/date-format';
+import { additionalKindOfDay, addDaysIso, isIsoDate } from '@/lib/booking-additional';
 import {
   BUDGET_KINDS, BUDGET_SECTIONS, TDS_MODES, categoryLabel, guideTitle, computeItem, effectiveQty, budgetSectionOfItem,
   type BudgetHeaderFields, type BudgetItem, type BudgetKind, type BudgetSection, isTourLeaderKey,
@@ -58,6 +59,8 @@ export interface BudgetExcelModel {
   priceCols: DayColKey[];
   sections: Record<BudgetSection, BudgetItem[]>;
   preparedOn: string;
+  /** Two days before the main itinerary's arrival date; empty when the booking has no date. */
+  payableOn: string;
   /** Final budget only: the preliminary payable amount per item key (the unedited base-price figure). */
   prelim: Record<string, number>;
 }
@@ -76,6 +79,24 @@ function addDays(iso: string, n: number): string {
   if (isNaN(d.getTime())) return '';
   d.setDate(d.getDate() + n);
   return formatDateForDisplay(d);
+}
+
+/** How long before the main itinerary's arrival the budget is payable. */
+const PAYABLE_DAYS_BEFORE_ARRIVAL = 2;
+
+/**
+ * `departureDate` is the date of the booking's first day, which pre nights and airport arrivals move earlier. The main
+ * itinerary arrives on the date of its own first day, so those added days are counted past.
+ */
+function payableOnDate(booking: Booking): string {
+  const start = String(booking.departureDate ?? '').slice(0, 10);
+  if (!isIsoDate(start)) return '';
+  const mainDayNumbers = ((booking.itinerarySnapshot ?? []) as any[])
+    .filter((d) => additionalKindOfDay(d) === null)
+    .map((d) => Number(d?.dayNumber))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  const offset = mainDayNumbers.length ? Math.min(...mainDayNumbers) - 1 : 0;
+  return formatDateForDisplay(addDaysIso(start, offset - PAYABLE_DAYS_BEFORE_ARRIVAL));
 }
 
 /**
@@ -185,6 +206,7 @@ export function buildBudgetExcelModel(
     priceCols,
     sections: Object.fromEntries(BUDGET_SECTIONS.map((x) => [x.key, inSection(x.key)])) as unknown as Record<BudgetSection, BudgetItem[]>,
     preparedOn: formatDateForDisplay(new Date()),
+    payableOn: payableOnDate(booking),
     prelim: prelimByKey,
   };
 }
@@ -619,9 +641,8 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   }
 
   ws.getCell(r, 2).value = 'Prepared on'; ws.getCell(r, 3).value = model.preparedOn; r++;
-  ws.getCell(r, 2).value = 'Payable on'; ws.getCell(r, 3).value = ''; r++;
-  ws.getCell(r, 2).value = 'Printed on'; ws.getCell(r, 3).value = formatDateForDisplay(new Date());
-  for (let k = r - 2; k <= r; k++) ws.getCell(k, 2).font = { bold: true };
+  ws.getCell(r, 2).value = 'Payable on'; ws.getCell(r, 3).value = model.payableOn;
+  for (let k = r - 1; k <= r; k++) ws.getCell(k, 2).font = { bold: true };
 
   // One typeface for the whole sheet (the company's sheet is Arial); sizes / bold set above are kept.
   ws.eachRow((row: any) => row.eachCell({ includeEmpty: false }, (c: any) => { c.font = { size: 10, ...(c.font ?? {}), name: 'Arial' }; }));

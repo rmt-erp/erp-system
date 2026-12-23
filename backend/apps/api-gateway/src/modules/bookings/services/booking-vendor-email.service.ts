@@ -35,7 +35,7 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
-import { collectTransportEmailLines, collectVendorLines, itineraryIdsOf, mainItineraryDates, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { collectTransportEmailLines, collectVendorLines, fillBlankPackageDays, hasBlankPackageDays, itineraryIdsOf, mainItineraryDates, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
 import {
@@ -394,6 +394,10 @@ export class BookingVendorEmailService {
     const lines = all.filter((l) => l.vendorId === vendorId && inItinerary(l));
     if (lines.length === 0) {
       throw new BadRequestException('This vendor has no services of that kind on this booking');
+    }
+    // Package days that are blank in the itinerary's saved copy are read from the vendor as it is now.
+    if (section === 'stay' && hasBlankPackageDays(lines)) {
+      fillBlankPackageDays(lines, await this.vendorRepo.findOne({ where: { id: vendorId } }));
     }
     return lines;
   }
@@ -1013,7 +1017,8 @@ export class BookingVendorEmailService {
 
     // Final booking of a HOTEL: files built in the browser and sent along with this request — the Rooming List (Excel) that the
     // booking page's "Guest Lists" menu produces, and PDFs (the Service Order Voucher, invoices). Only a real .xlsx or .pdf is accepted.
-    if (dto.kind === VendorEmailKind.FINAL && (dto.section === 'stay' || dto.section === 'suppliers')) {
+    // Transport final emails send only the invoice PDFs this way.
+    if (dto.kind === VendorEmailKind.FINAL && (dto.section === 'stay' || dto.section === 'suppliers' || dto.section === 'transport')) {
       for (const f of dto.extraAttachments ?? []) {
         const filename = (f.filename ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 120);
         const content = Buffer.from(f.contentBase64 ?? '', 'base64');
