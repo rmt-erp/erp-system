@@ -6,8 +6,8 @@
 // Layout (from the company's budget workbook):
 //   [Final only: black "fill as per actuals" banner + blank row] → 6-row header block → column-header row
 //   (DAY · DATE · ITINERARY · CEO/TL/GUIDE · ASST. GUIDE/CLIMBING SHERPA · PORTER · TEAHOUSE · BREAKFAST · LUNCH · DINNER —
-//   a price column is only printed when at least one day has an amount in it; the ITINERARY column stretches over the
-//   columns that are left out and lists the items selected in the budget for that day)
+//   ITINERARY shows the day's title; the columns after it hold a tick when the budget includes that for the day, and a
+//   column is only printed when at least one day has it. The ITINERARY column stretches over the columns left out)
 //   → day-by-day rows → A. Trip expense details → B. Permit & entrance fees → C. Special area permits
 //   → Total A+B+C → prepared / payable / printed dates.
 // All amounts are NPR, at base prices. Values are real numbers with live formulas, so the sheet can be edited afterwards.
@@ -15,7 +15,7 @@
 import type { Booking } from '@/lib/api/bookingApi';
 import { formatDateForDisplay } from '@/lib/date-format';
 import {
-  BUDGET_KINDS, BUDGET_SECTIONS, TDS_MODES, categoryLabel, computeItem, effectiveQty, budgetSectionOfItem,
+  BUDGET_KINDS, BUDGET_SECTIONS, TDS_MODES, categoryLabel, guideTitle, computeItem, effectiveQty, budgetSectionOfItem,
   type BudgetHeaderFields, type BudgetItem, type BudgetKind, type BudgetSection, isTourLeaderKey,
 } from '@/lib/booking-budget';
 
@@ -26,7 +26,7 @@ export interface BudgetDayInfo {
   title: string;
 }
 
-/** The price columns of the day-by-day table (after DAY · DATE · ITINERARY). */
+/** The tick columns of the day-by-day table (after DAY · DATE · ITINERARY). */
 export type DayColKey = 'guide' | 'assistant' | 'porter' | 'teahouse' | 'breakfast' | 'lunch' | 'dinner';
 
 export const DAY_PRICE_COLS: { key: DayColKey; title: string; size: number }[] = [
@@ -49,14 +49,12 @@ export interface BudgetExcelModel {
   departureDate: string;
   days: {
     day: number; date: string; itinerary: string;
-    /** CEO / TL / GUIDE, ASST. GUIDE / CLIMBING SHERPA, PORTER, TEAHOUSE, BREAKFAST, LUNCH, DINNER — payable per day. */
-    guide: number; assistant: number; porter: number; teahouse: number; breakfast: number; lunch: number; dinner: number;
+    /** CEO / TL / GUIDE, ASST. GUIDE / CLIMBING SHERPA, PORTER, TEAHOUSE, BREAKFAST, LUNCH, DINNER — included that day? */
+    guide: boolean; assistant: boolean; porter: boolean; teahouse: boolean; breakfast: boolean; lunch: boolean; dinner: boolean;
     /** Number of tour leaders on this day (0 when the day has no tour leader line) — printed in the CEO/ TL/ GUIDE column. */
     tourLeaders: number;
-    /** The items selected in the budget for this day, one line each (printed in the ITINERARY column). */
-    items: string[];
   }[];
-  /** The price columns that have an amount on at least one day — only these are printed, in this order. */
+  /** The columns that are ticked on at least one day — only these are printed, in this order. */
   priceCols: DayColKey[];
   sections: Record<BudgetSection, BudgetItem[]>;
   preparedOn: string;
@@ -72,35 +70,6 @@ const isLunch = (i: BudgetItem) => /lunch/i.test(`${i.label} ${i.detail}`);
 
 /** True when the item belongs to that day (a hotel stay merged over several days belongs to each of them). */
 const onDay = (i: BudgetItem, day: number) => (i.dayNumbers && i.dayNumbers.length > 0 ? i.dayNumbers.includes(day) : i.dayNumber === day);
-
-/** One selected item as a short line for the ITINERARY column: its name, plus its detail without the "per person" style unit. */
-export function budgetItemLine(it: BudgetItem): string {
-  const detail = (it.detail ?? '')
-    .replace(/\s*·?\s*\b(per room per night|per pax per night|per night|per person|per day)\s*$/i, '')
-    .replace(/[\s·]+$/, '')
-    .trim();
-  return detail ? `${it.label} (${detail})` : it.label;
-}
-
-/**
- * ITINERARY-column lines of one day: the items selected for that day. A tour leader line (hotel / permit / supplier the
- * tour leaders use) is listed by its plain name — without "Tour leader –" and "× N", the number of tour leaders is shown in
- * the CEO/ TL/ GUIDE column — and only once, when the day already lists that item for the group.
- */
-function itineraryLinesOfDay(items: BudgetItem[], day: number): string[] {
-  const own = items.filter((i) => onDay(i, day) && !isTourLeaderKey(i.key));
-  const lines = own.map(budgetItemLine);
-  const seen = new Set(own.map((i) => i.label.trim().toLowerCase()));
-  for (const i of items) {
-    if (i.dayNumber !== day || !isTourLeaderKey(i.key)) continue;
-    const label = i.label.replace(/^\s*tour leader\s*[–-]\s*/i, '').trim();
-    if (!label || seen.has(label.toLowerCase())) continue;
-    seen.add(label.toLowerCase());
-    const detail = (i.detail ?? '').replace(/^\s*×\s*\d+\s*·?\s*/, '');
-    lines.push(budgetItemLine({ ...i, label, detail }));
-  }
-  return lines;
-}
 
 function addDays(iso: string, n: number): string {
   const d = new Date(iso);
@@ -127,7 +96,7 @@ export function mergeSheetItems(list: BudgetItem[]): (BudgetItem & { mergedKeys:
     if (!joinable) { buckets.push({ item: base, days: new Set() }); continue; }
     const group = [
       budgetSectionOfItem(it), it.sheetTl ? 1 : 0, it.sheetLabel ?? it.label, it.label, it.category,
-      (it.detail ?? '').replace(/^\s*×\s*\d+\s*·?\s*/, ''), effectiveQty(it), it.rate, it.tdsMode, it.tdsRate,
+      (it.detail ?? '').replace(/^\s*×\s*\d+\s*·?\s*/, ''), it.assignees?.join(',') ?? '', effectiveQty(it), it.rate, it.tdsMode, it.tdsRate,
     ].join('|');
     const list2 = byGroup.get(group) ?? [];
     const hit = list2.find((b) => own.every((d) => !b.days.has(d)));
@@ -161,11 +130,9 @@ export function buildBudgetExcelModel(
   tourLeaderCount = 0,
 ): BudgetExcelModel {
   const statusLabel = BUDGET_KINDS.find((k) => k.kind === kind)?.statusLabel ?? 'BUDGET';
-  const perDay = (day: number, pred: (i: BudgetItem) => boolean) =>
-    items
-      .filter((i) => onDay(i, day) && pred(i))
-      // A stay merged over several days is spread evenly: each day carries its own night's share.
-      .reduce((s, i) => s + computeItem(i).payable * (i.dayNumbers?.includes(day) ? i.dayNumbers.filter((d) => d === day).length / i.dayNumbers.length : 1), 0);
+  // A day includes something when a budget line for it falls on that day, whether or not a price is filled in yet.
+  const has = (day: number, pred: (i: BudgetItem) => boolean) =>
+    items.some((i) => onDay(i, day) && i.quantity > 0 && i.days > 0 && pred(i));
 
   // Removed lines (final budget) are listed after the live ones with quantity 0, so their final amount is 0 and the
   // reconciliation shows the whole preliminary figure as a saving.
@@ -180,7 +147,7 @@ export function buildBudgetExcelModel(
     return merged;
   };
 
-  // Tour leader lines show their number in the CEO/ TL/ GUIDE column; their item names are listed in the ITINERARY column without the "Tour leader" wording.
+  // Tour leader lines show their number in the CEO/ TL/ GUIDE column.
   const tlOnDay = (day: number) => {
     const tl = items.filter((i) => i.dayNumber === day && isTourLeaderKey(i.key));
     if (!tl.length) return 0;
@@ -194,19 +161,18 @@ export function buildBudgetExcelModel(
     day: d.dayNumber,
     date: addDays(booking.departureDate, d.dayNumber - 1),
     itinerary: d.title,
-    guide: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && !isAssistant(i)),
-    assistant: perDay(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && isAssistant(i)),
-    porter: perDay(d.dayNumber, (i) => i.category === 'guide' && isPorter(i)),
-    teahouse: perDay(d.dayNumber, (i) => i.category === 'hotel'),
-    breakfast: perDay(d.dayNumber, (i) => i.category === 'meal' && isBreakfast(i)),
-    lunch: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && isLunch(i)),
-    dinner: perDay(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && !isLunch(i)),
+    guide: has(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && !isAssistant(i)),
+    assistant: has(d.dayNumber, (i) => i.category === 'guide' && !isPorter(i) && isAssistant(i)),
+    porter: has(d.dayNumber, (i) => i.category === 'guide' && isPorter(i)),
+    teahouse: has(d.dayNumber, (i) => i.category === 'hotel'),
+    breakfast: has(d.dayNumber, (i) => i.category === 'meal' && isBreakfast(i)),
+    lunch: has(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && isLunch(i)),
+    dinner: has(d.dayNumber, (i) => i.category === 'meal' && !isBreakfast(i) && !isLunch(i)),
     tourLeaders: tlOnDay(d.dayNumber),
-    items: itineraryLinesOfDay(items, d.dayNumber),
   }));
-  // Only the price columns that have an amount somewhere.
+  // Only the columns that are ticked somewhere.
   // (the CEO/ TL/ GUIDE column is also printed when a day has tour leaders, as it shows their number)
-  const priceCols = DAY_PRICE_COLS.filter((c) => dayRows.some((d) => d[c.key] > 0 || (c.key === 'guide' && d.tourLeaders > 0))).map((c) => c.key);
+  const priceCols = DAY_PRICE_COLS.filter((c) => dayRows.some((d) => d[c.key] || (c.key === 'guide' && d.tourLeaders > 0))).map((c) => c.key);
 
   return {
     kind, statusLabel,
@@ -224,7 +190,7 @@ export function buildBudgetExcelModel(
 }
 
 export const itemDescription = (it: BudgetItem) =>
-  `${it.label}${it.detail ? ` — ${it.detail}` : ''}${it.dayNumbers && new Set(it.dayNumbers).size > 1 ? ` (Days ${[...new Set(it.dayNumbers)].sort((a, b) => a - b).join(', ')})` : it.dayNumber ? ` (Day ${it.dayNumber})` : ''} [${categoryLabel(it.category)}]`;
+  `${guideTitle([it]) ?? `${it.label}${it.detail ? ` — ${it.detail}` : ''}`}${it.dayNumbers && new Set(it.dayNumbers).size > 1 ? ` (Days ${[...new Set(it.dayNumbers)].sort((a, b) => a - b).join(', ')})` : it.dayNumber ? ` (Day ${it.dayNumber})` : ''} [${categoryLabel(it.category)}]`;
 
 export interface SheetRow {
   sn: number;
@@ -293,19 +259,21 @@ export const DAY_COLUMNS = [
   'DAY', 'DATE', 'ITINERARY', 'CEO/ TL/ GUIDE', 'ASST. GUIDE/ CLIMBING SHERPA', 'PORTER', 'TEAHOUSE', 'BREAKFAST', 'LUNCH', 'DINNER',
 ];
 
-/** Last grid column of the ITINERARY cell: it takes every column the price columns do not use (they sit at the right edge). */
+/** Last grid column of the ITINERARY cell: it takes every column the tick columns do not use (they sit at the right edge). */
 export const itineraryLastCol = (model: Pick<BudgetExcelModel, 'priceCols'>) => GRID_COLS - model.priceCols.length;
 
-/** Text of the ITINERARY cell of one day: only the items selected in the budget for that day (empty when none is). */
-export const dayItineraryText = (d: BudgetExcelModel['days'][number]) => d.items.join('\n');
+/** Text of the ITINERARY cell of one day: the day's title, as on the itinerary's day accordion. */
+export const dayItineraryText = (d: BudgetExcelModel['days'][number]) => d.itinerary;
+
+const TICK = '✓';
 
 /**
- * Content of one price cell of a day. CEO/ TL/ GUIDE shows the number of tour leaders ("2 TL"), followed by the
- * guide amount on a second line when the day has one as well; the other columns show their amount.
+ * Content of one tick cell of a day. CEO/ TL/ GUIDE shows the number of tour leaders ("2 TL"), with the tick on a
+ * second line when the day has a guide as well.
  */
-export function dayPriceCell(d: BudgetExcelModel['days'][number], k: DayColKey, fmt: (n: number) => string): string | number | null {
-  if (k === 'guide' && d.tourLeaders > 0) return d.guide > 0 ? `${d.tourLeaders} TL\n${fmt(d.guide)}` : `${d.tourLeaders} TL`;
-  return d[k] || null;
+export function dayMarkCell(d: BudgetExcelModel['days'][number], k: DayColKey): string | null {
+  if (k === 'guide' && d.tourLeaders > 0) return d.guide ? `${d.tourLeaders} TL\n${TICK}` : `${d.tourLeaders} TL`;
+  return d[k] ? TICK : null;
 }
 
 /** Label boxes are light yellow on the Preliminary budget and golden yellow on the Final; filled-in boxes are grey or white. */
@@ -513,7 +481,7 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
   }
 
   // ── Day-by-day rows (the grid columns DAY … DINNER) ──
-  // The ITINERARY cell spans every column the printed price columns do not use; the price columns sit at the right edge.
+  // The ITINERARY cell spans every column the printed tick columns do not use; the tick columns sit at the right edge.
   const itLast = itineraryLastCol(model);
   const itChars = WIDTHS.slice(2, itLast).reduce((a, b) => a + b, 0);
   for (const d of model.days) {
@@ -523,19 +491,18 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     row.getCell(1).value = d.day; row.getCell(2).value = d.date; row.getCell(3).value = text;
     model.priceCols.forEach((k, i) => {
       const cell = row.getCell(itLast + 1 + i);
-      cell.value = dayPriceCell(d, k, (n) => n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }));
-      cell.numFmt = money;
+      cell.value = dayMarkCell(d, k);
+      cell.font = { name: 'Segoe UI Symbol', size: 11 };
     });
     for (let c = 1; c <= GRID_COLS; c++) row.getCell(c).border = box;
     row.getCell(1).alignment = { horizontal: 'center', vertical: 'top' };
     row.getCell(2).alignment = { horizontal: 'center', vertical: 'top' };
     row.getCell(3).alignment = { wrapText: true, vertical: 'top' };
-    for (let c = itLast + 1; c <= GRID_COLS; c++) row.getCell(c).alignment = { vertical: 'top', wrapText: true };
+    for (let c = itLast + 1; c <= GRID_COLS; c++) row.getCell(c).alignment = { horizontal: 'center', vertical: 'top', wrapText: true };
     // Merged cells are not auto-fitted: give every line (and its wrapping) the height it needs.
     const lines = linesNeeded(text, itChars, 11);
-    // The price columns may hold two lines too (e.g. the tour leader count above the amount).
-    const priceLines = Math.max(1, ...model.priceCols.map((k) => String(dayPriceCell(d, k, (n) => n.toLocaleString('en-US', { maximumFractionDigits: 0 })) ?? '').split('\n').length));
-    row.height = Math.max(16, lines * 15 + 2, priceLines * 15 + 2, d.tourLeaders > 0 && d.guide > 0 ? 30 : 0);
+    // CEO/ TL/ GUIDE holds two lines when a day has both tour leaders and a guide.
+    row.height = Math.max(16, lines * 15 + 2, d.tourLeaders > 0 && d.guide ? 32 : 0);
     r++;
   }
   r++;
