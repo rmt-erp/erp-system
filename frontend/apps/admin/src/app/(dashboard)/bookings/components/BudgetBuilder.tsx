@@ -174,7 +174,8 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const bookingPeopleQ = useQuery({
     queryKey: ['budget-booking-people', booking.id],
     queryFn: () => extraSalesApi.bookingDetail(booking.id),
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -389,17 +390,47 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       state.changed = true;
     };
     for (const k of Object.keys(bookingDefaults) as (keyof BudgetHeaderInput)[]) fill(k, bookingDefaults[k]);
+    // Guide names follow the Guide column as it is now: a saved name of a guide who is no longer selected is replaced.
+    // (Only once the fresh list has arrived, and never over a box changed by hand on this visit.)
+    const fresh = bookingPeopleQ.isFetchedAfterMount && bookingPeopleQ.isSuccess;
+    const replace = (k: keyof BudgetHeaderInput, v: string) => {
+      if (touched.current.has(k) || next[k] === v) return;
+      next[k] = v;
+      state.changed = true;
+    };
+    const listed = (names: string[], v: string) => names.some((n) => nameKey(n) === nameKey(v));
+    if (fresh && bookingLeaders.length) replace('tourLeader', bookingLeaders.join(', '));
+    if (fresh && ceoOptions.length && !listed(ceoOptions, next.ceoLeader)) replace('ceoLeader', ceoOptions[0]);
+    if (fresh && guidePeople.length && !listed(assistantOptions, next.assistantGuide)) {
+      replace('assistantGuide', assistantOptions[0] ?? '');
+      if (!assistantOptions.length) {
+        replace('assistantPhone', '');
+        replace('assistantPan', '');
+      }
+    }
+    // Contact details: the Inventory record wins over an older saved copy; an empty record keeps what was saved.
+    const follow = (k: keyof BudgetHeaderInput, v: string | undefined) => { if (fresh && v) replace(k, v); else fill(k, v); };
     // The phone / PAN / bank boxes follow the CEO / leader / guide in the box; the assistant's follow the assistant guide.
     const ceo = personOf(next.ceoLeader);
     if (ceo) {
-      fill('ceoPhone', ceo.phone);
-      fill('ceoPan', ceo.panNo);
-      fill('bankDetails', ceo.bankDetails);
+      // A different person than saved: none of the previous person's details may stay.
+      if (next.ceoLeader !== header.ceoLeader && header.ceoLeader) {
+        replace('ceoPhone', ceo.phone);
+        replace('ceoPan', ceo.panNo);
+        replace('bankDetails', ceo.bankDetails);
+      }
+      follow('ceoPhone', ceo.phone);
+      follow('ceoPan', ceo.panNo);
+      follow('bankDetails', ceo.bankDetails);
     }
     const asst = personOf(next.assistantGuide);
     if (asst) {
-      fill('assistantPhone', asst.phone);
-      fill('assistantPan', asst.panNo);
+      if (next.assistantGuide !== header.assistantGuide && header.assistantGuide) {
+        replace('assistantPhone', asst.phone);
+        replace('assistantPan', asst.panNo);
+      }
+      follow('assistantPhone', asst.phone);
+      follow('assistantPan', asst.panNo);
     }
     if (!state.changed) return;
     // Filling the boxes is not a change to save: when nothing else is waiting, the server's copy counts as up to date
@@ -407,7 +438,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     if (snapshot === lastSaved.current) lastSaved.current = JSON.stringify({ ...data, header: next });
     setHeader(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, bookingDefaults, personByName]);
+  }, [hydrated, bookingDefaults, personByName, bookingPeopleQ.isFetchedAfterMount]);
 
   const setField = (k: keyof BudgetHeaderInput, v: string) => {
     touched.current.add(k);
@@ -584,7 +615,24 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     setAdded((cur) => [...cur, ...keys.filter((k) => !cur.includes(k))]);
     setRemoved((cur) => cur.filter((k) => !keys.includes(k)));
   };
+  /**
+   * A guide line taken out forgets its saved price, so adding it again reads the current rate. Admin only: for everyone
+   * else the server keeps saved prices (locked columns).
+   */
+  const forgetGuideRates = (keys: string[]) => {
+    if (!isAdmin) return;
+    setEdits((cur) => {
+      const next = { ...cur };
+      for (const k of keys) {
+        if (!k.startsWith('guide:') || !next[k]) continue;
+        const { rate: _rate, baseSource: _source, ...rest } = next[k];
+        next[k] = rest;
+      }
+      return next;
+    });
+  };
   const remove = (key: string) => {
+    forgetGuideRates([key]);
     if (key.startsWith('custom:')) {
       setCustom((cur) => cur.filter((c) => c.key !== key));
     } else {
@@ -593,6 +641,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     }
   };
   const removeAll = () => {
+    forgetGuideRates(addedAll);
     const autoNow = addedAll.filter((k) => isTourLeaderKey(k));
     setRemoved((cur) => [...new Set([...cur, ...autoNow, ...(kind === 'final' ? added : [])])]);
     setAdded([]);
