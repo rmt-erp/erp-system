@@ -1,5 +1,18 @@
 import { apiClient } from './client';
-import type { BudgetKind, SavedBudget } from '../booking-budget';
+import type { BudgetItem, BudgetKind, SavedBudget } from '../booking-budget';
+import type { BudgetExcelModel } from '../export/BookingBudgetExcel';
+
+/** Review of the preliminary budget: waiting for Super Admin / Admin, or approved (then locked). */
+export interface PrelimReview {
+  status: 'pending' | 'approved';
+  requestedByName?: string;
+  requestedAt?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+  /** Set on approval: the approved preview and budget lines. */
+  model?: BudgetExcelModel;
+  items?: BudgetItem[];
+}
 
 /** The Preliminary and Final budgets stored on a booking (booking_schema.bookings.budget_data). */
 export interface BookingBudgets {
@@ -7,6 +20,7 @@ export interface BookingBudgets {
   final: (Partial<SavedBudget> & Record<string, unknown>) | null;
   receiptLock?: BudgetReceiptLock;
   editRequests?: BudgetEditRequest[];
+  prelimReview?: PrelimReview | null;
 }
 
 /** The budget columns that are locked for everyone but Super Admin / Admin. */
@@ -85,6 +99,13 @@ export const bookingBudgetApi = {
     apiClient
       .put<Partial<BookingBudgets>>(`/bookings/${bookingId}/budget/${kind}`, { budget })
       .then((r) => r.data),
+
+  requestReview: (bookingId: string) =>
+    apiClient.post<PrelimReview>(`/bookings/${bookingId}/budget-review`).then((r) => r.data),
+
+  /** Super Admin / Admin only. */
+  approveReview: (bookingId: string, payload: { model: BudgetExcelModel; items: BudgetItem[] }) =>
+    apiClient.put<PrelimReview>(`/bookings/${bookingId}/budget-review/approve`, { payload }).then((r) => r.data),
 
   requestEdit: (
     bookingId: string,

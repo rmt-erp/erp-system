@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
-  ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDefined, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength,
+  ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDefined, IsIn, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength,
 } from 'class-validator';
 import { LOCKED_BUDGET_FIELDS, LOCKED_HEADER_FIELDS, LockedBudgetField, LockedHeaderField } from '../utils/budget-edit-lock.util';
 import { BUDGET_KINDS, BudgetKindValue } from './update-booking-budget.dto';
@@ -50,4 +50,10 @@ export class ApplyBudgetEditDto {
   @ApiProperty({ description: 'The new value (number for a row column, text for a top section box)' })
   @IsDefined()
   value!: number | string;
+}
+
+export class ApproveBudgetReviewDto {
+  @ApiProperty({ description: 'The approved preview (model) and budget lines (items)' })
+  @IsObject()
+  payload!: Record<string, any>;
 }

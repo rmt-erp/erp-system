@@ -155,7 +155,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     !!authUser &&
     (isSalesDepartment(authUser.department) ||
       (authUser.roles ?? []).some((r) => (r ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === 'salesadmin'));
-  const canEdit = isAdmin || isSalesStaff;
+  const mayEdit = isAdmin || isSalesStaff;
   /** Shown in "Budget prepared by" until the first save, when the server records who prepared the budget. */
   const userName = `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim();
   const qc = useQueryClient();
@@ -171,6 +171,14 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     // Picks up new edit requests and approvals while the page is open.
     refetchInterval: 20_000,
   });
+
+  // ── Review: once the preliminary budget is approved it is locked for everyone ──
+  const review = savedQ.data?.prelimReview ?? null;
+  const approved = review?.status === 'approved';
+  const locked = kind === 'preliminary' && approved;
+  const canEdit = mayEdit && !locked;
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const saveFailed = useRef(false);
 
   // ── The booking's people: tour leaders, guides and assistant guides (with phone / PAN / bank from Inventory) ──
   // Only help for the drop-downs: when they cannot be loaded the budget works as before.
@@ -338,6 +346,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     chain.current = chain.current.then(async () => {
       if (snap === lastSaved.current) return;
       setSaveState('saving');
+      saveFailed.current = false;
       try {
         const res = await bookingBudgetApi.save(booking.id, kind, { ...d, header: withFixed(d.header) });
         const fresh = (res?.[kind] ?? null) as (Partial<SavedBudget> & Record<string, unknown>) | null;
@@ -359,6 +368,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         try { window.localStorage.removeItem(localKey(booking.id, kind)); } catch { /* ignore */ }
       } catch (e: any) {
         setSaveState('error');
+        saveFailed.current = true;
         // Refused: the budget may have become locked while it was open (the agent's terms changed).
         if (e?.response?.status === 403) void qc.invalidateQueries({ queryKey });
       }
@@ -559,11 +569,13 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   /** The lines of the preliminary budget: the one saved on the booking, else every line at its current base price. */
   const baselineItems: BudgetItem[] = useMemo(() => {
     if (kind !== 'final') return [];
+    // The approved lines, exactly as approved.
+    if (review?.status === 'approved' && review.items?.length) return review.items;
     return prelimSaved
       ? resolveSavedItems({ ...prelimSaved, added: withTourLeaders(prelimSaved.added, prelimSaved.removed) }, sourceByKey)
       : source;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, prelimSaved, sourceByKey, source]);
+  }, [kind, prelimSaved, sourceByKey, source, review]);
   /** Lines that were in the preliminary budget but are not in the final one — listed with a zero final amount. */
   const removedItems: BudgetItem[] = useMemo(() => {
     if (kind !== 'final') return [];
@@ -882,9 +894,10 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   /** Everyone but Super Admin / Admin only ever sees the preview. */
   const effectiveView = canEdit ? view : 'preview';
   const previewModel = useMemo(
-    () => (effectiveView === 'preview' ? excelModel() : null),
+    // A locked budget shows what was approved, not today's prices.
+    () => (effectiveView === 'preview' ? (locked && review?.model) || excelModel() : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount, fixedTerms, fixedReceiptNo, porterQty],
+    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount, fixedTerms, fixedReceiptNo, porterQty, locked, review],
   );
 
   // The Excel download is switched off for the preliminary budget for now (the preview still works); the final budget keeps it.
@@ -901,6 +914,59 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       setExporting(false);
     }
   }
+
+  /** Saves what is on screen, then sends it for review or (Super Admin / Admin) approves it. */
+  async function submitReview(action: 'request' | 'approve') {
+    if (action === 'approve' && !window.confirm('Approve the preliminary budget? It will be locked and can no longer be edited.')) return;
+    setReviewBusy(true);
+    try {
+      const model = excelModel();
+      lastSaved.current = '';
+      persist(snapshot, data);
+      await chain.current;
+      if (saveFailed.current) throw new Error('The budget could not be saved, so nothing was sent.');
+      if (action === 'approve') await bookingBudgetApi.approveReview(booking.id, { model, items: budgetItems });
+      else await bookingBudgetApi.requestReview(booking.id);
+      await qc.invalidateQueries({ queryKey });
+      void qc.invalidateQueries({ queryKey: ['my-tasks'] });
+      toast({ title: action === 'approve' ? 'Preliminary budget approved' : 'Sent to Super Admin / Admin for review' });
+    } catch (e: any) {
+      const m = e?.response?.data?.message;
+      toast({ title: 'Could not complete the request', description: Array.isArray(m) ? m.join(', ') : m || e?.message || 'Please try again.', variant: 'destructive' });
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
+  /** The review bar at the bottom of the preliminary budget (edit mode and preview). */
+  const reviewBar = () => {
+    if (kind !== 'preliminary' || (!mayEdit && !review)) return null;
+    const when = (v?: string) => (v ? ` on ${new Date(v).toLocaleString()}` : '');
+    const primary = 'inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40';
+    return (
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${approved ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
+        <p className="text-xs text-slate-600">
+          {approved ? `Approved by ${review?.approvedByName ?? 'an admin'}${when(review?.approvedAt)}. The preliminary budget is locked.`
+            : review ? `Waiting for Super Admin / Admin review — sent by ${review.requestedByName}${when(review.requestedAt)}.`
+            : 'The final budget opens after Super Admin / Admin approve this preliminary budget.'}
+        </p>
+        {approved ? (
+          <button type="button" className={primary} onClick={() => router.push(`${pathname}?kind=final`)}>
+            Open final budget <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        ) : isAdmin ? (
+          <button type="button" className={primary} disabled={reviewBusy || budgetItems.length === 0} onClick={() => void submitReview('approve')}>
+            {reviewBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Approve preliminary budget
+          </button>
+        ) : mayEdit ? (
+          <button type="button" className={primary} disabled={reviewBusy || !!review || budgetItems.length === 0} onClick={() => void submitReview('request')}>
+            {reviewBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : review ? <Clock className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
+            {review ? 'Sent for review' : 'Send request to review and verify'}
+          </button>
+        ) : null}
+      </div>
+    );
+  };
 
   const saveBadge = (() => {
     const when = savedInfo.at ? new Date(savedInfo.at).toLocaleString() : '';
@@ -1107,7 +1173,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   const kindLabel = kind === 'final' ? 'Final budget' : 'Preliminary budget';
 
-  if (!canEdit && budgetItems.length === 0) {
+  if (!canEdit && !locked && budgetItems.length === 0) {
     return (
       <div className="mx-auto max-w-[1500px] space-y-2 p-10 text-sm text-slate-500">
         <h1 className="text-lg font-semibold text-slate-900">{kindLabel}</h1>
@@ -1122,10 +1188,11 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         <div>
           <h1 className="text-lg font-semibold text-slate-900">{kindLabel} — preview</h1>
           <p className="text-[11px]">
-            {canEdit ? saveBadge : <span className="text-slate-500">View only — only the Sales department or an Admin can edit this budget.</span>}
+            {canEdit ? saveBadge : <span className="text-slate-500">{locked ? 'View only — this budget is approved and locked.' : 'View only — only the Sales department or an Admin can edit this budget.'}</span>}
           </p>
         </div>
         <BudgetPreview bookingId={booking.id} model={previewModel} onBack={canEdit ? () => setView('build') : undefined} onDownload={canDownload ? handleExport : undefined} downloading={exporting} />
+        {reviewBar()}
       </div>
     );
   }
@@ -1462,6 +1529,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
               )}
             </div>
           </div>
+          {reviewBar()}
         </div>
       </div>
     </div>
