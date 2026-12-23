@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { ArrowLeft, Download } from 'lucide-react';
 import { formatDateForDisplay } from '@/lib/date-format';
 import {
-  computeSheet, budgetHeaderLayout, dayItineraryText, dayPriceCell, itineraryLastCol, GRID_PX, HEADER_FILL, type BudgetExcelModel, type HeaderCell,
+  computeSheet, budgetHeaderLayout, dayItineraryText, dayMarkCell, itineraryLastCol, GRID_PX, HEADER_FILL, type BudgetExcelModel, type HeaderCell,
 } from '@/lib/export/BookingBudgetExcel';
 
 const money = (n: number) =>
@@ -117,7 +117,7 @@ export function BudgetPreview({
                   <td className={`${cell} text-center whitespace-nowrap`}>{d.date}</td>
                   <td colSpan={itineraryLastCol(model) - 2} className={`${cell} whitespace-pre-line`}>{dayItineraryText(d) || '\u00A0'}</td>
                   {model.priceCols.map((k) => (
-                    <td key={k} className={`${num} whitespace-pre-line`}>{dayPriceCell(d, k, money) ?? ''}</td>
+                    <td key={k} className={`${cell} text-center whitespace-pre-line`}>{dayMarkCell(d, k) ?? ''}</td>
                   ))}
                 </tr>
               ))}

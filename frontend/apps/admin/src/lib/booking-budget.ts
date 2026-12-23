@@ -237,6 +237,8 @@ export interface BudgetItem {
   sheetTl?: boolean;
   /** Guide lines only: the itinerary guide slot of every day in this line, to look up who was assigned. Never saved. */
   guideSlots?: GuideSlot[];
+  /** Guide lines only: who is assigned (see guideAssignees). Never saved. */
+  assignees?: string[];
 }
 
 /** One guide line of one day: the day's number on the booking and the line's position among that day's guides. */
@@ -248,36 +250,50 @@ export interface GuideSlot {
 export const UNASSIGNED_GUIDE = 'Unassigned';
 
 /**
- * The name of a guide line in the "Cost breakdown items" list: "CEO – <who>" instead of "CEO – CEO".
- * `who` is the guide picked for the line on the Itinerary table (Guide column), day by day. A CEO / leader / escort line
- * with nobody picked takes the tour leader name typed for that day. Days with neither read "Unassigned".
+ * Who is on a guide line, day by day: the guide picked on the Itinerary table (Guide column). A CEO / leader / escort line
+ * with nobody picked takes the tour leader name typed for that day. Days with neither add "Unassigned" (listed last).
  */
-export function guideLineTitle(
-  items: Pick<BudgetItem, 'label' | 'detail' | 'guideSlots'>[],
+export function guideAssignees(
+  item: Pick<BudgetItem, 'label' | 'detail' | 'guideSlots'>,
   suppliers: { supplierType: string; dayNumber: number | null; supplierName: string; status?: string }[],
   /** Day number (as text) → the tour leader names typed for that day. */
   tourLeaderNames: Record<string, string[]> = {},
-): string {
-  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
-  const service = items[0].label.trim();
-  const role = items[0].detail === 'Per day' ? '' : items[0].detail.trim();
-  const prefix = !role || norm(role) === norm(service) ? service : `${service} – ${role}`;
-  const isLeader = /leader|ceo|escort/i.test(`${service} ${role}`);
-
-  const names = new Map<string, string>();
+): string[] {
+  const service = item.label.trim();
+  const isLeader = /leader|ceo|escort/i.test(`${service} ${item.detail}`);
+  const names: string[] = [];
   let unassigned = false;
-  for (const { dayNumber, index } of items.flatMap((i) => i.guideSlots ?? [])) {
+  for (const { dayNumber, index } of item.guideSlots ?? []) {
     // Same pairing as the Itinerary table: the Nth guide of a day ↔ the Nth guide status row of that day.
     const row = suppliers.filter((r) => r.supplierType === 'guide' && r.dayNumber === dayNumber)[index];
     const saved = row && row.status !== 'cancelled' ? String(row.supplierName ?? '').trim() : '';
     // The row starts out with the service's own name — that is not a chosen person.
-    let found = saved && norm(saved) !== norm(service) ? [saved] : [];
+    let found = saved && saved.toLowerCase() !== service.toLowerCase() ? [saved] : [];
     if (!found.length && isLeader) found = (tourLeaderNames[String(dayNumber)] ?? []).map((n) => n.trim()).filter(Boolean);
     if (!found.length) unassigned = true;
-    for (const n of found) names.set(norm(n), n);
+    names.push(...found);
   }
-  const who = [...names.values(), ...(unassigned || !names.size ? [UNASSIGNED_GUIDE] : [])];
-  return `${prefix} – ${who.join(', ')}`;
+  return uniqueAssignees(unassigned || !names.length ? [...names, UNASSIGNED_GUIDE] : names);
+}
+
+/** Each person once (whatever the letter case), "Unassigned" at the end. */
+function uniqueAssignees(names: string[]): string[] {
+  const byKey = new Map(names.map((n) => [n.toLowerCase(), n]));
+  const unassigned = byKey.delete(UNASSIGNED_GUIDE.toLowerCase());
+  return [...byKey.values(), ...(unassigned ? [UNASSIGNED_GUIDE] : [])];
+}
+
+/**
+ * The name a guide line is shown under: "CEO – <who>" instead of "CEO – CEO". Takes one line, or several shown as one
+ * row. null = not a guide line with known assignees (porters, other categories, still loading): show it as usual.
+ */
+export function guideTitle(items: Pick<BudgetItem, 'label' | 'detail' | 'assignees'>[]): string | null {
+  if (!items[0]?.assignees) return null;
+  const service = items[0].label.replace(/ \(removed\)$/, '').trim();
+  const role = items[0].detail === 'Per day' ? '' : items[0].detail.trim();
+  const prefix = !role || role.toLowerCase() === service.toLowerCase() ? service : `${service} – ${role}`;
+  const removed = / \(removed\)$/.test(items[0].label) ? ' (removed)' : '';
+  return `${prefix} – ${uniqueAssignees(items.flatMap((i) => i.assignees ?? [])).join(', ')}${removed}`;
 }
 
 export interface BudgetItemAmounts {
@@ -363,7 +379,7 @@ export interface BudgetCandidate {
 }
 
 /** A pre / post night or an airport arrival / departure day — an additional booking, not a day of the main itinerary. */
-const isAdditionalDay = (day: any): boolean =>
+export const isAdditionalDay = (day: any): boolean =>
   !!day && typeof day === 'object' && (day._nightExtension === 'pre' || day._nightExtension === 'post' || !!day._airportTransfer);
 
 /** The room inventory / category of a hotel line (none picked = the first one, as the plan page shows it). */
@@ -1157,8 +1173,10 @@ function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext
     }
     case 'guide': {
       const rows: any[] = record?.guideStaffRates ?? [];
-      const byRole = c.sel?.roleId ? rows.filter((r) => r?.roleId === c.sel.roleId) : rows;
-      const pool = byRole.length ? byRole : rows;
+      // The selected role's own rows: by role id, else by role name (a role id can change when a service is re-made).
+      const byId = c.sel?.roleId ? rows.filter((r) => r?.roleId === c.sel.roleId) : [];
+      const byName = normName(c.sel?.roleName) ? rows.filter((r) => normName(r?.roleName) === normName(c.sel.roleName)) : [];
+      const pool = byId.length ? byId : byName.length ? byName : rows;
       // Porters are priced on the booking's pax size. Every other guide / staff (CEO guide, leader, assistant …) is
       // budgeted at the role's 1 pax base rate, whatever the group size.
       const porter = isPorterGuideSelection(c.sel);
