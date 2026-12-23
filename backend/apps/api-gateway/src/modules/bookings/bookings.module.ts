@@ -85,7 +85,7 @@ import { BookingTaskView } from './entities/booking-task-view.entity';
 import { DepartmentReminder } from './entities/department-reminder.entity';
 import { Department } from '../departments/entities/department.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
-import { GuideStaffMember, Agent, SalesPerson, RoadCaptain } from '../inventory/entities/inventory.entity';
+import { GuideStaffMember, Agent, SalesPerson, RoadCaptain, InhouseVehicle } from '../inventory/entities/inventory.entity';
 import { Itinerary } from '../itinerary/entities/itinerary.entity';
 import { Quotation } from '../crm/entities/quotation.entity';
 import { Company, Brand } from '@app/settings';
@@ -126,6 +126,7 @@ import { NotificationsModule } from '@app/notification';
             Vendor,
             GuideStaffMember,
             RoadCaptain,
+            InhouseVehicle, // Transport Movement: filter list of inventory vehicle numbers
             ExtraSale,
             ExtraSaleAmendment,
             Agent,
