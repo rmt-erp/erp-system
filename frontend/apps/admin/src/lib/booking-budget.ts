@@ -855,6 +855,8 @@ export interface BaseLookupContext {
   nprPerUsd: number;
   paxSize: number;
   tourLeaderCount: number;
+  /** The booking's departure date — picks which validity period of a guide rate applies. Unknown = today. */
+  departureDate?: string | null;
   /** Partner group id → code, for guide services whose group name alone does not say the TDS. */
   groupCodes?: Map<string, string>;
 }
@@ -1102,6 +1104,33 @@ function vehicleSeats(sel: any, rate: any): number {
   return Math.max(0, num(saved?._inventoryCap) || num(sel?._vehicleCap) || num(rate?._inventoryCap));
 }
 
+/**
+ * A guide service keeps one rate row per validity period, and a new period is ADDED next to the old one. So the rows are
+ * ordered best first for the travel date: periods that cover it (newest first), then ended ones (newest first), then
+ * ones that have not started (soonest first). The pax / role rules below then take the first row that fits them.
+ * The stored order is kept between rows of the same period.
+ */
+export function byRateValidity(rows: any[], date: string): any[] {
+  const day = (v: unknown) => String(v ?? '').slice(0, 10);
+  const tier = (r: any) => (day(r?.validFrom) > date ? 2 : day(r?.validUntil) && day(r?.validUntil) < date ? 1 : 0);
+  const priced = rows.filter((r) => num(r?.paymentPerDay) > 0);
+  return (priced.length ? priced : [...rows]).sort((a, b) => {
+    const ta = tier(a);
+    if (ta !== tier(b)) return ta - tier(b);
+    if (ta === 2) return day(a?.validFrom).localeCompare(day(b?.validFrom));
+    return day(b?.validFrom).localeCompare(day(a?.validFrom))
+      || (day(b?.validUntil) || '9999-12-31').localeCompare(day(a?.validUntil) || '9999-12-31');
+  });
+}
+
+/** The date a budget line is travelled on (departure date + its day number); today when the booking has no date. */
+function travelDay(departureDate: string | null | undefined, dayNumber: number): string {
+  const start = calendarDay(departureDate);
+  if (!start) return calendarDay(new Date().toISOString())!;
+  const [y, m, d] = start.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + Math.max(0, dayNumber - 1))).toISOString().slice(0, 10);
+}
+
 /** The 1 pax rate row. Without one: the row with no pax set, else the row for the fewest pax. */
 function onePaxGuideRate(rows: any[]): any {
   return (
@@ -1176,7 +1205,8 @@ function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext
       // The selected role's own rows: by role id, else by role name (a role id can change when a service is re-made).
       const byId = c.sel?.roleId ? rows.filter((r) => r?.roleId === c.sel.roleId) : [];
       const byName = normName(c.sel?.roleName) ? rows.filter((r) => normName(r?.roleName) === normName(c.sel.roleName)) : [];
-      const pool = byId.length ? byId : byName.length ? byName : rows;
+      // Of those, the rate valid on the travel date comes first (not simply the oldest one stored).
+      const pool = byRateValidity(byId.length ? byId : byName.length ? byName : rows, travelDay(ctx.departureDate, c.dayNumber));
       // Porters are priced on the booking's pax size. Every other guide / staff (CEO guide, leader, assistant …) is
       // budgeted at the role's 1 pax base rate, whatever the group size.
       const porter = isPorterGuideSelection(c.sel);
