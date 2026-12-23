@@ -70,7 +70,8 @@ export class BookingFulfillmentController {
 
   @Post('suppliers/auto-seed')
   @ApiOperation({ summary: 'Seed supplier status lines from the booking itinerary (hotels, transport, guides, flights already selected)' })
-  @RequirePermission('bookings.edit')
+  // View permission is enough: this only adds the status lines the itinerary already has and are still missing.
+  @RequirePermission('bookings.view')
   async autoSeedSuppliers(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     this.bookingsService.assertNotLocked(booking);

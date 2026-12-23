@@ -35,7 +35,7 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
-import { collectTransportEmailLines, collectVendorLines, itineraryIdsOf, mainItineraryDates, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { collectTransportEmailLines, collectVendorLines, fillBlankPackageDays, hasBlankPackageDays, itineraryIdsOf, mainItineraryDates, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
 import {
@@ -394,6 +394,10 @@ export class BookingVendorEmailService {
     const lines = all.filter((l) => l.vendorId === vendorId && inItinerary(l));
     if (lines.length === 0) {
       throw new BadRequestException('This vendor has no services of that kind on this booking');
+    }
+    // Package days that are blank in the itinerary's saved copy are read from the vendor as it is now.
+    if (section === 'stay' && hasBlankPackageDays(lines)) {
+      fillBlankPackageDays(lines, await this.vendorRepo.findOne({ where: { id: vendorId } }));
     }
     return lines;
   }
