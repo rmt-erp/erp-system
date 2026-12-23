@@ -61,6 +61,54 @@ export interface InvoiceRow {
 }
 
 /**
+ * The single supplement of a booking: the price one single-room traveller pays, the names of those travellers
+ * (one entry each) and the sum charged for all of them. Shared by the Total Invoice (one row per traveller) and the
+ * Product Wise Invoice (added to Total Accommodation Charge), so both always charge the same amount.
+ */
+export function getSingleSupplementCharges({
+  booking,
+  itinerary,
+  nprPerUsd,
+  agentNames,
+}: {
+  booking: Booking;
+  /** Latest-pricing itinerary. Without it (saved version) there is no single supplement. */
+  itinerary?: any | null;
+  nprPerUsd?: number;
+  agentNames?: string[];
+}): { singleSupplement: number; singlePax: string[]; total: number } {
+  const paxSize = Math.max(1, booking.paxSize ?? booking.adultsCount ?? 1);
+
+  // Single supplement, per single-room traveller — the same figure the pricing sheet shows on its "Single Supplement" row.
+  let singleSupplement = 0;
+  if (itinerary?.days?.length) {
+    const stored = String(itinerary.gitFitType ?? '').toLowerCase();
+    const gitFitType: GitFitType =
+      stored === 'git' || stored === 'fit' || stored === 'nett' ? (stored as GitFitType) : paxSize > 6 ? 'git' : 'fit';
+    try {
+      singleSupplement = round2(buildSingleSupplementBreakdown(itinerary.days, nprPerUsd ?? 135, gitFitType, agentNames ?? []).total || 0);
+    } catch {
+      singleSupplement = 0;
+    }
+  }
+
+  // Pax who are alone in a "Single" room.
+  const isSingle = (name?: string | null) => /single/i.test(name ?? '');
+  const nameOf = (id: string) => booking.paxDetails?.find((p) => p.id === id)?.paxName?.trim() || '';
+  const singleIds: string[] = [];
+  for (const r of booking.roomAssignments ?? []) {
+    if (r.paxIds?.length === 1 && isSingle(r.roomTypeName)) singleIds.push(r.paxIds[0]);
+  }
+  if (!singleIds.length && !(booking.roomAssignments ?? []).length) {
+    for (const p of booking.paxDetails ?? []) if (isSingle(p.roomTypeName)) singleIds.push(p.id);
+  }
+  const singlePax = singleIds.map(nameOf);
+
+  const total = singleSupplement > 0 ? round2(singleSupplement * singlePax.length) : 0;
+  return { singleSupplement, singlePax, total };
+}
+
+/**
  * The pure maths behind the Total Invoice. Trip Cost already covers every priced item of the trip (hotels, transport,
  * flights, guides …), so nothing of that is listed again. The only extra rows are:
  *   • one "Single supplementary" row per single-room traveller, and
@@ -89,30 +137,7 @@ export function buildTotalInvoiceRows({
 }): { rows: InvoiceRow[]; grandTotal: number; paxSize: number } {
   const paxSize = Math.max(1, booking.paxSize ?? booking.adultsCount ?? 1);
 
-  // Single supplement, per single-room traveller — the same figure the pricing sheet shows on its "Single Supplement" row.
-  let singleSupplement = 0;
-  if (itinerary?.days?.length) {
-    const stored = String(itinerary.gitFitType ?? '').toLowerCase();
-    const gitFitType: GitFitType =
-      stored === 'git' || stored === 'fit' || stored === 'nett' ? (stored as GitFitType) : paxSize > 6 ? 'git' : 'fit';
-    try {
-      singleSupplement = round2(buildSingleSupplementBreakdown(itinerary.days, nprPerUsd ?? 135, gitFitType, agentNames ?? []).total || 0);
-    } catch {
-      singleSupplement = 0;
-    }
-  }
-
-  // Pax who are alone in a "Single" room.
-  const isSingle = (name?: string | null) => /single/i.test(name ?? '');
-  const nameOf = (id: string) => booking.paxDetails?.find((p) => p.id === id)?.paxName?.trim() || '';
-  const singleIds: string[] = [];
-  for (const r of booking.roomAssignments ?? []) {
-    if (r.paxIds?.length === 1 && isSingle(r.roomTypeName)) singleIds.push(r.paxIds[0]);
-  }
-  if (!singleIds.length && !(booking.roomAssignments ?? []).length) {
-    for (const p of booking.paxDetails ?? []) if (isSingle(p.roomTypeName)) singleIds.push(p.id);
-  }
-  const singlePax = singleIds.map(nameOf);
+  const { singleSupplement, singlePax } = getSingleSupplementCharges({ booking, itinerary, nprPerUsd, agentNames });
 
   const out: InvoiceRow[] = [];
 

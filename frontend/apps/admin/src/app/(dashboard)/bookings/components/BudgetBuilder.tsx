@@ -4,7 +4,8 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, PlusCircle, ArrowRight, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
-import type { Booking } from '@/lib/api/bookingApi';
+import { bookingApi, type Booking } from '@/lib/api/bookingApi';
+import { useBookingTourLeaders } from './TourLeaderFields';
 import { bookingBudgetApi, type BookingBudgets, type LockedBudgetField } from '@/lib/api/bookingBudgetApi';
 import { ApprovedInput, EditRequestDialog, PendingEditRequests, FIELD_LABEL } from './BudgetEditRequests';
 import { extraSalesApi, type BookingGuidePerson } from '@/lib/api/extraSalesApi';
@@ -12,7 +13,7 @@ import { brandApi, companyApi } from '@/lib/api/companyApi';
 import {
   BUDGET_CATEGORIES, BUDGET_SECTIONS, TDS_MODES, DEFAULT_TDS_RATE, EMPTY_HEADER,
   budgetSectionOfItem, categoryLabel, computeItem, computeTotals, countBookingRooms, defaultTdsFor, fmtNpr,
-  normaliseSavedBudget, resolveSavedItems, isTourLeaderKey, sortLikePricingSheet, sheetSectionTitle,
+  guideLineTitle, normaliseSavedBudget, resolveSavedItems, isTourLeaderKey, sortLikePricingSheet, sheetSectionTitle,
   type BudgetCategory, type BudgetItem, type BudgetSection, type SavedBudget, type TdsMode,
 } from '@/lib/booking-budget';
 import { useBookingBudgetItems } from './useBookingBudgetItems';
@@ -178,6 +179,15 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     retry: false,
     refetchOnWindowFocus: false,
   });
+  // ── Who is on each guide line (Itinerary table → Guide column), for the names in "Cost breakdown items". Same query as
+  // the Itinerary table, re-read on every visit so a guide picked there shows here. ──
+  const suppliersQ = useQuery({
+    queryKey: ['booking-suppliers', booking.id],
+    queryFn: () => bookingApi.listSuppliers(booking.id),
+    refetchOnMount: 'always',
+    retry: false,
+  });
+  const typedTourLeaders = useBookingTourLeaders(booking.id, true);
   // ── Companies (Settings → Brand / Company): the "Budget for" box. Only help for the drop-down: when they cannot be
   // loaded the box can still be left empty or keep a saved value. ──
   const brandsQ = useQuery({
@@ -558,7 +568,10 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     return [...groups.values()].map((g) => {
       const first = g.items[0];
       const count = g.selections.size;
-      const label = first.sheetLabel ?? first.label;
+      // Guide lines (porters carry no slots) are named after the assigned person; until that is loaded, as before.
+      const label = first.guideSlots && suppliersQ.data
+        ? guideLineTitle(g.items, suppliersQ.data, typedTourLeaders.assignments)
+        : first.sheetLabel ?? first.label;
       const suffix = count > 1 ? (first.sheetSection === 'guide' ? ` × ${count} (${count} Days)` : ` × ${count}`) : '';
       const rates = new Set(g.items.map((i) => i.rate));
       return {
@@ -572,7 +585,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         source: g.items.find((i) => i.baseSource === 'missing') ?? first,
       };
     });
-  }, [visibleSource]);
+  }, [visibleSource, suppliersQ.data, typedTourLeaders.assignments]);
 
   const presentCategories = useMemo(
     () => BUDGET_CATEGORIES.filter((c) => budgetItems.some((i) => i.category === c.key)),
