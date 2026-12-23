@@ -27,6 +27,19 @@ export class TransportPlanningController {
   @ApiOperation({ summary: 'Transport movement: every transport of every booking, one row per movement' })
   @RequirePermission('bookings.view')
   async movements(@CurrentUser() user: RequestUser | null) {
+    await this.assertTransport(user);
+    return this.service.movements();
+  }
+
+  @Get('movements/options')
+  @ApiOperation({ summary: 'Transport movement: filter lists (inventory vehicle numbers, transport vendors)' })
+  @RequirePermission('bookings.view')
+  async movementOptions(@CurrentUser() user: RequestUser | null) {
+    await this.assertTransport(user);
+    return this.service.movementOptions();
+  }
+
+  private async assertTransport(user: RequestUser | null) {
     // Transport department only (Super Admin / Admin keep access).
     if (!hasAdminTierRole(user?.roles)) {
       const row = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
@@ -34,7 +47,6 @@ export class TransportPlanningController {
         throw new ForbiddenException('Transport Movement is only available to the Transport department');
       }
     }
-    return this.service.movements();
   }
 
   @Get()
