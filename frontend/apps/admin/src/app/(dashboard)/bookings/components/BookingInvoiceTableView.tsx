@@ -39,7 +39,7 @@ export interface InvoiceBankInfo {
 // Static letterhead + banking details straight off the company's invoice
 // format. Pass `company` / `bank` props to override once these live in
 // brand/company settings instead.
-const DEFAULT_COMPANY: InvoiceCompanyInfo = {
+export const DEFAULT_COMPANY: InvoiceCompanyInfo = {
   name: 'ROYAL MOUNTAIN TRAVEL',
   poBox: 'P.O. Box: 2490',
   address: 'Lal Durbar Marg, Kathmandu, NEPAL',
@@ -48,7 +48,7 @@ const DEFAULT_COMPANY: InvoiceCompanyInfo = {
   emails: ['accounts@royalmt.com.np', 'info@royalmt.com.np'],
 };
 
-const DEFAULT_BANK: InvoiceBankInfo = {
+export const DEFAULT_BANK: InvoiceBankInfo = {
   accountName: 'Royal Mountain Travel Pvt. Ltd.',
   bankName: 'Nepal Investment Mega Bank Ltd',
   bankAddressLines: ['Durbar Marg, Kathmandu', 'Nepal.'],
@@ -98,7 +98,7 @@ export function numberToWords(amount: number): string {
   return words;
 }
 
-function money(amount: number | null | undefined) {
+export function money(amount: number | null | undefined) {
   const n = Number(amount ?? 0);
   if (!n) return '-';
   return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -162,7 +162,7 @@ const SECTIONS: { category: string; label: string }[] = [
  * One row per section instead of one per item. Per pax = the section's total shared across the group.
  * `accommodationExtra` (the single supplements) is added to the accommodation section.
  */
-function sectionRows(lines: InvoiceTableLine[], pax: number, accommodationExtra = 0) {
+export function sectionRows(lines: InvoiceTableLine[], pax: number, accommodationExtra = 0) {
   const known = new Set(SECTIONS.map((s) => s.category));
   return [...SECTIONS, { category: 'other', label: 'Other Charges' }].flatMap(({ category, label }) => {
     const own = lines.filter((l) => (l.category && known.has(l.category) ? l.category : 'other') === category);

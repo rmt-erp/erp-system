@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Receipt, CreditCard, Plus, CheckCircle2, Clock, Package, Table2, Users, Trash2 } from 'lucide-react';
+import { Receipt, CreditCard, Plus, CheckCircle2, Clock, Package, Table2, Users, Trash2, Download, Loader2 } from 'lucide-react';
 import { Booking, bookingApi } from '@/lib/api/bookingApi';
 import { paymentsApi, type BookingPayment } from '@/lib/api/paymentsApi';
 import { ConfirmDialog } from '@/components/confirm-model';
@@ -15,6 +15,10 @@ import { InvoiceMarginsCard, useInvoiceMargins } from './InvoiceMarginCard';
 import { BookingTotalInvoiceDocument, getSingleSupplementCharges } from './BookingTotalInvoiceDocument';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { useBookingLatestPricing } from './useBookingLatestPricing';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { INVOICE_LABEL, useInvoicePdf, type InvoiceKind } from './useInvoicePdf';
+import { pdfBytesToBlobUrl } from '@/lib/export/InvoicePdf';
 
 function money(amount: number, currency: string) {
   return `${currency} ${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -86,6 +90,30 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
       }).total
     : 0;
 
+  // Download as PDF — same data (and margins) as the invoices shown on this tab.
+  const invoicePdf = useInvoicePdf({ booking, readOnly, margins });
+  const [downloading, setDownloading] = useState(false);
+
+  async function downloadInvoice(kind: InvoiceKind) {
+    setDownloading(true);
+    try {
+      const { filename, bytes, logoError } = await invoicePdf.buildPdf(kind);
+      const url = pdfBytesToBlobUrl(bytes);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (logoError) toast({ title: 'Downloaded without the logo', description: logoError });
+    } catch (e: any) {
+      toast({ title: 'Could not create the invoice PDF', description: e?.message, variant: 'destructive' });
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   async function handleDeletePayment() {
     if (!toDelete) return;
     setDeleting(true);
@@ -109,7 +137,22 @@ export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Bo
   return (
     <div className="space-y-5">
       {/* Total Invoice / Product Wise Invoice toggle */}
-      <div className="flex items-center justify-end">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="gap-1.5 text-xs" disabled={invoicePdf.loading || downloading}>
+              {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              Download PDF
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {(['total', 'product'] as const).map((kind) => (
+              <DropdownMenuItem key={kind} onClick={() => downloadInvoice(kind)}>
+                {INVOICE_LABEL[kind]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium">
           <button
             onClick={() => setView('package')}

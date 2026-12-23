@@ -1013,7 +1013,8 @@ export class BookingVendorEmailService {
 
     // Final booking of a HOTEL: files built in the browser and sent along with this request — the Rooming List (Excel) that the
     // booking page's "Guest Lists" menu produces, and PDFs (the Service Order Voucher, invoices). Only a real .xlsx or .pdf is accepted.
-    if (dto.kind === VendorEmailKind.FINAL && (dto.section === 'stay' || dto.section === 'suppliers')) {
+    // Transport final emails send only the invoice PDFs this way.
+    if (dto.kind === VendorEmailKind.FINAL && (dto.section === 'stay' || dto.section === 'suppliers' || dto.section === 'transport')) {
       for (const f of dto.extraAttachments ?? []) {
         const filename = (f.filename ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 120);
         const content = Buffer.from(f.contentBase64 ?? '', 'base64');
