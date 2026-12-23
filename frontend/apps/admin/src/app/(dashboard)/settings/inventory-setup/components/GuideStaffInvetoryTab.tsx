@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Plus, X, Trash2, Upload, FileText, Loader2, Phone, Mail,
   Hash, Building2, ChevronRight, Check, User, Users, DollarSign,
@@ -92,6 +92,11 @@ function formatExpiryDate(dateStr: string | null | undefined): string | null {
     if (isNaN(d.getTime())) return dateStr;
     return d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
   } catch { return dateStr; }
+}
+
+// Used for name / email comparisons: ignores case and extra spaces.
+function normaliseText(value: string | null | undefined): string {
+  return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -538,10 +543,11 @@ function ServiceMultiSelect({
 // ── Guide Form Drawer ─────────────────────────────────────────────────────────
 
 function GuideFormDrawer({
-  open, onClose, initial, onSaved,
+  open, onClose, initial, onSaved, existingGuides,
 }: {
   open: boolean; onClose: () => void;
   initial: GuideStaffMember | null; onSaved: () => void;
+  existingGuides: GuideStaffMember[];
 }) {
   const canManageA = usePermission('inventory.lookups.guideStaff.manage');
   const canManageFromSettings = usePermission('settings.manage');
@@ -585,6 +591,16 @@ function GuideFormDrawer({
 
   if (!open) return null;
 
+  // Duplicate checks apply only while creating, not while editing.
+  const nameKey  = normaliseText(form.guideName);
+  const emailKey = normaliseText(form.email);
+  const emailMatch = !initial && emailKey
+    ? existingGuides.find(g => normaliseText(g.email) === emailKey)
+    : undefined;
+  const nameMatch = !initial && nameKey
+    ? existingGuides.find(g => normaliseText(g.guideName) === nameKey)
+    : undefined;
+
   const set = (key: keyof GuideStaffMember) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
       setForm(f => ({ ...f, [key]: e.target.value }));
@@ -627,7 +643,7 @@ function GuideFormDrawer({
     setForm(f => ({ ...f, resources: f.resources.filter((_, i) => i !== idx) }));
 
   const handleSubmit = async () => {
-    if (!canManage || !form.guideName.trim()) return;
+    if (!canManage || !form.guideName.trim() || emailMatch) return;
     setPending(true);
     try {
       const cleanedLicenses  = form.licenses.filter(l => (l.type ?? '').trim() !== '' || (l.number ?? '').trim() !== '');
@@ -635,7 +651,11 @@ function GuideFormDrawer({
       const { id: _formId, ...formWithoutId } = form as any;
       const payload: GuideStaffMember = { ...formWithoutId, licenses: cleanedLicenses as any, resources: cleanedResources };
       if (initial?.id) { await updateGuideStaffMember(initial.id, payload); toast.success('Guide updated'); }
-      else { await createGuideStaffMember(payload); toast.success('Guide created'); }
+      else {
+        await createGuideStaffMember(payload);
+        toast.success('Guide created');
+        setForm({ ...EMPTY_GUIDE }); // so the next "Add" starts with a blank form
+      }
       onSaved(); onClose();
     } catch (e: any) {
       toast.error(e instanceof Error ? e.message : 'Failed to save guide');
@@ -677,6 +697,15 @@ function GuideFormDrawer({
               <div>
                 <label className={labelCls}>Guide / Staff Name <span className="text-red-400">*</span></label>
                 <input value={form.guideName} onChange={set('guideName')} placeholder="Full name" className={fieldCls} disabled={!canManage} />
+                {nameMatch && (
+                  <p role="alert" className="flex items-start gap-1.5 mt-1.5 text-xs text-amber-700">
+                    <AlertCircle className="w-3.5 h-3.5 mt-px shrink-0" />
+                    <span>
+                      A guide / staff named &quot;{nameMatch.guideName}&quot; already exists
+                      {nameMatch.email ? ` (${nameMatch.email})` : ''}. Create only if this is a different person.
+                    </span>
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -688,6 +717,12 @@ function GuideFormDrawer({
                   <input type="email" value={form.email} onChange={set('email')} placeholder="guide@example.com" className={fieldCls} disabled={!canManage} />
                 </div>
               </div>
+              {emailMatch && (
+                <p role="alert" className="flex items-start gap-1.5 text-xs text-red-600">
+                  <AlertCircle className="w-3.5 h-3.5 mt-px shrink-0" />
+                  <span>This email is already used by &quot;{emailMatch.guideName}&quot;. Please use a different email.</span>
+                </p>
+              )}
               <div>
                 <label className={labelCls}>PAN Number</label>
                 <input value={form.panNo} onChange={set('panNo')} placeholder="e.g. 123456789" className={fieldCls} disabled={!canManage} />
@@ -802,10 +837,10 @@ function GuideFormDrawer({
             Cancel
           </button>
           <Can permissions={['inventory.lookups.guideStaff.manage', 'settings.manage']}>
-            <button type="button" onClick={handleSubmit} disabled={pending || !form.guideName.trim()}
+            <button type="button" onClick={handleSubmit} disabled={pending || !form.guideName.trim() || !!emailMatch}
               className="flex items-center gap-1.5 px-6 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium disabled:opacity-40 transition-colors">
               {pending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {initial ? 'Save Changes' : 'Create Guide'}
+              {initial ? 'Save Changes' : nameMatch ? 'Create Anyway' : 'Create Guide'}
             </button>
           </Can>
         </div>
@@ -1057,6 +1092,15 @@ export function GuideStaffInventoryTab() {
   const [loading,     setLoading]     = useState(true);
   const [drawerOpen,  setDrawerOpen]  = useState(false);
   const [editGuide,   setEditGuide]   = useState<GuideStaffMember | null>(null);
+  const [search,      setSearch]      = useState('');
+
+  // A→Z by name, then narrowed by the search box.
+  const visibleGuides = useMemo(() => {
+    const query = normaliseText(search);
+    return guides
+      .filter(g => normaliseText(g.guideName).includes(query))
+      .sort((a, b) => a.guideName.trim().localeCompare(b.guideName.trim(), undefined, { sensitivity: 'base' }));
+  }, [guides, search]);
 
   const loadGuides = useCallback(async () => {
     setLoading(true);
@@ -1122,14 +1166,39 @@ export function GuideStaffInventoryTab() {
           </button>
         </div>
       ) : (
-        <div className="space-y-2">
-          {guides.map(g => (
-            <GuideDetailCard key={g.id} guide={g} allServices={allServices} onEdit={openEdit} onDelete={handleDelete} />
-          ))}
+        <div className="flex flex-col gap-3">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search guide / staff by name…"
+              aria-label="Search guide / staff by name"
+              className={cn(fieldCls, 'pl-9 pr-9')}
+            />
+            {search && (
+              <button type="button" onClick={() => setSearch('')} aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {visibleGuides.length === 0 ? (
+            <div className="text-center text-sm text-slate-400 py-10 border border-dashed border-slate-200 rounded-xl bg-slate-50/60">
+              No guide / staff found for &quot;{search.trim()}&quot;
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {visibleGuides.map(g => (
+                <GuideDetailCard key={g.id} guide={g} allServices={allServices} onEdit={openEdit} onDelete={handleDelete} />
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      <GuideFormDrawer open={drawerOpen} onClose={closeDrawer} initial={editGuide} onSaved={loadGuides} />
+      <GuideFormDrawer open={drawerOpen} onClose={closeDrawer} initial={editGuide} onSaved={loadGuides} existingGuides={guides} />
     </div>
   );
 }

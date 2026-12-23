@@ -2,7 +2,6 @@
 
 import { useMemo } from 'react';
 import { ArrowLeft, Download } from 'lucide-react';
-import { formatDateForDisplay } from '@/lib/date-format';
 import {
   computeSheet, budgetHeaderLayout, dayItineraryText, dayMarkCell, itineraryLastCol, GRID_PX, HEADER_FILL, type BudgetExcelModel, type HeaderCell,
 } from '@/lib/export/BookingBudgetExcel';
@@ -118,8 +117,8 @@ export function BudgetPreview({
                       {c.text === '' ? '\u00A0' : c.text}
                     </td>
                   ))}
-                  {/* The last layout row is the column titles: nothing to comment on. */}
-                  <td className={gutter}>{ri < layout.rows.length - 1 && note(`head:${ri}`, `Header row ${ri + 1}`)}</td>
+                  {/* No comments on the header block; the empty cell keeps the columns lined up with the day rows. */}
+                  <td className={gutter} />
                 </tr>
               ))}
               {model.days.map((d) => (
@@ -139,10 +138,7 @@ export function BudgetPreview({
           {/* Sections A to H — only those with at least one row */}
           {sheet.sections.filter((sec) => sec.rows.length > 0).map((sec) => (
             <div key={sec.key} className="mb-5">
-              <div className="mb-1 flex items-center gap-1">
-                <h3 className="text-sm font-bold text-slate-900">{sec.heading}</h3>
-                {note(`section:${sec.key}`, sec.heading.replace(/^[A-H]\. /, ''))}
-              </div>
+              <h3 className="mb-1 text-sm font-bold text-slate-900">{sec.heading}</h3>
               <table className="w-full border-collapse">
                 <thead>
                   <tr>
@@ -206,8 +202,7 @@ export function BudgetPreview({
           <table className="border-collapse">
             <tbody>
               <tr><td className={`${cell} font-semibold`}>Prepared on</td><td className={`${cell} w-40`}>{model.preparedOn}</td><td className={gutter}>{note('date:prepared', 'Prepared on')}</td></tr>
-              <tr><td className={`${cell} font-semibold`}>Payable on</td><td className={cell}>{'\u00A0'}</td><td className={gutter}>{note('date:payable', 'Payable on')}</td></tr>
-              <tr><td className={`${cell} font-semibold`}>Printed on</td><td className={cell}>{formatDateForDisplay(new Date())}</td><td className={gutter}>{note('date:printed', 'Printed on')}</td></tr>
+              <tr><td className={`${cell} font-semibold`}>Payable on</td><td className={cell}>{model.payableOn || '\u00A0'}</td><td className={gutter}>{note('date:payable', 'Payable on')}</td></tr>
             </tbody>
           </table>
         </div>

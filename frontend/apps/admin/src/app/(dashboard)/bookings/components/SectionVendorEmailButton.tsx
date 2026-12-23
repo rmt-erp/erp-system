@@ -486,7 +486,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const bookingQuery = useQuery({
     queryKey: ["booking-rooming-list", bookingId, nonce],
     queryFn: () => bookingApi.getOne(bookingId),
-    enabled: open && (section === "stay" || section === "suppliers") && kind === "final",
+    enabled: open && kind === "final",
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -496,13 +496,11 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const guestListName = section === "suppliers" ? "Guest Activity List" : "Rooming List";
   const buildGuestListAttachment = section === "suppliers" ? buildActivityListPdfForBooking : buildRoomingListPdfForBooking;
 
-  // Final hotel email: the invoice PDF(s) that can go along — the Product Wise Invoice of THIS hotel (default off) and/or
-  // the booking's Total Invoice (default off). Built from the booking's latest pricing sheet, previewable before sending.
+  // Final booking email: the booking's invoice(s) as PDF — Total Invoice and/or Product Wise Invoice. Off by default.
   const invoice = useVendorInvoiceAttachments({
     bookingId,
     booking: bookingQuery.data,
-    vendorName: compose?.vendor.name ?? vendors.find((v) => v.vendorId === vendorId)?.vendorName ?? "",
-    enabled: open && section === "stay" && kind === "final" && !!vendorId,
+    enabled: open && kind === "final" && !!vendorId,
     bookingFailed: bookingQuery.isError,
   });
 
@@ -522,8 +520,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     setNightOff({});
     setNightOpen(null);
     setAttachedFiles([]);
-    invoice.setAttachHotel(false);
-    invoice.setAttachTotal(false);
+    invoice.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compose]);
 
@@ -600,8 +597,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
           extraAttachments = [{ filename: voucherFileName(voucher), contentBase64: bytesToBase64(bytes) }, ...(extraAttachments ?? [])];
         }
       }
-      // Final hotel email: the ticked invoice PDF(s) — this hotel's Product Wise Invoice and/or the Total Invoice.
-      if (kind === "final" && section === "stay") {
+      // Final booking email: the invoice PDF(s) the sender switched on.
+      if (kind === "final") {
         const invoiceFiles = await invoice.buildAttachments();
         if (invoiceFiles.length) extraAttachments = [...(extraAttachments ?? []), ...invoiceFiles];
       }
@@ -696,7 +693,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     stripHtml(bodyHtml).length > 0 &&
     !stillAmendmentPlaceholder &&
     !amendmentLocked &&
-    !(kind === "final" && section === "stay" && invoice.blocking);
+    !(kind === "final" && invoice.blocking);
 
   /** Final-booking-due, invoice-approved and already-sent chips of one vendor. */
   const renderVendorBadges = (v: VendorEmailVendorRow) => (
@@ -1219,11 +1216,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                     );
                   })}
 
-                  {/* Invoice (PDF) section hidden for now — uncomment to bring it back.
-                  {kind === "final" && section === "stay" && (
-                    <VendorInvoiceAttachmentsCard invoice={invoice} vendorName={compose.vendor.name} disabled={sendMutation.isPending} />
+                  {kind === "final" && (
+                    <VendorInvoiceAttachmentsCard invoice={invoice} disabled={sendMutation.isPending} />
                   )}
-                  */}
 
                   {flightFinal && (
                     <AttachFilesCard
@@ -1264,7 +1259,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                               </p>
                             ) : (
                               <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
-                                {sectionLabel} bookings don&apos;t have a service voucher — this email goes out without an attachment.
+                                {sectionLabel} bookings don&apos;t have a service voucher — this email goes out without a voucher.
                               </p>
                             )}
                           </div>
