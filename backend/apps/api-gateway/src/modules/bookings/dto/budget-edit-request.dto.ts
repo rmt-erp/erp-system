@@ -2,7 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDefined, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength,
 } from 'class-validator';
-import { LOCKED_BUDGET_FIELDS, LockedBudgetField } from '../utils/budget-edit-lock.util';
+import { LOCKED_BUDGET_FIELDS, LOCKED_HEADER_FIELDS, LockedBudgetField, LockedHeaderField } from '../utils/budget-edit-lock.util';
 import { BUDGET_KINDS, BudgetKindValue } from './update-booking-budget.dto';
 
 export class CreateBudgetEditRequestDto {
@@ -22,12 +22,12 @@ export class CreateBudgetEditRequestDto {
   @MaxLength(300)
   rowLabel!: string;
 
-  @ApiProperty({ enum: LOCKED_BUDGET_FIELDS, isArray: true })
+  @ApiProperty({ enum: [...LOCKED_BUDGET_FIELDS, ...LOCKED_HEADER_FIELDS], isArray: true })
   @IsArray()
   @ArrayNotEmpty()
   @ArrayUnique()
-  @IsIn([...LOCKED_BUDGET_FIELDS], { each: true })
-  fields!: LockedBudgetField[];
+  @IsIn([...LOCKED_BUDGET_FIELDS, ...LOCKED_HEADER_FIELDS], { each: true })
+  fields!: (LockedBudgetField | LockedHeaderField)[];
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -43,11 +43,11 @@ export class DecideBudgetEditRequestDto {
 }
 
 export class ApplyBudgetEditDto {
-  @ApiProperty({ enum: LOCKED_BUDGET_FIELDS })
-  @IsIn([...LOCKED_BUDGET_FIELDS])
-  field!: LockedBudgetField;
+  @ApiProperty({ enum: [...LOCKED_BUDGET_FIELDS, ...LOCKED_HEADER_FIELDS] })
+  @IsIn([...LOCKED_BUDGET_FIELDS, ...LOCKED_HEADER_FIELDS])
+  field!: LockedBudgetField | LockedHeaderField;
 
-  @ApiProperty({ description: 'The new value (number, or the TDS mode)' })
+  @ApiProperty({ description: 'The new value (number for a row column, text for a top section box)' })
   @IsDefined()
   value!: number | string;
 }

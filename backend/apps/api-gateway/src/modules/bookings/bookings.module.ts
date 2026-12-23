@@ -45,6 +45,7 @@ import { BookingTicketingReminderService } from './services/booking-ticketing-re
 import { BookingInvoiceTrackingService } from './services/booking-invoice-tracking.service';
 import { BookingBudgetService } from './services/booking-budget.service';
 import { BookingBudgetEditRequestService } from './services/booking-budget-edit-request.service';
+import { BookingBudgetCommentService } from './services/booking-budget-comment.service';
 import { BookingAgentEmailService } from './services/booking-agent-email.service';
 import { BookingBlockWorkflowService } from './services/booking-block-workflow.service';
 import { BookingOperationAccessService } from './services/booking-operation-access.service';
@@ -187,7 +188,7 @@ import { NotificationsModule } from '@app/notification';
         BookingTicketingReminderService,
         BookingInvoiceTrackingService,
         BookingBudgetService,
-        BookingBudgetEditRequestService,
+        BookingBudgetEditRequestService, BookingBudgetCommentService,
         BookingAgentEmailService,
         BookingBlockWorkflowService,
         // Operation Team: who may do the booking work on a booking they were handed (see the service's header).

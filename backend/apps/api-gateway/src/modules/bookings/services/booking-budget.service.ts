@@ -6,7 +6,7 @@ import { NotificationService } from '@app/notification';
 import { Agent } from '../../inventory/entities/inventory.entity';
 import { isUsableReceiptNo, receiptNoOf, requiresReceiptNumber } from '../utils/budget-receipt-lock.util';
 import { Booking } from '../entities/booking.entity';
-import { keepLockedValues } from '../utils/budget-edit-lock.util';
+import { keepLockedHeader, keepLockedValues } from '../utils/budget-edit-lock.util';
 import { updateBudgetData } from '../utils/budget-data.util';
 import { BookingsService } from './bookings.service';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
@@ -118,6 +118,7 @@ export class BookingBudgetService {
     }
     const isAdmin = hasAdminTierRole((currentUser as any)?.roles);
     if (!budget && !isAdmin) throw new ForbiddenException('Only Super Admin / Admin can clear a budget');
+    const userName = budget ? await this.userName(currentUser) : '';
     return updateBudgetData(this.bookingRepository, id, (next) => {
       if (lock.applies) {
         // Kept apart from the two budgets, so clearing or re-saving a budget cannot lose or change it.
@@ -127,8 +128,14 @@ export class BookingBudgetService {
       if (budget) {
         // Locked columns (Qty, Days, Base rate) change only for admins or through an approved request.
         if (!isAdmin) budget = keepLockedValues(budget, next[kind] ?? null, kind === 'final' ? next.preliminary ?? null : null);
+        // Top section: locked for non-admins. "Budget prepared by" is whoever first saved this budget.
+        const was = next[kind]?.header;
+        const header = isAdmin
+          ? { ...budget.header, preparedBy: String(budget.header?.preparedBy ?? '').trim() || was?.preparedBy || userName }
+          : keepLockedHeader(budget.header, was, userName);
         next[kind] = {
           ...budget,
+          header,
           savedAt: new Date().toISOString(),
           savedBy: currentUser ? ((currentUser as any).name ?? (currentUser as any).email ?? (currentUser as any).id ?? null) : null,
         };
