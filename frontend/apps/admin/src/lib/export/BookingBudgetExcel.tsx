@@ -194,6 +194,8 @@ export const itemDescription = (it: BudgetItem) =>
 
 export interface SheetRow {
   sn: number;
+  /** The budget lines this row stands for (used by the on-page preview for comments; not written to the file). */
+  keys: string[];
   description: string;
   quantity: number;
   days: number;
@@ -235,7 +237,7 @@ export function computeSheet(model: BudgetExcelModel): BudgetSheet {
       const amount = r2(effectiveQty(it) * it.days * it.rate);
       const prelim = isFinal ? model.prelim[it.key] ?? 0 : 0;
       const row: SheetRow = {
-        sn: idx + 1, description: itemDescription(it), quantity: effectiveQty(it), days: it.days, rate: it.rate,
+        sn: idx + 1, keys: (it as { mergedKeys?: string[] }).mergedKeys ?? [it.key], description: itemDescription(it), quantity: effectiveQty(it), days: it.days, rate: it.rate,
         amount, tdsMode: TDS_MODES.find((m) => m.mode === it.tdsMode)?.label ?? '',
         tdsPct: it.tdsMode === 'none' ? 0 : it.tdsRate, tds: it.tdsMode === 'none' ? 0 : amt.tds, payable: amt.payable,
         prelim, diff: isFinal ? r2(amt.payable - prelim) : 0, removed: / \(removed\)$/.test(it.label),

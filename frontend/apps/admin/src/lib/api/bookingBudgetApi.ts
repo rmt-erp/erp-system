@@ -12,15 +12,22 @@ export interface BookingBudgets {
 /** The budget columns that are locked for everyone but Super Admin / Admin. */
 export type LockedBudgetField = 'quantity' | 'days' | 'rate';
 
+/** The top section boxes, locked the same way (requested under the row key `header`). */
+export type LockedHeaderField =
+  | 'company' | 'supplierAgency' | 'qtNumber' | 'paymentTerms' | 'roomRequired' | 'porterRequired' | 'preparedBy'
+  | 'tourLeader' | 'ceoLeader' | 'ceoPhone' | 'ceoPan' | 'bankDetails' | 'assistantGuide' | 'assistantPhone' | 'assistantPan';
+export type BudgetEditField = LockedBudgetField | LockedHeaderField;
+export const HEADER_ROW_KEY = 'header';
+
 /** A request to update locked columns of one budget row. Approved columns can each be saved once. */
 export interface BudgetEditRequest {
   id: string;
   kind: BudgetKind;
   rowKey: string;
   rowLabel: string;
-  fields: LockedBudgetField[];
-  remaining: LockedBudgetField[];
-  applied: Partial<Record<LockedBudgetField, number | string>>;
+  fields: BudgetEditField[];
+  remaining: BudgetEditField[];
+  applied: Partial<Record<BudgetEditField, number | string>>;
   note: string;
   status: 'pending' | 'approved' | 'rejected' | 'used';
   requestedById: string;
@@ -40,7 +47,35 @@ export interface BudgetReceiptLock {
   request: { at: string; by: string } | null;
 }
 
+/** One comment thread on a row or section of a budget. */
+export interface BudgetCommentThread {
+  id: string;
+  rowKey: string;
+  label: string;
+  status: 'open' | 'resolved';
+  messages: {
+    id: string;
+    authorId: string;
+    authorName: string;
+    text: string;
+    type: 'comment' | 'resolved' | 'reopened';
+    createdAt: string;
+  }[];
+}
+
 export const bookingBudgetApi = {
+  listComments: (bookingId: string, kind: BudgetKind) =>
+    apiClient.get<BudgetCommentThread[]>(`/bookings/${bookingId}/budget-comments/${kind}`).then((r) => r.data),
+
+  addComment: (bookingId: string, kind: BudgetKind, body: { rowKey: string; label: string; text: string }) =>
+    apiClient.post<BudgetCommentThread>(`/bookings/${bookingId}/budget-comments/${kind}`, body).then((r) => r.data),
+
+  resolveComment: (bookingId: string, kind: BudgetKind, threadId: string, resolved: boolean) =>
+    apiClient.patch<BudgetCommentThread>(`/bookings/${bookingId}/budget-comments/${kind}/${threadId}`, { resolved }).then((r) => r.data),
+
+  deleteComment: (bookingId: string, kind: BudgetKind, threadId: string, messageId: string) =>
+    apiClient.delete(`/bookings/${bookingId}/budget-comments/${kind}/${threadId}/${messageId}`).then((r) => r.data),
+
   /** Both saved budgets of the booking (each is null until first saved). */
   get: (bookingId: string) =>
     apiClient.get<BookingBudgets>(`/bookings/${bookingId}/budget`).then((r) => r.data),
@@ -53,7 +88,7 @@ export const bookingBudgetApi = {
 
   requestEdit: (
     bookingId: string,
-    body: { kind: BudgetKind; rowKey: string; rowLabel: string; fields: LockedBudgetField[]; note?: string },
+    body: { kind: BudgetKind; rowKey: string; rowLabel: string; fields: BudgetEditField[]; note?: string },
   ) => apiClient.post<BudgetEditRequest>(`/bookings/${bookingId}/budget-edit-requests`, body).then((r) => r.data),
 
   /** Super Admin / Admin only. */
@@ -62,7 +97,7 @@ export const bookingBudgetApi = {
       .put<BudgetEditRequest>(`/bookings/${bookingId}/budget-edit-requests/${requestId}/decision`, { approve })
       .then((r) => r.data),
 
-  applyEdit: (bookingId: string, requestId: string, field: LockedBudgetField, value: number | string) =>
+  applyEdit: (bookingId: string, requestId: string, field: BudgetEditField, value: number | string) =>
     apiClient
       .put<BudgetEditRequest>(`/bookings/${bookingId}/budget-edit-requests/${requestId}/apply`, { field, value })
       .then((r) => r.data),

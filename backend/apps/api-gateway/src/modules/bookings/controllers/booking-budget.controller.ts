@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermission, CurrentUser } from '@app/auth';
 import { BookingBudgetService } from '../services/booking-budget.service';
 import { SetReceiptNumberDto, UpdateBookingBudgetDto } from '../dto/update-booking-budget.dto';
 import { BookingBudgetEditRequestService } from '../services/booking-budget-edit-request.service';
 import { ApplyBudgetEditDto, CreateBudgetEditRequestDto, DecideBudgetEditRequestDto } from '../dto/budget-edit-request.dto';
+import { BookingBudgetCommentService } from '../services/booking-budget-comment.service';
+import { AddBudgetCommentDto, SetBudgetCommentResolvedDto } from '../dto/budget-comment.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 @ApiTags('Bookings')
@@ -14,7 +16,53 @@ export class BookingBudgetController {
   constructor(
     private readonly service: BookingBudgetService,
     private readonly editRequests: BookingBudgetEditRequestService,
+    private readonly comments: BookingBudgetCommentService,
   ) {}
+
+  @Get(':id/budget-comments/:kind')
+  @ApiOperation({ summary: 'Comment threads of the Preliminary or Final budget' })
+  @RequirePermission('bookings.view')
+  listComments(@Param('id', ParseUUIDPipe) id: string, @Param('kind') kind: string, @CurrentUser() user: RequestUser | null) {
+    return this.comments.list(id, kind, user ?? undefined);
+  }
+
+  @Post(':id/budget-comments/:kind')
+  @ApiOperation({ summary: 'Comment on a row or section of a budget' })
+  @RequirePermission('bookings.view')
+  addComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Body() dto: AddBudgetCommentDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.comments.add(id, kind, dto, user ?? undefined);
+  }
+
+  @Patch(':id/budget-comments/:kind/:threadId')
+  @ApiOperation({ summary: 'Resolve or reopen a budget comment thread' })
+  @RequirePermission('bookings.view')
+  resolveComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Param('threadId', ParseUUIDPipe) threadId: string,
+    @Body() dto: SetBudgetCommentResolvedDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.comments.setResolved(id, kind, threadId, dto.resolved, user ?? undefined);
+  }
+
+  @Delete(':id/budget-comments/:kind/:threadId/:messageId')
+  @ApiOperation({ summary: 'Delete a budget comment (its author or Super Admin / Admin)' })
+  @RequirePermission('bookings.view')
+  deleteComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Param('threadId', ParseUUIDPipe) threadId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.comments.remove(id, kind, threadId, messageId, user ?? undefined);
+  }
 
   @Post(':id/budget-edit-requests')
   @ApiOperation({ summary: 'Ask Super Admin / Admin to unlock columns of a budget row' })

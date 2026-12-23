@@ -1,13 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Check, Loader2 } from 'lucide-react';
-import { bookingBudgetApi, type BudgetEditRequest, type LockedBudgetField } from '@/lib/api/bookingBudgetApi';
+import { bookingBudgetApi, type BudgetEditRequest, type LockedBudgetField, type LockedHeaderField } from '@/lib/api/bookingBudgetApi';
 import { useToast } from '@/hooks/use-toast';
 
 // TDS / TDS % are no longer locked; their names stay for requests made before that.
 export const FIELD_LABEL: Record<string, string> = {
   quantity: 'Qty', days: 'Days', rate: 'Base rate', tdsMode: 'TDS', tdsRate: 'TDS %',
+  company: 'Company', supplierAgency: 'Supplier agency', qtNumber: 'QT reference number', paymentTerms: 'Payment terms',
+  roomRequired: 'Room required', porterRequired: 'Porter required', preparedBy: 'Budget prepared by',
+  tourLeader: 'Name of the tour leader', ceoLeader: 'CEO / leader / guide', ceoPhone: 'Phone no (CEO / leader / guide)',
+  ceoPan: 'PAN no (CEO / leader / guide)', bankDetails: 'Bank details', assistantGuide: 'Assistant guide',
+  assistantPhone: 'Phone no (assistant guide)', assistantPan: 'PAN no (assistant guide)',
 };
 
 const errorText = (e: any) => {
@@ -62,6 +67,37 @@ export function ApprovedInput({
       <button
         type="button" onClick={save} disabled={!changed || busy}
         className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+      >
+        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Save
+      </button>
+    </div>
+  );
+}
+
+/** An unlocked top section box: change it, then save it. Saving locks the box again. */
+export function ApprovedHeaderField({
+  bookingId, requestId, field, value, onSaved, children,
+}: {
+  bookingId: string;
+  requestId: string;
+  field: LockedHeaderField;
+  value: string;
+  onSaved: () => void;
+  /** Draws the box (drop-down or text) for the draft value. */
+  children: (draft: string, setDraft: (v: string) => void) => ReactNode;
+}) {
+  const [draft, setDraft] = useState(value);
+  const { busy, run } = useAction();
+  const save = async () => {
+    if (busy) return;
+    if (await run(() => bookingBudgetApi.applyEdit(bookingId, requestId, field, draft))) onSaved();
+  };
+  return (
+    <div className="flex items-center gap-1">
+      <div className="min-w-0 flex-1">{children(draft, setDraft)}</div>
+      <button
+        type="button" onClick={save} disabled={busy || draft === value}
+        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
       >
         {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Save
       </button>
