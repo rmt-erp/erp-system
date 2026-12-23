@@ -161,6 +161,16 @@ function groupTasks(tasks: MyTask[]): Entry[] {
   return entries;
 }
 
+/**
+ * A "request to edit" from the budget page arrives as a task. Returns the budget it is about (null for other tasks).
+ * Title and wording come from BookingBudgetEditRequestService#create on the server — keep the two in step.
+ */
+function budgetRequestHref(t: MyTask): string | null {
+  if (!t.title?.startsWith("Budget edit request")) return null;
+  const kind = /\((preliminary|final) budget of /.exec(t.description ?? "")?.[1] ?? "preliminary";
+  return `/bookings/${t.bookingId}/budget?kind=${kind}`;
+}
+
 /** Clicking a task counts as having looked at it — clears the "New" mark and the navbar blink. */
 function useMarkSeen() {
   const qc = useQueryClient();
@@ -185,6 +195,7 @@ function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: bo
   // "Assign Task" from the booking's Itinerary table: the department's headline, with the band it came from.
   const section = isTaskSection(task.section) ? task.section : null;
   const sentByMe = task.relation === "assigned_by_me";
+  const budgetHref = budgetRequestHref(task);
   const headline = isFinalBookingTask(task)
     ? task.title
     : section
@@ -293,6 +304,18 @@ function TaskRow({ task, showArrival = false }: { task: MyTask; showArrival?: bo
       >
         Open task &rsaquo;
       </Link>
+      {/* Budget "request to edit": Admins approve or reject it on the budget page; the sender edits it there. */}
+      {budgetHref && (
+        <Link
+          href={budgetHref}
+          prefetch={false}
+          onClick={() => markSeen([task])}
+          className="inline-flex items-center gap-1.5 rounded-md bg-orange-500 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-orange-600"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {!sentByMe && isOpen(task) ? "Review request" : "Open budget"}
+        </Link>
+      )}
       {/* "Verification approval required" task of an extra sale (Super Admin): opens the extra sale to verify it. */}
       {isExtraSaleVerifyTask(task) && isSuperAdmin && isOpen(task) && (
         <Link

@@ -10,19 +10,21 @@ import { BookingsService } from './bookings.service';
 import { BookingBudgetService } from './booking-budget.service';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { ApplyBudgetEditDto, CreateBudgetEditRequestDto } from '../dto/budget-edit-request.dto';
-import { LockedBudgetField } from '../utils/budget-edit-lock.util';
+import { HEADER_ROW_KEY, LOCKED_HEADER_FIELDS, LockedBudgetField, LockedHeaderField, PERSON_DETAILS } from '../utils/budget-edit-lock.util';
 import { updateBudgetData } from '../utils/budget-data.util';
+
+type EditField = LockedBudgetField | LockedHeaderField;
 
 export interface BudgetEditRequest {
   id: string;
   kind: 'preliminary' | 'final';
   rowKey: string;
   rowLabel: string;
-  fields: LockedBudgetField[];
+  fields: EditField[];
   /** Approved columns not yet updated — the only ones still unlocked. */
-  remaining: LockedBudgetField[];
+  remaining: EditField[];
   /** What was saved through this approval. */
-  applied: Partial<Record<LockedBudgetField, number | string>>;
+  applied: Partial<Record<EditField, number | string>>;
   note: string;
   status: 'pending' | 'approved' | 'rejected' | 'used';
   requestedById: string;
@@ -33,22 +35,29 @@ export interface BudgetEditRequest {
   taskId?: string;
 }
 
-const FIELD_LABEL: Record<LockedBudgetField, string> = {
+// TDS / TDS % are no longer locked; their names stay for requests made before that.
+const FIELD_LABEL: Record<string, string> = {
   quantity: 'Qty', days: 'Days', rate: 'Base rate', tdsMode: 'TDS', tdsRate: 'TDS %',
+  company: 'Company', supplierAgency: 'Supplier agency', qtNumber: 'QT reference number', paymentTerms: 'Payment terms',
+  roomRequired: 'Room required', porterRequired: 'Porter required', preparedBy: 'Budget prepared by',
+  tourLeader: 'Name of the tour leader', ceoLeader: 'CEO / leader / guide', ceoPhone: 'Phone no (CEO / leader / guide)',
+  ceoPan: 'PAN no (CEO / leader / guide)', bankDetails: 'Bank details', assistantGuide: 'Assistant guide',
+  assistantPhone: 'Phone no (assistant guide)', assistantPan: 'PAN no (assistant guide)',
 };
-const labels = (fields: LockedBudgetField[]) => fields.map((f) => FIELD_LABEL[f]).join(', ');
+const isHeaderField = (f: string): f is LockedHeaderField => (LOCKED_HEADER_FIELDS as readonly string[]).includes(f);
+const labels = (fields: EditField[]) => fields.map((f) => FIELD_LABEL[f]).join(', ');
 
 /** Closed requests kept on a booking. */
 const MAX_CLOSED = 100;
 
 const userIdOf = (user?: RequestUser) => String((user as any)?.id ?? '');
 
-function checkValue(field: LockedBudgetField, value: unknown): number | string {
-  if (field === 'tdsMode') {
-    if (value === 'none' || value === 'deduct' || value === 'add_on') return value;
-    throw new BadRequestException('Unknown TDS option');
+function checkValue(field: EditField, value: unknown): number | string {
+  if (isHeaderField(field)) {
+    if (typeof value !== 'string' || value.length > 500) throw new BadRequestException(`Enter a valid value for ${FIELD_LABEL[field]}`);
+    return value.trim();
   }
-  const max = field === 'tdsRate' ? 99.99 : 1_000_000_000;
+  const max = 1_000_000_000;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
     throw new BadRequestException(`Enter a valid value for ${FIELD_LABEL[field]}`);
   }
@@ -97,6 +106,10 @@ export class BookingBudgetEditRequestService {
 
   async create(bookingId: string, dto: CreateBudgetEditRequestDto, user?: RequestUser) {
     await this.budgetService.assertMayEdit(user as any);
+    // Top section boxes are asked for under the "header" key, row columns under their row's key — never mixed.
+    if (dto.fields.some((f) => isHeaderField(f) !== (dto.rowKey === HEADER_ROW_KEY))) {
+      throw new BadRequestException('This field cannot be requested for this row');
+    }
     const booking = await this.bookingsService.findOne(bookingId, user);
     const admins = await this.admins();
     if (!admins.length) throw new BadRequestException('No active Super Admin / Admin user was found');
@@ -110,8 +123,9 @@ export class BookingBudgetEditRequestService {
     };
     await updateBudgetData(this.bookingRepo, bookingId, (data) => {
       const all = this.requestsOf(data);
-      if (all.some((r) => r.status === 'pending' && r.kind === dto.kind && r.rowKey === dto.rowKey && r.requestedById === request.requestedById)) {
-        throw new BadRequestException('A request for this row is already waiting for approval');
+      // Each column is requested on its own: only the same column of the same row cannot be asked for twice.
+      if (all.some((r) => r.status === 'pending' && r.kind === dto.kind && r.rowKey === dto.rowKey && r.requestedById === request.requestedById && r.fields.some((f) => dto.fields.includes(f)))) {
+        throw new BadRequestException('A request for this column is already waiting for approval');
       }
       const open = all.filter((r) => r.status === 'pending' || r.status === 'approved');
       const closed = all.filter((r) => r.status === 'rejected' || r.status === 'used').slice(-MAX_CLOSED);
@@ -119,7 +133,7 @@ export class BookingBudgetEditRequestService {
     });
 
     const ref = booking.bookingNumber || 'a booking';
-    const message = `${by} asks to update ${labels(dto.fields)} on “${dto.rowLabel}” (${dto.kind} budget).${request.note ? ` Reason: ${request.note}` : ''}`;
+    const message = `${by} asks to update ${labels(dto.fields)} on “${dto.rowLabel}” (${dto.kind} budget of ${ref}).${request.note ? ` Reason: ${request.note}` : ''}`;
     const task = await this.taskRepo.save(
       this.taskRepo.create({
         bookingId,
@@ -199,7 +213,14 @@ export class BookingBudgetEditRequestService {
         throw new ForbiddenException('This column is locked. Send a new request to update it.');
       }
       const budget = { ...(data[found.kind] ?? {}) };
-      if (found.rowKey.startsWith('custom:')) {
+      const dependants = isHeaderField(dto.field) ? PERSON_DETAILS[dto.field] ?? [] : [];
+      if (isHeaderField(dto.field)) {
+        const header: Record<string, any> = { ...budget.header };
+        // Another person: the previous one's phone / PAN / bank details must not stay.
+        if (header[dto.field] !== value) for (const d of dependants) header[d] = '';
+        header[dto.field] = value;
+        budget.header = header;
+      } else if (found.rowKey.startsWith('custom:')) {
         const custom: any[] = Array.isArray(budget.custom) ? budget.custom : [];
         if (!custom.some((c) => c?.key === found.rowKey)) throw new BadRequestException('This row is no longer in the budget');
         budget.custom = custom.map((c) => (c?.key === found.rowKey ? { ...c, [dto.field]: value } : c));
@@ -211,7 +232,13 @@ export class BookingBudgetEditRequestService {
       const next: BudgetEditRequest = {
         ...found, remaining, applied: { ...found.applied, [dto.field]: value }, status: remaining.length ? 'approved' : 'used',
       };
-      data.editRequests = this.requestsOf(data).map((r) => (r.id === requestId ? next : r));
+      data.editRequests = this.requestsOf(data).map((r) => {
+        if (r.id === requestId) return next;
+        if (r.kind !== found.kind || !dependants.length) return r;
+        const applied = { ...r.applied };
+        for (const d of dependants) delete applied[d];
+        return { ...r, applied };
+      });
       return next;
     });
   }

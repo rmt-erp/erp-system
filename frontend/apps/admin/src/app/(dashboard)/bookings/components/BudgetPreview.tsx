@@ -6,6 +6,7 @@ import { formatDateForDisplay } from '@/lib/date-format';
 import {
   computeSheet, budgetHeaderLayout, dayItineraryText, dayMarkCell, itineraryLastCol, GRID_PX, HEADER_FILL, type BudgetExcelModel, type HeaderCell,
 } from '@/lib/export/BookingBudgetExcel';
+import { BudgetCommentButton } from './BudgetComments';
 
 const money = (n: number) =>
   new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Math.round(n || 0));
@@ -13,14 +14,17 @@ const money = (n: number) =>
 const cell = 'border border-black px-2 py-1 text-xs text-slate-900 align-top break-words';
 const headCell = `${cell} text-center font-bold`;
 const num = `${cell} text-right tabular-nums`;
+/** Screen-only column beside each table that holds the comment bubble. */
+const gutter = 'w-9 px-1 text-center align-middle';
 
 /**
  * On-page preview of the Excel file: the same header block, day-by-day table, sections A to H, totals and (final
  * budget) reconciliation that "Generate Excel" writes — read from the same model, so nothing differs from the file.
  */
 export function BudgetPreview({
-  model, onBack, onDownload, downloading,
+  bookingId, model, onBack, onDownload, downloading,
 }: {
+  bookingId: string;
   model: BudgetExcelModel;
   /** Omitted for a view-only user: there is no editor to go back to. */
   onBack?: () => void;
@@ -30,7 +34,6 @@ export function BudgetPreview({
 }) {
   const sheet = useMemo(() => computeSheet(model), [model]);
   const isFinal = model.kind === 'final';
-  const cols = isFinal ? 12 : 10;
 
   const layout = useMemo(() => budgetHeaderLayout(model), [model]);
   const toneBg = (tone: HeaderCell['tone']) =>
@@ -38,6 +41,10 @@ export function BudgetPreview({
   // Same sizes as the file: points → CSS pixels.
   const px = (pt: number) => Math.round(pt * 1.33);
   const gridCell = 'border border-black px-1.5 font-bold leading-tight text-black break-words';
+
+  const note = (key: string, label: string) => (
+    <BudgetCommentButton bookingId={bookingId} kind={model.kind} rowKeys={[key]} label={label} />
+  );
 
   const totalLine = (label: string, t: { amount: number; tds: number; payable: number; prelim: number; diff: number }, strong = false) => (
     <tr className={strong ? 'font-bold' : 'font-semibold'} style={{ backgroundColor: strong ? toneBg('label') : toneBg('gray') }}>
@@ -49,6 +56,7 @@ export function BudgetPreview({
       <td className={num}>{money(t.tds)}</td>
       <td className={num}>{money(t.payable)}</td>
       {isFinal && <><td className={num}>{money(t.prelim)}</td><td className={num}>{money(t.diff)}</td></>}
+      <td className={`${gutter} bg-white`}>{note(`total:${label}`, label)}</td>
     </tr>
   );
 
@@ -95,6 +103,7 @@ export function BudgetPreview({
           <table className="mb-5 w-full table-fixed border-collapse font-[Arial,Helvetica,sans-serif]">
             <colgroup>
               {GRID_PX.map((w, i) => <col key={i} style={{ width: w }} />)}
+              <col style={{ width: 36 }} />
             </colgroup>
             <tbody>
               {layout.rows.map((row, ri) => (
@@ -109,6 +118,8 @@ export function BudgetPreview({
                       {c.text === '' ? '\u00A0' : c.text}
                     </td>
                   ))}
+                  {/* The last layout row is the column titles: nothing to comment on. */}
+                  <td className={gutter}>{ri < layout.rows.length - 1 && note(`head:${ri}`, `Header row ${ri + 1}`)}</td>
                 </tr>
               ))}
               {model.days.map((d) => (
@@ -119,15 +130,19 @@ export function BudgetPreview({
                   {model.priceCols.map((k) => (
                     <td key={k} className={`${cell} text-center whitespace-pre-line`}>{dayMarkCell(d, k) ?? ''}</td>
                   ))}
+                  <td className={gutter}>{note(`day:${d.day}`, `Day ${d.day}`)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
 
-          {/* Sections A to H */}
-          {sheet.sections.map((sec) => (
+          {/* Sections A to H — only those with at least one row */}
+          {sheet.sections.filter((sec) => sec.rows.length > 0).map((sec) => (
             <div key={sec.key} className="mb-5">
-              <h3 className="mb-1 text-sm font-bold text-slate-900">{sec.heading}</h3>
+              <div className="mb-1 flex items-center gap-1">
+                <h3 className="text-sm font-bold text-slate-900">{sec.heading}</h3>
+                {note(`section:${sec.key}`, sec.heading.replace(/^[A-H]\. /, ''))}
+              </div>
               <table className="w-full border-collapse">
                 <thead>
                   <tr>
@@ -135,12 +150,10 @@ export function BudgetPreview({
                       ...(isFinal ? ['Preliminary payable', 'Difference (final − prelim.)'] : [])].map((h) => (
                       <th key={h} className={headCell} style={{ backgroundColor: toneBg('label') }}>{h}</th>
                     ))}
+                    <th className={gutter} aria-label="Comments" />
                   </tr>
                 </thead>
                 <tbody>
-                  {sec.rows.length === 0 && (
-                    <tr><td colSpan={cols} className={`${cell} italic text-slate-500`}>None</td></tr>
-                  )}
                   {sec.rows.map((r) => (
                     <tr key={r.sn} className={r.removed ? 'bg-rose-50 text-slate-500' : ''}>
                       <td className={`${cell} text-center`}>{r.sn}</td>
@@ -154,6 +167,9 @@ export function BudgetPreview({
                       <td className={num}>{money(r.tds)}</td>
                       <td className={num}>{money(r.payable)}</td>
                       {isFinal && <><td className={num}>{money(r.prelim)}</td><td className={num}>{money(r.diff)}</td></>}
+                      <td className={`${gutter} bg-white`}>
+                        <BudgetCommentButton bookingId={bookingId} kind={model.kind} rowKeys={r.keys} label={r.description} />
+                      </td>
                     </tr>
                   ))}
                   {totalLine(`Sub total ${sec.key}`, sec.sub)}
@@ -179,6 +195,7 @@ export function BudgetPreview({
                     <tr key={l}>
                       <td className={`${cell} w-72 font-semibold`}>{l}</td>
                       <td className={`${num} w-40`}>{money(v)}</td>
+                      <td className={gutter}>{note(`reconciliation:${l}`, l)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -188,9 +205,9 @@ export function BudgetPreview({
 
           <table className="border-collapse">
             <tbody>
-              <tr><td className={`${cell} font-semibold`}>Prepared on</td><td className={`${cell} w-40`}>{model.preparedOn}</td></tr>
-              <tr><td className={`${cell} font-semibold`}>Payable on</td><td className={cell}>{'\u00A0'}</td></tr>
-              <tr><td className={`${cell} font-semibold`}>Printed on</td><td className={cell}>{formatDateForDisplay(new Date())}</td></tr>
+              <tr><td className={`${cell} font-semibold`}>Prepared on</td><td className={`${cell} w-40`}>{model.preparedOn}</td><td className={gutter}>{note('date:prepared', 'Prepared on')}</td></tr>
+              <tr><td className={`${cell} font-semibold`}>Payable on</td><td className={cell}>{'\u00A0'}</td><td className={gutter}>{note('date:payable', 'Payable on')}</td></tr>
+              <tr><td className={`${cell} font-semibold`}>Printed on</td><td className={cell}>{formatDateForDisplay(new Date())}</td><td className={gutter}>{note('date:printed', 'Printed on')}</td></tr>
             </tbody>
           </table>
         </div>
