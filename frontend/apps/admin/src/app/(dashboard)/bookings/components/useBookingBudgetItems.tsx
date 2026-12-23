@@ -1,14 +1,17 @@
 'use client';
 
 import { useMemo } from 'react';
-import { useQueries } from '@tanstack/react-query';
-import type { Booking } from '@/lib/api/bookingApi';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { bookingApi, type Booking } from '@/lib/api/bookingApi';
+import { useBookingTourLeaders } from './TourLeaderFields';
 import { serviceApi, servicePartnerGroupApi } from '@/lib/api/serviceApi';
 import { vendorApi } from '@/lib/api/vendorApi';
 import {
   collectBudgetCandidates,
   countBudgetPorters,
+  guideAssignees,
   guideGroupTdsRate,
+  isAdditionalDay,
   resolveBudgetItem,
   type BudgetCandidate,
   type BudgetItem,
@@ -133,12 +136,31 @@ export function useBookingBudgetItems(booking: Booking | null | undefined) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, recordsLoading, candidates, recordsKey, nprPerUsd, paxSize]);
 
+  // Who is on each guide line (Itinerary table → Guide column). Same query as the Itinerary table, re-read on every visit
+  // so a guide picked there shows here.
+  const suppliersQ = useQuery({
+    queryKey: ['booking-suppliers', booking?.id],
+    queryFn: () => bookingApi.listSuppliers(booking!.id),
+    enabled: !!booking?.id,
+    refetchOnMount: 'always',
+    retry: false,
+  });
+  // Compared as text: the hook hands out a new empty object on every render while there is nothing to show.
+  const tourLeaderKey = JSON.stringify(useBookingTourLeaders(booking?.id ?? '', true).assignments);
+  const namedItems: BudgetItem[] = useMemo(() => {
+    const suppliers = suppliersQ.data;
+    if (!suppliers) return items;
+    const typed: Record<string, string[]> = JSON.parse(tourLeaderKey);
+    return items.map((i) => (i.guideSlots ? { ...i, assignees: guideAssignees(i, suppliers, typed) } : i));
+  }, [items, suppliersQ.data, tourLeaderKey]);
+
   return {
-    items,
-    isLoading: !ready || recordsLoading,
+    items: namedItems,
+    isLoading: !ready || recordsLoading || suppliersQ.isLoading,
     hasDays: pricing.hasDays,
-    /** Day number + title of each itinerary day (for the day-by-day table of the Excel file). */
-    days: ((itinerary?.days ?? []) as any[]).map((d: any, i: number) => ({
+    /** Day number + title of each main itinerary day (for the day-by-day table of the Excel file). Pre / post nights and
+     *  airport transfers are left out and not counted, the same way the budget lines number their days. */
+    days: ((itinerary?.days ?? []) as any[]).filter((d: any) => !isAdditionalDay(d)).map((d: any, i: number) => ({
       dayNumber: i + 1,
       title: String(d?.title ?? d?.dayTitle ?? d?.name ?? ''),
     })),
