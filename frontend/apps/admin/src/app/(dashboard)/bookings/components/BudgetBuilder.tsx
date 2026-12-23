@@ -3,10 +3,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, PlusCircle, ArrowRight, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
+import { Plus, PlusCircle, ArrowRight, Trash2, X, Search, AlertTriangle, Info, Eye, Check, Loader2, CloudOff, RotateCcw, ChevronDown, ChevronRight, Lock, Clock } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { bookingBudgetApi, type BookingBudgets, type LockedBudgetField } from '@/lib/api/bookingBudgetApi';
-import { ApprovedInput, EditRequestDialog, PendingEditRequests, FIELD_LABEL } from './BudgetEditRequests';
+import { ApprovedInput, PendingEditRequests, FIELD_LABEL } from './BudgetEditRequests';
 import { extraSalesApi, type BookingGuidePerson } from '@/lib/api/extraSalesApi';
 import { brandApi, companyApi } from '@/lib/api/companyApi';
 import {
@@ -284,7 +284,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const chain = useRef<Promise<unknown>>(Promise.resolve());              // keeps saves in order
   const touched = useRef<Set<string>>(new Set());                          // header boxes the user has edited by hand
   const seenApplied = useRef<Set<string>>(new Set());                      // approved updates already on this page
-  const [requestRow, setRequestRow] = useState<BudgetItem | null>(null);   // row whose "request update" box is open
+  const [requesting, setRequesting] = useState<string[]>([]);             // "row|column" requests being sent
 
   // Load once the server answered: the booking's saved budget, else (one time) the old browser-only copy.
   useEffect(() => {
@@ -715,14 +715,48 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, savedQ.data]);
-  /** The input of a locked column: editable for admins and for an approved column, else read-only. */
-  const cell = (it: BudgetItem, f: Exclude<LockedBudgetField, 'tdsMode'>, open: ReactNode) => {
+  /** Asks Super Admin / Admin to unlock one column of one row (they are notified). */
+  const requestColumn = async (it: BudgetItem, f: LockedBudgetField) => {
+    const id = `${it.key}|${f}`;
+    setRequesting((cur) => [...cur, id]);
+    try {
+      // A row just added must be on the booking before it can be requested.
+      persist(snapshot, data);
+      await chain.current;
+      const rowLabel = [guideTitle([it]) ?? it.label, it.roomCategory, it.assignees ? '' : it.detail].filter(Boolean).join(' · ').slice(0, 300);
+      await bookingBudgetApi.requestEdit(booking.id, { kind, rowKey: it.key, rowLabel, fields: [f], note: '' });
+      await refreshRequests();
+      toast({ title: 'Request sent', description: `Super Admin / Admin have been asked to unlock ${FIELD_LABEL[f]}.` });
+    } catch (e: any) {
+      const m = e?.response?.data?.message;
+      toast({ title: 'Could not send the request', description: Array.isArray(m) ? m.join(', ') : m || 'Please try again.', variant: 'destructive' });
+    } finally {
+      setRequesting((cur) => cur.filter((x) => x !== id));
+    }
+  };
+  /** The input of a locked column: editable for admins and for an approved column, else read-only with a request button. */
+  const cell = (it: BudgetItem, f: LockedBudgetField, open: ReactNode) => {
     if (isAdmin) return open;
     const grant = grantFor(it.key, f);
     if (grant) {
       return <ApprovedInput bookingId={booking.id} requestId={grant.id} field={f} value={it[f]} className={numCell} onSaved={refreshRequests} />;
     }
-    return <input className={numCell} disabled value={it[f]} title="Locked — use “Request update” on this row" readOnly />;
+    const waiting = editRequests.some((r) => r.status === 'pending' && r.rowKey === it.key && r.requestedById === authUser?.id && r.fields.includes(f));
+    const sending = requesting.includes(`${it.key}|${f}`);
+    return (
+      <div className="space-y-1">
+        <input className={numCell} disabled value={it[f]} title="Locked" aria-label={`${FIELD_LABEL[f]} (locked)`} readOnly />
+        <button
+          type="button" disabled={waiting || sending} onClick={() => void requestColumn(it, f)}
+          title={waiting ? 'Waiting for Super Admin / Admin' : `Request to update ${FIELD_LABEL[f]}`}
+          aria-label={waiting ? `${FIELD_LABEL[f]} update requested` : `Request to update ${FIELD_LABEL[f]}`}
+          className={`inline-flex w-full items-center justify-center gap-1 rounded-md border px-1 py-0.5 text-[10px] font-medium disabled:cursor-default ${waiting ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
+        >
+          {sending ? <Loader2 className="h-3 w-3 animate-spin" /> : waiting ? <Clock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+          {waiting ? 'Requested' : 'Request'}
+        </button>
+      </div>
+    );
   };
 
   const num = (v: string) => (v === '' ? 0 : Math.max(0, Number(v) || 0));
@@ -818,8 +852,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
                 onChange={(e) => {
                   const cat = e.target.value as BudgetCategory;
                   const d = defaultTdsFor(cat);
-                  // TDS is locked for non-admins, so changing the category leaves it as it is.
-                  patch(it.key, isAdmin ? { category: cat, tdsMode: d.mode, tdsRate: d.rate } : { category: cat });
+                  patch(it.key, { category: cat, tdsMode: d.mode, tdsRate: d.rate });
                 }}
               >
                 {BUDGET_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
@@ -878,19 +911,15 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           {cell(it, 'rate', <input type="number" min={0} className={numCell} value={it.rate} onChange={(e) => patch(it.key, { rate: num(e.target.value), baseSource: it.baseSource === 'missing' ? 'manual' : it.baseSource })} />)}
         </td>
         <td className="w-36 px-2 py-3">
-          {!isAdmin && grantFor(it.key, 'tdsMode') ? (
-            <ApprovedInput bookingId={booking.id} requestId={grantFor(it.key, 'tdsMode')!.id} field="tdsMode" value={it.tdsMode} className={cellField} onSaved={refreshRequests} />
-          ) : (
-            <select className={cellField} disabled={!isAdmin} value={it.tdsMode} onChange={(e) => patch(it.key, { tdsMode: e.target.value as TdsMode })}>
-              {TDS_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
-            </select>
-          )}
+          <select className={cellField} value={it.tdsMode} onChange={(e) => patch(it.key, { tdsMode: e.target.value as TdsMode })}>
+            {TDS_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
+          </select>
         </td>
         {showTdsRate && (
           <td className="w-20 px-2 py-3">
             {it.tdsMode !== 'none' && (
               <>
-                {cell(it, 'tdsRate', <input type="number" min={0} max={99} className={numCell} value={it.tdsRate} onChange={(e) => patch(it.key, { tdsRate: num(e.target.value) })} />)}
+                <input type="number" min={0} max={99} className={numCell} value={it.tdsRate} onChange={(e) => patch(it.key, { tdsRate: num(e.target.value) })} />
                 <div className="mt-1 text-right text-[11px] text-slate-500">%</div>
               </>
             )}
@@ -900,20 +929,6 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         <td className="whitespace-nowrap px-3 pb-3 pt-[18px] text-right text-sm tabular-nums text-slate-500">{money(amt.tds)}</td>
         <td className="whitespace-nowrap px-3 pb-3 pt-[18px] text-right text-sm font-semibold tabular-nums text-slate-900">{money(amt.payable)}</td>
         <td className="w-24 px-2 py-3">
-          {!isAdmin &&
-            (() => {
-              const mine = editRequests.filter((r) => r.rowKey === it.key && r.requestedById === authUser?.id);
-              const waiting = mine.find((r) => r.status === 'pending');
-              const approved = mine.flatMap((r) => (r.status === 'approved' ? r.remaining : []));
-              return waiting ? (
-                <div className="mb-1 text-[11px] font-medium text-amber-700" title={waiting.fields.map((f) => FIELD_LABEL[f]).join(', ')}>Requested</div>
-              ) : (
-                <>
-                  {approved.length > 0 && <div className="mb-1 text-[11px] font-medium text-emerald-700">Unlocked: {approved.map((f) => FIELD_LABEL[f]).join(', ')}</div>}
-                  <button type="button" onClick={() => setRequestRow(it)} className="mb-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50">Request update</button>
-                </>
-              );
-            })()}
           <button type="button" onClick={() => remove(it.key)} title="Remove from budget" className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600">
             <Trash2 className="h-4 w-4" />
           </button>
@@ -942,9 +957,6 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             </span>
           </div>
         </div>
-        {list.length === 0 ? (
-          <div className="px-5 py-8 text-center text-sm text-slate-400">Nothing added yet.</div>
-        ) : (
           <div className="w-full max-w-full overflow-x-auto [contain:inline-size]">
             <table className="w-full min-w-[960px] text-left">
               <thead>
@@ -973,7 +985,6 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
               </tfoot>
             </table>
           </div>
-        )}
       </div>
     );
   };
@@ -1250,16 +1261,16 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
                     <div key={c.key} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <div className="mb-2 text-sm font-semibold text-slate-800">{c.label}</div>
                       <div className="flex items-center gap-2">
-                        <select className={cellField} disabled={!isAdmin} value={t.mode} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), mode: e.target.value as TdsMode } }))}>
+                        <select className={cellField} value={t.mode} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), mode: e.target.value as TdsMode } }))}>
                           {TDS_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
                         </select>
                         {t.mode !== 'none' && (
                         <div className="relative w-24 shrink-0">
-                          <input type="number" min={0} max={99} disabled={!isAdmin} className={`${numCell} pr-6`} value={t.rate} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), rate: num(e.target.value) || DEFAULT_TDS_RATE } }))} />
+                          <input type="number" min={0} max={99} className={`${numCell} pr-6`} value={t.rate} onChange={(e) => setCatTds((cur) => ({ ...cur, [c.key]: { ...catTdsOf(c.key), rate: num(e.target.value) || DEFAULT_TDS_RATE } }))} />
                           <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
                         </div>
                         )}
-                        <button type="button" disabled={!isAdmin} title={isAdmin ? undefined : 'Locked — Super Admin / Admin only'} onClick={() => applyTdsToCategory(c.key, t.mode, t.rate)} className="h-9 shrink-0 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-300">Apply</button>
+                        <button type="button" onClick={() => applyTdsToCategory(c.key, t.mode, t.rate)} className="h-9 shrink-0 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-700">Apply</button>
                       </div>
                     </div>
                   );
@@ -1269,30 +1280,14 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           )}
 
           {isAdmin && <PendingEditRequests bookingId={booking.id} requests={editRequests} onDecided={refreshRequests} />}
-          {requestRow && (
-            <EditRequestDialog
-              bookingId={booking.id}
-              kind={kind}
-              rowKey={requestRow.key}
-              rowLabel={[guideTitle([requestRow]) ?? requestRow.label, requestRow.roomCategory, requestRow.assignees ? '' : requestRow.detail].filter(Boolean).join(' · ').slice(0, 300)}
-              beforeSend={async () => {
-                // A row just added must be on the booking before it can be requested.
-                persist(snapshot, data);
-                await chain.current;
-              }}
-              onClose={() => setRequestRow(null)}
-              onSent={refreshRequests}
-            />
-          )}
-
-          {BUDGET_SECTIONS.map(({ key, title }) =>
-            key === 'C' && rows('C').length === 0 ? (
-              <div key={key} className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-400">
-                C. {title} — none. Permits for restricted areas (Mustang, Dolpo, Manaslu, Tsum, Nar Phu, Kanchenjunga, Humla…) move here automatically; tick “Special area” on a permit row to move one by hand.
-              </div>
-            ) : (
-              <Fragment key={key}>{renderSection(key, title)}</Fragment>
-            ),
+          {/* Only the sections that hold at least one item. */}
+          {BUDGET_SECTIONS.filter(({ key }) => rows(key).length > 0).map(({ key, title }) => (
+            <Fragment key={key}>{renderSection(key, title)}</Fragment>
+          ))}
+          {budgetItems.length === 0 && (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-400">
+              Nothing added yet.
+            </div>
           )}
 
           {kind === 'final' && removedItems.length > 0 && (

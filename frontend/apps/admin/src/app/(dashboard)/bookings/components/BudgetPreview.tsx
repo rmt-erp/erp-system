@@ -30,7 +30,6 @@ export function BudgetPreview({
 }) {
   const sheet = useMemo(() => computeSheet(model), [model]);
   const isFinal = model.kind === 'final';
-  const cols = isFinal ? 12 : 10;
 
   const layout = useMemo(() => budgetHeaderLayout(model), [model]);
   const toneBg = (tone: HeaderCell['tone']) =>
@@ -124,8 +123,8 @@ export function BudgetPreview({
             </tbody>
           </table>
 
-          {/* Sections A to H */}
-          {sheet.sections.map((sec) => (
+          {/* Sections A to H — only those with at least one row */}
+          {sheet.sections.filter((sec) => sec.rows.length > 0).map((sec) => (
             <div key={sec.key} className="mb-5">
               <h3 className="mb-1 text-sm font-bold text-slate-900">{sec.heading}</h3>
               <table className="w-full border-collapse">
@@ -138,9 +137,6 @@ export function BudgetPreview({
                   </tr>
                 </thead>
                 <tbody>
-                  {sec.rows.length === 0 && (
-                    <tr><td colSpan={cols} className={`${cell} italic text-slate-500`}>None</td></tr>
-                  )}
                   {sec.rows.map((r) => (
                     <tr key={r.sn} className={r.removed ? 'bg-rose-50 text-slate-500' : ''}>
                       <td className={`${cell} text-center`}>{r.sn}</td>

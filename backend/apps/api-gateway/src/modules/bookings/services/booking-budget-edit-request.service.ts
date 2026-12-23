@@ -33,7 +33,8 @@ export interface BudgetEditRequest {
   taskId?: string;
 }
 
-const FIELD_LABEL: Record<LockedBudgetField, string> = {
+// TDS / TDS % are no longer locked; their names stay for requests made before that.
+const FIELD_LABEL: Record<string, string> = {
   quantity: 'Qty', days: 'Days', rate: 'Base rate', tdsMode: 'TDS', tdsRate: 'TDS %',
 };
 const labels = (fields: LockedBudgetField[]) => fields.map((f) => FIELD_LABEL[f]).join(', ');
@@ -43,12 +44,8 @@ const MAX_CLOSED = 100;
 
 const userIdOf = (user?: RequestUser) => String((user as any)?.id ?? '');
 
-function checkValue(field: LockedBudgetField, value: unknown): number | string {
-  if (field === 'tdsMode') {
-    if (value === 'none' || value === 'deduct' || value === 'add_on') return value;
-    throw new BadRequestException('Unknown TDS option');
-  }
-  const max = field === 'tdsRate' ? 99.99 : 1_000_000_000;
+function checkValue(field: LockedBudgetField, value: unknown): number {
+  const max = 1_000_000_000;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
     throw new BadRequestException(`Enter a valid value for ${FIELD_LABEL[field]}`);
   }
@@ -110,8 +107,9 @@ export class BookingBudgetEditRequestService {
     };
     await updateBudgetData(this.bookingRepo, bookingId, (data) => {
       const all = this.requestsOf(data);
-      if (all.some((r) => r.status === 'pending' && r.kind === dto.kind && r.rowKey === dto.rowKey && r.requestedById === request.requestedById)) {
-        throw new BadRequestException('A request for this row is already waiting for approval');
+      // Each column is requested on its own: only the same column of the same row cannot be asked for twice.
+      if (all.some((r) => r.status === 'pending' && r.kind === dto.kind && r.rowKey === dto.rowKey && r.requestedById === request.requestedById && r.fields.some((f) => dto.fields.includes(f)))) {
+        throw new BadRequestException('A request for this column is already waiting for approval');
       }
       const open = all.filter((r) => r.status === 'pending' || r.status === 'approved');
       const closed = all.filter((r) => r.status === 'rejected' || r.status === 'used').slice(-MAX_CLOSED);
@@ -119,7 +117,7 @@ export class BookingBudgetEditRequestService {
     });
 
     const ref = booking.bookingNumber || 'a booking';
-    const message = `${by} asks to update ${labels(dto.fields)} on “${dto.rowLabel}” (${dto.kind} budget).${request.note ? ` Reason: ${request.note}` : ''}`;
+    const message = `${by} asks to update ${labels(dto.fields)} on “${dto.rowLabel}” (${dto.kind} budget of ${ref}).${request.note ? ` Reason: ${request.note}` : ''}`;
     const task = await this.taskRepo.save(
       this.taskRepo.create({
         bookingId,

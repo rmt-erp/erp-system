@@ -10,7 +10,7 @@ export interface BookingBudgets {
 }
 
 /** The budget columns that are locked for everyone but Super Admin / Admin. */
-export type LockedBudgetField = 'quantity' | 'days' | 'rate' | 'tdsMode' | 'tdsRate';
+export type LockedBudgetField = 'quantity' | 'days' | 'rate';
 
 /** A request to update locked columns of one budget row. Approved columns can each be saved once. */
 export interface BudgetEditRequest {
