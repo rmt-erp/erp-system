@@ -15,7 +15,7 @@
 const W_REGULAR = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,761,556,0,222,556,333,1000,556,556,333,1000,667,333,1000,0,611,0,0,222,222,333,333,350,556,1000,333,1000,500,333,944,0,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500];
 const W_BOLD = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,761,556,0,278,556,500,1000,556,556,333,1000,667,333,1000,0,611,0,0,278,278,500,500,350,556,1000,333,1000,556,333,944,0,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556];
 
-type FontKey = 'F1' | 'F2';
+type FontKey = 'F1' | 'F2' | 'F3'; // regular, bold, italic (same widths as regular)
 
 /** Unicode → WinAnsi (cp1252) byte. Unknown characters become "?". */
 const CP1252_EXTRA: Record<number, number> = {
@@ -170,6 +170,9 @@ function assemblePdf(pages: PdfPage[], logo: PdfLogo | null, title: string): Uin
     pageObjs.push(pageObj);
   }
   objects[1] = `<< /Type /Pages /Kids [${pageObjs.map((n) => `${n} 0 R`).join(' ')}] /Count ${pageObjs.length} >>`;
+  const f3 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>');
+  // Pages were written before F3 existed, so add it to their font resources now.
+  for (const n of pageObjs) objects[n - 1] = objects[n - 1].replace('/F2 ', `/F3 ${f3} 0 R /F2 `);
   const info = add(`<< /Title (${pdfEscape(toWinAnsi(title))}) /Producer (Booking system) >>`);
 
   let out = '%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';
@@ -216,6 +219,21 @@ export interface InvoicePdfModel {
   totalLabel: string;
   totalText: string;
   inWords: string;
+  /** Free-text bill-to box (Product Wise Invoice), used instead of `client`. */
+  clientLine?: string;
+  /** Layout differences between the two on-screen invoices. Defaults = Total Invoice. */
+  layout?: {
+    metaFraction?: number;
+    infoAlign?: 'left' | 'right';
+    valueAlign?: 'left' | 'center';
+    headerFill?: boolean;
+    /** Header cells follow their column's alignment instead of being centred. */
+    headerFollowsColumn?: boolean;
+    spacerRow?: boolean;
+    italicWords?: boolean;
+    bankLabelFill?: boolean;
+    bankValueAlign?: 'left' | 'center';
+  };
 }
 
 const MARGIN = 36;
@@ -230,6 +248,8 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
   let y = MARGIN;
   const { theme } = model;
   const ink = '#0F172A';
+  const layout = model.layout ?? {};
+  const valueAlign = layout.valueAlign ?? 'center';
 
   const newPage = () => {
     page = new PdfPage();
@@ -283,7 +303,7 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
       cell(x + lw, cy, w - lw, h, v, {
         size: 8.5,
         font: 'F2',
-        align: 'center',
+        align: valueAlign,
         color: opts.accentFirst && i === 0 && theme.invoiceNoAccent ? '#E11D1D' : ink,
       });
       cy += h;
@@ -320,8 +340,9 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
 
   // ── Client + info (left) · meta (right) ──
   const gap = 14;
-  const leftW = CONTENT_W * 0.6 - gap / 2;
-  const rightW = CONTENT_W * 0.4 - gap / 2;
+  const metaFraction = layout.metaFraction ?? 0.4;
+  const leftW = CONTENT_W * (1 - metaFraction) - gap / 2;
+  const rightW = CONTENT_W * metaFraction - gap / 2;
   const rightX = MARGIN + leftW + gap;
   let leftH = 0;
   if (model.client) {
@@ -338,8 +359,14 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
     );
     leftH += 10;
   }
-  leftH += kvTable(MARGIN, y + leftH, leftW, model.infoRows, 0.4, { labelFill: true, labelAlign: 'right' });
-  const rightH = kvTable(rightX, y, rightW, model.metaRows, 0.5, { labelFill: true, labelAlign: 'right', accentFirst: true });
+  if (model.clientLine !== undefined) {
+    const lines = measure(model.clientLine, leftW, 8.5, 'F2');
+    const h = Math.max(22, lines.length * 8.5 * 1.28 + PAD_Y * 2);
+    cell(MARGIN, y + leftH, leftW, h, lines, { size: 8.5, font: 'F2' });
+    leftH += h + 6;
+  }
+  leftH += kvTable(MARGIN, y + leftH, leftW, model.infoRows, 0.4, { labelFill: true, labelAlign: layout.infoAlign ?? 'right' });
+  const rightH = kvTable(rightX, y, rightW, model.metaRows, 0.5, { labelFill: true, labelAlign: layout.infoAlign ?? 'right', accentFirst: true });
   y += Math.max(leftH, rightH) + 14;
 
   // ── Line items ──
@@ -356,7 +383,14 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
     const lines = cols.map((c2, i) => measure(c2.header, widths[i], 8.5, 'F2'));
     const h = Math.max(...lines.map((l) => l.length)) * 8.5 * 1.28 + PAD_Y * 2;
     ensure(h + 20);
-    cols.forEach((_c, i) => cell(xs[i], y, widths[i], h, lines[i], { size: 8.5, font: 'F2', align: 'center', fill: theme.labelBg }));
+    cols.forEach((c2, i) =>
+      cell(xs[i], y, widths[i], h, lines[i], {
+        size: 8.5,
+        font: 'F2',
+        align: layout.headerFollowsColumn ? (c2.align ?? 'left') : 'center',
+        fill: layout.headerFill === false ? undefined : theme.labelBg,
+      }),
+    );
     y += h;
   };
   headerRow();
@@ -371,6 +405,12 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
     }
     cols.forEach((c2, i) => cell(xs[i], y, widths[i], h, lines[i], { size: 8.5, font: 'F1', align: c2.align ?? 'left' }));
     y += h;
+  }
+
+  if (layout.spacerRow) {
+    ensure(17);
+    cols.forEach((_c, i) => cell(xs[i], y, widths[i], 17, [''], { size: 8.5, font: 'F1' }));
+    y += 17;
   }
 
   // Total row (label spans every column but the last).
@@ -389,7 +429,7 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
     const hw = w.length * 8.5 * 1.28 + PAD_Y * 2;
     ensure(hw);
     cell(MARGIN, y, wordsLabelW, hw, ['In Words:'], { size: 8.5, font: 'F2', align: 'right', fill: theme.labelBg });
-    cell(MARGIN + wordsLabelW, y, CONTENT_W - wordsLabelW, hw, w, { size: 8.5, font: 'F2' });
+    cell(MARGIN + wordsLabelW, y, CONTENT_W - wordsLabelW, hw, w, { size: 8.5, font: layout.italicWords ? 'F3' : 'F2' });
     y += hw + 18;
   }
 
@@ -412,8 +452,13 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
     cell(MARGIN, y, bankW, titleH, ['Vendor Payment Banking Details'], { size: 8.5, font: 'F2', align: 'center', fill: theme.labelBg });
     y += titleH;
     rowsKv.forEach(([l, v], i) => {
-      cell(MARGIN, y, labelW, heights[i], measure(l, labelW, 8.5, 'F1'), { size: 8.5, font: 'F1' });
-      cell(MARGIN + labelW, y, bankW - labelW, heights[i], measure(v, bankW - labelW, 8.5, 'F2'), { size: 8.5, font: 'F2', align: 'center' });
+      const labelFont: FontKey = layout.bankLabelFill ? 'F2' : 'F1';
+      cell(MARGIN, y, labelW, heights[i], measure(l, labelW, 8.5, labelFont), {
+        size: 8.5,
+        font: labelFont,
+        fill: layout.bankLabelFill ? theme.labelBg : undefined,
+      });
+      cell(MARGIN + labelW, y, bankW - labelW, heights[i], measure(v, bankW - labelW, 8.5, 'F2'), { size: 8.5, font: 'F2', align: layout.bankValueAlign ?? 'center' });
       y += heights[i];
     });
   }
@@ -434,7 +479,7 @@ export function buildInvoicePdf(model: InvoicePdfModel): Uint8Array {
 /** Bytes → base64, in chunks so a larger file does not overflow the call stack. */
 export function pdfBytesToBase64(bytes: Uint8Array): string {
   let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
   return btoa(binary);
 }
 
