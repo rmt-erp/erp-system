@@ -23,6 +23,7 @@ interface Movement {
   vehicleType: string;
   vehicleNumber: string;
   vendorName: string;
+  salesTeam: string | null;
   count: number;
   status: string;
 }
@@ -44,7 +45,10 @@ function fmtTime(v: string | null) {
 }
 const vehicleText = (r: Movement) =>
   `${r.vehicleType || "Vehicle"} - ${r.vehicleNumber ? `SELF (${r.vehicleNumber})` : r.vendorName || "Not assigned"}${r.count > 1 ? ` × ${r.count}` : ""}`;
-const uniq = (list: string[]) => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+/** "BA 1 KHA 1234" and "ba1kha1234" are the same vehicle. */
+const same = (v: string) => v.toLowerCase().replace(/\s+/g, "");
+const uniq = (list: string[]) =>
+  [...new Map(list.filter(Boolean).map((v) => [same(v), v])).values()].sort((a, b) => a.localeCompare(b));
 
 const control = "h-9 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400";
 const button = `${control} inline-flex items-center gap-1.5 hover:bg-slate-50 disabled:opacity-50`;
@@ -66,7 +70,15 @@ function TransportMovement() {
     staleTime: 0,
     refetchInterval: 60_000,
   });
+  // Every inventory vehicle number and transport vendor, including those with no movement yet.
+  const { data: options } = useQuery({
+    queryKey: ["transport-movement-options"],
+    queryFn: () =>
+      apiClient.get<{ vehicleNumbers: string[]; vendors: string[] }>("/transport-planning/movements/options").then((r) => r.data),
+    staleTime: 0,
+  });
   const [search, setSearch] = useState("");
+  const [salesTeam, setSalesTeam] = useState("");
   const [showFilter, setShowFilter] = useState(false);
   const [from, setFrom] = useState(() => day());
   const [to, setTo] = useState(() => day(1));
@@ -80,27 +92,28 @@ function TransportMovement() {
     if (vehicle) {
       const [kind, ...rest] = vehicle.split(":");
       const value = kind === "type" ? r.vehicleType : kind === "number" ? r.vehicleNumber : r.vendorName;
-      if (value !== rest.join(":")) return false;
+      if (same(value) !== same(rest.join(":"))) return false;
     }
+    if (salesTeam && r.salesTeam !== salesTeam) return false;
     return (
       !q ||
-      [r.agencyName, r.bookingNumber, r.bookingFileName, r.vendorName, r.vehicleType, r.vehicleNumber]
+      [r.agencyName, r.bookingNumber, r.bookingFileName, r.vendorName, r.vehicleType, r.vehicleNumber, r.salesTeam]
         .some((v) => v?.toLowerCase().includes(q))
     );
   });
 
   const groups: [string, string, string[]][] = [
     ["Vehicle booked", "type", uniq(data.map((r) => r.vehicleType))],
-    ["Vehicle number", "number", uniq(data.map((r) => r.vehicleNumber))],
-    ["Transport vendor", "vendor", uniq(data.map((r) => r.vendorName))],
+    ["Vehicle number", "number", uniq([...(options?.vehicleNumbers ?? []), ...data.map((r) => r.vehicleNumber)])],
+    ["Transport vendor", "vendor", uniq([...(options?.vendors ?? []), ...data.map((r) => r.vendorName)])],
   ];
 
   function exportCsv() {
     // Quote every cell; a leading = + - @ is prefixed so Excel never runs it as a formula.
     const cell = (v: unknown) => `"${String(v ?? "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
     const lines = [
-      ["Date", "Time", "Agent", "Trip code", "QT", "From", "To", "Service", "Pax", "Vehicle", "Status"],
-      ...rows.map((r) => [fmtDate(r.date), fmtTime(r.time), r.agencyName, r.bookingFileName, r.bookingNumber, r.from, r.to, r.serviceName, r.pax, vehicleText(r), r.status]),
+      ["Date", "Time", "Agent", "Trip code", "QT", "From", "To", "Service", "Pax", "Vehicle", "Sales Team", "Status"],
+      ...rows.map((r) => [fmtDate(r.date), fmtTime(r.time), r.agencyName, r.bookingFileName, r.bookingNumber, r.from, r.to, r.serviceName, r.pax, vehicleText(r), r.salesTeam, r.status]),
     ].map((l) => l.map(cell).join(","));
     const url = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
@@ -120,7 +133,7 @@ function TransportMovement() {
         <Link href="/itinerary" className={button}>Add New Itinerary</Link>
         <div className="relative ml-auto w-full max-w-xl">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Agent / QT / Tour code / Transport company / Vehicle" className={`${control} w-full pl-8`} />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Agent / QT / Tour code / Transport company / Vehicle / Sales team" className={`${control} w-full pl-8`} />
         </div>
         <button type="button" onClick={() => setShowFilter(!showFilter)} aria-expanded={showFilter} className={button}>
           <Filter className="h-4 w-4" /> Filter
@@ -148,7 +161,13 @@ function TransportMovement() {
               ))}
             </select>
           </label>
-          <button type="button" onClick={() => { setFrom(day()); setTo(day(1)); setVehicle(""); }} className={button}>Reset</button>
+          <label className="flex flex-col gap-1">Sales team
+            <select value={salesTeam} onChange={(e) => setSalesTeam(e.target.value)} className={control}>
+              <option value="">All</option>
+              {uniq(data.map((r) => r.salesTeam ?? "")).map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={() => { setFrom(day()); setTo(day(1)); setVehicle(""); setSalesTeam(""); }} className={button}>Reset</button>
           <button type="button" onClick={() => { setFrom(""); setTo(""); }} className={button}>All dates</button>
         </div>
       )}
@@ -161,7 +180,7 @@ function TransportMovement() {
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
         <table className="w-full min-w-[1100px] border-collapse text-xs text-slate-700 [&_td]:border [&_td]:border-slate-200 [&_td]:px-3 [&_td]:py-2.5 [&_th]:border [&_th]:border-slate-200 [&_th]:bg-slate-100 [&_th]:px-3 [&_th]:py-2">
           <thead>
-            <tr>{["", "Date", "Agent", "QT", "From", "To", "Pax", "Vehicle", "Status", "Actions"].map((h) => <th key={h}>{h}</th>)}</tr>
+            <tr>{["", "Date", "Agent", "QT", "From", "To", "Pax", "Vehicle", "Sales Team", "Status", "Actions"].map((h) => <th key={h}>{h}</th>)}</tr>
           </thead>
           <tbody>
             {rows.map((r) => {
@@ -187,6 +206,7 @@ function TransportMovement() {
                     <td className="text-center">{r.to || "—"}<div className="text-[11px] text-slate-400">{r.serviceName}</div></td>
                     <td className="text-center">{r.pax}</td>
                     <td className="text-center">{vehicleText(r)}</td>
+                    <td className="text-center">{r.salesTeam ? <span className="rounded-full bg-slate-100 px-2 py-1 font-medium">{r.salesTeam}</span> : "—"}</td>
                     <td className="text-center"><span className="rounded bg-slate-100 px-2 py-1 font-semibold capitalize">{r.status}</span></td>
                     <td className="text-center">
                       <Link href={`/bookings/${r.bookingId}?tab=itinerary&section=transport`} aria-label="Edit transport" className="inline-flex rounded bg-sky-500 p-1.5 text-white hover:bg-sky-600">
@@ -196,7 +216,7 @@ function TransportMovement() {
                   </tr>
                   {open === r.id && (
                     <tr className="bg-slate-50">
-                      <td colSpan={10}>
+                      <td colSpan={11}>
                         Trip code: <b>{r.bookingFileName || "—"}</b>. Service: <b>{r.serviceName || "—"}</b>. Vehicle booked: <b>{r.vehicleType || "—"}</b>.
                         Vehicle number: <b>{r.vehicleNumber || "—"}</b>. Transport vendor: <b>{r.vendorName || "—"}</b>.
                       </td>

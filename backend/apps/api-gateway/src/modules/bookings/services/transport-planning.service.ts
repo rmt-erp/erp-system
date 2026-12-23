@@ -8,7 +8,8 @@ import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
 import { vehicleQty } from '../utils/booking-vehicle.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
-import { RoadCaptain } from '../../inventory/entities/inventory.entity';
+import { InhouseVehicle, RoadCaptain } from '../../inventory/entities/inventory.entity';
+import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
 
 /** Status of one transport line in the Itinerary table. 'pending' also stands for a line that has no status row yet. */
@@ -96,12 +97,35 @@ export class TransportPlanningService {
     private readonly roadCaptainRepo: Repository<RoadCaptain>,
     @InjectRepository(Service)
     private readonly serviceRepo: Repository<Service>,
+    @InjectRepository(InhouseVehicle)
+    private readonly inhouseVehicleRepo: Repository<InhouseVehicle>,
+    @InjectRepository(Vendor)
+    private readonly vendorRepo: Repository<Vendor>,
   ) {}
+
+  /** Transport Movement filter lists: every active inventory vehicle number and every vendor of the Transport category. */
+  async movementOptions(): Promise<{ vehicleNumbers: string[]; vendors: string[] }> {
+    const [vehicles, vendors] = await Promise.all([
+      this.inhouseVehicleRepo.find({ where: { isActive: true } }),
+      this.vendorRepo.find({ relations: ['category'], select: { id: true, name: true, category: { id: true, name: true } } }),
+    ]);
+    const sorted = (list: string[]) => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return {
+      vehicleNumbers: sorted(vehicles.map((v) => String(v.vehicleNumber ?? '').trim())),
+      vendors: sorted(
+        vendors
+          .filter((v) => String(v.category?.name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === 'transport')
+          .map((v) => String(v.name ?? '').trim()),
+      ),
+    };
+  }
 
   /** Transport Movement page: one row per transport line per day (split when its vehicles differ). Read-only. */
   async movements() {
     const all = await this.bookingRepo.find();
     const live: any[] = all.filter((b) => b.status !== BookingStatus.CANCELLED && !isCancelledBooking(b));
+    // Sales team = the booking's creator, as on Transport Planning.
+    await this.bookingsService.attachCreatorNames(live);
     const rowsByBooking = new Map<string, BookingSupplierStatus[]>();
     for (let i = 0; i < live.length; i += 500) {
       const rows = await this.statusRepo.find({
@@ -179,6 +203,7 @@ export class TransportPlanningService {
               vehicleType: v.type,
               vehicleNumber: v.number,
               vendorName: v.vendor,
+              salesTeam: b.createdByName || null,
               count: v.count,
               status,
             }),

@@ -103,7 +103,7 @@ export class BookingBudgetService {
     const receiptLock = await this.receiptLockOf(booking);
     // While locked the budgets themselves are not sent at all.
     if (receiptLock.locked) return { preliminary: null, final: null, receiptLock, editRequests: [] };
-    return { preliminary: data.preliminary ?? null, final: data.final ?? null, receiptLock, editRequests: data.editRequests ?? [] };
+    return { preliminary: data.preliminary ?? null, final: data.final ?? null, receiptLock, editRequests: data.editRequests ?? [], prelimReview: data.prelimReview ?? null };
   }
 
   async save(id: string, kind: string, budget: Record<string, any> | null | undefined, currentUser?: RequestUser) {
@@ -120,6 +120,13 @@ export class BookingBudgetService {
     if (!budget && !isAdmin) throw new ForbiddenException('Only Super Admin / Admin can clear a budget');
     const userName = budget ? await this.userName(currentUser) : '';
     return updateBudgetData(this.bookingRepository, id, (next) => {
+      // An approved preliminary budget is locked for everyone; the final budget opens with that approval.
+      // (A final budget saved before this rule stays open.)
+      const approved = next.prelimReview?.status === 'approved';
+      if (kind === 'preliminary' && approved) throw new ForbiddenException('The preliminary budget is approved and locked');
+      if (kind === 'final' && budget && !approved && !next.final) {
+        throw new ForbiddenException('The final budget opens after the preliminary budget is approved');
+      }
       if (lock.applies) {
         // Kept apart from the two budgets, so clearing or re-saving a budget cannot lose or change it.
         next.receipt = { ...next.receipt, number: lock.receiptNo };
