@@ -125,7 +125,7 @@ export class BookingBudgetService {
         if (budget) budget = { ...budget, header: { ...budget.header, receiptNo: lock.receiptNo } };
       }
       if (budget) {
-        // Locked columns (Qty, Days, Base rate, TDS, TDS %) change only for admins or through an approved request.
+        // Locked columns (Qty, Days, Base rate) change only for admins or through an approved request.
         if (!isAdmin) budget = keepLockedValues(budget, next[kind] ?? null, kind === 'final' ? next.preliminary ?? null : null);
         next[kind] = {
           ...budget,

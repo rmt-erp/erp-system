@@ -535,11 +535,6 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     ws.mergeCells(r, 2, r, 3);
     head(r); hr.height = isFinal ? 46 : 32; r++;
     const first = r;
-    if (!list.length) {
-      ws.mergeCells(r, 1, r, LAST);
-      ws.getCell(r, 1).value = 'None'; ws.getCell(r, 1).font = { italic: true, color: { argb: 'FF64748B' } };
-      r++;
-    }
     list.forEach((it, idx) => {
       const row = ws.getRow(r);
       const modeLabel = TDS_MODES.find((m) => m.mode === it.tdsMode)?.label ?? '';
@@ -579,22 +574,22 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
     const sub = ws.getRow(r);
     ws.mergeCells(r, 2, r, 3);
     sub.getCell(2).value = `Sub total ${heading.charAt(0)}`;
-    const has = list.length > 0;
-    for (const col of sumCols) sub.getCell(col.charCodeAt(0) - 64).value = has ? { formula: `SUM(${col}${first}:${col}${last})` } : 0;
+    for (const col of sumCols) sub.getCell(col.charCodeAt(0) - 64).value = { formula: `SUM(${col}${first}:${col}${last})` };
     sub.font = { bold: true };
     for (let c = 1; c <= LAST; c++) { sub.getCell(c).border = box; sub.getCell(c).fill = solid(HEADER_FILL.gray); }
     for (const c of moneyCols) sub.getCell(c).numFmt = money;
     subtotalCells.push(String(r));
     r += 2;
   };
-  for (const { key, title } of BUDGET_SECTIONS) section(`${key}. ${title}`, model.sections[key]);
+  // A section with no items is left out of the sheet altogether.
+  for (const { key, title } of BUDGET_SECTIONS) if (model.sections[key].length) section(`${key}. ${title}`, model.sections[key]);
 
   // ── Grand total + dates ──
   const tot = ws.getRow(r);
   ws.mergeCells(r, 2, r, 3);
   tot.getCell(2).value = 'Total A to H';
   for (const col of sumCols) {
-    tot.getCell(col.charCodeAt(0) - 64).value = { formula: subtotalCells.map((s) => `${col}${s}`).join('+') };
+    tot.getCell(col.charCodeAt(0) - 64).value = subtotalCells.length ? { formula: subtotalCells.map((s) => `${col}${s}`).join('+') } : 0;
   }
   tot.font = { bold: true, size: 12 };
   for (let c = 1; c <= LAST; c++) { tot.getCell(c).border = box; tot.getCell(c).fill = toneFill('label'); }
