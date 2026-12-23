@@ -122,6 +122,9 @@ export class BookingBudgetEditRequestService {
       status: 'pending', requestedById: userIdOf(user), requestedByName: by, requestedAt: new Date().toISOString(),
     };
     await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      if (dto.kind === 'preliminary' && data.prelimReview?.status === 'approved') {
+        throw new ForbiddenException('The preliminary budget is approved and locked');
+      }
       const all = this.requestsOf(data);
       // Each column is requested on its own: only the same column of the same row cannot be asked for twice.
       if (all.some((r) => r.status === 'pending' && r.kind === dto.kind && r.rowKey === dto.rowKey && r.requestedById === request.requestedById && r.fields.some((f) => dto.fields.includes(f)))) {
@@ -196,6 +199,116 @@ export class BookingBudgetEditRequestService {
     return done;
   }
 
+  // ── Review and approval of the preliminary budget ──
+
+  /** Sends the saved preliminary budget to Super Admin / Admin: a task and a notification. */
+  async requestReview(bookingId: string, user?: RequestUser) {
+    await this.budgetService.assertMayEdit(user as any);
+    const booking = await this.bookingsService.findOne(bookingId, user);
+    if ((await this.budgetService.get(bookingId, user)).receiptLock.locked) {
+      throw new ForbiddenException('The budget is locked until the receipt number is entered');
+    }
+    const admins = await this.admins();
+    if (!admins.length) throw new BadRequestException('No active Super Admin / Admin user was found');
+    const me = await this.userRepo.findOne({ where: { id: userIdOf(user) } });
+    const by = this.nameOf(me);
+    const review: Record<string, any> = {
+      status: 'pending', requestedById: userIdOf(user), requestedByName: by, requestedAt: new Date().toISOString(),
+    };
+    await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      if (!data.preliminary) throw new BadRequestException('Save the preliminary budget first');
+      if (data.prelimReview) throw new BadRequestException('The preliminary budget is already waiting for review or approved');
+      data.prelimReview = review;
+    });
+
+    const ref = booking.bookingNumber || 'a booking';
+    const message = `${by} asks you to review and approve the preliminary budget of ${ref}.`;
+    const task = await this.taskRepo.save(
+      this.taskRepo.create({
+        bookingId,
+        title: `Review preliminary budget – ${ref}`,
+        description: message,
+        status: BookingTaskStatus.TODO,
+        priority: BookingTaskPriority.HIGH,
+        departmentIds: [],
+        departmentNames: [],
+        assignees: admins.map((a) => ({ id: a.id, name: this.nameOf(a), email: a.email ?? null })),
+        assigneeId: admins[0].id,
+        assigneeName: this.nameOf(admins[0]),
+        assigneeEmail: admins[0].email ?? null,
+        authorId: review.requestedById,
+        authorName: by,
+        authorEmail: me?.email ?? null,
+      }),
+    );
+    await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      if (data.prelimReview) data.prelimReview = { ...data.prelimReview, taskId: task.id };
+    });
+    for (const admin of admins) {
+      await this.notify(admin.id, 'budget_review_request', `Review preliminary budget – ${ref}`, message, `/bookings/${bookingId}/budget?kind=preliminary`);
+    }
+    return { ...review, taskId: task.id };
+  }
+
+  /**
+   * Approves and locks the preliminary budget. `payload` is what the approver had on screen: `model` (the preview)
+   * and `items` (the budget lines). Both are kept so later price or itinerary changes do not alter the approved figures.
+   */
+  async approveReview(bookingId: string, payload: Record<string, any>, user?: RequestUser) {
+    if (!hasAdminTierRole((user as any)?.roles)) throw new ForbiddenException('Only Super Admin / Admin can approve the budget');
+    const booking = await this.bookingsService.findOne(bookingId, user);
+    if ((await this.budgetService.get(bookingId, user)).receiptLock.locked) {
+      throw new ForbiddenException('The budget is locked until the receipt number is entered');
+    }
+    const { model, items } = payload ?? {};
+    if (!model || model.kind !== 'preliminary' || !Array.isArray(items) || !items.length) {
+      throw new BadRequestException('There is nothing to approve');
+    }
+    if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > 1_000_000) throw new BadRequestException('Budget is too large to save');
+    const by = this.nameOf(await this.userRepo.findOne({ where: { id: userIdOf(user) } }));
+
+    const openTasks: string[] = [];
+    const review = await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      if (!data.preliminary) throw new BadRequestException('Save the preliminary budget first');
+      if (data.prelimReview?.status === 'approved') throw new BadRequestException('This budget is already approved');
+      // The approved figures are written onto the saved lines, so the final budget starts from them.
+      const edits: Record<string, any> = { ...data.preliminary.edits };
+      for (const it of items) {
+        const key = String(it?.key ?? '');
+        if (!key || key.startsWith('custom:')) continue;
+        edits[key] = { ...edits[key], quantity: it.quantity, days: it.days, rate: it.rate, tdsMode: it.tdsMode, tdsRate: it.tdsRate };
+      }
+      data.preliminary = { ...data.preliminary, edits };
+      if (data.prelimReview?.taskId) openTasks.push(data.prelimReview.taskId);
+      // Unlock requests of the preliminary budget have nothing left to unlock.
+      data.editRequests = this.requestsOf(data).map((r) => {
+        if (r.kind !== 'preliminary' || (r.status !== 'pending' && r.status !== 'approved')) return r;
+        if (r.status === 'pending' && r.taskId) openTasks.push(r.taskId);
+        return { ...r, status: r.status === 'pending' ? ('rejected' as const) : ('used' as const), remaining: [] };
+      });
+      data.prelimReview = {
+        ...data.prelimReview, status: 'approved', approvedById: userIdOf(user), approvedByName: by,
+        approvedAt: new Date().toISOString(), model, items,
+      };
+      return data.prelimReview;
+    });
+
+    for (const taskId of openTasks) {
+      await this.taskRepo.update(taskId, {
+        status: BookingTaskStatus.DONE, completedAt: new Date(), resolvedById: userIdOf(user), resolvedByName: by,
+      });
+    }
+    if (review.requestedById) {
+      const ref = booking.bookingNumber || 'booking';
+      await this.notify(
+        review.requestedById, 'budget_review_approved', `Preliminary budget approved – ${ref}`,
+        `${by} approved the preliminary budget. The final budget is now open.`,
+        `/bookings/${bookingId}/budget?kind=final`,
+      );
+    }
+    return review;
+  }
+
   /** Saves one approved value and locks that column again. */
   async apply(bookingId: string, requestId: string, dto: ApplyBudgetEditDto, user?: RequestUser) {
     await this.budgetService.assertMayEdit(user as any);
@@ -211,6 +324,9 @@ export class BookingBudgetEditRequestService {
       if (!found) throw new NotFoundException('Request not found');
       if (found.requestedById !== userIdOf(user) || found.status !== 'approved' || !found.remaining.includes(dto.field)) {
         throw new ForbiddenException('This column is locked. Send a new request to update it.');
+      }
+      if (found.kind === 'preliminary' && data.prelimReview?.status === 'approved') {
+        throw new ForbiddenException('The preliminary budget is approved and locked');
       }
       const budget = { ...(data[found.kind] ?? {}) };
       const dependants = isHeaderField(dto.field) ? PERSON_DETAILS[dto.field] ?? [] : [];

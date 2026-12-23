@@ -4,7 +4,7 @@ import { RequirePermission, CurrentUser } from '@app/auth';
 import { BookingBudgetService } from '../services/booking-budget.service';
 import { SetReceiptNumberDto, UpdateBookingBudgetDto } from '../dto/update-booking-budget.dto';
 import { BookingBudgetEditRequestService } from '../services/booking-budget-edit-request.service';
-import { ApplyBudgetEditDto, CreateBudgetEditRequestDto, DecideBudgetEditRequestDto } from '../dto/budget-edit-request.dto';
+import { ApplyBudgetEditDto, ApproveBudgetReviewDto, CreateBudgetEditRequestDto, DecideBudgetEditRequestDto } from '../dto/budget-edit-request.dto';
 import { BookingBudgetCommentService } from '../services/booking-budget-comment.service';
 import { AddBudgetCommentDto, SetBudgetCommentResolvedDto } from '../dto/budget-comment.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
@@ -62,6 +62,20 @@ export class BookingBudgetController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.comments.remove(id, kind, threadId, messageId, user ?? undefined);
+  }
+
+  @Post(':id/budget-review')
+  @ApiOperation({ summary: 'Send the preliminary budget to Super Admin / Admin for review' })
+  @RequirePermission('bookings.view')
+  requestReview(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.editRequests.requestReview(id, user ?? undefined);
+  }
+
+  @Put(':id/budget-review/approve')
+  @ApiOperation({ summary: 'Approve and lock the preliminary budget (Super Admin / Admin only)' })
+  @RequirePermission('bookings.view')
+  approveReview(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ApproveBudgetReviewDto, @CurrentUser() user: RequestUser | null) {
+    return this.editRequests.approveReview(id, dto.payload, user ?? undefined);
   }
 
   @Post(':id/budget-edit-requests')

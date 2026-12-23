@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Lock } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
@@ -54,7 +55,19 @@ export function BudgetReceiptGate({ booking, kind }: { booking: Booking; kind: '
   }
 
   const lock = q.data.receiptLock;
-  if (!lock?.locked) return <BudgetBuilder booking={booking} kind={kind} />;
+  // The final budget opens with the approval of the preliminary one (a final budget saved earlier stays open).
+  if (!lock?.locked && kind === 'final' && q.data.prelimReview?.status !== 'approved' && !q.data.final) {
+    return (
+      <div className="mx-auto max-w-xl space-y-3 p-10 text-sm text-slate-600">
+        <h1 className="flex items-center gap-2 text-lg font-semibold text-slate-900"><Lock className="h-4 w-4" /> Final budget is locked</h1>
+        <p>The final budget opens after Super Admin / Admin approve the preliminary budget.</p>
+        <Link href={`/bookings/${booking.id}/budget?kind=preliminary`} className="inline-flex rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700">
+          Open the preliminary budget
+        </Link>
+      </div>
+    );
+  }
+  if (!lock?.locked) return <BudgetBuilder key={kind} booking={booking} kind={kind} />;
 
   async function sendRequest() {
     setSending(true);
