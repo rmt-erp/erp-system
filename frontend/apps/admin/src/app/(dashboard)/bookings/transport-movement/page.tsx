@@ -1,5 +1,7 @@
 "use client";
 
+import { useAuth } from "@/hooks/use-auth";
+import { canViewTransportMovement } from "@/hooks/use-filtered-nav";
 import React, { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -48,6 +50,15 @@ const control = "h-9 rounded-md border border-slate-200 bg-white px-3 text-sm te
 const button = `${control} inline-flex items-center gap-1.5 hover:bg-slate-50 disabled:opacity-50`;
 
 export default function TransportMovementPage() {
+  const { user, hasHydrated } = useAuth();
+  if (!hasHydrated) return <Loader2 className="mx-auto mt-10 h-5 w-5 animate-spin" />;
+  if (!canViewTransportMovement(user)) {
+    return <p className="p-6 text-sm text-slate-600">Transport Movement is only available to the Transport department.</p>;
+  }
+  return <TransportMovement />;
+}
+
+function TransportMovement() {
   const { data = [], isLoading, isError } = useQuery({
     // Starts with "transport-planning" so booking changes refresh this page too.
     queryKey: ["transport-planning", "movements"],

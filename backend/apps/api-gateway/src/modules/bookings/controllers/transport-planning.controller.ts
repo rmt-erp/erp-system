@@ -1,6 +1,9 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, ForbiddenException, Get } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { RequirePermission, CurrentUser } from '@app/auth';
+import { RequirePermission, CurrentUser, User, hasAdminTierRole } from '@app/auth';
+import { sectionForDepartment } from '../utils/task-section.util';
 import { TransportPlanningService } from '../services/transport-planning.service';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
@@ -14,12 +17,23 @@ import { RequestUser } from '../../itinerary/services/itinerary.service';
 @ApiBearerAuth()
 @Controller('transport-planning')
 export class TransportPlanningController {
-  constructor(private readonly service: TransportPlanningService) {}
+  constructor(
+    private readonly service: TransportPlanningService,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+  ) {}
 
   @Get('movements')
   @ApiOperation({ summary: 'Transport movement: every transport of every booking, one row per movement' })
   @RequirePermission('bookings.view')
-  movements() {
+  async movements(@CurrentUser() user: RequestUser | null) {
+    // Transport department only (Super Admin / Admin keep access).
+    if (!hasAdminTierRole(user?.roles)) {
+      const row = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+      if (sectionForDepartment(row?.department) !== 'transport') {
+        throw new ForbiddenException('Transport Movement is only available to the Transport department');
+      }
+    }
     return this.service.movements();
   }
 
