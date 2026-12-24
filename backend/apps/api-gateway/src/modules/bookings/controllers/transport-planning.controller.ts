@@ -1,4 +1,4 @@
-import { Controller, ForbiddenException, Get } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Query } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -52,7 +52,7 @@ export class TransportPlanningController {
   @Get()
   @ApiOperation({ summary: 'Transport planning sheet: every booking with the road captain, vehicle and vehicle number planned on it' })
   @RequirePermission('bookings.view')
-  list(@CurrentUser() user: RequestUser | null) {
-    return this.service.list(user ?? undefined);
+  list(@CurrentUser() user: RequestUser | null, @Query('date') date?: string) {
+    return this.service.list(user ?? undefined, /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date : undefined);
   }
 }

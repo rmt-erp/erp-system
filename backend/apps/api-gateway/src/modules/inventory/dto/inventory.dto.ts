@@ -7,6 +7,8 @@ import {
 import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+// Forms send "" for an empty field, which @IsOptional() does not skip. Blank means "no value".
+const blankToNull = ({ value }: { value: any }) => (typeof value === 'string' ? value.trim() || null : value);
 const toNum    = ({ value }: { value: any }) => Number(value);
 
 // ── Simple name item ──────────────────────────────────────────────────────────
@@ -440,7 +442,7 @@ export class CreateGuideStaffMemberDto {
     guideName: string;
 
     @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 50) contactNumber?: string;
-    @ApiPropertyOptional() @IsOptional() @IsEmail() email?: string;
+    @ApiPropertyOptional() @Transform(blankToNull) @IsOptional() @IsEmail() email?: string;
     @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 50) panNo?: string;
     @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 255) bankName?: string;
     @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 100) bankNumber?: string;
@@ -467,7 +469,7 @@ export class CreateGuideStaffMemberDto {
 export class UpdateGuideStaffMemberDto {
     @IsOptional() @IsString() @Length(1, 255) guideName?: string;
     @IsOptional() @IsString() @Length(0, 50) contactNumber?: string;
-    @IsOptional() @IsEmail() email?: string;
+    @Transform(blankToNull) @IsOptional() @IsEmail() email?: string;
     @IsOptional() @IsString() @Length(0, 50) panNo?: string;
     @IsOptional() @IsString() @Length(0, 255) bankName?: string;
     @IsOptional() @IsString() @Length(0, 100) bankNumber?: string;

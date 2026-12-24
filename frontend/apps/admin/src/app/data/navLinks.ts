@@ -290,12 +290,13 @@ export const navLinks: NavLink[] = [
         href: "/bookings/transport-planning",
         requiredPermission: "bookings.view",
       },
-      {
-        id: "transport-movement",
-        name: "Transport Movement",
-        href: "/bookings/transport-movement",
-        requiredPermission: "bookings.view",
-      },
+      // Transport Movement is hidden from the navbar for now. The page itself is unchanged; uncomment to show it again.
+      // {
+      //   id: "transport-movement",
+      //   name: "Transport Movement",
+      //   href: "/bookings/transport-movement",
+      //   requiredPermission: "bookings.view",
+      // },
       {
         // View-only monthly guide allocation sheet built from every booking's itinerary.
         id: "guide-planning",

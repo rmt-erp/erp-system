@@ -30,6 +30,31 @@ function fmtDate(ymd: string | null): string {
   return `${m[3]} ${MONTHS_SHORT[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 }
 
+/**
+ * Sorted yyyy-MM-dd dates as text, consecutive days joined into one range:
+ * ["2027-01-01"] → ["01 Jan 2027"], five days in a row → ["01 Jan 2027 – 05 Jan 2027"].
+ */
+function dateRanges(dates: string[]): string[] {
+  const runs: [string, string][] = [];
+  for (const d of dates) {
+    const last = runs[runs.length - 1];
+    if (last && Date.parse(d) - Date.parse(last[1]) === 86_400_000) last[1] = d;
+    else runs.push([d, d]);
+  }
+  return runs.map(([a, b]) => (a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`));
+}
+
+function DatesCell({ dates }: { dates: string[] }) {
+  if (!dates?.length) return <span style={{ color: "#9CA3AF" }}>—</span>;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      {dateRanges(dates).map((text) => (
+        <span key={text}>{text}</span>
+      ))}
+    </div>
+  );
+}
+
 /** "2027-01" for a booking's start date, or NO_DATE. */
 const monthKeyOf = (r: GuidePlanningRow): string => (r.departureDate ? r.departureDate.slice(0, 7) : NO_DATE);
 
@@ -203,11 +228,21 @@ export default function GuidePlanningPage() {
     if (newTab) window.open(href, "_blank", "noopener");
     else router.push(href);
   };
-  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+  // One day only (yyyy-MM-dd). The server then returns just that day's guides.
+  const [onDate, setOnDate] = useState("");
+
+  const allQuery = useQuery({
     queryKey: ["guide-planning"],
-    queryFn: guidePlanningApi.list,
+    queryFn: () => guidePlanningApi.list(),
     staleTime: 30_000,
   });
+  const dayQuery = useQuery({
+    queryKey: ["guide-planning", "day", onDate],
+    queryFn: () => guidePlanningApi.list(onDate),
+    enabled: !!onDate,
+    staleTime: 30_000,
+  });
+  const { data, isLoading, isError, error, refetch, isFetching } = onDate ? dayQuery : allQuery;
 
   const [search, setSearch] = useState("");
   const [year, setYear] = useState("all");
@@ -220,15 +255,24 @@ export default function GuidePlanningPage() {
 
   const years = useMemo(() => {
     const set = new Set<string>();
-    rows.forEach((r) => {
+    (allQuery.data ?? []).forEach((r) => {
       if (r.departureDate) set.add(r.departureDate.slice(0, 4));
     });
     return Array.from(set).sort();
-  }, [rows]);
+  }, [allQuery.data]);
 
   // The date range, the Year / Month dropdowns all narrow the same thing (when the
   // trip runs), so using one resets the other — otherwise e.g. Month = February plus a January date range shows nothing.
+  const changeOnDate = (v: string) => {
+    setOnDate(v);
+    if (!v) return;
+    setDateFrom("");
+    setDateTo("");
+    setYear("all");
+    setMonth("all");
+  };
   const changeDateFrom = (v: string) => {
+    setOnDate("");
     setDateFrom(v);
     // A start after the current end would make an empty range → move the end to the end of that month.
     if (v && dateTo && v > dateTo) setDateTo(endOfMonth(v));
@@ -236,6 +280,7 @@ export default function GuidePlanningPage() {
     setMonth("all");
   };
   const changeDateTo = (v: string) => {
+    setOnDate("");
     setDateTo(v);
     // An end before the current start would make an empty range → move the start to the start of that month.
     if (v && dateFrom && v < dateFrom) setDateFrom(startOfMonth(v));
@@ -243,18 +288,21 @@ export default function GuidePlanningPage() {
     setMonth("all");
   };
   const changeYear = (v: string) => {
+    setOnDate("");
     setYear(v);
     setDateFrom("");
     setDateTo("");
   };
   const changeMonth = (v: string) => {
+    setOnDate("");
     setMonth(v);
     setDateFrom("");
     setDateTo("");
   };
 
-  const hasExtraFilters = !!(dateFrom || dateTo);
+  const hasExtraFilters = !!(onDate || dateFrom || dateTo);
   const clearExtraFilters = () => {
+    setOnDate("");
     setDateFrom("");
     setDateTo("");
   };
@@ -277,7 +325,8 @@ export default function GuidePlanningPage() {
   const groups = useMemo(() => {
     const map = new Map<string, GuidePlanningRow[]>();
     for (const r of filtered) {
-      const key = monthKeyOf(r);
+      // With a single day picked, its month is the heading, even for a trip that started the month before.
+      const key = onDate ? onDate.slice(0, 7) : monthKeyOf(r);
       const list = map.get(key);
       if (list) list.push(r);
       else map.set(key, [r]);
@@ -285,9 +334,9 @@ export default function GuidePlanningPage() {
     return Array.from(map.entries())
       .sort(([a], [b]) => (a === NO_DATE ? 1 : b === NO_DATE ? -1 : a.localeCompare(b)))
       .map(([key, list]) => ({ key, list }));
-  }, [filtered]);
+  }, [filtered, onDate]);
 
-  const colW = [46, 170, 110, 150, 96, 96, 56, 230, 190, 160, 150];
+  const colW = [46, 170, 110, 150, 180, 56, 230, 190, 160, 150];
 
   return (
     <div className="p-4 md:p-6">
@@ -341,6 +390,10 @@ export default function GuidePlanningPage() {
       {/* Date range filter (everything else is found with the search box above) */}
       <div className="flex flex-wrap items-end gap-3 mb-4">
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
+          Single date
+          <input type="date" value={onDate} onChange={(e) => changeOnDate(e.target.value)} className={controlClass} />
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-500">
           Trip dates — from
           <input
             type="date"
@@ -379,7 +432,9 @@ export default function GuidePlanningPage() {
         </div>
       ) : groups.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-16 text-center text-sm text-slate-500">
-          {rows.length === 0 ? "No bookings to plan yet." : "No bookings match your filters."}
+          {onDate && rows.length === 0
+            ? "No guides on this date."
+            : rows.length === 0 ? "No bookings to plan yet." : "No bookings match your filters."}
         </div>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
@@ -397,8 +452,7 @@ export default function GuidePlanningPage() {
                 <th style={th}>Trip Code / Booking File</th>
                 <th style={th}>QT Ref No</th>
                 <th style={th}>Agency</th>
-                <th style={th}>Trip Start Date</th>
-                <th style={th}>Trip End Date</th>
+                <th style={th}>Guide Date</th>
                 <th style={th}>No of Pax</th>
                 <th style={th}>CEO / Tourleader / Trekking Guide / City Guide</th>
                 <th style={th}>Assistant Guide</th>
@@ -413,7 +467,7 @@ export default function GuidePlanningPage() {
                 <tbody key={key}>
                   <tr>
                     <td colSpan={3} style={band(ORANGE)}>Allocation for the Month</td>
-                    <td colSpan={3} style={band(BLUE)}>{monthTitle(key)}</td>
+                    <td colSpan={2} style={band(BLUE)}>{monthTitle(key)}</td>
                     <td colSpan={4} style={band(ORANGE)}>Allocation Status</td>
                     <td style={band(BLUE)} />
                   </tr>
@@ -440,8 +494,7 @@ export default function GuidePlanningPage() {
                       <td style={td}>
                         {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
                       </td>
-                      <td style={td}>{fmtDate(r.departureDate)}</td>
-                      <td style={td}>{fmtDate(r.returnDate)}</td>
+                      <td style={td}><DatesCell dates={r.guideDates} /></td>
                       <td style={td}>{r.paxSize || "—"}</td>
                       <td style={td}><GuideCellView cell={r.guide} /></td>
                       <td style={td}><GuideCellView cell={r.assistantGuide} /></td>
@@ -459,7 +512,7 @@ export default function GuidePlanningPage() {
                   ))}
 
                   <tr>
-                    <td colSpan={6} style={{ ...band(GREY), textTransform: "none" }}>Total Pax Operated</td>
+                    <td colSpan={5} style={{ ...band(GREY), textTransform: "none" }}>Total Pax Operated</td>
                     <td colSpan={1} style={{ ...band(GREY), textTransform: "none" }}>{totalPax}</td>
                     <td colSpan={4} style={band(GREY)} />
                   </tr>

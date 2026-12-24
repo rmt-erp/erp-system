@@ -7,6 +7,7 @@ import { BookingsService } from './bookings.service';
 import { BookingTourLeaderService } from './booking-tour-leader.service';
 import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
+import { planningDayDate } from '../utils/planning-day-date.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { GuideStaffMember } from '../../inventory/entities/inventory.entity';
 
@@ -38,6 +39,8 @@ export interface GuidePlanningRow {
   /** yyyy-MM-dd */
   returnDate: string | null;
   paxSize: number;
+  /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a guide / assistant guide on them. */
+  guideDates: string[];
   /** CEO / Tour Leader / Trekking Guide / City Guide … — every guide slot that is not an assistant. */
   guide: GuidePlanningCell;
   /** Assistant guide slots. */
@@ -106,7 +109,8 @@ export class GuidePlanningService {
   ) {}
 
   // `_currentUser` is accepted for the controller but no longer narrows the sheet: the planning sheet lists every booking.
-  async list(_currentUser?: RequestUser): Promise<GuidePlanningRow[]> {
+  // `onDate` (yyyy-MM-dd): only the guides of that one day, and only the bookings that have any on it.
+  async list(_currentUser?: RequestUser, onDate?: string): Promise<GuidePlanningRow[]> {
     // 1. EVERY booking — standard, block and extra-sale bookings alike, whoever created it and whichever list it
     //    appears in — except cancelled ones. (Not BookingsService#findAll: that is the All Bookings LIST, which only
     //    returns the bookings a user created / is assigned to, skips room-block bookings here and hides the bookings of
@@ -173,12 +177,13 @@ export class GuidePlanningService {
         String(a.id).localeCompare(String(b.id))
       );
     });
-    return ordered.map((b) => {
-      const { guide, assistantGuide } = this.guidesOf(
+    const sheet = ordered.map((b) => {
+      const { guide, assistantGuide, guideDates } = this.guidesOf(
         b,
         rowsByBooking.get(b.id) ?? [],
         staffRoleByName,
         tourLeadersByBooking.get(b.id) ?? {},
+        onDate,
       );
       return {
         bookingId: b.id,
@@ -188,6 +193,7 @@ export class GuidePlanningService {
         departureDate: toIsoDate(b.departureDate),
         returnDate: toIsoDate(b.returnDate),
         paxSize: Number(b.paxSize ?? b.adultsCount ?? 0) || 0,
+        guideDates,
         guide,
         assistantGuide,
         salesTeam: b.createdByName || null,
@@ -195,6 +201,7 @@ export class GuidePlanningService {
         bookingStatus: String(b.status),
       };
     });
+    return onDate ? sheet.filter((r) => r.guideDates.length > 0) : sheet;
   }
 
   private guidesOf(
@@ -202,7 +209,8 @@ export class GuidePlanningService {
     guideRows: BookingSupplierStatus[],
     staffRoleByName: Map<string, string>,
     tourLeaderNames: Record<string, string[]> = {},
-  ): { guide: GuidePlanningCell; assistantGuide: GuidePlanningCell } {
+    onDate?: string,
+  ): { guide: GuidePlanningCell; assistantGuide: GuidePlanningCell; guideDates: string[] } {
     const guide = emptyCell();
     const assistantGuide = emptyCell();
 
@@ -216,8 +224,23 @@ export class GuidePlanningService {
     // key (lower-cased name) → person, per column, so the same guide on several days is one entry.
     const seen = { guide: new Map<string, GuidePlanningPerson>(), assistant: new Map<string, GuidePlanningPerson>() };
 
+    // Day number → day, for dating. The stored snapshot first, the working days shown here win.
+    const dayByNumber = new Map<number, any>();
+    (Array.isArray(booking?.itinerarySnapshot) ? booking.itinerarySnapshot : []).forEach((d: any, idx: number) =>
+      dayByNumber.set(Number(d?.dayNumber) || idx + 1, d),
+    );
+    days.forEach((d, idx) => dayByNumber.set(Number(d?.dayNumber ?? idx + 1), d));
+    const lastDayNumber = Math.max(0, ...days.map((d, idx) => Number(d?.dayNumber ?? idx + 1)));
+    const dateOf = (dayNumber: number) => planningDayDate(booking, dayByNumber.get(dayNumber), dayNumber, lastDayNumber);
+    const dates = new Set<string>();
+    const addDate = (dayNumber: number) => {
+      const date = dateOf(dayNumber);
+      if (date) dates.add(date);
+    };
+
     days.forEach((day, idx) => {
       const dayNumber: number = day?.dayNumber ?? idx + 1;
+      if (onDate && dateOf(dayNumber) !== onDate) return;
       const rowsForDay = guideRows.filter((r) => r.dayNumber === dayNumber);
 
       (day?.guideSelections ?? []).forEach((g: any, i: number) => {
@@ -238,6 +261,7 @@ export class GuidePlanningService {
         const assistant = isAssistant(g) || hasAssistant(personRole);
         const cell = assistant ? assistantGuide : guide;
         cell.slots += 1;
+        addDate(dayNumber);
 
         if (!picked) {
           cell.unassigned += 1;
@@ -267,10 +291,12 @@ export class GuidePlanningService {
     for (const [dayKey, names] of Object.entries(tourLeaderNames)) {
       const dayNumber = Number(dayKey);
       if (!Number.isInteger(dayNumber) || !dayNumbers.has(dayNumber) || !Array.isArray(names)) continue;
+      if (onDate && dateOf(dayNumber) !== onDate) continue;
       for (const raw of names) {
         const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
         if (!name) continue;
         guide.slots += 1;
+        addDate(dayNumber);
         const key = norm(name);
         const person = seen.guide.get(key);
         if (person) {
@@ -283,6 +309,6 @@ export class GuidePlanningService {
       }
     }
 
-    return { guide, assistantGuide };
+    return { guide, assistantGuide, guideDates: [...dates].sort() };
   }
 }

@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermission, CurrentUser } from '@app/auth';
 import { GuidePlanningService } from '../services/guide-planning.service';
@@ -19,7 +19,7 @@ export class GuidePlanningController {
   @Get()
   @ApiOperation({ summary: 'Guide planning sheet: every booking with the guides / assistant guides planned on it' })
   @RequirePermission('bookings.view')
-  list(@CurrentUser() user: RequestUser | null) {
-    return this.service.list(user ?? undefined);
+  list(@CurrentUser() user: RequestUser | null, @Query('date') date?: string) {
+    return this.service.list(user ?? undefined, /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date : undefined);
   }
 }
