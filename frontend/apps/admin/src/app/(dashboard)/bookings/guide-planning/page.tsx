@@ -4,12 +4,12 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, RefreshCw, Search, Users } from "lucide-react";
-import { guidePlanningApi, type GuidePlanningCell, type GuidePlanningRow } from "@/lib/api/guidePlanningApi";
+import { guidePlanningApi, type GuidePlanningCell, type GuidePlanningDay, type GuidePlanningRow } from "@/lib/api/guidePlanningApi";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Guide Planning — a VIEW-ONLY monthly allocation sheet.
 //
-// One row per booking (grouped by the month the trip starts), pulled from every booking's
+// One row per booking and date (grouped by the month of that date), pulled from every booking's
 // itinerary through GET /guide-planning. Nothing on this page can be edited: guides are picked on
 // the booking's Itinerary table, the invoice status is set on the Bookings list — this page only
 // shows them.
@@ -30,33 +30,11 @@ function fmtDate(ymd: string | null): string {
   return `${m[3]} ${MONTHS_SHORT[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 }
 
-/**
- * Sorted yyyy-MM-dd dates as text, consecutive days joined into one range:
- * ["2027-01-01"] → ["01 Jan 2027"], five days in a row → ["01 Jan 2027 – 05 Jan 2027"].
- */
-function dateRanges(dates: string[]): string[] {
-  const runs: [string, string][] = [];
-  for (const d of dates) {
-    const last = runs[runs.length - 1];
-    if (last && Date.parse(d) - Date.parse(last[1]) === 86_400_000) last[1] = d;
-    else runs.push([d, d]);
-  }
-  return runs.map(([a, b]) => (a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`));
-}
+/** One line of the sheet: one booking on one date. `day` is null for a booking with nothing on any date. */
+type SheetRow = { r: GuidePlanningRow; day: GuidePlanningDay | null; key: string };
 
-function DatesCell({ dates }: { dates: string[] }) {
-  if (!dates?.length) return <span style={{ color: "#9CA3AF" }}>—</span>;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      {dateRanges(dates).map((text) => (
-        <span key={text}>{text}</span>
-      ))}
-    </div>
-  );
-}
-
-/** "2027-01" for a booking's start date, or NO_DATE. */
-const monthKeyOf = (r: GuidePlanningRow): string => (r.departureDate ? r.departureDate.slice(0, 7) : NO_DATE);
+/** The month a line is listed under: its own date; without days, the month the trip starts. */
+const monthKeyOf = ({ r, day }: SheetRow): string => (day ? day.date : r.departureDate)?.slice(0, 7) ?? NO_DATE;
 
 function monthTitle(key: string): string {
   if (key === NO_DATE) return "NO TRAVEL DATE";
@@ -89,6 +67,16 @@ function daysLabel(days: number[]): string {
   const contiguous = d.every((n, i) => i === 0 || n === d[i - 1] + 1);
   return contiguous ? `Days ${d[0]}–${d[d.length - 1]}` : `Days ${d.join(", ")}`;
 }
+
+/** True when this line's date is inside the range; a line without days goes by the trip dates. */
+function lineInRange({ r, day }: SheetRow, from: string, to: string): boolean {
+  if (!day) return tripOverlapsRange(r.departureDate, r.returnDate, from, to);
+  return tripOverlapsRange(day.date, day.date, from, to);
+}
+
+/** Pax of the bookings listed, each booking counted once however many dates it has. */
+const paxTotal = (list: SheetRow[]): number =>
+  [...new Map(list.map((l) => [l.r.bookingId, l.r.paxSize || 0])).values()].reduce((a, b) => a + b, 0);
 
 /** Last day of the month of a yyyy-MM-dd date, e.g. "2027-02-10" → "2027-02-28". */
 function endOfMonth(ymd: string): string {
@@ -176,9 +164,20 @@ const band = (bg: string): React.CSSProperties => ({
   textTransform: "uppercase",
 });
 
+/** The date of a line, with its itinerary day number(s) underneath. */
+function DateCell({ day }: { day: { date: string | null; dayNumbers: number[] } | null }) {
+  if (!day) return <span style={{ color: "#9CA3AF" }}>—</span>;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      {day.date && <span style={{ fontWeight: 600 }}>{fmtDate(day.date)}</span>}
+      <span style={{ fontSize: 10.5, color: "#6B7280" }}>{daysLabel(day.dayNumbers)}</span>
+    </div>
+  );
+}
+
 /** One guide column: the people planned, or a muted note when nobody is picked / there is no such slot. */
-function GuideCellView({ cell }: { cell: GuidePlanningCell }) {
-  if (cell.slots === 0) return <span style={{ color: "#9CA3AF" }}>—</span>;
+function GuideCellView({ cell }: { cell: GuidePlanningCell | undefined }) {
+  if (!cell || cell.slots === 0) return <span style={{ color: "#9CA3AF" }}>—</span>;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
       {cell.people.map((p) => (
@@ -202,22 +201,19 @@ const norm = (v: string | null | undefined): string => (v ?? "").toLowerCase().r
 const anyIncludes = (values: (string | null | undefined)[], q: string): boolean =>
   values.some((v) => norm(v).includes(q));
 
-/** Every person shown in a guide column. */
-const namesOf = (cell: GuidePlanningCell): string[] => cell.people.map((p) => p.name);
-
 /**
  * The ONE search box of the page: trip code (booking file), QT ref no, agency, guide, assistant guide and sales team.
  * Each word typed must be found in at least one of those fields, so word order does not matter.
  */
-function matchesSearch(r: GuidePlanningRow, q: string): boolean {
+function matchesSearch({ r, day }: SheetRow, q: string): boolean {
   if (!q) return true;
   const fields = [
     r.bookingFileName,
     r.bookingNumber,
     r.agencyName,
     r.salesTeam,
-    ...namesOf(r.guide),
-    ...namesOf(r.assistantGuide),
+    // Only this date's guides, so searching a guide lists just the dates they are on.
+    ...[...(day?.guide.people ?? []), ...(day?.assistantGuide.people ?? [])].map((p) => p.name),
   ];
   return q.split(" ").every((word) => anyIncludes(fields, word));
 }
@@ -264,6 +260,7 @@ export default function GuidePlanningPage() {
     const set = new Set<string>();
     (allQuery.data ?? []).forEach((r) => {
       if (r.departureDate) set.add(r.departureDate.slice(0, 4));
+      (r.days ?? []).forEach((d) => d.date && set.add(d.date.slice(0, 4)));
     });
     return Array.from(set).sort();
   }, [allQuery.data]);
@@ -316,27 +313,31 @@ export default function GuidePlanningPage() {
 
   const filtered = useMemo(() => {
     const q = norm(search);
-    return rows.filter((r) => {
-      if (!matchesSearch(r, q)) return false;
-      const key = monthKeyOf(r);
+    const lines: SheetRow[] = rows.flatMap((r) =>
+      r.days?.length
+        ? r.days.map((day) => ({ r, day, key: `${r.bookingId}:${day.date ?? day.dayNumbers.join('-')}` }))
+        : [{ r, day: null, key: r.bookingId }],
+    );
+    return lines.filter((line) => {
+      if (!matchesSearch(line, q)) return false;
+      const key = monthKeyOf(line);
       if (year !== "all" && key.slice(0, 4) !== year) return false;
       if (month !== "all" && key.slice(5, 7) !== month) return false;
-      // Date range: any trip that runs on a day inside it (start to end), not only trips that START inside it.
-      // A booking with no travel date can't be placed in a range, so it is hidden while one is set.
-      if ((dateFrom || dateTo) && !tripOverlapsRange(r.departureDate, r.returnDate, dateFrom, dateTo)) return false;
+      // Date range: the line's own date must be inside it. Lines without a date are hidden while one is set.
+      if ((dateFrom || dateTo) && !lineInRange(line, dateFrom, dateTo)) return false;
       return true;
     });
   }, [rows, search, year, month, dateFrom, dateTo]);
 
   // Month blocks, earliest first (rows already arrive sorted by arrival date from the API).
   const groups = useMemo(() => {
-    const map = new Map<string, GuidePlanningRow[]>();
-    for (const r of filtered) {
-      // With a single day picked, its month is the heading, even for a trip that started the month before.
-      const key = onDate ? onDate.slice(0, 7) : monthKeyOf(r);
+    const map = new Map<string, SheetRow[]>();
+    for (const line of filtered) {
+      // With a single day picked, its month is the heading.
+      const key = onDate ? onDate.slice(0, 7) : monthKeyOf(line);
       const list = map.get(key);
-      if (list) list.push(r);
-      else map.set(key, [r]);
+      if (list) list.push(line);
+      else map.set(key, [line]);
     }
     return Array.from(map.entries())
       .sort(([a], [b]) => (a === NO_DATE ? 1 : b === NO_DATE ? -1 : a.localeCompare(b)))
@@ -470,7 +471,7 @@ export default function GuidePlanningPage() {
             </thead>
 
             {groups.map(({ key, list }) => {
-              const totalPax = list.reduce((sum, r) => sum + (r.paxSize || 0), 0);
+              const totalPax = paxTotal(list);
               return (
                 <tbody key={key}>
                   <tr>
@@ -480,9 +481,9 @@ export default function GuidePlanningPage() {
                     <td colSpan={2} style={band(BLUE)} />
                   </tr>
 
-                  {list.map((r, i) => (
+                  {list.map(({ r, day, key: lineKey }, i) => (
                     <tr
-                      key={r.bookingId}
+                      key={lineKey}
                       role="link"
                       tabIndex={0}
                       title="Open this booking's guide details"
@@ -502,10 +503,10 @@ export default function GuidePlanningPage() {
                       <td style={td}>
                         {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
                       </td>
-                      <td style={td}><DatesCell dates={r.guideDates} /></td>
+                      <td style={td}><DateCell day={day} /></td>
                       <td style={td}>{r.paxSize || "—"}</td>
-                      <td style={td}><GuideCellView cell={r.guide} /></td>
-                      <td style={td}><GuideCellView cell={r.assistantGuide} /></td>
+                      <td style={td}><GuideCellView cell={day?.guide} /></td>
+                      <td style={td}><GuideCellView cell={day?.assistantGuide} /></td>
                       <td style={td}>
                         {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
                       </td>

@@ -4,12 +4,12 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, RefreshCw, Search, Truck } from "lucide-react";
-import { transportPlanningApi, type TransportLineStatus, type TransportPlanningCell, type TransportPlanningRow } from "@/lib/api/transportPlanningApi";
+import { transportPlanningApi, type TransportLineStatus, type TransportPlanningDay, type TransportPlanningRow } from "@/lib/api/transportPlanningApi";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Transport Planning — a VIEW-ONLY allocation sheet, laid out like Guide Planning.
 //
-// One row per booking (grouped by the month the trip starts), pulled from every booking's
+// One row per booking and date (grouped by the month of that date), pulled from every booking's
 // itinerary through GET /transport-planning. Nothing on this page can be edited: the booked vehicle,
 // vehicle number and road captain are chosen on the booking's Itinerary table, and so is each transport's status
 // — this page only shows them. Every transport is listed, whatever its status.
@@ -33,33 +33,11 @@ function fmtDate(ymd: string | null): string {
   return `${m[3]} ${MONTHS_SHORT[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 }
 
-/**
- * Sorted yyyy-MM-dd dates as text, consecutive days joined into one range:
- * ["2027-01-01"] → ["01 Jan 2027"], five days in a row → ["01 Jan 2027 – 05 Jan 2027"].
- */
-function dateRanges(dates: string[]): string[] {
-  const runs: [string, string][] = [];
-  for (const d of dates) {
-    const last = runs[runs.length - 1];
-    if (last && Date.parse(d) - Date.parse(last[1]) === 86_400_000) last[1] = d;
-    else runs.push([d, d]);
-  }
-  return runs.map(([a, b]) => (a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`));
-}
+/** One line of the sheet: one booking on one date. `day` is null for a booking with nothing on any date. */
+type SheetRow = { r: TransportPlanningRow; day: TransportPlanningDay | null; key: string };
 
-function DatesCell({ dates }: { dates: string[] }) {
-  if (!dates?.length) return <span style={{ color: "#9CA3AF" }}>—</span>;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      {dateRanges(dates).map((text) => (
-        <span key={text}>{text}</span>
-      ))}
-    </div>
-  );
-}
-
-/** "2027-01" for a booking's start date, or NO_DATE. */
-const monthKeyOf = (r: TransportPlanningRow): string => (r.departureDate ? r.departureDate.slice(0, 7) : NO_DATE);
+/** The month a line is listed under: its own date; without days, the month the trip starts. */
+const monthKeyOf = ({ r, day }: SheetRow): string => (day ? day.date : r.departureDate)?.slice(0, 7) ?? NO_DATE;
 
 function monthTitle(key: string): string {
   if (key === NO_DATE) return "NO TRAVEL DATE";
@@ -89,6 +67,16 @@ function daysLabel(days: number[]): string {
   const contiguous = d.every((n, i) => i === 0 || n === d[i - 1] + 1);
   return contiguous ? `Days ${d[0]}–${d[d.length - 1]}` : `Days ${d.join(", ")}`;
 }
+
+/** True when this line's date is inside the range; a line without days goes by the trip dates. */
+function lineInRange({ r, day }: SheetRow, from: string, to: string): boolean {
+  if (!day) return tripOverlapsRange(r.departureDate, r.returnDate, from, to);
+  return tripOverlapsRange(day.date, day.date, from, to);
+}
+
+/** Pax of the bookings listed, each booking counted once however many dates it has. */
+const paxTotal = (list: SheetRow[]): number =>
+  [...new Map(list.map((l) => [l.r.bookingId, l.r.paxSize || 0])).values()].reduce((a, b) => a + b, 0);
 
 /** Last day of the month of a yyyy-MM-dd date, e.g. "2027-02-10" → "2027-02-28". */
 function endOfMonth(ymd: string): string {
@@ -176,42 +164,27 @@ const band = (bg: string): React.CSSProperties => ({
   textTransform: "uppercase",
 });
 
-/** The transport status of a booking: one pill per status, with how many transport lines have it when there is more than one. */
-function TransportStatusCell({ items }: { items: TransportPlanningRow["transportStatus"] }) {
-  if (!items || items.length === 0) return <span style={{ color: "#9CA3AF" }}>—</span>;
+/** The date of a line, with its itinerary day number(s) underneath. */
+function DateCell({ day }: { day: { date: string | null; dayNumbers: number[] } | null }) {
+  if (!day) return <span style={{ color: "#9CA3AF" }}>—</span>;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      {items.map((s) => {
-        const style = TRANSPORT_STATUS_STYLE[s.status];
-        if (!style) return null;
-        return (
-          <span key={s.status} style={{ ...pillBase, background: style.bg, color: style.color }}>
-            {style.label}
-            {s.count > 1 ? ` × ${s.count}` : ""}
-          </span>
-        );
-      })}
+    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      {day.date && <span style={{ fontWeight: 600 }}>{fmtDate(day.date)}</span>}
+      <span style={{ fontSize: 10.5, color: "#6B7280" }}>{daysLabel(day.dayNumbers)}</span>
     </div>
   );
 }
 
-/** One column: the values planned (road captain / vehicle / vehicle number), or a muted note when nothing is picked yet. */
-function PlanCellView({ cell, emptyLabel }: { cell: TransportPlanningCell; emptyLabel: string }) {
-  if (cell.slots === 0) return <span style={{ color: "#9CA3AF" }}>—</span>;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      {cell.items.map((p) => (
-        <span key={p.name} style={pillBase} title={daysLabel(p.dayNumbers)}>
-          {p.name}
-        </span>
-      ))}
-      {cell.unassigned > 0 && (
-        <span style={mutedPill}>
-          {cell.items.length === 0 ? emptyLabel : `+${cell.unassigned} ${emptyLabel.toLowerCase()}`}
-        </span>
-      )}
-    </div>
-  );
+/** One value of one vehicle (road captain / vehicle / number), or a muted note when nothing is picked. */
+function ValueCell({ value, emptyLabel }: { value: string; emptyLabel: string }) {
+  return value ? <span style={pillBase}>{value}</span> : <span style={mutedPill}>{emptyLabel}</span>;
+}
+
+/** The status of the transport line a vehicle belongs to. */
+function StatusPill({ status }: { status: TransportLineStatus }) {
+  const style = TRANSPORT_STATUS_STYLE[status];
+  if (!style) return <span style={{ color: "#9CA3AF" }}>—</span>;
+  return <span style={{ ...pillBase, background: style.bg, color: style.color }}>{style.label}</span>;
 }
 
 /**
@@ -232,9 +205,6 @@ function fieldHasWord(field: string | null | undefined, word: string): boolean {
   return w.length > 0 && compact(field).includes(w);
 }
 
-/** Every name shown in a column (road captain / vehicle / vehicle number). */
-const namesOf = (cell: TransportPlanningCell | null | undefined): string[] => (cell?.items ?? []).map((p) => p.name);
-
 /**
  * The ONE search box of the page: trip code (booking file), QT ref no, agency, road captain, sales team, booked
  * vehicle and vehicle number.
@@ -243,16 +213,15 @@ const namesOf = (cell: TransportPlanningCell | null | undefined): string[] => (c
  * Spaces, dashes and dots are ignored when matching, so a vehicle number is found however it is typed
  * ("ba1kha2345" finds "BA 1 KHA 2345"), and a whole phrase typed with other spacing still finds a single field.
  */
-function matchesSearch(r: TransportPlanningRow, q: string): boolean {
+function matchesSearch({ r, day }: SheetRow, q: string): boolean {
   if (!q) return true;
   const fields = [
     r.bookingFileName,
     r.bookingNumber,
     r.agencyName,
     r.salesTeam,
-    ...namesOf(r.roadCaptain),
-    ...namesOf(r.vehicle),
-    ...namesOf(r.vehicleNumber),
+    // Only this date's values, so searching a captain or vehicle lists just the dates they are on.
+    ...(day?.vehicles ?? []).flatMap((v) => [v.roadCaptain, v.vehicle, v.vehicleNumber]),
   ];
   if (q.split(" ").every((word) => fields.some((f) => fieldHasWord(f, word)))) return true;
   const whole = compact(q);
@@ -315,6 +284,7 @@ export default function TransportPlanningPage() {
     const set = new Set<string>();
     (allQuery.data ?? []).forEach((r) => {
       if (r.departureDate) set.add(r.departureDate.slice(0, 4));
+      (r.days ?? []).forEach((d) => d.date && set.add(d.date.slice(0, 4)));
     });
     return Array.from(set).sort();
   }, [allQuery.data]);
@@ -370,14 +340,18 @@ export default function TransportPlanningPage() {
 
   const filtered = useMemo(() => {
     const q = norm(search);
-    return rows.filter((r) => {
-      if (!matchesSearch(r, q)) return false;
-      const key = monthKeyOf(r);
+    const lines: SheetRow[] = rows.flatMap((r) =>
+      r.days?.length
+        ? r.days.map((day) => ({ r, day, key: `${r.bookingId}:${day.date ?? day.dayNumbers.join('-')}` }))
+        : [{ r, day: null, key: r.bookingId }],
+    );
+    return lines.filter((line) => {
+      if (!matchesSearch(line, q)) return false;
+      const key = monthKeyOf(line);
       if (year !== "all" && key.slice(0, 4) !== year) return false;
       if (month !== "all" && key.slice(5, 7) !== month) return false;
-      // Date range: any trip that runs on a day inside it (start to end), not only trips that START inside it.
-      // A booking with no travel date can't be placed in a range, so it is hidden while one is set.
-      if ((dateFrom || dateTo) && !tripOverlapsRange(r.departureDate, r.returnDate, dateFrom, dateTo)) return false;
+      // Date range: the line's own date must be inside it. Lines without a date are hidden while one is set.
+      if ((dateFrom || dateTo) && !lineInRange(line, dateFrom, dateTo)) return false;
       if (scope !== "all") {
         // Bookings with no travel date can't be placed, so they only show under "All".
         if (key === NO_DATE) return false;
@@ -392,13 +366,13 @@ export default function TransportPlanningPage() {
   // most recent first; bookings with no travel date are last. Rows inside a month stay in trip-start order
   // (the API already sends them sorted by departure date).
   const groups = useMemo(() => {
-    const map = new Map<string, TransportPlanningRow[]>();
-    for (const r of filtered) {
-      // With a single day picked, its month is the heading, even for a trip that started the month before.
-      const key = onDate ? onDate.slice(0, 7) : monthKeyOf(r);
+    const map = new Map<string, SheetRow[]>();
+    for (const line of filtered) {
+      // With a single day picked, its month is the heading.
+      const key = onDate ? onDate.slice(0, 7) : monthKeyOf(line);
       const list = map.get(key);
-      if (list) list.push(r);
-      else map.set(key, [r]);
+      if (list) list.push(line);
+      else map.set(key, [line]);
     }
     const rank = (key: string) => (key === NO_DATE ? 2 : key >= nowKey ? 0 : 1);
     return Array.from(map.entries())
@@ -526,7 +500,7 @@ export default function TransportPlanningPage() {
       ) : (
         <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
           {/* Row hover / focus highlight (cells carry an inline white background, hence !important). */}
-          <style>{`.tp-row{cursor:pointer;outline:none}.tp-row:hover>td,.tp-row:focus-visible>td{background:#FFF7ED !important}`}</style>
+          <style>{`.tp-row{cursor:pointer;outline:none}.tp-row:hover td,.tp-row:focus-visible td{background:#FFF7ED !important}`}</style>
           <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 1560, tableLayout: "fixed" }}>
             <colgroup>
               {colW.map((w, i) => (
@@ -550,9 +524,10 @@ export default function TransportPlanningPage() {
             </thead>
 
             {groups.map(({ key, list }) => {
-              const totalPax = list.reduce((sum, r) => sum + (r.paxSize || 0), 0);
+              const totalPax = paxTotal(list);
               return (
-                <tbody key={key}>
+                <React.Fragment key={key}>
+                <tbody>
                   <tr>
                     <td colSpan={3} style={band(ORANGE)}>Allocation for the Month</td>
                     <td colSpan={2} style={band(BLUE)}>{monthTitle(key)}</td>
@@ -560,9 +535,15 @@ export default function TransportPlanningPage() {
                     <td style={band(BLUE)} />
                   </tr>
 
-                  {list.map((r, i) => (
-                    <tr
-                      key={r.bookingId}
+                </tbody>
+
+                {list.map(({ r, day, key: lineKey }, i) => {
+                  // One table line per vehicle, so captain, vehicle, number and status stay side by side.
+                  const vehicles = day?.vehicles.length ? day.vehicles : [null];
+                  const span = vehicles.length;
+                  return (
+                    <tbody
+                      key={lineKey}
                       role="link"
                       tabIndex={0}
                       title="Open this booking's transport details"
@@ -576,30 +557,43 @@ export default function TransportPlanningPage() {
                         if (e.key === "Enter") openTransportSection(r.bookingId, e.metaKey || e.ctrlKey);
                       }}
                     >
-                      <td style={td}>{i + 1}</td>
-                      <td style={td}>{r.bookingFileName || "—"}</td>
-                      <td style={td}>{r.bookingNumber || ""}</td>
-                      <td style={td}>
-                        {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
-                      </td>
-                      <td style={td}><DatesCell dates={r.transportDates} /></td>
-                      <td style={td}>{r.paxSize || "—"}</td>
-                      <td style={td}><PlanCellView cell={r.roadCaptain} emptyLabel="Not assigned" /></td>
-                      <td style={td}><PlanCellView cell={r.vehicle} emptyLabel="Not set" /></td>
-                      <td style={td}><PlanCellView cell={r.vehicleNumber} emptyLabel="Not assigned" /></td>
-                      <td style={td}>
-                        {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
-                      </td>
-                      <td style={td}><TransportStatusCell items={r.transportStatus} /></td>
-                    </tr>
-                  ))}
+                      {vehicles.map((v, n) => (
+                        <tr key={n}>
+                          {n === 0 && (
+                            <>
+                              <td rowSpan={span} style={td}>{i + 1}</td>
+                              <td rowSpan={span} style={td}>{r.bookingFileName || "—"}</td>
+                              <td rowSpan={span} style={td}>{r.bookingNumber || ""}</td>
+                              <td rowSpan={span} style={td}>
+                                {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
+                              </td>
+                              <td rowSpan={span} style={td}><DateCell day={day} /></td>
+                              <td rowSpan={span} style={td}>{r.paxSize || "—"}</td>
+                            </>
+                          )}
+                          <td style={td}>{v ? <ValueCell value={v.roadCaptain} emptyLabel="Not assigned" /> : "—"}</td>
+                          <td style={td}>{v ? <ValueCell value={v.vehicle} emptyLabel="Not set" /> : "—"}</td>
+                          <td style={td}>{v ? <ValueCell value={v.vehicleNumber} emptyLabel="Not assigned" /> : "—"}</td>
+                          {n === 0 && (
+                            <td rowSpan={span} style={td}>
+                              {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
+                            </td>
+                          )}
+                          <td style={td}>{v ? <StatusPill status={v.status} /> : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  );
+                })}
 
+                <tbody>
                   <tr>
                     <td colSpan={5} style={{ ...band(GREY), textTransform: "none" }}>Total Pax Operated</td>
                     <td colSpan={1} style={{ ...band(GREY), textTransform: "none" }}>{totalPax}</td>
                     <td colSpan={5} style={band(GREY)} />
                   </tr>
                 </tbody>
+                </React.Fragment>
               );
             })}
           </table>

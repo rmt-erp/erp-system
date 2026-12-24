@@ -40,6 +40,27 @@ export interface GuidePlanningCell {
   unassigned: number;
 }
 
+/** The guides of one booking on one date. */
+export interface GuidePlanningDay {
+  /** yyyy-MM-dd, or null when the booking has no travel date. */
+  date: string | null;
+  dayNumbers: number[];
+  guide: GuidePlanningCell;
+  assistantGuide: GuidePlanningCell;
+}
+
+/** Adds one guide slot to a cell; an empty name is an unfilled slot. The same person is listed once. */
+const addSlot = (cell: GuidePlanningCell, name: string, dayNumber: number) => {
+  cell.slots += 1;
+  if (!name) {
+    cell.unassigned += 1;
+    return;
+  }
+  const person = cell.people.find((p) => norm(p.name) === norm(name));
+  if (!person) cell.people.push({ name, dayNumbers: [dayNumber] });
+  else if (!person.dayNumbers.includes(dayNumber)) person.dayNumbers.push(dayNumber);
+};
+
 export interface GuidePlanningRow {
   bookingId: string;
   /** Booking ref number (QT ref), e.g. 026QT0001. */
@@ -54,6 +75,8 @@ export interface GuidePlanningRow {
   paxSize: number;
   /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a guide / assistant guide on them. */
   guideDates: string[];
+  /** The same plan split by date, in date order — the sheet shows one row per entry. */
+  days: GuidePlanningDay[];
   /** CEO / Tour Leader / Trekking Guide / City Guide … — every guide slot that is not an assistant. */
   guide: GuidePlanningCell;
   /** Assistant guide slots. */
@@ -193,7 +216,7 @@ export class GuidePlanningService {
       );
     });
     const sheet = ordered.map((b) => {
-      const { guide, assistantGuide, guideDates } = this.guidesOf(
+      const { guide, assistantGuide, guideDates, days } = this.guidesOf(
         b,
         rowsByBooking.get(b.id) ?? [],
         staffRoleByName,
@@ -209,6 +232,7 @@ export class GuidePlanningService {
         returnDate: toIsoDate(b.returnDate),
         paxSize: Number(b.paxSize ?? b.adultsCount ?? 0) || 0,
         guideDates,
+        days,
         guide,
         assistantGuide,
         salesTeam: b.createdByName || null,
@@ -226,7 +250,7 @@ export class GuidePlanningService {
     staffRoleByName: Map<string, string>,
     tourLeaderNames: Record<string, string[]> = {},
     onDate?: string,
-  ): { guide: GuidePlanningCell; assistantGuide: GuidePlanningCell; guideDates: string[] } {
+  ): { guide: GuidePlanningCell; assistantGuide: GuidePlanningCell; guideDates: string[]; days: GuidePlanningDay[] } {
     const guide = emptyCell();
     const assistantGuide = emptyCell();
 
@@ -253,6 +277,16 @@ export class GuidePlanningService {
       const date = dateOf(dayNumber);
       if (date) dates.add(date);
     };
+    // By date; two itinerary days on the same date share an entry. Undated days stay apart.
+    const byDate = new Map<string, GuidePlanningDay>();
+    const dayEntry = (dayNumber: number): GuidePlanningDay => {
+      const date = dateOf(dayNumber);
+      const key = date ?? `day-${dayNumber}`;
+      const entry: GuidePlanningDay = byDate.get(key) ?? { date: date ?? null, dayNumbers: [], guide: emptyCell(), assistantGuide: emptyCell() };
+      byDate.set(key, entry);
+      if (!entry.dayNumbers.includes(dayNumber)) entry.dayNumbers.push(dayNumber);
+      return entry;
+    };
 
     days.forEach((day, idx) => {
       const dayNumber: number = day?.dayNumber ?? idx + 1;
@@ -278,6 +312,8 @@ export class GuidePlanningService {
         const cell = assistant ? assistantGuide : guide;
         cell.slots += 1;
         addDate(dayNumber);
+        const entry = dayEntry(Number(dayNumber));
+        addSlot(assistant ? entry.assistantGuide : entry.guide, picked ? saved : '', Number(dayNumber));
 
         if (!picked) {
           cell.unassigned += 1;
@@ -313,6 +349,7 @@ export class GuidePlanningService {
         if (!name) continue;
         guide.slots += 1;
         addDate(dayNumber);
+        addSlot(dayEntry(dayNumber).guide, name, dayNumber);
         const key = norm(name);
         const person = seen.guide.get(key);
         if (person) {
@@ -325,6 +362,9 @@ export class GuidePlanningService {
       }
     }
 
-    return { guide, assistantGuide, guideDates: [...dates].sort() };
+    const byDay = [...byDate.values()].sort(
+      (a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999') || a.dayNumbers[0] - b.dayNumbers[0],
+    );
+    return { guide, assistantGuide, guideDates: [...dates].sort(), days: byDay };
   }
 }
