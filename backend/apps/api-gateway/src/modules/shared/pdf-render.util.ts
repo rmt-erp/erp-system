@@ -270,3 +270,50 @@ export async function waitForImagesToLoad(page: any): Promise<void> {
     );
   });
 }
+
+/**
+ * Uploaded photos are inlined at full camera resolution (often 4000-8000px wide). Chromium then has to write every
+ * one of those pixels into the PDF, which makes `page.pdf()` slow or run out of memory — the "Download failed" seen
+ * after adding photos. This redraws any oversized inlined photo at print resolution before the snapshot. Only this
+ * render is affected; the uploaded file is untouched. Call it after waitForImagesToLoad().
+ *
+ * The function passed to page.evaluate() deliberately avoids async/await, so no compiler helper is needed in the page.
+ */
+export async function downscaleOversizedImages(page: any, maxEdgePx = 2400): Promise<void> {
+  await page.evaluate((maxEdge: number) => {
+    const shrink = (img: HTMLImageElement): Promise<void> => {
+      const match = /^data:(image\/(?:jpeg|png|webp));/.exec(img.src);
+      const longest = Math.max(img.naturalWidth, img.naturalHeight);
+      if (!match || longest <= maxEdge) return Promise.resolve();
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round((img.naturalWidth * maxEdge) / longest));
+        canvas.height = Math.max(1, Math.round((img.naturalHeight * maxEdge) / longest));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return Promise.resolve();
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        // JPEG is far smaller, but has no transparency — keep PNG for pictures that use it (e.g. logos).
+        let transparent = false;
+        if (match[1] !== 'image/jpeg') {
+          const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 3; i < pixels.length; i += 4) {
+            if (pixels[i] < 255) {
+              transparent = true;
+              break;
+            }
+          }
+        }
+        const src = transparent ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.86);
+        return new Promise<void>((resolve) => {
+          img.addEventListener('load', () => resolve(), { once: true });
+          img.addEventListener('error', () => resolve(), { once: true });
+          img.src = src;
+        });
+      } catch {
+        return Promise.resolve(); // keep the original picture
+      }
+    };
+    // One at a time, so a page full of big photos is not decoded into canvases all at once.
+    return Array.from(document.images).reduce((done, img) => done.then(() => shrink(img)), Promise.resolve());
+  }, maxEdgePx);
+}

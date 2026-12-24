@@ -13,7 +13,7 @@ import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-packa
 import { isPartnerInboundSelection } from '../utils/partner-inbound.util';
 import { buildRouteMapSvg, routeFromDays, routeFromPlan, routeMapDataUri } from '../utils/itinerary-route-map.util';
 import type { RoutePlanInput } from '../utils/itinerary-route-map.util';
-import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri, downscaleOversizedImages } from '../../shared/pdf-render.util';
 
 /** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
 export type BodyDetailLevel = 'full' | 'short';
@@ -58,6 +58,10 @@ export interface OfficeDayRow {
   stays: OfficeDayStay[];
   flights: OfficeDayFlight[];
 }
+
+// Time allowed for one page.pdf() call (Puppeteer's default is 30s, too short for a long, photo-heavy document).
+// Kept below the frontend's 120s PDF_RENDER_TIMEOUT_MS.
+const PDF_PRINT_TIMEOUT_MS = 90_000;
 
 // ── Brand assets for the repeating header/footer bands ──────────────────────
 function assetDataUri(filename: string, mime: string): string {
@@ -3929,13 +3933,15 @@ export class ItineraryPdfService {
       const coverPage = await browser.newPage();
       await setPdfPageContent(coverPage, coverHtml);
       await waitForImagesToLoad(coverPage);
-      pdfBuffers.push(await coverPage.pdf({ format: 'A4', printBackground: true, margin: zeroMargin }));
+      await downscaleOversizedImages(coverPage);
+      pdfBuffers.push(await coverPage.pdf({ format: 'A4', printBackground: true, margin: zeroMargin, timeout: PDF_PRINT_TIMEOUT_MS }));
       await coverPage.close();
 
       const bodyPage = await browser.newPage();
       await setPdfPageContent(bodyPage, this.wrapResolvedBodyHtml(resolvedBodyHtml, headerLogos));
       await waitForImagesToLoad(bodyPage);
-      pdfBuffers.push(await bodyPage.pdf({ format: 'A4', printBackground: true, margin: zeroMargin }));
+      await downscaleOversizedImages(bodyPage);
+      pdfBuffers.push(await bodyPage.pdf({ format: 'A4', printBackground: true, margin: zeroMargin, timeout: PDF_PRINT_TIMEOUT_MS }));
       await bodyPage.close();
 
       const merged = await PDFLib.PDFDocument.create();
