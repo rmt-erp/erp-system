@@ -78,6 +78,13 @@ export class BookingBudgetController {
     return this.editRequests.approveReview(id, dto.payload, user ?? undefined);
   }
 
+  @Put(':id/budget-review/reject')
+  @ApiOperation({ summary: 'Reject the preliminary budget sent for review (Super Admin / Admin only)' })
+  @RequirePermission('bookings.view')
+  rejectReview(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.editRequests.rejectReview(id, user ?? undefined);
+  }
+
   @Post(':id/budget-edit-requests')
   @ApiOperation({ summary: 'Ask Super Admin / Admin to unlock columns of a budget row' })
   @RequirePermission('bookings.view')

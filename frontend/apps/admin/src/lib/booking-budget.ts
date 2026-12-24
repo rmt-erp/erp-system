@@ -296,6 +296,29 @@ export function guideTitle(items: Pick<BudgetItem, 'label' | 'detail' | 'assigne
   return `${prefix} – ${uniqueAssignees(items.flatMap((i) => i.assignees ?? [])).join(', ')}${removed}`;
 }
 
+/**
+ * Qty and Base rate as shown on the page and in Excel. The saved `quantity` / `rate` are not changed by this.
+ *  • Hotel rooms: Qty = the number of rooms; Base rate = one of each room type added up (double + single).
+ *    The amount is still rooms × their own nett (saved rate = all rooms together).
+ *  • Permits: Qty = the pax total.
+ * `qtyPer` / `ratePer` turn a typed value back into the saved one: saved = typed ÷ per.
+ */
+export function shownFigures(item: Pick<BudgetItem, 'quantity' | 'paxMult' | 'rate' | 'roomLines'>) {
+  const lines = item.roomLines ?? [];
+  const rooms = lines.reduce((n, l) => n + l.qty, 0);
+  if (!rooms) return { quantity: effectiveQty(item), rate: item.rate, qtyPer: Math.max(1, item.paxMult ?? 1), ratePer: 1 };
+  const oneOfEach = lines.reduce((n, l) => n + l.nett, 0);
+  const allRooms = lines.reduce((n, l) => n + l.qty * l.nett, 0);
+  // No nett price at all: a typed rate is a price per room.
+  const ratePer = allRooms > 0 ? oneOfEach / allRooms : 1 / rooms;
+  return {
+    quantity: Math.round(effectiveQty(item) * rooms * 1e6) / 1e6,
+    rate: Math.round(item.rate * ratePer * 100) / 100,
+    qtyPer: rooms,
+    ratePer,
+  };
+}
+
 export interface BudgetItemAmounts {
   /** quantity × days × rate */
   gross: number;
@@ -309,7 +332,8 @@ const r2 = (n: number) => Math.round(n);
 
 /** Quantity as it multiplies the rate: the quantity × the pax multiplier (permits). Everything else = its quantity. */
 export const effectiveQty = (item: Pick<BudgetItem, 'quantity' | 'paxMult'>) =>
-  Math.max(0, item.quantity) * Math.max(1, item.paxMult ?? 1);
+  // Rounded so that a typed total (saved as total ÷ pax) reads back as exactly what was typed.
+  Math.round(Math.max(0, item.quantity) * Math.max(1, item.paxMult ?? 1) * 1e6) / 1e6;
 
 export function computeItem(item: Pick<BudgetItem, 'quantity' | 'days' | 'rate' | 'tdsMode' | 'tdsRate'> & { paxMult?: number }): BudgetItemAmounts {
   const base = r2(effectiveQty(item) * Math.max(0, item.days) * Math.max(0, item.rate));
@@ -788,7 +812,7 @@ export function collectBudgetCandidates(
       pushMerged(`supplier|${String(s.vendorId)}|${inbound ? 1 : 0}|${String(s.activityName ?? '')}|${pkgIds}`, {
         key: `supplier:${di}:${si}`, category: 'activity',
         label: `${s.vendorName ?? 'Activity supplier'}${inbound ? ' – Partner Inbound' : ''}`, detail: 'Per person',
-        dayNumber, dayNumbers: [dayNumber], quantity: 1, days: 1,
+        dayNumber, dayNumbers: [dayNumber], quantity: pax, days: 1,
         // Partner Inbound prices are typed by hand on the itinerary — there is no base price on a record.
         recordKind: inbound ? 'none' : 'vendor', recordId: inbound ? null : s.vendorId, sel: s,
         ...supplierSheet(s, inbound), seq: seqOf(di, si),
@@ -949,11 +973,17 @@ function priceHotelStay(c: BudgetCandidate, record: any, ctx: BaseLookupContext,
   const unpriced: string[] = [];
   for (const g of group) {
     const p = priceHotelRoom({ ...c, sel: { ...c.sel, _roomName: g.name } }, record, ctx, where, src);
-    if (p.source === 'missing') { unpriced.push(g.name || 'room'); continue; }
-    total += g.count * p.rate;
+    if (p.source === 'missing') {
+      unpriced.push(g.name || 'room');
+      lines.push({ name: g.name || 'Room', qty: g.count, nett: 0 });
+      continue;
+    }
+    total += g.count * Math.round(p.rate);
     lines.push({ name: g.name || 'Room', qty: g.count, nett: Math.round(p.rate) });
   }
-  if (!lines.length) return MISSING(`${where}: no nett rate for ${unpriced.map((n) => `“${n}”`).join(', ')}`);
+  if (unpriced.length === group.length) {
+    return { ...MISSING(`${where}: no nett rate for ${unpriced.map((n) => `“${n}”`).join(', ')}`), roomLines: lines };
+  }
   const sum = lines.map((l) => `${l.qty} × ${l.nett}`).join(' + ');
   return {
     rate: Math.round(total), source: src, roomLines: lines,
@@ -1212,7 +1242,10 @@ function priceFromRecord(c: BudgetCandidate, record: any, ctx: BaseLookupContext
       const porter = isPorterGuideSelection(c.sel);
       const row = porter
         ? pool.find((r) => num(r?.pax) === ctx.paxSize) ?? pool.find((r) => !r?.pax) ?? pool[0]
-        : onePaxGuideRate(pool);
+        // The role's 1 pax row can sit under an older / newer role id, so the same role name is checked before falling back.
+        : pool.find((r) => num(r?.pax) === 1)
+          ?? byRateValidity(byName, travelDay(ctx.departureDate, c.dayNumber)).find((r) => num(r?.pax) === 1)
+          ?? onePaxGuideRate(pool);
       const pay = num(row?.paymentPerDay);
       if (!pay) return MISSING(`${where}: no payment per day`);
       const paxNote = !porter && num(row?.pax) ? ` (${num(row.pax)} pax rate)` : '';
