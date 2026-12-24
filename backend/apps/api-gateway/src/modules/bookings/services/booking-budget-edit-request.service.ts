@@ -227,7 +227,10 @@ export class BookingBudgetEditRequestService {
     };
     await updateBudgetData(this.bookingRepo, bookingId, (data) => {
       if (!data.preliminary) throw new BadRequestException('Save the preliminary budget first');
-      if (data.prelimReview) throw new BadRequestException('The preliminary budget is already waiting for review or approved');
+      // A rejected budget can be sent again.
+      if (data.prelimReview && data.prelimReview.status !== 'rejected') {
+        throw new BadRequestException('The preliminary budget is already waiting for review or approved');
+      }
       data.prelimReview = review;
     });
 
@@ -298,7 +301,8 @@ export class BookingBudgetEditRequestService {
         edits[key] = { ...edits[key], quantity: it.quantity, days: it.days, rate: it.rate, tdsMode: it.tdsMode, tdsRate: it.tdsRate };
       }
       data.preliminary = { ...data.preliminary, edits };
-      if (data.prelimReview?.taskId) openTasks.push(data.prelimReview.taskId);
+      // The task of a rejected request is already closed.
+      if (data.prelimReview?.status === 'pending' && data.prelimReview.taskId) openTasks.push(data.prelimReview.taskId);
       // Unlock requests of the preliminary budget have nothing left to unlock.
       data.editRequests = this.requestsOf(data).map((r) => {
         if (r.kind !== 'preliminary' || (r.status !== 'pending' && r.status !== 'approved')) return r;
@@ -323,6 +327,37 @@ export class BookingBudgetEditRequestService {
         review.requestedById, 'budget_review_approved', `Preliminary budget approved – ${ref}`,
         `${by} approved the preliminary budget. The final budget is now open.`,
         `/bookings/${bookingId}/budget?kind=final`,
+      );
+    }
+    return review;
+  }
+
+  /** Rejects a preliminary budget that is waiting for review. It stays editable and can be sent again. */
+  async rejectReview(bookingId: string, user?: RequestUser) {
+    if (!hasAdminTierRole((user as any)?.roles)) throw new ForbiddenException('Only Super Admin / Admin can reject the budget');
+    const booking = await this.bookingsService.findOne(bookingId, user);
+    const by = this.nameOf(await this.userRepo.findOne({ where: { id: userIdOf(user) } }));
+
+    const review = await updateBudgetData(this.bookingRepo, bookingId, (data) => {
+      if (data.prelimReview?.status !== 'pending') throw new BadRequestException('This budget is not waiting for review');
+      data.prelimReview = {
+        ...data.prelimReview, status: 'rejected', rejectedById: userIdOf(user), rejectedByName: by,
+        rejectedAt: new Date().toISOString(),
+      };
+      return data.prelimReview;
+    });
+
+    if (review.taskId) {
+      await this.taskRepo.update(review.taskId, {
+        status: BookingTaskStatus.CANCELLED, completedAt: new Date(), resolvedById: userIdOf(user), resolvedByName: by,
+      });
+    }
+    if (review.requestedById) {
+      const ref = booking.bookingNumber || 'booking';
+      await this.notify(
+        review.requestedById, 'budget_review_rejected', `Preliminary budget rejected – ${ref}`,
+        `${by} rejected the preliminary budget. Update it and send it for review again.`,
+        `/bookings/${bookingId}/budget?kind=preliminary`,
       );
     }
     return review;

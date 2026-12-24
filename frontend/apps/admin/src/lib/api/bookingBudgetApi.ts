@@ -4,7 +4,9 @@ import type { BudgetExcelModel } from '../export/BookingBudgetExcel';
 
 /** Review of the preliminary budget: waiting for Super Admin / Admin, or approved (then locked). */
 export interface PrelimReview {
-  status: 'pending' | 'approved';
+  status: 'pending' | 'approved' | 'rejected';
+  rejectedByName?: string;
+  rejectedAt?: string;
   requestedByName?: string;
   requestedAt?: string;
   approvedByName?: string;
@@ -106,6 +108,10 @@ export const bookingBudgetApi = {
   /** Super Admin / Admin only. */
   approveReview: (bookingId: string, payload: { model: BudgetExcelModel; items: BudgetItem[] }) =>
     apiClient.put<PrelimReview>(`/bookings/${bookingId}/budget-review/approve`, { payload }).then((r) => r.data),
+
+  /** Super Admin / Admin only. */
+  rejectReview: (bookingId: string) =>
+    apiClient.put<PrelimReview>(`/bookings/${bookingId}/budget-review/reject`).then((r) => r.data),
 
   requestEdit: (
     bookingId: string,

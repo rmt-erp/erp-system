@@ -17,6 +17,19 @@ export interface GuidePlanningPerson {
   dayNumbers: number[];
 }
 
+/** Where the booking's budget stands. null = no budget yet. */
+export type BudgetPlanningStatus = 'prepared' | 'approval_request' | 'approved' | 'denied';
+
+/** The review decides first; without one, a budget with at least one line in it is "prepared". */
+const budgetStatusOf = (b: any): BudgetPlanningStatus | null => {
+  const data = b?.budgetData ?? {};
+  if (data.prelimReview?.status === 'approved') return 'approved';
+  if (data.prelimReview?.status === 'pending') return 'approval_request';
+  if (data.prelimReview?.status === 'rejected') return 'denied';
+  const hasLines = (budget: any) => (budget?.added?.length ?? 0) + (budget?.custom?.length ?? 0) > 0;
+  return hasLines(data.preliminary) || hasLines(data.final) ? 'prepared' : null;
+};
+
 /** What one column of the Guide Planning sheet shows for a booking. */
 export interface GuidePlanningCell {
   /** How many guide slots of this kind the itinerary has (summed over its days). */
@@ -49,6 +62,8 @@ export interface GuidePlanningRow {
   salesTeam: string | null;
   /** Invoice tracking status of the booking (see INVOICE_TRACKING_STATUSES), or null. */
   invoiceStatus: Booking['invoiceStatus'];
+  /** Status of the booking's budget, or null when none has been prepared. */
+  budgetStatus: BudgetPlanningStatus | null;
   /** The booking's own status (draft / confirmed / …). */
   bookingStatus: string;
 }
@@ -198,6 +213,7 @@ export class GuidePlanningService {
         assistantGuide,
         salesTeam: b.createdByName || null,
         invoiceStatus: b.invoiceStatus ?? null,
+        budgetStatus: budgetStatusOf(b),
         bookingStatus: String(b.status),
       };
     });

@@ -43,6 +43,8 @@ export interface GuidePlanningRow {
   salesTeam: string | null;
   /** Invoice tracking status of the booking. */
   invoiceStatus: InvoiceTrackingStatus | null;
+  /** Status of the booking's budget, or null when none has been prepared. */
+  budgetStatus: 'prepared' | 'approval_request' | 'approved' | 'denied' | null;
   /** The booking's own status (draft / confirmed / …). */
   bookingStatus: string;
 }

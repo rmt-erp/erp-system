@@ -11,7 +11,7 @@ import { extraSalesApi, type BookingGuidePerson } from '@/lib/api/extraSalesApi'
 import { brandApi, companyApi } from '@/lib/api/companyApi';
 import {
   BUDGET_CATEGORIES, BUDGET_SECTIONS, TDS_MODES, DEFAULT_TDS_RATE, EMPTY_HEADER,
-  budgetSectionOfItem, categoryLabel, computeItem, computeTotals, countBookingRooms, defaultTdsFor, fmtNpr,
+  budgetSectionOfItem, categoryLabel, computeItem, computeTotals, countBookingRooms, shownFigures, defaultTdsFor, fmtNpr,
   guideTitle, normaliseSavedBudget, resolveSavedItems, isTourLeaderKey, sortLikePricingSheet, sheetSectionTitle,
   type BudgetCategory, type BudgetItem, type BudgetSection, type SavedBudget, type TdsMode,
 } from '@/lib/booking-budget';
@@ -276,6 +276,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     ...(fixedTerms ? { paymentTerms: fixedTerms } : {}),
     ...(fixedReceiptNo ? { receiptNo: fixedReceiptNo } : {}),
     ...(porterQty ? { porterRequired: porterQty } : {}),
+    ...(roomQty ? { roomRequired: roomQty } : {}),
   });
 
   const [hydrated, setHydrated] = useState(false);
@@ -555,6 +556,21 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     return lines.length ? String(Math.max(...lines.map((i) => Number(i.quantity) || 0))) : '';
   }, [budgetItems, source]);
 
+  /**
+   * "Room required" = the Qty of the hotel room lines (before they are added: of those in the cost breakdown list).
+   * Hotels of the same day are added up; the day with the most rooms counts. Tour leader rooms are not included.
+   * Blank when there is no room line: the box then works as before.
+   */
+  const roomQty = useMemo(() => {
+    const isRoom = (i: BudgetItem) => !!i.roomLines?.length && !isTourLeaderKey(i.key);
+    const inBudget = budgetItems.filter(isRoom);
+    const perDay = new Map<number, number>();
+    for (const i of inBudget.length ? inBudget : source.filter(isRoom)) {
+      for (const d of i.dayNumbers ?? [i.dayNumber ?? 0]) perDay.set(d, (perDay.get(d) ?? 0) + shownFigures(i).quantity);
+    }
+    return perDay.size ? String(Math.round(Math.max(...perDay.values()) * 100) / 100) : '';
+  }, [budgetItems, source]);
+
   /** Saved lines whose cost-breakdown line no longer exists (the itinerary changed since). */
   const orphaned = useMemo(
     () => (isLoading ? 0 : added.filter((k) => !sourceByKey.has(k)).length),
@@ -639,7 +655,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       // Guide lines (not porters) are named after the assigned person.
       const label = guideTitle(g.items) ?? first.sheetLabel ?? first.label;
       const suffix = count > 1 ? (first.sheetSection === 'guide' ? ` × ${count} (${count} Days)` : ` × ${count}`) : '';
-      const rates = new Set(g.items.map((i) => i.rate));
+      const rates = new Set(g.items.map((i) => shownFigures(i).rate));
       return {
         id: g.id,
         items: g.items,
@@ -647,7 +663,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
         first,
         title: `${label}${suffix}`,
         days: [...g.days].sort((a, b) => a - b),
-        rateText: rates.size > 1 ? 'Various' : first.rate ? fmtNpr(first.rate) : '—',
+        rateText: rates.size > 1 ? 'Various' : first.rate ? fmtNpr(shownFigures(first).rate) : '—',
         source: g.items.find((i) => i.baseSource === 'missing') ?? first,
       };
     });
@@ -803,10 +819,11 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const lockedBox = (k: LockedHeaderField, hint: string) => {
     const shown = k === 'paymentTerms' && fixedTerms ? fixedTerms
       : k === 'porterRequired' && porterQty ? porterQty
+      : k === 'roomRequired' && roomQty ? roomQty
       : header[k];
     const grant = grantFor(HEADER_ROW_KEY, k);
     // These two follow the agent / the porter line, so there is nothing to request here.
-    const derived = (k === 'paymentTerms' && !!fixedTerms) || (k === 'porterRequired' && !!porterQty);
+    const derived = (k === 'paymentTerms' && !!fixedTerms) || (k === 'porterRequired' && !!porterQty) || (k === 'roomRequired' && !!roomQty);
     if (grant && !derived) {
       return (
         <ApprovedHeaderField key={grant.id} bookingId={booking.id} requestId={grant.id} field={k} value={header[k]} onSaved={refreshRequests}>
@@ -861,15 +878,19 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   /** The input of a locked column: editable for admins and for an approved column, else read-only with a request button. */
   const cell = (it: BudgetItem, f: LockedBudgetField, open: ReactNode) => {
     if (isAdmin) return open;
+    // Rooms and permits show totals that differ from the saved figure (see shownFigures).
+    const s = shownFigures(it);
+    const per = f === 'quantity' ? s.qtyPer : f === 'rate' ? s.ratePer : 1;
+    const shown = f === 'quantity' ? s.quantity : f === 'rate' ? s.rate : it[f];
     const grant = grantFor(it.key, f);
     if (grant) {
-      return <ApprovedInput bookingId={booking.id} requestId={grant.id} field={f} value={it[f]} className={numCell} onSaved={refreshRequests} />;
+      return <ApprovedInput bookingId={booking.id} requestId={grant.id} field={f} value={shown} per={per} className={numCell} onSaved={refreshRequests} />;
     }
     const waiting = editRequests.some((r) => r.status === 'pending' && r.rowKey === it.key && r.requestedById === authUser?.id && r.fields.includes(f));
     const sending = requesting.includes(`${it.key}|${f}`);
     return (
       <div className="space-y-1">
-        <input className={numCell} disabled value={it[f]} title="Locked" aria-label={`${FIELD_LABEL[f]} (locked)`} readOnly />
+        <input className={numCell} disabled value={shown} title="Locked" aria-label={`${FIELD_LABEL[f]} (locked)`} readOnly />
         <button
           type="button" disabled={waiting || sending} onClick={() => void requestColumn(it, f)}
           title={waiting ? 'Waiting for Super Admin / Admin' : `Request to update ${FIELD_LABEL[f]}`}
@@ -897,7 +918,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     // A locked budget shows what was approved, not today's prices.
     () => (effectiveView === 'preview' ? (locked && review?.model) || excelModel() : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount, fixedTerms, fixedReceiptNo, porterQty, locked, review],
+    [effectiveView, kind, booking, budgetItems, days, header, userName, baselineItems, removedItems, tourLeaderCount, fixedTerms, fixedReceiptNo, porterQty, roomQty, locked, review],
   );
 
   // The Excel download is switched off for the preliminary budget for now (the preview still works); the final budget keeps it.
@@ -938,15 +959,33 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
     }
   }
 
+  async function rejectReview() {
+    if (!window.confirm('Reject this budget approval request?')) return;
+    setReviewBusy(true);
+    try {
+      await bookingBudgetApi.rejectReview(booking.id);
+      await qc.invalidateQueries({ queryKey });
+      void qc.invalidateQueries({ queryKey: ['my-tasks'] });
+      toast({ title: 'Preliminary budget rejected' });
+    } catch (e: any) {
+      const m = e?.response?.data?.message;
+      toast({ title: 'Could not complete the request', description: Array.isArray(m) ? m.join(', ') : m || e?.message || 'Please try again.', variant: 'destructive' });
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
   /** The review bar at the bottom of the preliminary budget (edit mode and preview). */
   const reviewBar = () => {
     if (kind !== 'preliminary' || (!mayEdit && !review)) return null;
     const when = (v?: string) => (v ? ` on ${new Date(v).toLocaleString()}` : '');
+    const pending = review?.status === 'pending';
     const primary = 'inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40';
     return (
       <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${approved ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
         <p className="text-xs text-slate-600">
           {approved ? `Approved by ${review?.approvedByName ?? 'an admin'}${when(review?.approvedAt)}. The preliminary budget is locked.`
+            : review?.status === 'rejected' ? `Rejected by ${review.rejectedByName ?? 'an admin'}${when(review.rejectedAt)}. Update the budget and send it again.`
             : review ? `Waiting for Super Admin / Admin review — sent by ${review.requestedByName}${when(review.requestedAt)}.`
             : 'The final budget opens after Super Admin / Admin approve this preliminary budget.'}
         </p>
@@ -955,13 +994,20 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             Open final budget <ArrowRight className="h-3.5 w-3.5" />
           </button>
         ) : isAdmin ? (
+          <div className="flex flex-wrap items-center gap-2">
+          {pending && (
+            <button type="button" className="inline-flex items-center gap-1.5 rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40" disabled={reviewBusy} onClick={() => void rejectReview()}>
+              <X className="h-3.5 w-3.5" /> Reject
+            </button>
+          )}
           <button type="button" className={primary} disabled={reviewBusy || budgetItems.length === 0} onClick={() => void submitReview('approve')}>
             {reviewBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Approve preliminary budget
           </button>
+          </div>
         ) : mayEdit ? (
-          <button type="button" className={primary} disabled={reviewBusy || !!review || budgetItems.length === 0} onClick={() => void submitReview('request')}>
-            {reviewBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : review ? <Clock className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
-            {review ? 'Sent for review' : 'Send request to review and verify'}
+          <button type="button" className={primary} disabled={reviewBusy || pending || budgetItems.length === 0} onClick={() => void submitReview('request')}>
+            {reviewBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : pending ? <Clock className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
+            {pending ? 'Sent for review' : 'Send request to review and verify'}
           </button>
         ) : null}
       </div>
@@ -1017,6 +1063,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
 
   const renderRow = (it: BudgetItem, showTdsRate: boolean) => {
     const amt = computeItem(it);
+    const view = shownFigures(it);
     const isCustom = it.key.startsWith('custom:');
     return (
       <tr key={it.key} className="border-t border-slate-100 align-top transition-colors hover:bg-slate-50/70">
@@ -1076,17 +1123,19 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
           </div>
         </td>
         <td className="w-20 px-2 py-3">
-          {cell(it, 'quantity', <input type="number" min={0} className={numCell} value={it.quantity} onChange={(e) => patch(it.key, { quantity: num(e.target.value) })} />)}
-          {it.paxMult && it.paxMult > 1 ? (
-            <div className="mt-1 text-right text-[11px] text-slate-500" title="Amount = quantity × days × base rate × pax size">× {it.paxMult} pax</div>
-          ) : null}
+          {cell(it, 'quantity', <input type="number" min={0} className={numCell} value={view.quantity} onChange={(e) => patch(it.key, { quantity: num(e.target.value) / view.qtyPer })} />)}
         </td>
         <td className="w-20 px-2 py-3">
           {cell(it, 'days', <input type="number" min={0} className={numCell} value={it.days} title={budgetDayText(it)} onChange={(e) => patch(it.key, { days: num(e.target.value) })} />)}
           <div className="mt-1 text-right text-[11px] text-slate-500">{it.days === 1 ? 'day' : 'days'}</div>
         </td>
         <td className="w-28 px-2 py-3">
-          {cell(it, 'rate', <input type="number" min={0} className={numCell} value={it.rate} onChange={(e) => patch(it.key, { rate: num(e.target.value), baseSource: it.baseSource === 'missing' ? 'manual' : it.baseSource })} />)}
+          {cell(it, 'rate', <input type="number" min={0} className={numCell} value={view.rate} onChange={(e) => patch(it.key, { rate: num(e.target.value) / view.ratePer, baseSource: it.baseSource === 'missing' ? 'manual' : it.baseSource })} />)}
+          {it.roomLines && it.roomLines.length > 1 && (
+            <div className="mt-1 text-right text-[11px] leading-snug text-slate-500">
+              {it.roomLines.map((l, n) => <div key={l.name}>{n > 0 ? '+ ' : ''}{l.name} {money(l.nett)}</div>)}
+            </div>
+          )}
         </td>
         <td className="w-36 px-2 py-3">
           <select className={cellField} value={it.tdsMode} onChange={(e) => patch(it.key, { tdsMode: e.target.value as TdsMode })}>
@@ -1291,6 +1340,8 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
               <input className={`${field} bg-slate-50`} value={fixedTerms} readOnly title="Set on the agent (Settings → Inventory Setup → Agents)" />
             ) : k === 'porterRequired' && porterQty ? (
               <input className={`${field} bg-slate-50`} value={porterQty} readOnly title="Follows the porter Qty in the budget" />
+            ) : k === 'roomRequired' && roomQty ? (
+              <input className={`${field} bg-slate-50`} value={roomQty} readOnly title="Follows the hotel room Qty in the budget" />
             ) : (
               <input
                 className={field} value={header[k]} placeholder={hint}
