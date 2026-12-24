@@ -16,7 +16,7 @@ import type { Booking } from '@/lib/api/bookingApi';
 import { formatDateForDisplay } from '@/lib/date-format';
 import { additionalKindOfDay, addDaysIso, isIsoDate } from '@/lib/booking-additional';
 import {
-  BUDGET_KINDS, BUDGET_SECTIONS, TDS_MODES, categoryLabel, guideTitle, computeItem, effectiveQty, budgetSectionOfItem,
+  BUDGET_KINDS, BUDGET_SECTIONS, TDS_MODES, categoryLabel, guideTitle, computeItem, effectiveQty, shownFigures, budgetSectionOfItem,
   type BudgetHeaderFields, type BudgetItem, type BudgetKind, type BudgetSection, isTourLeaderKey,
 } from '@/lib/booking-budget';
 
@@ -117,7 +117,7 @@ export function mergeSheetItems(list: BudgetItem[]): (BudgetItem & { mergedKeys:
     if (!joinable) { buckets.push({ item: base, days: new Set() }); continue; }
     const group = [
       budgetSectionOfItem(it), it.sheetTl ? 1 : 0, it.sheetLabel ?? it.label, it.label, it.category,
-      (it.detail ?? '').replace(/^\s*×\s*\d+\s*·?\s*/, ''), it.assignees?.join(',') ?? '', effectiveQty(it), it.rate, it.tdsMode, it.tdsRate,
+      (it.detail ?? '').replace(/^\s*×\s*\d+\s*·?\s*/, ''), it.assignees?.join(',') ?? '', effectiveQty(it), it.rate, JSON.stringify(it.roomLines ?? []), it.tdsMode, it.tdsRate,
     ].join('|');
     const list2 = byGroup.get(group) ?? [];
     const hit = list2.find((b) => own.every((d) => !b.days.has(d)));
@@ -259,7 +259,7 @@ export function computeSheet(model: BudgetExcelModel): BudgetSheet {
       const amount = r2(effectiveQty(it) * it.days * it.rate);
       const prelim = isFinal ? model.prelim[it.key] ?? 0 : 0;
       const row: SheetRow = {
-        sn: idx + 1, keys: (it as { mergedKeys?: string[] }).mergedKeys ?? [it.key], description: itemDescription(it), quantity: effectiveQty(it), days: it.days, rate: it.rate,
+        sn: idx + 1, keys: (it as { mergedKeys?: string[] }).mergedKeys ?? [it.key], description: itemDescription(it), quantity: shownFigures(it).quantity, days: it.days, rate: shownFigures(it).rate,
         amount, tdsMode: TDS_MODES.find((m) => m.mode === it.tdsMode)?.label ?? '',
         tdsPct: it.tdsMode === 'none' ? 0 : it.tdsRate, tds: it.tdsMode === 'none' ? 0 : amt.tds, payable: amt.payable,
         prelim, diff: isFinal ? r2(amt.payable - prelim) : 0, removed: / \(removed\)$/.test(it.label),
@@ -566,8 +566,14 @@ export async function buildBudgetWorkbook(model: BudgetExcelModel): Promise<Arra
       ws.mergeCells(r, 2, r, 3);
       row.getCell(1).value = idx + 1;
       row.getCell(2).value = desc;
-      row.getCell(4).value = effectiveQty(it); row.getCell(5).value = it.days; row.getCell(6).value = it.rate;
-      row.getCell(7).value = { formula: `ROUND(D${r}*E${r}*F${r},0)`, result: r2(effectiveQty(it) * it.days * it.rate) };
+      const view = shownFigures(it);
+      row.getCell(4).value = view.quantity; row.getCell(5).value = it.days; row.getCell(6).value = view.rate;
+      // Mixed room types: Base rate is one of each room, so Qty × Rate is corrected to rooms × their own nett.
+      const rooms = (it.roomLines ?? []).reduce((n, l) => n + l.qty, 0);
+      const oneOfEach = (it.roomLines ?? []).reduce((n, l) => n + l.nett, 0);
+      const allRooms = (it.roomLines ?? []).reduce((n, l) => n + l.qty * l.nett, 0);
+      const mix = allRooms > 0 && allRooms !== rooms * oneOfEach ? `*${allRooms}/${rooms * oneOfEach}` : '';
+      row.getCell(7).value = { formula: `ROUND(D${r}*E${r}*F${r}${mix},0)`, result: r2(effectiveQty(it) * it.days * it.rate) };
       row.getCell(8).value = modeLabel; row.getCell(9).value = it.tdsMode === 'none' ? 0 : it.tdsRate;
       const amt = computeItem(it);
       // Mirrors computeItem(): "deduct" takes TDS out of the amount; "add on top" grosses the amount up.

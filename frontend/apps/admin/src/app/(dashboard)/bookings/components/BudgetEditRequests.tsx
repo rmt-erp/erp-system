@@ -41,12 +41,14 @@ function useAction() {
 
 /** An unlocked column: type the new value, then save it. Saving locks the column again. */
 export function ApprovedInput({
-  bookingId, requestId, field, value, className, onSaved,
+  bookingId, requestId, field, value, per = 1, className, onSaved,
 }: {
   bookingId: string;
   requestId: string;
   field: LockedBudgetField;
   value: number | string;
+  /** Permit Qty only: the pax size, since the saved quantity is the shown total ÷ pax. */
+  per?: number;
   className: string;
   onSaved: () => void;
 }) {
@@ -55,7 +57,7 @@ export function ApprovedInput({
   const changed = draft !== '' && draft !== String(value);
   const save = async () => {
     if (!changed || busy) return;
-    const next = Number(draft);
+    const next = Number(draft) / per;
     if (await run(() => bookingBudgetApi.applyEdit(bookingId, requestId, field, next))) onSaved();
   };
   return (

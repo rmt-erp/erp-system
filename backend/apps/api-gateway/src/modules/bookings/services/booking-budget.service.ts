@@ -85,7 +85,8 @@ export class BookingBudgetService {
     return {
       paymentTerms,
       applies,
-      locked: applies && !receiptNo,
+      // Payment terms never block the budget; the receipt number can be entered at any time.
+      locked: false,
       receiptNo,
       request: (data.receiptRequest ?? null) as { at: string; by: string } | null,
     };

@@ -74,6 +74,13 @@ const INVOICE_LABEL: Record<string, string> = {
   sent: "INVOICE SENT", // saved before the new options existed
 };
 
+const BUDGET_STATUS: Record<NonNullable<GuidePlanningRow["budgetStatus"]>, { label: string; bg: string; color: string }> = {
+  prepared: { label: "Prepared", bg: "#DBEAFE", color: "#1E40AF" },
+  approval_request: { label: "Approval Request", bg: "#FEF3C7", color: "#92400E" },
+  approved: { label: "Approved", bg: "#D1FAE5", color: "#065F46" },
+  denied: { label: "Denied", bg: "#FFE4E6", color: "#9F1239" },
+};
+
 /** "Day 2", "Days 2–5", "Days 1, 3, 4" */
 function daysLabel(days: number[]): string {
   const d = [...days].sort((a, b) => a - b);
@@ -336,7 +343,7 @@ export default function GuidePlanningPage() {
       .map(([key, list]) => ({ key, list }));
   }, [filtered, onDate]);
 
-  const colW = [46, 170, 110, 150, 180, 56, 230, 190, 160, 150];
+  const colW = [46, 170, 110, 150, 180, 56, 230, 190, 160, 150, 140];
 
   return (
     <div className="p-4 md:p-6">
@@ -440,7 +447,7 @@ export default function GuidePlanningPage() {
         <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
           {/* Row hover / focus highlight (cells carry an inline white background, hence !important). */}
           <style>{`.gp-row{cursor:pointer;outline:none}.gp-row:hover>td,.gp-row:focus-visible>td{background:#FFF7ED !important}`}</style>
-          <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 1400, tableLayout: "fixed" }}>
+          <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 1540, tableLayout: "fixed" }}>
             <colgroup>
               {colW.map((w, i) => (
                 <col key={i} style={{ width: w }} />
@@ -458,6 +465,7 @@ export default function GuidePlanningPage() {
                 <th style={th}>Assistant Guide</th>
                 <th style={th}>Sales Team</th>
                 <th style={th}>Invoice Status</th>
+                <th style={th}>Budget Status</th>
               </tr>
             </thead>
 
@@ -469,7 +477,7 @@ export default function GuidePlanningPage() {
                     <td colSpan={3} style={band(ORANGE)}>Allocation for the Month</td>
                     <td colSpan={2} style={band(BLUE)}>{monthTitle(key)}</td>
                     <td colSpan={4} style={band(ORANGE)}>Allocation Status</td>
-                    <td style={band(BLUE)} />
+                    <td colSpan={2} style={band(BLUE)} />
                   </tr>
 
                   {list.map((r, i) => (
@@ -508,13 +516,22 @@ export default function GuidePlanningPage() {
                           <span style={{ color: "#9CA3AF" }}>—</span>
                         )}
                       </td>
+                      <td style={td}>
+                        {r.budgetStatus ? (
+                          <span style={{ ...pillBase, background: BUDGET_STATUS[r.budgetStatus].bg, color: BUDGET_STATUS[r.budgetStatus].color }}>
+                            {BUDGET_STATUS[r.budgetStatus].label}
+                          </span>
+                        ) : (
+                          <span style={{ color: "#9CA3AF" }}>—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
 
                   <tr>
                     <td colSpan={5} style={{ ...band(GREY), textTransform: "none" }}>Total Pax Operated</td>
                     <td colSpan={1} style={{ ...band(GREY), textTransform: "none" }}>{totalPax}</td>
-                    <td colSpan={4} style={band(GREY)} />
+                    <td colSpan={5} style={band(GREY)} />
                   </tr>
                 </tbody>
               );
