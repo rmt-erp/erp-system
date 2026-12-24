@@ -34,6 +34,7 @@ import {
   TourLeaderItemLine,
   PackageBasisLite,
 } from "./ResolvePricing";
+import { createMarkupRateResolver, type MarkupPackage } from "@/lib/booking-markup";
 import {
   fetchLivePricing,
   fetchLiveTransport,
@@ -203,6 +204,8 @@ function FillerRow({ totalCols }: { totalCols: number }) {
 export interface LineItem {
   label: string;
   costs: number[];
+  /** Parallel to `costs`: markup amount per column. Only set when the booking's itineraries have different markups. */
+  markupCosts?: number[];
   // Parallel to `costs` — for each pax column, the plain-English lines
   // explaining how that column's number was reached (which price basis —
   // agent vs selling — was pulled, which vehicle/room/rate tier was chosen,
@@ -389,10 +392,16 @@ function buildCommentItemKey(item: LineItem): string {
 // suffix. Keeping the map keyed by _mergeKey (rather than label) lets a
 // section distinguish two items that share a display name but are not
 // actually the same underlying selection — see airlines below.
+function addMarkupCosts(a?: number[], b?: number[]): number[] | undefined {
+  if (!a || !b) return a ?? b;
+  return a.map((v, i) => v + (b[i] ?? 0));
+}
+
 function consolidateItems(items: LineItem[]): LineItem[] {
   const map = new Map<
     string,
     { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number; _addOn?: boolean; verify: VerifyEntry[];
+      markupCosts?: number[];
       // Local Transport rows only (see LineItem._localTransport)
       local?: boolean; edited?: boolean[]; sources?: Array<{ _dayIndex: number; _selIndex: number }> }
   >();
@@ -402,6 +411,7 @@ function consolidateItems(items: LineItem[]): LineItem[] {
     if (existing) {
       existing.count += 1;
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
+      existing.markupCosts = addMarkupCosts(existing.markupCosts, item.markupCosts);
       existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
       existing.verify.push(...(item.verify ?? []));
       if (item._localTransport) {
@@ -415,6 +425,7 @@ function consolidateItems(items: LineItem[]): LineItem[] {
       map.set(key, {
         label: item.label,
         costs: [...item.costs],
+        markupCosts: item.markupCosts,
         blocksPerPax: item.costs.map((_, i) => [item.breakdowns?.[i] ?? []]),
         count: 1,
         _dayIndex: item._dayIndex,
@@ -434,9 +445,10 @@ function consolidateItems(items: LineItem[]): LineItem[] {
       });
     }
   }
-  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex, _addOn, verify, local, edited, sources }) => ({
+  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex, _addOn, verify, local, edited, sources, markupCosts }) => ({
     label: count > 1 ? `${label} × ${count}` : label,
     costs,
+    markupCosts,
     // When multiple identical selections were merged into one "× N" row,
     // number each contributing instance's lines so the tooltip still shows
     // exactly how each one was priced rather than one instance silently
@@ -482,6 +494,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
     mergeKey?: string;
     first: LineItem;
     costs: number[];
+    markupCosts?: number[];
     blocksPerPax: string[][][];
     sources: Array<{ _dayIndex: number; _selIndex: number }>;
     dayNumbers: number[];
@@ -513,6 +526,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
     const existing = groups.get(key);
     if (existing) {
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
+      existing.markupCosts = addMarkupCosts(existing.markupCosts, item.markupCosts);
       existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
       existing.verify.push(...(item.verify ?? []));
       existing.transport = existing.transport || !!item._guideTransport;
@@ -528,6 +542,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
         mergeKey: !porter && lane > 1 ? `${item.label}#${lane}` : undefined,
         first: item,
         costs: [...item.costs],
+        markupCosts: item.markupCosts,
         blocksPerPax: item.costs.map((_, i) => [item.breakdowns?.[i] ?? []]),
         verify: [...(item.verify ?? [])],
         transport: !!item._guideTransport,
@@ -563,6 +578,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
       ...(g.porter ? {} : { _mergeKey: g.mergeKey ?? g.baseLabel }),
       label: mergedLabel,
       costs: g.costs,
+      markupCosts: g.markupCosts,
       // Same guide merged across multiple days — number each day's
       // contribution so the tooltip explains every day's charge instead of
       // only showing one day's math for a summed total.
@@ -681,6 +697,14 @@ export function buildPricing(
   const activitySuppliers: LineItem[] = [];
   const partnerInbound: LineItem[] = [];
 
+  const markupRate = createMarkupRateResolver(itinerary);
+  /** The markup fields of one row; empty when one markup (or none) covers the whole sheet. */
+  const markupOf = (dayIndex: number, key: string, selIndex: number, costs: number[]) => {
+    if (!markupRate) return {};
+    const rate = markupRate(dayIndex, key, selIndex);
+    return { markupCosts: costs.map((c) => c * rate) };
+  };
+
   days.forEach((day, dayIndex) => {
     (day.transportSelections ?? []).forEach((t: any, selIndex: number) => {
       if (!t.vendorId) return;
@@ -707,6 +731,7 @@ export function buildPricing(
       transport.push({
         label: t.vendorName,
         costs: usedCosts,
+        ...markupOf(dayIndex, "transportSelections", selIndex, usedCosts),
         breakdowns: paxList.map((pax, paxIdx) =>
           hasTransportOverride(paxIdx)
             ? [`Manually overridden to ${fmtUSD(transportOverrides[paxIdx] as number)} — replaces the calculated rate for this column`]
@@ -805,6 +830,8 @@ export function buildPricing(
       const isIntl = airlinePricing.airlineType === "international" || airlinePricing.airlineType === "charter";
       const isForeigner = airlinePricing.airlineType === "foreigner";
       const isAdditionalCost = isIntl || isForeigner;
+
+      Object.assign(line, markupOf(dayIndex, "airlineSelections", selIndex, line.costs));
 
       line.verify = [makeVerify({
         key: `airline-${dayIndex}-${selIndex}`,
@@ -944,6 +971,7 @@ export function buildPricing(
         hotels.push({
           label,
           costs: usedCosts,
+          ...markupOf(dayIndex, "hotelSelections", selIndex, usedCosts),
           breakdowns: paxList.map((pax, paxIdx) =>
             buildHotelPartBreakdown(
               hotelPricing, h, pax, gitFitType, resolvedAgentNames,
@@ -974,6 +1002,7 @@ export function buildPricing(
       guides.push({
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
         costs: usedCosts,
+        ...markupOf(dayIndex, "guideSelections", selIndex, usedCosts),
         breakdowns: paxList.map((pax, paxIdx) =>
           overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
             ? [`Manually overridden to ${fmtUSD(overrides[paxIdx] as number)} — replaces the calculated rate for this column`]
@@ -1021,6 +1050,7 @@ export function buildPricing(
       permits.push({
         label,
         costs: usedCosts,
+        ...markupOf(dayIndex, "permitSelections", selIndex, usedCosts),
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, p, pax, gitFitType, resolvedAgentNames)),
         // Permit fees are copied onto the selection (p.permitRates) at
         // add-time; a fee revision in Services won't reach this row on its
@@ -1047,6 +1077,7 @@ export function buildPricing(
       activities.push({
         label: ac.activityName,
         costs: usedCosts,
+        ...markupOf(dayIndex, "activitySelections", selIndex, usedCosts),
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, ac, pax, gitFitType, resolvedAgentNames)),
         // Activities price off ac._pricing, a snapshot of the service's
         // selling price at add-time. Selections added before `_serviceId`
@@ -1078,9 +1109,11 @@ export function buildPricing(
           activitySupplierPackageParts(sup, pax, resolvedAgentNames, packageBases, nprPerUsd),
         );
         (partsByPax[0] ?? []).forEach(part => {
+          const partCosts = partsByPax.map(ps => ps.find(x => x.key === part.key)?.cost ?? 0);
           activitySuppliers.push({
             label: `${sup.vendorName} – Package: ${part.label}`,
-            costs: partsByPax.map(ps => ps.find(x => x.key === part.key)?.cost ?? 0),
+            costs: partCosts,
+            ...markupOf(dayIndex, "activitySupplierSelections", selIndex, partCosts),
             breakdowns: partsByPax.map(ps => ps.find(x => x.key === part.key)?.lines ?? []),
             // No Verify icon: packages are priced from the rate rows frozen
             // on the selection (same as package-priced hotels) and have no
@@ -1098,9 +1131,11 @@ export function buildPricing(
       // per-column price edit maps to exactly one selection. costPerPax()
       // already honours the `_pricingOverrides` a Super Admin typed here.
       if (sup._isPartnerInbound === true) {
+        const inboundCosts = paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames));
         partnerInbound.push({
           label: `${sup.vendorName} – Partner Inbound`,
-          costs: paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames)),
+          costs: inboundCosts,
+          ...markupOf(dayIndex, "activitySupplierSelections", selIndex, inboundCosts),
           breakdowns: paxList.map(pax => buildCostBreakdown(pricing, sup, pax, gitFitType, resolvedAgentNames)),
           _dayIndex: dayIndex,
           _selIndex: selIndex,
@@ -1114,6 +1149,7 @@ export function buildPricing(
       activitySuppliers.push({
         label,
         costs: usedCosts,
+        ...markupOf(dayIndex, "activitySupplierSelections", selIndex, usedCosts),
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, sup, pax, gitFitType, resolvedAgentNames)),
         // Supplier rates are frozen onto the selection at add-time; compare
         // against the vendor's current rate for this same named activity.
@@ -1192,6 +1228,7 @@ function pickPaxColumn(data: PricingData, col: number): PricingData {
     list.map((item) => ({
       ...item,
       costs: [item.costs[col] ?? 0],
+      markupCosts: item.markupCosts && [item.markupCosts[col] ?? 0],
       breakdowns: item.breakdowns && [item.breakdowns[col] ?? []],
       _editedCols: item._editedCols && [!!item._editedCols[col]],
       verify: item.verify?.map((v) => pickVerifyColumn(v, col)),
@@ -2786,8 +2823,17 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // (Sub Total + Tour Leader Cost) to derive that column's Final Quotes row.
   // e.g. markup 10%, Total col 1 = 100 → Final Quotes = 110; Total col 2 = 200 → Final Quotes = 220.
   // Rendered directly above Single Supplement, near the bottom of the sheet.
-  const hasMarkup: boolean = !!itinerary.hasMarkup && Number(itinerary.markupPercent) > 0;
-  const markupPercent: number = hasMarkup ? Number(itinerary.markupPercent) : 0;
+  // When the booking's itineraries have different markups, only each marked-up
+  // itinerary's own items are marked up (see lib/booking-markup.ts).
+  const markupRate = useMemo(() => createMarkupRateResolver(itinerary), [itinerary]);
+  const hasMarkup: boolean = !!markupRate || (!!itinerary.hasMarkup && Number(itinerary.markupPercent) > 0);
+  const markupPercent: number = !markupRate && hasMarkup ? Number(itinerary.markupPercent) : 0;
+  const markupAppliedText: string = markupRate
+    ? (itinerary.markupPackages as MarkupPackage[])
+        .filter((p) => p.percent > 0)
+        .map((p) => `${p.percent}% on ${p.title} only`)
+        .join(", ")
+    : `${markupPercent}%`;
 
   // ── Tour Leader hotel costing ───────────────────────────────────────────────
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
@@ -2827,6 +2873,25 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // Kept for the info panel below, which reflects the actual group-size scenario
   // (the last column represents the full groupSize pax count).
   const tourLeaderTotalPerPax = tourLeaderTotalPerPaxByCol[tourLeaderTotalPerPaxByCol.length - 1] ?? 0;
+
+  // Markup amount per person in each column, on top of the green Total.
+  const markupAmountByCol = paxList.map((_, i) => {
+    if (!markupRate) return (grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (markupPercent / 100);
+    const rows = [
+      pricing.transport, pricing.airlines, pricing.hotels, pricing.guides, pricing.permits,
+      pricing.activities, pricing.activitySuppliers, pricing.partnerInbound,
+    ].flat();
+    return (
+      rows.reduce((sum, r) => sum + (r.markupCosts?.[i] ?? 0), 0) +
+      tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0) * markupRate(l._dayIndex, "hotelSelections", l._selIndex), 0) +
+      tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0) * markupRate(l._dayIndex, `${l._selectionType}Selections`, l._selIndex), 0)
+    );
+  });
+  const finalQuoteByCol = paxList.map((_, i) =>
+    markupRate
+      ? grandTotals[i] + tourLeaderTotalPerPaxByCol[i] + markupAmountByCol[i]
+      : (grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100),
+  );
 
   // ── Price verification ────────────────────────────────────────────────
   // One store per rendered sheet, shared by every row's icon and by the
@@ -3386,9 +3451,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     Trip Total (All Pax)
                   </td>
                   {paxList.map((pax, i) => {
-                    const perPax = hasMarkup
-                      ? (grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100)
-                      : grandTotals[i] + tourLeaderTotalPerPaxByCol[i];
+                    const perPax = finalQuoteByCol[i];
                     return (
                       <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: "#0F172A", color: "#fff", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #0F172A", textAlign: "right", verticalAlign: "middle" }}>
                         ${Math.round(perPax * pax)}
@@ -3451,7 +3514,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     </td>
                     {paxList.map((_, i) => (
                       <td key={i} style={{ height: ROW_H, padding: "0 5px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, textAlign: "right", verticalAlign: "middle" }}>
-                        {markupPercent}%
+                        {markupRate ? fmtUSD(markupAmountByCol[i]) : `${markupPercent}%`}
                       </td>
                     ))}
                     <FillerCells count={extraCols} />
@@ -3462,7 +3525,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     </td>
                     {paxList.map((_, i) => (
                       <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, textAlign: "right", verticalAlign: "middle" }}>
-                        ${Math.round((grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100))}
+                        ${Math.round(finalQuoteByCol[i])}
                       </td>
                     ))}
                     <FillerCells count={extraCols} h={ROW_H + 2} />
@@ -3559,7 +3622,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         ["Total Tour Leader Cost (Per Person)", `$${tourLeaderTotalPerPax.toFixed(2)}`],
                       ]
                     : []),
-                  ...(hasMarkup ? [["Markup Applied", `${markupPercent}%`]] : []),
+                  ...(hasMarkup ? [["Markup Applied", markupAppliedText]] : []),
                 ].map(([k, v]) => (
                   <tr key={k}>
                     <td style={{ padding: "2px 12px 2px 6px", border: "1px solid #D0D0D0", background: "#F0F0F0", fontWeight: 600 }}>{k}</td>
@@ -3657,6 +3720,8 @@ export interface FlatCostingLine {
   unitPrice: number;
   quantity: number;
   total: number;
+  /** Per-person markup on this line, only when itineraries differ. Removed by scaleCostingLinesToGroupTotal. */
+  markupAmount?: number;
 }
 
 export function buildCostingLinesFromPricing(
@@ -3685,7 +3750,8 @@ export function buildCostingLinesFromPricing(
     for (const item of items) {
       const total = item.costs[effectivePaxIdx] ?? 0;
       if (!total) continue;
-      lines.push({ category, label: item.label, currency, unitPrice: total, quantity: 1, total });
+      const markupAmount = item.markupCosts?.[effectivePaxIdx];
+      lines.push({ category, label: item.label, currency, unitPrice: total, quantity: 1, total, ...(markupAmount ? { markupAmount } : {}) });
     }
   };
 
@@ -3719,15 +3785,19 @@ export function buildCostingLinesFromPricing(
     ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxListForTL)
     : [];
 
+  const markupRate = createMarkupRateResolver(itinerary);
+
   for (const l of tourLeaderHotelLines) {
     const total = l.costs[effectivePaxIdx] ?? 0;
     if (!total) continue;
-    lines.push({ category: 'custom', label: `Tour Leader — ${l.vendorName}`, currency, unitPrice: total, quantity: 1, total });
+    const markupAmount = total * (markupRate?.(l._dayIndex, 'hotelSelections', l._selIndex) ?? 0);
+    lines.push({ category: 'custom', label: `Tour Leader — ${l.vendorName}`, currency, unitPrice: total, quantity: 1, total, ...(markupAmount ? { markupAmount } : {}) });
   }
   for (const l of tourLeaderItemLines) {
     const total = l.costs[effectivePaxIdx] ?? 0;
     if (!total) continue;
-    lines.push({ category: 'custom', label: `Tour Leader — ${l.label}`, currency, unitPrice: total, quantity: 1, total });
+    const markupAmount = total * (markupRate?.(l._dayIndex, `${l._selectionType}Selections`, l._selIndex) ?? 0);
+    lines.push({ category: 'custom', label: `Tour Leader — ${l.label}`, currency, unitPrice: total, quantity: 1, total, ...(markupAmount ? { markupAmount } : {}) });
   }
 
   return lines;
@@ -3758,8 +3828,9 @@ export function scaleCostingLinesToGroupTotal(
   const markupMultiplier = hasMarkup ? 1 + Number(itinerary.markupPercent) / 100 : 1;
   const groupSize = Math.max(1, paxSize || 1);
 
-  return lines.map((l) => {
-    const unitPrice = Math.round(l.unitPrice * markupMultiplier * 100) / 100;
+  return lines.map(({ markupAmount = 0, ...l }) => {
+    // `markupAmount` is only set when itineraries differ, where `markupMultiplier` is 1.
+    const unitPrice = Math.round((l.unitPrice * markupMultiplier + markupAmount) * 100) / 100;
     const quantity = l.quantity * groupSize;
     return { ...l, unitPrice, quantity, total: Math.round(unitPrice * quantity * 100) / 100 };
   });

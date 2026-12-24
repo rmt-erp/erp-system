@@ -65,7 +65,9 @@ function mergeOverlapDayInto(target: any, incomingDay: ItineraryDay, prefix: str
   for (const key of DAY_SELECTION_KEYS) {
     const incomingList = incoming[key];
     if (incomingList?.length) {
-      target[key] = [...(target[key] ?? []), ...incomingList];
+      // Tagged with its own itinerary: the day itself belongs to the previous one.
+      const tagged = incomingList.map((it: any) => ({ ...it, _sourcePackageId: src.id, _sourcePackageTitle: src.title }));
+      target[key] = [...(target[key] ?? []), ...tagged];
     }
   }
 

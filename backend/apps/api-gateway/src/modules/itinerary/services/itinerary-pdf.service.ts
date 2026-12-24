@@ -10,6 +10,7 @@ import { Activity, Agent } from '../../inventory/entities/inventory.entity';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
 import { ItineraryAiService, buildRouteMapPrompt } from './itinerary-ai.service';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
+import { tidyDayByDayHtml } from '../utils/tidy-day-by-day.util';
 import { isPartnerInboundSelection } from '../utils/partner-inbound.util';
 import { buildRouteMapSvg, routeFromDays, routeFromPlan, routeMapDataUri } from '../utils/itinerary-route-map.util';
 import type { RoutePlanInput } from '../utils/itinerary-route-map.util';
@@ -3073,6 +3074,8 @@ export class ItineraryPdfService {
       text-align: left;
     }
     .chn-overview .chn-dd-body p:last-child { margin-bottom: 0; }
+    /* Whatever is last in a day adds no space of its own, so every day is followed by the same 30px gap. */
+    .chn-overview .chn-dd > :last-child { margin-bottom: 0; }
 
     /* ── "Why travel with us" page (see WHY_TRAVEL_WITH_US_HTML) ─────────────── */
     .chn-why {
@@ -3819,7 +3822,7 @@ export class ItineraryPdfService {
   private resolveBodyHtmlForRender(bodyHtml: string): string {
     return rewriteHtmlImgSrcsForRender(
       resolveNamastePhotoForRender(resolveWeatherImageForRender(
-        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(markEmptyPhotoFramesOff(stripWeatherInformationSection(markServicesExcludedTitle(bodyHtml || '')))))),
+        upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(markEmptyPhotoFramesOff(stripWeatherInformationSection(markServicesExcludedTitle(tidyDayByDayHtml(bodyHtml || ''))))))),
       )),
     );
   }

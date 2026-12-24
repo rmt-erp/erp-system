@@ -13,6 +13,7 @@ import { inventoryApi, InventoryAgentItem } from "@/lib/api/vendorApi";
 import { apiClient } from "@/lib/api/client";
 import { bookingApi, Booking, CreateBookingRevisionPayload, RevisionScope } from "@/lib/api/bookingApi";
 import { combineItinerariesForBooking } from "@/lib/booking-package-combine";
+import { overlapPackageIds, withBookingMarkup } from "@/lib/booking-markup";
 import { isBookingLocked } from "@/lib/booking-lock";
 import type { AmendSelection } from "@/lib/booking-amend";
 import {
@@ -119,8 +120,10 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
         const bk = await bookingApi.getOne(bookingId);
         const ids: string[] = bk.itineraryIds?.length ? bk.itineraryIds : bk.itineraryId ? [bk.itineraryId] : [];
 
+        const loadIds = Array.from(new Set([...ids, ...overlapPackageIds(bk.itinerarySnapshot as any[])]));
+
         const [sources, usdRate, allAgents, policy, vTypes, gRoles, rTypes, revisions] = await Promise.all([
-          Promise.all(ids.map((id) => itineraryApi.get(id).catch(() => null))),
+          Promise.all(loadIds.map((id) => itineraryApi.get(id).catch(() => null))),
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
           apiClient.get("/settings/financial-policy").then((r) => r.data).catch(() => null),
@@ -133,8 +136,16 @@ export function AmendBookingEditor({ selection }: { selection: AmendSelection })
 
         // Pricing flags (markup, tour leader, agent pricing…) come from the
         // itineraries the booking was made from — exactly as on the Edit page.
-        const srcs = (sources as any[]).filter(Boolean);
-        const priced = srcs.length ? (combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary as any) : null;
+        const loaded = (sources as any[]).filter(Boolean);
+        const srcs = loaded.filter((s) => ids.includes(s.id));
+        const priced = srcs.length
+          ? (withBookingMarkup(
+              combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary,
+              (id) => loaded.find((s) => s.id === id),
+              ids,
+              bk.itinerarySnapshot as any[],
+            ) as any)
+          : null;
 
         setBooking(bk);
         setMeta(priced);

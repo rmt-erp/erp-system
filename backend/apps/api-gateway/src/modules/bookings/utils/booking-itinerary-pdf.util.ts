@@ -21,6 +21,7 @@
 // Nothing here mutates its input.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { MarkupPackage, packageMarkupFields } from '../../itinerary/utils/booking-markup.util';
 import { EDITOR_KEY, INSERTED_DAYS_KEY } from './booking-legacy-nights.util';
 import { daysBetween, toIsoDate } from './booking-trip-amend.util';
 
@@ -218,10 +219,17 @@ export interface CombinedPricingMeta {
   /** Markup of the source itinerary(ies). Only present when one has it switched on. */
   hasMarkup?: boolean;
   markupPercent?: number | string | null;
+  /** Only present when the itineraries' markups differ: each one's applies to its own items only. */
+  markupPackages?: MarkupPackage[];
 }
 
 /** Same combine rule as the frontend's combineItinerariesForBooking, for the fields the land-package quote reads. */
-export function combinePricingMeta(sources: PricingMetaSource[]): CombinedPricingMeta {
+export function combinePricingMeta(
+  sources: PricingMetaSource[],
+  /** Sources (with ids and days) and ids the markup is worked out from — see booking-markup.util. */
+  markupSources: any[] = sources,
+  markupIds: string[] = [],
+): CombinedPricingMeta {
   const agentIds = new Set<string>();
   const rooms: CombinedPricingMeta['tourLeaderRooms'] = [];
   let count = 0;
@@ -241,11 +249,13 @@ export function combinePricingMeta(sources: PricingMetaSource[]): CombinedPricin
       : sources.some((s) => !!s.hasGitFitPricing)
         ? (sources.find((s) => !!s.hasGitFitPricing)?.gitFitType ?? null)
         : null;
-  // Same rule as the frontend: the first source with markup switched on supplies the %.
-  const markupSource = sources.find((s) => !!s.hasMarkup);
+  // Same rule as the frontend: one shared markup applies to everything; differing ones stay per itinerary.
+  const { markupPackages } = packageMarkupFields(markupSources, markupIds);
+  const markupSource = markupPackages ? undefined : sources.find((s) => !!s.hasMarkup);
   return {
     ...(gitFitType ? { gitFitType } : {}),
     ...(markupSource ? { hasMarkup: true, markupPercent: markupSource.markupPercent ?? null } : {}),
+    ...(markupPackages ? { markupPackages } : {}),
     selectedAgentIds: Array.from(agentIds),
     hasTourLeader,
     tourLeaderCount: hasTourLeader ? count : 0,
