@@ -15,6 +15,7 @@ import {
   ExtraSaleAmendmentSection,
 } from '../entities/extra-sale-amendment.entity';
 import { BookingTask, BookingTaskPriority, BookingTaskStatus, isOpenTaskStatus } from '../entities/booking-task.entity';
+import { sendTaskAssignmentEmails } from '../../shared/task-assignment-email';
 
 type ActingUser = { id?: string; roles?: string[]; firstName?: string; lastName?: string; email?: string } | null | undefined;
 
@@ -250,6 +251,15 @@ export class ExtraSaleAmendmentsService {
 
       const link = `/extra-sales/amendment?id=${a.id}`;
       const message = [a.requestedByName, sale.paxGroupName, a.reason ? a.reason.slice(0, 120) : null].filter(Boolean).join(' · ');
+      sendTaskAssignmentEmails(this.notificationService, this.logger, {
+        assignees,
+        actorId: user?.id,
+        actorName: a.requestedByName,
+        subject: `Amendment approval required for extra sale ${sale.exNumber}`,
+        taskTitle: task.title,
+        details: task.description,
+        link,
+      });
       await Promise.allSettled(
         admins.map((x) =>
           this.notificationService.notifyUser({
@@ -628,6 +638,15 @@ export class ExtraSaleAmendmentsService {
 
       const link = `/extra-sales/amendment?id=${a.id}`;
       const message = [a.submittedByName, sale.paxGroupName, a.headline].filter(Boolean).join(' · ');
+      sendTaskAssignmentEmails(this.notificationService, this.logger, {
+        assignees,
+        actorId: user?.id,
+        actorName: a.submittedByName,
+        subject: `Amendment verification required for extra sale ${sale.exNumber}`,
+        taskTitle: task.title,
+        details: task.description,
+        link,
+      });
       await Promise.allSettled(
         admins.map((x) =>
           this.notificationService.notifyUser({
