@@ -775,15 +775,28 @@ export const itineraryPdfEditorApi: PdfEditorApi = {
 
 const NOOP = () => {};
 
-// ── Cover photo upload ──────────────────────────────────────────────────────
-// The upload endpoints reject files over their size cap. A cover photo is usually a full-resolution camera photo,
-// so it is the image most likely to exceed it — and the failure used to show only a bare "Upload failed". Big
-// photos are therefore shrunk in the browser first (the cover is printed at A4 size, 3000px on the long side is
-// more than enough). Small files, non-photos (SVG/GIF) and anything the browser can't decode are sent untouched.
+/** The download asks for a Blob, so the server's JSON error arrives as a Blob too — read it back into a message. */
+async function downloadErrorReason(err: unknown): Promise<string | undefined> {
+  const error = err as AxiosError<Blob>;
+  const status = error?.response?.status;
+  try {
+    const body = JSON.parse((await error.response?.data?.text()) ?? '') as { message?: string | string[] };
+    const message = Array.isArray(body.message) ? body.message.join(' ') : body.message;
+    if (message) return status ? `${message} (${status})` : message;
+  } catch {
+    /* not a JSON reply (e.g. a proxy's HTML error page, or no reply at all) */
+  }
+  return status ? `Server error ${status}` : error?.message;
+}
+
+// ── Photo upload ──────────────────────────────────────────────────────
+// The upload endpoints reject files over their size cap, and very large pictures make the PDF render slow enough to
+// fail. Camera photos (cover, section, gallery and day photos) are therefore shrunk in the browser first (they are
+// printed at A4 size at most, 3000px on the long side is more than enough). Small files, non-photos (SVG/GIF) and anything the browser can't decode are sent untouched.
 const COVER_SHRINK_ABOVE_BYTES = 3 * 1024 * 1024;
 const COVER_MAX_EDGE_PX = 3000;
 
-async function prepareCoverFile(file: File): Promise<File> {
+async function preparePhotoFile(file: File): Promise<File> {
   try {
     if (file.size <= COVER_SHRINK_ABOVE_BYTES) return file;
     if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) return file;
@@ -880,7 +893,8 @@ export function ItineraryPdfEditor({
   const [currentLevel, setCurrentLevel] = useState<PdfVersionLevel | null>(null);
   useEffect(() => {
     setSavedVersions(data?.savedVersions ?? {});
-    setCurrentLevel(data?.currentVersion ?? null);
+    // Nothing recorded yet = the document opened as the Descriptive Itinerary, so Save files it under that type.
+    setCurrentLevel(data ? data.currentVersion ?? 'full' : null);
   }, [data?.itinerary.id]); // eslint-disable-line react-hooks/exhaustive-deps
   bodyHtmlRef.current = bodyHtml;
   const placeRunRef = useRef(0);
@@ -1058,7 +1072,7 @@ export function ItineraryPdfEditor({
   const invalidate = () => queryClient.invalidateQueries({ queryKey: api.documentQueryKey(itineraryId) });
 
   const uploadCoverMutation = useMutation({
-    mutationFn: async (file: File) => api.uploadImage(itineraryId, await prepareCoverFile(file), null),
+    mutationFn: async (file: File) => api.uploadImage(itineraryId, await preparePhotoFile(file), null),
     onSuccess: invalidate,
     // Show the server's reason (e.g. "File too large") instead of a bare "Upload failed".
     onError: (err: unknown) =>
@@ -1082,8 +1096,8 @@ export function ItineraryPdfEditor({
   // other slot's figure lands once there's one more image to spread across
   // the document.
   const galleryImageMutation = useMutation({
-    mutationFn: ({ file, slotIndex }: { file: File; slotIndex: number }) =>
-      api.uploadImage(itineraryId, file, 0, undefined, slotIndex),
+    mutationFn: async ({ file, slotIndex }: { file: File; slotIndex: number }) =>
+      api.uploadImage(itineraryId, await preparePhotoFile(file), 0, undefined, slotIndex),
     onSuccess: ({ images }) => {
       invalidate();
       void replanGallery(images, galleryCount);
@@ -1125,8 +1139,8 @@ export function ItineraryPdfEditor({
   // Section photo upload (slots 1..8) — fills that one photo frame in place (and un-hides it);
   // nothing else in the body is touched or moved.
   const sectionImageMutation = useMutation({
-    mutationFn: ({ file, slot }: { file: File; slot: number }) =>
-      api.uploadImage(itineraryId, file, SECTION_PHOTO_BUCKET, undefined, slot),
+    mutationFn: async ({ file, slot }: { file: File; slot: number }) =>
+      api.uploadImage(itineraryId, await preparePhotoFile(file), SECTION_PHOTO_BUCKET, undefined, slot),
     onSuccess: ({ images }, { slot }) => {
       invalidate();
       setBodyHtml((prev) => applySectionPhotosToHtml(prev, images, sectionCount, { showSlot: slot }));
@@ -1138,7 +1152,7 @@ export function ItineraryPdfEditor({
 
   // Per-day photo (dayNumber > 0) — replaced from the click-to-change dialog.
   const dayImageMutation = useMutation({
-    mutationFn: ({ file, day }: { file: File; day: number }) => api.uploadImage(itineraryId, file, day),
+    mutationFn: async ({ file, day }: { file: File; day: number }) => api.uploadImage(itineraryId, await preparePhotoFile(file), day),
     onSuccess: ({ image }, { day }) => {
       invalidate();
       setBodyHtml((prev) => applyDayPhotoToHtml(prev, day, image.imageUrl));
@@ -1305,6 +1319,8 @@ export function ItineraryPdfEditor({
       setDirty(false);
       toast({ title: 'PDF saved' });
       queryClient.invalidateQueries({ queryKey: api.savedQueryKey(itineraryId) });
+      // Also refresh the loaded document, so re-opening this page shows what was just saved (body + dropdown).
+      invalidate();
     },
     onError: () => toast({ title: 'Save failed', variant: 'destructive' }),
   });
@@ -1355,7 +1371,8 @@ export function ItineraryPdfEditor({
         { coverTitle, coverSubtitle, proposalFor, proposalValidity, pdfBodyHtml: dropEmptyTripHighlights(bodyHtml) },
         `${data?.itinerary.title ?? itineraryId}-itinerary.pdf`,
       ),
-    onError: () => toast({ title: 'Download failed', variant: 'destructive' }),
+    onError: async (err: unknown) =>
+      toast({ title: 'Download failed', description: await downloadErrorReason(err), variant: 'destructive' }),
   });
 
   // Safety net: if the document comes back with no body content at all (e.g.
