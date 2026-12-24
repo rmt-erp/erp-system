@@ -637,6 +637,17 @@ function hotelUsesAgentPrice(h: any, selectedAgentNames?: string[] | null): bool
   return !!agentPricingArr?.some((ap) => selectedAgentNames.includes(ap.agent));
 }
 
+/**
+ * A mountain flight whose base rate is in USD (foreigner / international / charter fare) is left out of the costing
+ * altogether: not listed and not added to any price. An NPR (local) mountain flight is costed as usual. Mountain
+ * flights are recognised by the word "mountain" in the service, sector or partner group name.
+ * Keep in step with backend .../utils/land-package-pricing.util.ts.
+ */
+function isUsdMountainFlight(sel: any, pricing: SelectionPricing): boolean {
+  if (pricing.type !== 'airline' || !pricing.airlineType || pricing.airlineType === 'local') return false;
+  return /\bmountain\b/i.test(`${sel.vendorName ?? ''} ${sel.sectorName ?? ''} ${sel.partnerGroupName ?? ''}`);
+}
+
 export function buildPricing(
   itinerary: any,
   nprPerUsd: number,
@@ -789,6 +800,7 @@ export function buildPricing(
     (day.airlineSelections ?? []).forEach((a: any, selIndex: number) => {
       if (!a.vendorId || !a._pricing) return;
       const pricing = a._pricing as SelectionPricing;
+      if (isUsdMountainFlight(a, pricing)) return;
       // Per-column manual overrides (the ✕ button on a Flights cost — sets
       // that pax column to $0, same mechanism as the Guide/Staff rows).
       const airlineOverrides: (number | null)[] = a._pricingOverrides ?? [];
