@@ -313,7 +313,7 @@ export default function GuidePlanningPage() {
 
   const filtered = useMemo(() => {
     const q = norm(search);
-    const lines: SheetRow[] = rows.flatMap((r) =>
+    const lines = rows.flatMap((r): SheetRow[] =>
       r.days?.length
         ? r.days.map((day) => ({ r, day, key: `${r.bookingId}:${day.date ?? day.dayNumbers.join('-')}` }))
         : [{ r, day: null, key: r.bookingId }],
