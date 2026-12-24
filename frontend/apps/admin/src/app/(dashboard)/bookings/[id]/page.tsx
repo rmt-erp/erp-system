@@ -31,7 +31,7 @@ import { ExtraSaleBanner } from '../components/ExtraSalesBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
 import { AdditionalBookingButton } from '../components/AdditionalBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
-import { GenerateBudgetButton } from '../components/GenerateBudgetBooking';
+import { GenerateBudgetButton, ViewBudgetButton } from '../components/GenerateBudgetBooking';
 import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
 import { BookingLogsPanel } from '../components/BookingEditLogs';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
@@ -180,6 +180,8 @@ export default function BookingDetailPage() {
     refetchInterval: 20_000,
   });
   const unopenedCount = communicationTasks.filter(isUnopenedTask).length;
+  // Pending = not yet resolved or cancelled (opened or not).
+  const pendingCount = communicationTasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled').length;
 
   // Who may open the Edit page: the user who created the booking, Super Admin,
   // Admin or Sales Admin. Once the booking is confirmed it is locked — they can
@@ -432,6 +434,7 @@ export default function BookingDetailPage() {
                 {/* Preliminary / Final budget — a block booking has no costing to budget from until its QT is generated;
                     after QT Generate it has its Cost Breakdown and gets the button like any other booking. */}
                 {(!isBlock || blockQtDone) && <GenerateBudgetButton booking={booking} />}
+                {(!isBlock || blockQtDone) && <ViewBudgetButton booking={booking} />}
               </div>
               <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
                 <User className="w-3.5 h-3.5 text-slate-400" />
@@ -536,6 +539,15 @@ export default function BookingDetailPage() {
                   className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white"
                 >
                   {unopenedCount > 99 ? '99+' : unopenedCount}
+                </span>
+              )}
+              {/* Nothing unopened, but tasks are still pending. */}
+              {t === 'Communication' && unopenedCount === 0 && pendingCount > 0 && (
+                <span
+                  title={`${pendingCount} pending`}
+                  className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white"
+                >
+                  {pendingCount > 99 ? '99+' : pendingCount}
                 </span>
               )}
             </Link>
@@ -741,7 +753,17 @@ export default function BookingDetailPage() {
 
         {currentTab === 'Communication' && (
           <div>
-            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Communication</h1>
+            <h1 className="flex flex-wrap items-center gap-2 text-2xl font-semibold text-slate-900 mb-1.5">
+              Communication
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                {pendingCount} pending
+              </span>
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${unopenedCount > 0 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}
+              >
+                {unopenedCount} unopened
+              </span>
+            </h1>
             <p className="text-slate-500 text-sm mb-6">Route tasks to departments and assign teammates — everyone on a task can reply in its thread until it's marked resolved.</p>
             <BookingTasksPanel bookingId={booking.id} />
           </div>

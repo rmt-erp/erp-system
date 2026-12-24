@@ -15,7 +15,7 @@
 const W_REGULAR = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,761,556,0,222,556,333,1000,556,556,333,1000,667,333,1000,0,611,0,0,222,222,333,333,350,556,1000,333,1000,500,333,944,0,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500];
 const W_BOLD = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,761,556,0,278,556,500,1000,556,556,333,1000,667,333,1000,0,611,0,0,278,278,500,500,350,556,1000,333,1000,556,333,944,0,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556];
 
-type FontKey = 'F1' | 'F2' | 'F3'; // regular, bold, italic (same widths as regular)
+export type FontKey = 'F1' | 'F2' | 'F3'; // regular, bold, italic (same widths as regular)
 
 /** Unicode → WinAnsi (cp1252) byte. Unknown characters become "?". */
 const CP1252_EXTRA: Record<number, number> = {
@@ -25,7 +25,7 @@ const CP1252_EXTRA: Record<number, number> = {
   0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f,
 };
 
-function toWinAnsi(input: string): string {
+export function toWinAnsi(input: string): string {
   let out = '';
   for (const ch of input.normalize('NFC')) {
     const cp = ch.codePointAt(0)!;
@@ -39,7 +39,7 @@ function toWinAnsi(input: string): string {
   return out;
 }
 
-function textWidth(s: string, size: number, font: FontKey): number {
+export function textWidth(s: string, size: number, font: FontKey): number {
   const table = font === 'F2' ? W_BOLD : W_REGULAR;
   let w = 0;
   for (let i = 0; i < s.length; i++) {
@@ -49,7 +49,7 @@ function textWidth(s: string, size: number, font: FontKey): number {
   return (w * size) / 1000;
 }
 
-function pdfEscape(s: string): string {
+export function pdfEscape(s: string): string {
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
@@ -67,7 +67,7 @@ function hexToRgb(hex: string): [number, number, number] {
 const num = (n: number) => (Math.round(n * 100) / 100).toString();
 const rg = (hex: string) => hexToRgb(hex).map((n) => n.toFixed(3)).join(' ');
 
-function wrapText(raw: string, maxWidth: number, size: number, font: FontKey): string[] {
+export function wrapText(raw: string, maxWidth: number, size: number, font: FontKey): string[] {
   const out: string[] = [];
   // Split on line breaks BEFORE the WinAnsi pass (which flattens \n to a space).
   for (const rawPara of String(raw ?? '').split(/\r?\n/)) {

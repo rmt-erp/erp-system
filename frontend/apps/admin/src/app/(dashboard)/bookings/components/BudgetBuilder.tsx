@@ -24,7 +24,7 @@ import { additionalKindOfDay } from '@/lib/booking-additional';
 import { BudgetPreview } from './BudgetPreview';
 import { ReceiptNoEditor } from './ReceiptNoEditor';
 import { parsePaymentTerms } from '../../settings/inventory-setup/types/types';
-import { buildBudgetExcelModel, downloadBudgetExcel, type BudgetHeaderInput } from '@/lib/export/BookingBudgetExcel';
+import { buildBudgetExcelModel, downloadBudgetExcel, type BudgetExcelModel, type BudgetHeaderInput } from '@/lib/export/BookingBudgetExcel';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { useIsAdmin } from '@/hooks/use-is-admin';
@@ -311,6 +311,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   const chain = useRef<Promise<unknown>>(Promise.resolve());              // keeps saves in order
   const touched = useRef<Set<string>>(new Set());                          // header boxes the user has edited by hand
   const seenApplied = useRef<Set<string>>(new Set());                      // approved updates already on this page
+  const modelRef = useRef<() => BudgetExcelModel | undefined>(() => undefined); // the document stored with each save
   const [requesting, setRequesting] = useState<string[]>([]);             // "row|column" requests being sent
 
   // Load once the server answered: the booking's saved budget, else (one time) the old browser-only copy.
@@ -349,7 +350,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       setSaveState('saving');
       saveFailed.current = false;
       try {
-        const res = await bookingBudgetApi.save(booking.id, kind, { ...d, header: withFixed(d.header) });
+        const res = await bookingBudgetApi.save(booking.id, kind, { ...d, header: withFixed(d.header), model: modelRef.current() });
         const fresh = (res?.[kind] ?? null) as (Partial<SavedBudget> & Record<string, unknown>) | null;
         // The server records who prepared the budget: show that name without saving again.
         const preparedBy = fresh?.header?.preparedBy ?? '';
@@ -507,7 +508,7 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
   useEffect(() => {
     return () => {
       const p = pending.current;
-      if (p && p.snapshot !== lastSaved.current) void bookingBudgetApi.save(booking.id, kind, p.data).catch(() => undefined);
+      if (p && p.snapshot !== lastSaved.current) void bookingBudgetApi.save(booking.id, kind, { ...p.data, model: modelRef.current() }).catch(() => undefined);
     };
   }, [booking.id, kind]);
   useEffect(() => {
@@ -912,6 +913,13 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
       { ...withFixed(header), preparedBy: header.preparedBy.trim() || (canEdit ? userName : '') },
       baselineItems, removedItems, tourLeaderCount,
     );
+  // Not while prices are still loading: a half-priced document must never be stored.
+  modelRef.current = () => (isLoading ? undefined : excelModel());
+  /** Saves now, even when nothing changed (also stores the document for budgets saved earlier). */
+  const saveNow = () => {
+    lastSaved.current = '';
+    persist(snapshot, data);
+  };
   /** Everyone but Super Admin / Admin only ever sees the preview. */
   const effectiveView = canEdit ? view : 'preview';
   const previewModel = useMemo(
@@ -1558,6 +1566,14 @@ export function BudgetBuilder({ booking, kind }: { booking: Booking; kind: 'prel
             <div className="text-xs text-slate-500">Total A to H · amount {fmtNpr(totals.all.gross)} · TDS {fmtNpr(totals.all.tds)}</div>
             <div className="flex items-center gap-3">
               <span className="text-sm font-semibold text-slate-900">Payable {fmtNpr(totals.all.payable)}</span>
+              <button
+                type="button"
+                onClick={saveNow}
+                disabled={!hydrated || isLoading || saveState === 'saving'}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" /> Save budget
+              </button>
               <button
                 type="button"
                 disabled={budgetItems.length === 0}
