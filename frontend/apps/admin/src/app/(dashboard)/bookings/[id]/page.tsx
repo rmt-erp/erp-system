@@ -16,6 +16,7 @@ import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingShee
 import { GuestListDownloadMenu } from '../components/GuestListDownloadMenu';
 import { ConfirmBookingButton, UnlockBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
+import { bookingTasksApi, isUnopenedTask } from '@/lib/api/bookingTasksApi';
 import { BookingMemoPanel } from '../components/BookingMemoPanel';
 import { EditableTravellersStat, EditableRoomsStat } from '../components/EditableStatCards';
 import { BlockBookingNextSteps } from '../components/BlockBookingNextSteps';
@@ -170,6 +171,15 @@ export default function BookingDetailPage() {
     // change made in another tab (or by someone else) shows without a manual reload.
     refetchOnWindowFocus: activeTab === 'Cost Breakdown' ? 'always' : false,
   });
+
+  // Unopened communications, shown as a number on the Communication tab. Same cache entry the tab itself uses.
+  const { data: communicationTasks = [] } = useQuery({
+    queryKey: ['booking-tasks', bookingId],
+    queryFn: () => bookingTasksApi.list(bookingId),
+    enabled: !!booking,
+    refetchInterval: 20_000,
+  });
+  const unopenedCount = communicationTasks.filter(isUnopenedTask).length;
 
   // Who may open the Edit page: the user who created the booking, Super Admin,
   // Admin or Sales Admin. Once the booking is confirmed it is locked — they can
@@ -520,6 +530,14 @@ export default function BookingDetailPage() {
               }`}
             >
               {t}
+              {t === 'Communication' && unopenedCount > 0 && (
+                <span
+                  title={`${unopenedCount} unopened`}
+                  className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white"
+                >
+                  {unopenedCount > 99 ? '99+' : unopenedCount}
+                </span>
+              )}
             </Link>
           ))}
         </div>

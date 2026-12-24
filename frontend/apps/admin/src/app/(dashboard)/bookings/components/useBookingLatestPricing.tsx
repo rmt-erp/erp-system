@@ -8,6 +8,7 @@ import type { ItineraryDay } from '@/lib/api/itineraryApi';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { useFinancialPolicy } from '@/lib/api/financial-policy';
 import { combineItinerariesForBooking } from '@/lib/booking-package-combine';
+import { overlapPackageIds, withBookingMarkup } from '@/lib/booking-markup';
 import {
   buildCostingLinesFromPricing,
   buildPricing,
@@ -76,10 +77,15 @@ export function useBookingLatestPricing(
     return booking.itineraryId ? [booking.itineraryId] : [];
   }, [booking]);
 
-  const idsKey = itineraryIds.join(',');
+  // Also load an itinerary folded into another one's day, so its own markup (or lack of it) is known.
+  const loadIds: string[] = useMemo(
+    () => Array.from(new Set([...itineraryIds, ...overlapPackageIds(booking?.itinerarySnapshot as any[] | undefined)])),
+    [booking, itineraryIds],
+  );
+  const idsKey = loadIds.join(',');
 
   const sourceQueries = useQueries({
-    queries: itineraryIds.map((id) => ({
+    queries: loadIds.map((id) => ({
       queryKey: ['itinerary-for-booking-sheets', id],
       queryFn: () => itineraryApi.get(id),
       enabled: enabled && !!booking,
@@ -103,10 +109,11 @@ export function useBookingLatestPricing(
   const { data: financialPolicy, isLoading: policyLoading } = useFinancialPolicy();
   const vatRate: number = financialPolicy?.vatRate ?? 13;
 
-  const sources = sourceQueries.map((q) => q.data).filter(Boolean) as any[];
+  const loaded = sourceQueries.map((q) => q.data).filter(Boolean) as any[];
+  const sources = loaded.filter((s) => itineraryIds.includes(s.id));
   const sourcesLoading = sourceQueries.some((q) => q.isLoading);
   // Re-derive only when the set of loaded sources really changes.
-  const sourcesKey = sources.map((s) => `${s.id}:${s.updatedAt ?? ''}`).join('|');
+  const sourcesKey = loaded.map((s) => `${s.id}:${s.updatedAt ?? ''}`).join('|');
 
   const itinerary = useMemo(() => {
     if (!booking) return null;
@@ -172,7 +179,7 @@ export function useBookingLatestPricing(
     }
 
     return {
-      ...meta,
+      ...withBookingMarkup(meta, (id) => loaded.find((s) => s.id === id), itineraryIds, days),
       days,
       numberOfDays: days.length,
       totalDays: days.length,

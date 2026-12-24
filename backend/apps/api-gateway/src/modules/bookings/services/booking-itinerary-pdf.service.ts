@@ -17,6 +17,7 @@ import {
 import { AiRephraseMode, AiTone, DEFAULT_AI_TONE, ItineraryAiService } from '../../itinerary/services/itinerary-ai.service';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
 import { bookingGroupSize, combinePricingMeta, resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
+import { overlapPackageIds } from '../../itinerary/utils/booking-markup.util';
 import { buildOfficeOverviewRows } from '../utils/booking-office-pdf.util';
 import { pdfSavedVersionsView } from '../../shared/pdf-saved-versions';
 
@@ -64,8 +65,14 @@ export class BookingItineraryPdfService {
   // ── Inputs ────────────────────────────────────────────────────────────────
 
   /** The itineraries the booking was made from, in the order they were picked. Missing / deleted ones are skipped. */
+  private bookingItineraryIds(booking: Booking): string[] {
+    return Array.from(new Set([...(booking.itineraryIds ?? []), ...(booking.itineraryId ? [booking.itineraryId] : [])]));
+  }
+
   private async loadSources(booking: Booking): Promise<Itinerary[]> {
-    const ids = Array.from(new Set([...(booking.itineraryIds ?? []), ...(booking.itineraryId ? [booking.itineraryId] : [])]));
+    const ids = Array.from(
+      new Set([...this.bookingItineraryIds(booking), ...overlapPackageIds(booking.itinerarySnapshot as any[])]),
+    );
     if (!ids.length) return [];
     const rows = await this.itineraryRepo.find({ where: { id: In(ids) } });
     const byId = new Map(rows.map((r) => [r.id, r] as const));
@@ -131,7 +138,12 @@ export class BookingItineraryPdfService {
       booking,
       resolveBookingWorkingDays(booking, (sources[0] as any)?.days ?? []),
     );
-    const meta = combinePricingMeta(sources as any[]);
+    const bookingIds = this.bookingItineraryIds(booking);
+    const meta = combinePricingMeta(
+      sources.filter((s) => bookingIds.includes(s.id)) as any[],
+      sources,
+      Array.from(new Set([...bookingIds, ...overlapPackageIds(booking.itinerarySnapshot as any[])])),
+    );
 
     const itinerary: any = {
       // Empty on purpose: the engine links the trip title to /itinerary/plan/<id>, which is an internal
@@ -158,6 +170,7 @@ export class BookingItineraryPdfService {
       // Markup, so the quote uses the sheet's "Final Quotes" row (not the green Total) when it has one.
       hasMarkup: meta.hasMarkup,
       markupPercent: meta.markupPercent,
+      markupPackages: meta.markupPackages,
       // The booking's own saved PDF fields.
       coverTitle: booking.coverTitle,
       coverSubtitle: booking.coverSubtitle,

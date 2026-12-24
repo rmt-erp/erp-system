@@ -13,6 +13,7 @@ import {
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
 } from './resolve-pricing.util';
+import { createMarkupRateResolver, MarkupPackage } from './booking-markup.util';
 
 /**
  * Mirrors frontend/app/(dashboard)/itinerary/components/PricingSheet.tsx's
@@ -127,6 +128,8 @@ export function buildLandPackageQuotes(
     /** Itinerary-level markup (booking: from its source itineraries) — drives the sheet's "Final Quotes" row. */
     hasMarkup?: boolean | null;
     markupPercent?: number | string | null;
+    /** Booking only: set when its itineraries have different markups. */
+    markupPackages?: MarkupPackage[];
     tourLeaderRooms?: Array<{ roomTypeName: string; capacity: number; quantity: number }> | null;
     selectedAgentIds?: string[] | null;
   },
@@ -168,8 +171,16 @@ export function buildLandPackageQuotes(
 
   const isOverride = (o: number | null | undefined): o is number => o !== undefined && o !== null;
 
-  for (const day of days ?? []) {
-    for (const t of day.transportSelections ?? []) {
+  // Set only when the booking's itineraries have different markups: each item is then marked up on its own.
+  const markupRate = createMarkupRateResolver({ markupPackages: itinerary.markupPackages, days });
+  const itemMarkup = zeros();
+  const addCost = (total: number[], i: number, cost: number, dayIndex: number, key: string, selIndex: number) => {
+    total[i] += cost;
+    if (markupRate) itemMarkup[i] += cost * markupRate(dayIndex, key, selIndex);
+  };
+
+  for (const [dayIndex, day] of (days ?? []).entries()) {
+    for (const [selIndex, t] of ((day.transportSelections ?? []) as any[]).entries()) {
       if (!t.vendorId) continue;
       const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
       // Local Transport group (LOCAL_VEHICLE): a per-column price typed on the
@@ -179,13 +190,12 @@ export function buildLandPackageQuotes(
       const isLocalTransport = (pricing as any).partnerType === 'LOCAL_VEHICLE';
       const overrides: (number | null | undefined)[] = isLocalTransport ? (t._pricingOverrides ?? []) : [];
       paxList.forEach((pax, i) => {
-        transportTotal[i] += isOverride(overrides[i])
-          ? overrides[i]!
-          : costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames);
+        const cost = isOverride(overrides[i]) ? overrides[i]! : costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames);
+        addCost(transportTotal, i, cost, dayIndex, 'transportSelections', selIndex);
       });
     }
 
-    for (const a of day.airlineSelections ?? []) {
+    for (const [selIndex, a] of ((day.airlineSelections ?? []) as any[]).entries()) {
       if (!a.vendorId || !a._pricing) continue;
       const pricing = a._pricing as SelectionPricing;
       if (pricing.type !== 'airline') continue;
@@ -200,9 +210,8 @@ export function buildLandPackageQuotes(
         // a Flights cell) wins over the computed fare.
         const overrides: (number | null | undefined)[] = a._pricingOverrides ?? [];
         paxList.forEach((pax, i) => {
-          airlinesTotal[i] += isOverride(overrides[i])
-            ? overrides[i]!
-            : costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames);
+          const cost = isOverride(overrides[i]) ? overrides[i]! : costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames);
+          addCost(airlinesTotal, i, cost, dayIndex, 'airlineSelections', selIndex);
         });
         continue;
       }
@@ -225,18 +234,19 @@ export function buildLandPackageQuotes(
       });
     }
 
-    for (const h of day.hotelSelections ?? []) {
+    for (const [selIndex, h] of ((day.hotelSelections ?? []) as any[]).entries()) {
       if (!h.vendorId) continue;
       const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd) as Extract<SelectionPricing, { type: 'hotel' }>;
       // The sheet shows a hotel as one row per part (room / package / meal) —
       // the parts add up to the hotel's total, and each part is its own cell.
       paxList.forEach((pax, i) => {
         const parts = hotelCostParts(pricing, h, pax, gitFitType, resolvedAgentNames, []);
-        hotelsTotal[i] += parts.reduce((s, p) => s + p.cost, 0);
+        const cost = parts.reduce((s, p) => s + p.cost, 0);
+        addCost(hotelsTotal, i, cost, dayIndex, 'hotelSelections', selIndex);
       });
     }
 
-    for (const g of day.guideSelections ?? []) {
+    for (const [selIndex, g] of ((day.guideSelections ?? []) as any[]).entries()) {
       if (!g.serviceId) continue;
       const pricing: SelectionPricing | undefined = g.guideStaffRates
         ? buildGuidePricing(g, nprPerUsd, vatPercentage)
@@ -246,32 +256,31 @@ export function buildLandPackageQuotes(
       // always wins over the recomputed price for that column.
       const overrides: (number | null | undefined)[] = g._pricingOverrides ?? [];
       paxList.forEach((pax, i) => {
-        guidesTotal[i] += isOverride(overrides[i])
-          ? overrides[i]!
-          : costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames);
+        const cost = isOverride(overrides[i]) ? overrides[i]! : costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames);
+        addCost(guidesTotal, i, cost, dayIndex, 'guideSelections', selIndex);
       });
     }
 
-    for (const p of day.permitSelections ?? []) {
+    for (const [selIndex, p] of ((day.permitSelections ?? []) as any[]).entries()) {
       if (!p.serviceId) continue;
       const pricing = p.permitRates
         ? buildPermitPricing(p, nprPerUsd)
         : (p._pricing as SelectionPricing | undefined);
       if (!pricing) continue;
       paxList.forEach((pax, i) => {
-        permitsTotal[i] += costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames);
+        addCost(permitsTotal, i, costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames), dayIndex, 'permitSelections', selIndex);
       });
     }
 
-    for (const ac of day.activitySelections ?? []) {
+    for (const [selIndex, ac] of ((day.activitySelections ?? []) as any[]).entries()) {
       if (!ac.activityId || !ac._pricing) continue;
       const pricing = ac._pricing as SelectionPricing;
       paxList.forEach((pax, i) => {
-        activitiesTotal[i] += costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames);
+        addCost(activitiesTotal, i, costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames), dayIndex, 'activitySelections', selIndex);
       });
     }
 
-    for (const sup of day.activitySupplierSelections ?? []) {
+    for (const [selIndex, sup] of ((day.activitySupplierSelections ?? []) as any[]).entries()) {
       if (!sup.vendorId || !sup._pricing) continue;
 
       // Supplier with packages ticked on the plan page: each priced package is
@@ -279,7 +288,8 @@ export function buildLandPackageQuotes(
       if (hasPricedActivityPackages(sup)) {
         paxList.forEach((pax, i) => {
           const parts = activitySupplierPackageParts(sup, pax, resolvedAgentNames, [], nprPerUsd);
-          activitySuppliersTotal[i] += parts.reduce((s, part) => s + part.cost, 0);
+          const cost = parts.reduce((s, part) => s + part.cost, 0);
+          addCost(activitySuppliersTotal, i, cost, dayIndex, 'activitySupplierSelections', selIndex);
         });
         continue;
       }
@@ -289,7 +299,7 @@ export function buildLandPackageQuotes(
       // already applies their per-pax prices / Super Admin overrides).
       const target = sup._isPartnerInbound === true ? partnerInboundTotal : activitySuppliersTotal;
       paxList.forEach((pax, i) => {
-        target[i] += costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames);
+        addCost(target, i, costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames), dayIndex, 'activitySupplierSelections', selIndex);
       });
     }
   }
@@ -328,12 +338,24 @@ export function buildLandPackageQuotes(
   const hasMarkup = !!itinerary.hasMarkup && Number(itinerary.markupPercent) > 0;
   const markupPercent = hasMarkup ? Number(itinerary.markupPercent) : 0;
 
+  const tourLeaderMarkup = (i: number) =>
+    !markupRate
+      ? 0
+      : tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0) * markupRate(l._dayIndex, 'hotelSelections', l._selIndex), 0) +
+        tourLeaderItemLines.reduce(
+          (sum, l) => sum + (l.costs[i] ?? 0) * markupRate(l._dayIndex, `${l._selectionType}Selections`, l._selIndex),
+          0,
+        );
+
+  // `markupPercent` is 0 when itineraries differ; `itemMarkup` / `tourLeaderMarkup` are 0 otherwise.
   const landPerPax = paxList.map(
     (_, i) =>
       (grandTotals[i] +
         (tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
           tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0))) *
-      (1 + markupPercent / 100),
+        (1 + markupPercent / 100) +
+      itemMarkup[i] +
+      tourLeaderMarkup(i),
   );
 
   // The sheet's Single Supplement rows use its raw `agentNames` prop too.

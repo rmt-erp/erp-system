@@ -96,7 +96,7 @@ interface Viewer {
 }
 
 /** A task as returned by the list endpoint — the row plus a little chat roll-up. */
-export type BookingTaskWithActivity = BookingTask & { replyCount: number; lastReplyAt: Date | null };
+export type BookingTaskWithActivity = BookingTask & { replyCount: number; lastReplyAt: Date | null; unseen?: boolean };
 
 /** One row of the cross-booking "My Tasks" page. */
 export interface MyTaskItem {
@@ -249,12 +249,46 @@ export class BookingTaskService {
       .groupBy('r.taskId')
       .getRawMany<{ taskId: string; count: string; lastReplyAt: Date | null }>();
     const byTask = new Map(rows.map((r) => [r.taskId, r]));
+    const unseen = await this.unseenTaskIds(tasks, user?.id);
 
     return tasks.map((t) => ({
       ...t,
       replyCount: Number(byTask.get(t.id)?.count ?? 0),
       lastReplyAt: byTask.get(t.id)?.lastReplyAt ?? null,
+      unseen: unseen.has(t.id),
     })) as BookingTaskWithActivity[];
+  }
+
+  /**
+   * Tasks on which someone else did something (created, replied, resolved, reopened) since `uid` last opened
+   * them, or which `uid` never opened. Same rule as `unseen` in listMine().
+   */
+  private async unseenTaskIds(tasks: BookingTask[], uid?: string): Promise<Set<string>> {
+    if (!uid || tasks.length === 0) return new Set();
+    const taskIds = tasks.map((t) => t.id);
+    const [others, views] = await Promise.all([
+      this.replyRepo
+        .createQueryBuilder('r')
+        .select('r.taskId', 'taskId')
+        .addSelect('MAX(r.createdAt)', 'lastOtherAt')
+        .where('r.taskId IN (:...taskIds)', { taskIds })
+        .andWhere('r.authorId IS DISTINCT FROM CAST(:uid AS uuid)', { uid })
+        .groupBy('r.taskId')
+        .getRawMany<{ taskId: string; lastOtherAt: Date | null }>(),
+      this.viewRepo.find({ where: { userId: uid, taskId: In(taskIds) } }),
+    ]);
+    const otherAt = new Map(others.map((r) => [r.taskId, r.lastOtherAt ? new Date(r.lastOtherAt).getTime() : 0]));
+    const seenAt = new Map(views.map((v) => [v.taskId, new Date(v.lastSeenAt).getTime()]));
+
+    return new Set(
+      tasks
+        .filter((t) => {
+          const createdByOther = t.authorId === uid ? 0 : new Date(t.createdAt).getTime();
+          const last = Math.max(createdByOther, otherAt.get(t.id) ?? 0);
+          return last > 0 && (seenAt.get(t.id) ?? 0) < last;
+        })
+        .map((t) => t.id),
+    );
   }
 
   /** Active departments + active users, for the "New task" pickers. */
