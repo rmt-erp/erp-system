@@ -58,8 +58,8 @@ export class ActivitiesController {
     @Patch(':id')
     @ApiOperation({ summary: 'Update a task/activity' })
     @RequirePermission('crm.activities.manage')
-    update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateActivityDto) {
-        return this.activitiesService.update(id, dto);
+    update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateActivityDto, @CurrentUser('id') userId: string) {
+        return this.activitiesService.update(id, dto, userId);
     }
 
     @Patch(':id/complete')

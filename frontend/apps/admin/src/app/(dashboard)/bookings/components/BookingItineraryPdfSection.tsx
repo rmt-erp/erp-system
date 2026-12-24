@@ -47,10 +47,13 @@ function sourcesFor(booking: Booking): PdfSource[] {
 async function renderPdfPreviewUrl(itineraryId: string, level: DetailLevel | 'saved'): Promise<string> {
   // 'saved' is the PDF as last saved; the other levels are built on the fly and nothing is saved (view permission is enough).
   if (level === 'saved') return itineraryApi.getPdfBlobUrl(itineraryId);
-  const [doc, bodyHtml] = await Promise.all([
-    itineraryApi.getWysiwygDocument(itineraryId),
-    itineraryApi.regenerateDefaultBody(itineraryId, level),
-  ]);
+  const doc = await itineraryApi.getWysiwygDocument(itineraryId);
+  // The last saved version of this type; only built from the itinerary when none was saved.
+  const bodyHtml =
+    doc.savedVersions?.[level] ??
+    (level === 'full' && !doc.currentVersion && doc.itinerary.pdfBodyHtml
+      ? doc.itinerary.pdfBodyHtml
+      : await itineraryApi.regenerateDefaultBody(itineraryId, level));
   const response = await apiClient.post(
     `/itineraries/${itineraryId}/pdf/live`,
     { coverTitle: doc.coverTitle, coverSubtitle: doc.coverSubtitle, pdfBodyHtml: bodyHtml },
@@ -197,8 +200,7 @@ export function BookingItineraryPdfSection({ booking, viewOnly = false }: { book
 
             {canEditPdf ? (
               <p className="text-[11px] text-slate-400">
-                Edit opens the PDF editor with that version freshly built from the itinerary (nothing is saved until you
-                click Save there).{' '}
+                Edit opens the last saved copy of that version, or builds it from the itinerary if none was saved yet.{' '}
                 {frozen ? (
                   <span className="text-slate-300">Open the saved PDF as-is</span>
                 ) : (
