@@ -25,6 +25,22 @@ export interface TransportPlanningCell {
   unassigned: number;
 }
 
+/** One booked vehicle on one date. */
+export interface TransportPlanningVehicle {
+  roadCaptain: string;
+  vehicle: string;
+  vehicleNumber: string;
+  status: TransportLineStatus;
+}
+
+/** Everything planned on one booking for one date. */
+export interface TransportPlanningDay {
+  /** yyyy-MM-dd, or null when the booking has no travel date. */
+  date: string | null;
+  dayNumbers: number[];
+  vehicles: TransportPlanningVehicle[];
+}
+
 export interface TransportPlanningRow {
   bookingId: string;
   /** Booking ref number (QT ref). */
@@ -39,6 +55,8 @@ export interface TransportPlanningRow {
   paxSize: number;
   /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a transport line on them. */
   transportDates: string[];
+  /** The plan split by date, in date order. */
+  days: TransportPlanningDay[];
   roadCaptain: TransportPlanningCell;
   /** Booked vehicle type. */
   vehicle: TransportPlanningCell;

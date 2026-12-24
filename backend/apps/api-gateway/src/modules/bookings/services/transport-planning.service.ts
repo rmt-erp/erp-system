@@ -23,6 +23,22 @@ export interface TransportPlanningItem {
   dayNumbers: number[];
 }
 
+/** One booked vehicle on one date: its road captain, type, number and the status of its transport line. */
+export interface TransportPlanningVehicle {
+  roadCaptain: string;
+  vehicle: string;
+  vehicleNumber: string;
+  status: TransportLineStatus;
+}
+
+/** Everything planned on one booking for one date. */
+export interface TransportPlanningDay {
+  /** yyyy-MM-dd, or null when the booking has no travel date. */
+  date: string | null;
+  dayNumbers: number[];
+  vehicles: TransportPlanningVehicle[];
+}
+
 /** What one column of the Transport Planning sheet shows for a booking. */
 export interface TransportPlanningCell {
   /** How many vehicle slots the itinerary has (summed over its days; a line with quantity 2 is 2 slots). */
@@ -47,6 +63,8 @@ export interface TransportPlanningRow {
   paxSize: number;
   /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a transport line on them. */
   transportDates: string[];
+  /** The same plan split by date, in date order — the sheet shows one row per entry. */
+  days: TransportPlanningDay[];
   /** Road captain picked for each booked vehicle. */
   roadCaptain: TransportPlanningCell;
   /** Booked vehicle type (e.g. Hiace, Land Cruiser). */
@@ -272,7 +290,7 @@ export class TransportPlanningService {
     });
     const out: TransportPlanningRow[] = [];
     for (const b of ordered) {
-      const { roadCaptain, vehicle, vehicleNumber, transportStatus, transportDates } = this.vehiclesOf(
+      const { roadCaptain, vehicle, vehicleNumber, transportStatus, transportDates, days } = this.vehiclesOf(
         b,
         rowsByBooking.get(b.id) ?? [],
         captainNameById,
@@ -289,6 +307,7 @@ export class TransportPlanningService {
         returnDate: toIsoDate(b.returnDate),
         paxSize: Number(b.paxSize ?? b.adultsCount ?? 0) || 0,
         transportDates,
+        days,
         roadCaptain,
         vehicle,
         vehicleNumber,
@@ -312,6 +331,7 @@ export class TransportPlanningService {
     vehicleNumber: TransportPlanningCell;
     transportStatus: { status: TransportLineStatus; count: number }[];
     transportDates: string[];
+    days: TransportPlanningDay[];
   } {
     const lineStatuses = new Map<TransportLineStatus, number>();
     const roadCaptain = emptyCell();
@@ -351,6 +371,8 @@ export class TransportPlanningService {
 
     const lastDayNumber = Math.max(0, ...days.map((d, idx) => Number(d?.dayNumber ?? idx + 1)));
     const dates = new Set<string>();
+    // By date; two itinerary days on the same date share an entry. Undated days stay apart.
+    const byDate = new Map<string, TransportPlanningDay>();
 
     days.forEach((day, idx) => {
       const dayNumber: number = day?.dayNumber ?? idx + 1;
@@ -368,6 +390,10 @@ export class TransportPlanningService {
         const status: TransportLineStatus = (LINE_STATUS_ORDER as string[]).includes(raw) ? (raw as TransportLineStatus) : 'pending';
         lineStatuses.set(status, (lineStatuses.get(status) ?? 0) + 1);
         if (date) dates.add(date);
+        const key = date ?? `day-${dayNumber}`;
+        const entry: TransportPlanningDay = byDate.get(key) ?? { date: date ?? null, dayNumbers: [], vehicles: [] };
+        byDate.set(key, entry);
+        if (!entry.dayNumbers.includes(Number(dayNumber))) entry.dayNumbers.push(Number(dayNumber));
 
         const assignments = Array.isArray(row?.vehicleAssignments) ? row!.vehicleAssignments! : [];
         const qty = Math.max(vehicleQty(t?._vehicleQty), assignments.length);
@@ -382,6 +408,7 @@ export class TransportPlanningService {
           add(roadCaptain, seen.roadCaptain, captain, dayNumber);
           add(vehicle, seen.vehicle, type, dayNumber);
           add(vehicleNumber, seen.vehicleNumber, number, dayNumber);
+          entry.vehicles.push({ roadCaptain: captain, vehicle: type, vehicleNumber: number, status });
         }
       });
     });
@@ -390,6 +417,9 @@ export class TransportPlanningService {
       .filter((s) => lineStatuses.has(s))
       .map((s) => ({ status: s, count: lineStatuses.get(s)! }));
 
-    return { roadCaptain, vehicle, vehicleNumber, transportStatus, transportDates: [...dates].sort() };
+    const byDay = [...byDate.values()].sort(
+      (a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999') || a.dayNumbers[0] - b.dayNumbers[0],
+    );
+    return { roadCaptain, vehicle, vehicleNumber, transportStatus, transportDates: [...dates].sort(), days: byDay };
   }
 }

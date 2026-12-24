@@ -22,6 +22,15 @@ export interface GuidePlanningCell {
   unassigned: number;
 }
 
+/** The guides of one booking on one date. */
+export interface GuidePlanningDay {
+  /** yyyy-MM-dd, or null when the booking has no travel date. */
+  date: string | null;
+  dayNumbers: number[];
+  guide: GuidePlanningCell;
+  assistantGuide: GuidePlanningCell;
+}
+
 export interface GuidePlanningRow {
   bookingId: string;
   /** Booking ref number (QT ref). */
@@ -37,6 +46,8 @@ export interface GuidePlanningRow {
   /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a guide / assistant guide on them. */
   guideDates: string[];
   /** CEO / Tour Leader / Trekking Guide / City Guide … (every guide slot that is not an assistant). */
+  /** The plan split by date, in date order. */
+  days: GuidePlanningDay[];
   guide: GuidePlanningCell;
   assistantGuide: GuidePlanningCell;
   /** Sales team member = the booking's creator. */
