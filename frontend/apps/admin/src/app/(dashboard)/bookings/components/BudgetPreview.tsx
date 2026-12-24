@@ -1,10 +1,11 @@
 'use client';
 
 import { useMemo } from 'react';
-import { ArrowLeft, Download } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink } from 'lucide-react';
 import {
   computeSheet, budgetHeaderLayout, dayItineraryText, dayMarkCell, itineraryLastCol, GRID_PX, HEADER_FILL, type BudgetExcelModel, type HeaderCell,
 } from '@/lib/export/BookingBudgetExcel';
+import { downloadBudgetPdf, openBudgetPdf } from '@/lib/export/BudgetPdf';
 import { BudgetCommentButton } from './BudgetComments';
 
 const money = (n: number) =>
@@ -70,8 +71,20 @@ export function BudgetPreview({
             <ArrowLeft className="h-3.5 w-3.5" /> Back to editing
           </button>
         ) : <span />}
-        <div className="flex items-center gap-3">
-          <span className="text-[11px] text-slate-500">Preview of the Excel file — {model.statusLabel}</span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[11px] text-slate-500">Budget preview — {model.statusLabel}</span>
+          <button
+            type="button" onClick={() => openBudgetPdf(model)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open PDF
+          </button>
+          <button
+            type="button" onClick={() => downloadBudgetPdf(model)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+          >
+            <Download className="h-3.5 w-3.5" /> Download PDF
+          </button>
           {onDownload && (
             <button
               type="button" onClick={onDownload} disabled={downloading}

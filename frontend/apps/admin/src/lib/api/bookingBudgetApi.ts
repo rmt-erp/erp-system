@@ -97,7 +97,7 @@ export const bookingBudgetApi = {
     apiClient.get<BookingBudgets>(`/bookings/${bookingId}/budget`).then((r) => r.data),
 
   /** Saves one budget; pass null to clear it. Returns `{ [kind]: saved budget with savedAt / savedBy }`. */
-  save: (bookingId: string, kind: BudgetKind, budget: Omit<SavedBudget, 'savedAt' | 'savedBy'> | null) =>
+  save: (bookingId: string, kind: BudgetKind, budget: (Omit<SavedBudget, 'savedAt' | 'savedBy'> & { model?: BudgetExcelModel }) | null) =>
     apiClient
       .put<Partial<BookingBudgets>>(`/bookings/${bookingId}/budget/${kind}`, { budget })
       .then((r) => r.data),

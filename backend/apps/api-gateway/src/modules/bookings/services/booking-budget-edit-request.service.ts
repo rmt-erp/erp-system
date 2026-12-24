@@ -300,7 +300,7 @@ export class BookingBudgetEditRequestService {
         if (!key || key.startsWith('custom:')) continue;
         edits[key] = { ...edits[key], quantity: it.quantity, days: it.days, rate: it.rate, tdsMode: it.tdsMode, tdsRate: it.tdsRate };
       }
-      data.preliminary = { ...data.preliminary, edits };
+      data.preliminary = { ...data.preliminary, edits, model };
       // The task of a rejected request is already closed.
       if (data.prelimReview?.status === 'pending' && data.prelimReview.taskId) openTasks.push(data.prelimReview.taskId);
       // Unlock requests of the preliminary budget have nothing left to unlock.
@@ -397,6 +397,8 @@ export class BookingBudgetEditRequestService {
       } else {
         budget.edits = { ...budget.edits, [found.rowKey]: { ...budget.edits?.[found.rowKey], [dto.field]: value } };
       }
+      // The stored document is now out of date; the next save from the budget page writes a new one.
+      delete budget.model;
       data[found.kind] = budget;
       const remaining = found.remaining.filter((f) => f !== dto.field);
       const next: BudgetEditRequest = {
