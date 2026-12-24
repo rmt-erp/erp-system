@@ -37,6 +37,8 @@ export interface TransportPlanningRow {
   /** yyyy-MM-dd */
   returnDate: string | null;
   paxSize: number;
+  /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a transport line on them. */
+  transportDates: string[];
   roadCaptain: TransportPlanningCell;
   /** Booked vehicle type. */
   vehicle: TransportPlanningCell;
@@ -52,5 +54,6 @@ export interface TransportPlanningRow {
 }
 
 export const transportPlanningApi = {
-  list: () => apiClient.get<TransportPlanningRow[]>('/transport-planning').then((r) => r.data),
+  /** `date` (yyyy-MM-dd) narrows the sheet to that one day. */
+  list: (date?: string) => apiClient.get<TransportPlanningRow[]>('/transport-planning', { params: date ? { date } : undefined }).then((r) => r.data),
 };

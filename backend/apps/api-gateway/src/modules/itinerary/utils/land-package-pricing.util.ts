@@ -16,6 +16,17 @@ import {
 import { createMarkupRateResolver, MarkupPackage } from './booking-markup.util';
 
 /**
+ * A mountain flight whose base rate is in USD (foreigner / international / charter fare) is left out of the costing
+ * altogether: not listed and not added to any price. An NPR (local) mountain flight is costed as usual. Mountain
+ * flights are recognised by the word "mountain" in the service, sector or partner group name.
+ * Keep in step with frontend .../itinerary/components/PricingSheet.tsx.
+ */
+function isUsdMountainFlight(sel: any, pricing: SelectionPricing): boolean {
+  if (pricing.type !== 'airline' || !pricing.airlineType || pricing.airlineType === 'local') return false;
+  return /\bmountain\b/i.test(`${sel.vendorName ?? ''} ${sel.sectorName ?? ''} ${sel.partnerGroupName ?? ''}`);
+}
+
+/**
  * Mirrors frontend/app/(dashboard)/itinerary/components/PricingSheet.tsx's
  * `buildPricing()` + the sheet's green "Total" row — same day-walking logic,
  * same per-selection rules, same git/fit resolution — but instead of returning
@@ -199,6 +210,7 @@ export function buildLandPackageQuotes(
       if (!a.vendorId || !a._pricing) continue;
       const pricing = a._pricing as SelectionPricing;
       if (pricing.type !== 'airline') continue;
+      if (isUsdMountainFlight(a, pricing)) continue;
 
       const isIntl = pricing.airlineType === 'international' || pricing.airlineType === 'charter';
       const isForeigner = pricing.airlineType === 'foreigner';

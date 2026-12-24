@@ -99,6 +99,12 @@ function normaliseText(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+// Compares phone numbers by digits only, so "+977 98-1234-5678" and "9812345678" are the same number.
+function normalisePhone(value: string | null | undefined): string {
+  const digits = (value ?? '').replace(/\D/g, '').replace(/^00/, '');
+  return digits.length > 10 && digits.startsWith('977') ? digits.slice(3) : digits;
+}
+
 // ── API ───────────────────────────────────────────────────────────────────────
 
 async function fetchGuideStaffMembers(): Promise<GuideStaffMember[]> {
@@ -600,6 +606,11 @@ function GuideFormDrawer({
   const nameMatch = !initial && nameKey
     ? existingGuides.find(g => normaliseText(g.guideName) === nameKey)
     : undefined;
+  // A shared phone number only warns, the guide can still be created. Very short input is not compared.
+  const phoneKey = normalisePhone(form.contactNumber);
+  const phoneMatches = !initial && phoneKey.length >= 7
+    ? existingGuides.filter(g => normalisePhone(g.contactNumber) === phoneKey)
+    : [];
 
   const set = (key: keyof GuideStaffMember) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
@@ -713,10 +724,19 @@ function GuideFormDrawer({
                   <input value={form.contactNumber} onChange={set('contactNumber')} placeholder="+977-98-XXXXXXXX" className={fieldCls} disabled={!canManage} />
                 </div>
                 <div>
-                  <label className={labelCls}>Email</label>
+                  <label className={labelCls}>Email (optional)</label>
                   <input type="email" value={form.email} onChange={set('email')} placeholder="guide@example.com" className={fieldCls} disabled={!canManage} />
                 </div>
               </div>
+              {phoneMatches.length > 0 && (
+                <p role="alert" className="flex items-start gap-1.5 text-xs text-amber-700">
+                  <AlertCircle className="w-3.5 h-3.5 mt-px shrink-0" />
+                  <span>
+                    This phone number is already used by {phoneMatches.map(g => `"${g.guideName}"`).join(', ')}.
+                    You can still create this guide if it is a different person.
+                  </span>
+                </p>
+              )}
               {emailMatch && (
                 <p role="alert" className="flex items-start gap-1.5 text-xs text-red-600">
                   <AlertCircle className="w-3.5 h-3.5 mt-px shrink-0" />
@@ -840,7 +860,7 @@ function GuideFormDrawer({
             <button type="button" onClick={handleSubmit} disabled={pending || !form.guideName.trim() || !!emailMatch}
               className="flex items-center gap-1.5 px-6 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium disabled:opacity-40 transition-colors">
               {pending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {initial ? 'Save Changes' : nameMatch ? 'Create Anyway' : 'Create Guide'}
+              {initial ? 'Save Changes' : nameMatch || phoneMatches.length ? 'Create Anyway' : 'Create Guide'}
             </button>
           </Can>
         </div>

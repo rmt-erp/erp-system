@@ -34,6 +34,8 @@ export interface GuidePlanningRow {
   /** yyyy-MM-dd */
   returnDate: string | null;
   paxSize: number;
+  /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a guide / assistant guide on them. */
+  guideDates: string[];
   /** CEO / Tour Leader / Trekking Guide / City Guide … (every guide slot that is not an assistant). */
   guide: GuidePlanningCell;
   assistantGuide: GuidePlanningCell;
@@ -46,5 +48,6 @@ export interface GuidePlanningRow {
 }
 
 export const guidePlanningApi = {
-  list: () => apiClient.get<GuidePlanningRow[]>('/guide-planning').then((r) => r.data),
+  /** `date` (yyyy-MM-dd) narrows the sheet to that one day. */
+  list: (date?: string) => apiClient.get<GuidePlanningRow[]>('/guide-planning', { params: date ? { date } : undefined }).then((r) => r.data),
 };

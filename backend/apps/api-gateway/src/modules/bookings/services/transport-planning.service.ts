@@ -6,6 +6,7 @@ import { BookingSupplierStatus, SupplierType } from '../entities/booking-supplie
 import { BookingsService } from './bookings.service';
 import { resolveBookingWorkingDays } from '../utils/booking-itinerary-pdf.util';
 import { toIsoDate } from '../utils/booking-trip-amend.util';
+import { planningDayDate } from '../utils/planning-day-date.util';
 import { vehicleQty } from '../utils/booking-vehicle.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { InhouseVehicle, RoadCaptain } from '../../inventory/entities/inventory.entity';
@@ -44,6 +45,8 @@ export interface TransportPlanningRow {
   /** yyyy-MM-dd */
   returnDate: string | null;
   paxSize: number;
+  /** Dates (yyyy-MM-dd, sorted) of the itinerary days that have a transport line on them. */
+  transportDates: string[];
   /** Road captain picked for each booked vehicle. */
   roadCaptain: TransportPlanningCell;
   /** Booked vehicle type (e.g. Hiace, Land Cruiser). */
@@ -215,7 +218,8 @@ export class TransportPlanningService {
   }
 
   // `_currentUser` is accepted for the controller but no longer narrows the sheet: the planning sheet lists every booking.
-  async list(_currentUser?: RequestUser): Promise<TransportPlanningRow[]> {
+  // `onDate` (yyyy-MM-dd): only the transport of that one day, and only the bookings that have any on it.
+  async list(_currentUser?: RequestUser, onDate?: string): Promise<TransportPlanningRow[]> {
     // 1. EVERY booking — standard, block and extra-sale bookings alike, whoever created it and whichever list it
     //    appears in — except cancelled ones. (Not BookingsService#findAll: that is the All Bookings LIST, which only
     //    returns the bookings a user created / is assigned to, skips room-block bookings here and hides the bookings of
@@ -268,7 +272,12 @@ export class TransportPlanningService {
     });
     const out: TransportPlanningRow[] = [];
     for (const b of ordered) {
-      const { roadCaptain, vehicle, vehicleNumber, transportStatus } = this.vehiclesOf(b, rowsByBooking.get(b.id) ?? [], captainNameById);
+      const { roadCaptain, vehicle, vehicleNumber, transportStatus, transportDates } = this.vehiclesOf(
+        b,
+        rowsByBooking.get(b.id) ?? [],
+        captainNameById,
+        onDate,
+      );
       // No transport line at all on the itinerary → nothing to plan for this booking.
       if (transportStatus.length === 0) continue;
       out.push({
@@ -279,6 +288,7 @@ export class TransportPlanningService {
         departureDate: toIsoDate(b.departureDate),
         returnDate: toIsoDate(b.returnDate),
         paxSize: Number(b.paxSize ?? b.adultsCount ?? 0) || 0,
+        transportDates,
         roadCaptain,
         vehicle,
         vehicleNumber,
@@ -295,11 +305,13 @@ export class TransportPlanningService {
     booking: any,
     transportRows: BookingSupplierStatus[],
     captainNameById: Map<string, string>,
+    onDate?: string,
   ): {
     roadCaptain: TransportPlanningCell;
     vehicle: TransportPlanningCell;
     vehicleNumber: TransportPlanningCell;
     transportStatus: { status: TransportLineStatus; count: number }[];
+    transportDates: string[];
   } {
     const lineStatuses = new Map<TransportLineStatus, number>();
     const roadCaptain = emptyCell();
@@ -337,8 +349,13 @@ export class TransportPlanningService {
       }
     };
 
+    const lastDayNumber = Math.max(0, ...days.map((d, idx) => Number(d?.dayNumber ?? idx + 1)));
+    const dates = new Set<string>();
+
     days.forEach((day, idx) => {
       const dayNumber: number = day?.dayNumber ?? idx + 1;
+      const date = planningDayDate(booking, day, Number(dayNumber), lastDayNumber);
+      if (onDate && date !== onDate) return;
       const rowsForDay = transportRows.filter((r) => r.dayNumber === dayNumber);
 
       (day?.transportSelections ?? []).forEach((t: any, i: number) => {
@@ -350,6 +367,7 @@ export class TransportPlanningService {
         if (/^cancel+ed$/.test(raw)) return;
         const status: TransportLineStatus = (LINE_STATUS_ORDER as string[]).includes(raw) ? (raw as TransportLineStatus) : 'pending';
         lineStatuses.set(status, (lineStatuses.get(status) ?? 0) + 1);
+        if (date) dates.add(date);
 
         const assignments = Array.isArray(row?.vehicleAssignments) ? row!.vehicleAssignments! : [];
         const qty = Math.max(vehicleQty(t?._vehicleQty), assignments.length);
@@ -372,6 +390,6 @@ export class TransportPlanningService {
       .filter((s) => lineStatuses.has(s))
       .map((s) => ({ status: s, count: lineStatuses.get(s)! }));
 
-    return { roadCaptain, vehicle, vehicleNumber, transportStatus };
+    return { roadCaptain, vehicle, vehicleNumber, transportStatus, transportDates: [...dates].sort() };
   }
 }
