@@ -1,9 +1,12 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThanOrEqual, Repository } from 'typeorm';
 import { Activity } from '../entities/activity.entity';
 import { Customer } from '../entities/customer.entity';
 import { Lead } from '../entities/lead.entity';
+import { User } from '@app/auth';
+import { NotificationService } from '@app/notification';
+import { sendTaskAssignmentEmails } from '../../shared/task-assignment-email';
 import {
     ActivityFilterDto,
     ActivityStatus,
@@ -14,6 +17,8 @@ import {
 
 @Injectable()
 export class ActivitiesService {
+    private readonly logger = new Logger(ActivitiesService.name);
+
     constructor(
         @InjectRepository(Activity)
         private readonly activityRepository: Repository<Activity>,
@@ -21,6 +26,9 @@ export class ActivitiesService {
         private readonly customerRepository: Repository<Customer>,
         @InjectRepository(Lead)
         private readonly leadRepository: Repository<Lead>,
+        @InjectRepository(User)
+        private readonly userRepository: Repository<User>,
+        private readonly notificationService: NotificationService,
     ) {}
 
     async create(dto: CreateActivityDto, userId?: string): Promise<Activity> {
@@ -36,7 +44,9 @@ export class ActivitiesService {
             priority: dto.priority ?? 'medium',
             createdBy: userId,
         });
-        return this.activityRepository.save(activity);
+        const saved = await this.activityRepository.save(activity);
+        void this.announceAssignment(saved, userId);
+        return saved;
     }
 
     async findAll(filterDto: ActivityFilterDto, currentUserId?: string) {
@@ -135,13 +145,68 @@ export class ActivitiesService {
         return activity;
     }
 
-    async update(id: string, dto: UpdateActivityDto): Promise<Activity> {
+    async update(id: string, dto: UpdateActivityDto, userId?: string): Promise<Activity> {
         const activity = await this.findOne(id);
+        const previousAssignee = activity.assignedTo;
         Object.assign(activity, {
             ...dto,
             scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : activity.scheduledAt,
         });
-        return this.activityRepository.save(activity);
+        const saved = await this.activityRepository.save(activity);
+        // Only when it moves to someone new — editing a task must not e-mail the same person again.
+        if (saved.assignedTo !== previousAssignee) void this.announceAssignment(saved, userId);
+        return saved;
+    }
+
+    /** Bell notification + e-mail to the person a CRM task was assigned to. Best-effort: never fails the save. */
+    private async announceAssignment(activity: Activity, actorId?: string): Promise<void> {
+        try {
+            const assigneeId = activity.assignedTo;
+            if (!assigneeId || assigneeId === actorId) return;
+            // A call / meeting logged after the fact is history, not something to do.
+            if (activity.status === ActivityStatus.COMPLETED || activity.status === ActivityStatus.CANCELLED) return;
+
+            const users = await this.userRepository.find({ where: { id: In(actorId ? [assigneeId, actorId] : [assigneeId]) } });
+            const assignee = users.find((u) => u.id === assigneeId);
+            if (!assignee) return;
+            const nameOf = (u?: User) => [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim();
+            const actorName = nameOf(users.find((u) => u.id === actorId)) || 'Someone';
+
+            const link = activity.leadId
+                ? `/crm/leads/${activity.leadId}`
+                : activity.customerId
+                  ? `/crm/customers/${activity.customerId}`
+                  : activity.agentId
+                    ? `/vendors/agents/${activity.agentId}`
+                    : '/crm';
+            const title = `${actorName} assigned you a task: ${activity.subject}`;
+
+            sendTaskAssignmentEmails(this.notificationService, this.logger, {
+                assignees: [{ id: assignee.id, name: nameOf(assignee), email: assignee.email }],
+                actorId,
+                actorName,
+                subject: title,
+                taskTitle: activity.subject,
+                details: activity.description,
+                dueDate: activity.scheduledAt
+                    ? new Date(activity.scheduledAt).toLocaleString('en-GB', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                          timeZone: 'Asia/Kathmandu',
+                      })
+                    : null,
+                link,
+            });
+            await this.notificationService.notifyUser({
+                userId: assignee.id,
+                type: 'crm_task_assigned',
+                title,
+                message: activity.description?.slice(0, 160) || undefined,
+                link,
+            });
+        } catch (err) {
+            this.logger.warn(`Assignment notice for activity ${activity.id} failed: ${(err as Error)?.message}`);
+        }
     }
 
     async complete(id: string, dto: CompleteActivityDto): Promise<Activity> {

@@ -126,8 +126,12 @@ apiClient.interceptors.response.use(
       error.message ||
       "Something went wrong";
 
+    // Keep `response` / `code`: callers read the status and the server's message from them.
     return Promise.reject(
-      new Error(Array.isArray(message) ? message.join(", ") : message),
+      Object.assign(new Error(Array.isArray(message) ? message.join(", ") : message), {
+        response: error.response,
+        code: error.code,
+      }),
     );
   },
 );

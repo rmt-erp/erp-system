@@ -12,6 +12,7 @@ import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { ApplyBudgetEditDto, CreateBudgetEditRequestDto } from '../dto/budget-edit-request.dto';
 import { HEADER_ROW_KEY, LOCKED_HEADER_FIELDS, LockedBudgetField, LockedHeaderField, PERSON_DETAILS } from '../utils/budget-edit-lock.util';
 import { updateBudgetData } from '../utils/budget-data.util';
+import { sendTaskAssignmentEmails } from '../../shared/task-assignment-email';
 
 type EditField = LockedBudgetField | LockedHeaderField;
 
@@ -161,6 +162,15 @@ export class BookingBudgetEditRequestService {
     for (const admin of admins) {
       await this.notify(admin.id, 'budget_edit_request', `Budget edit request – ${ref}`, message, `/bookings/${bookingId}/budget?kind=${dto.kind}`);
     }
+    sendTaskAssignmentEmails(this.notificationService, this.logger, {
+      assignees: admins.map((a) => ({ id: a.id, name: this.nameOf(a), email: a.email })),
+      actorId: request.requestedById,
+      actorName: by,
+      subject: `Budget edit request – ${ref}`,
+      taskTitle: task.title,
+      details: message,
+      link: `/bookings/${bookingId}/budget?kind=${dto.kind}`,
+    });
     return { ...request, taskId: task.id };
   }
 
@@ -247,6 +257,15 @@ export class BookingBudgetEditRequestService {
     for (const admin of admins) {
       await this.notify(admin.id, 'budget_review_request', `Review preliminary budget – ${ref}`, message, `/bookings/${bookingId}/budget?kind=preliminary`);
     }
+    sendTaskAssignmentEmails(this.notificationService, this.logger, {
+      assignees: admins.map((a) => ({ id: a.id, name: this.nameOf(a), email: a.email })),
+      actorId: review.requestedById,
+      actorName: by,
+      subject: `Review preliminary budget – ${ref}`,
+      taskTitle: task.title,
+      details: message,
+      link: `/bookings/${bookingId}/budget?kind=preliminary`,
+    });
     return { ...review, taskId: task.id };
   }
 

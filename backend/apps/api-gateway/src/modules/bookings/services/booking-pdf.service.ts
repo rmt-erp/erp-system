@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Booking } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
-import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri, downscaleOversizedImages } from '../../shared/pdf-render.util';
 
 // ── Brand assets for the repeating header/footer bands ──────────────────────
 // Extracted once from the "Stories from our Himalayas" Word template:
@@ -723,7 +723,9 @@ export class BookingPdfService {
       const page = await browser.newPage();
       await setPdfPageContent(page, html);
       await waitForImagesToLoad(page);
+      await downscaleOversizedImages(page);
       const buffer = await page.pdf({
+        timeout: 90_000,
         format: 'A4',
         printBackground: true,
         margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },

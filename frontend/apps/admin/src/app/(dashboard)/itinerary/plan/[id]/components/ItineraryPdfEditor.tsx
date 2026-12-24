@@ -857,10 +857,15 @@ export function ItineraryPdfEditor({
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const { data, isLoading } = useQuery({
+  const { data: cachedData, isLoading: isFirstLoad, isFetchedAfterMount } = useQuery({
     queryKey: api.documentQueryKey(itineraryId),
     queryFn: () => api.getDocument(itineraryId),
+    refetchOnMount: 'always',
   });
+  // The editor copies the document into local state once per mount, so it must wait for a fresh copy from the
+  // server. Seeding from a cached one showed the pre-Save body, and the next Save wrote it over the newer one.
+  const data = isFetchedAfterMount ? cachedData : undefined;
+  const isLoading = isFirstLoad || !isFetchedAfterMount;
 
   const [coverTitle, setCoverTitle] = useState('');
   const [coverSubtitle, setCoverSubtitle] = useState('');
@@ -1322,7 +1327,7 @@ export function ItineraryPdfEditor({
       // Also refresh the loaded document, so re-opening this page shows what was just saved (body + dropdown).
       invalidate();
     },
-    onError: () => toast({ title: 'Save failed', variant: 'destructive' }),
+    onError: (err: Error) => toast({ title: 'Save failed', description: err.message, variant: 'destructive' }),
   });
 
   const regenerateMutation = useMutation({
@@ -1343,8 +1348,7 @@ export function ItineraryPdfEditor({
 
   // "Generated Itinerary": puts the last saved body of one itinerary type back in the editor. Goes through the same clean-up
   // as a body loaded on open. Like Regenerate it only changes the editor (Save persists it, and it is not saved by clicking).
-  const loadSavedVersion = (level: PdfVersionLevel) => {
-    const saved = savedVersions[level];
+  const loadSavedVersion = (level: PdfVersionLevel, saved = savedVersions[level], onOpen = false) => {
     if (!saved) return;
     lastRoutePromptRef.current = null;
     const nextHtml = applySectionPhotosToHtml(
@@ -1355,7 +1359,7 @@ export function ItineraryPdfEditor({
     setBodyHtml(nextHtml);
     bodyHtmlRef.current = nextHtml;
     setCurrentLevel(level);
-    setDirty(true);
+    setDirty(!onOpen);
     void applyPageGaps(nextHtml);
     toast({ title: `Showing the last saved ${PDF_VERSION_NAMES[level]}` });
   };
@@ -1386,14 +1390,20 @@ export function ItineraryPdfEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.itinerary.id, data?.bodyHtml]);
 
-  // Opened with ?detail=full|short (see initialDetailLevel above): build that
-  // version once on load. Skipped when the document is empty, since the
+  // Opened with ?detail=full|short (see initialDetailLevel above): show the last
+  // saved version of that type, or build it from the itinerary if none was saved. Skipped when the document is empty, since the
   // safety net above already builds it (at the same level) in that case.
   const initialDetailApplied = useRef(false);
   useEffect(() => {
     if (!initialDetailLevel || !data || !data.bodyHtml || initialDetailApplied.current) return;
     initialDetailApplied.current = true;
-    regenerateMutation.mutate(initialDetailLevel);
+    // A body saved before versions were recorded counts as the Descriptive Itinerary.
+    const hasSavedBody = !!(data.itinerary as { pdfBodyHtml?: string | null }).pdfBodyHtml;
+    const saved =
+      data.savedVersions?.[initialDetailLevel] ??
+      (initialDetailLevel === 'full' && !data.currentVersion && hasSavedBody ? data.bodyHtml : undefined);
+    if (saved) loadSavedVersion(initialDetailLevel, saved, true);
+    else regenerateMutation.mutate(initialDetailLevel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.itinerary.id, initialDetailLevel]);
 

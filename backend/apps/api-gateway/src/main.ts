@@ -37,6 +37,8 @@ async function bootstrap() {
   // Booking memos have no text limit (long emails with embedded pictures), so their routes get a much larger body
   // allowance. This must be registered BEFORE the global parser below: once a body is parsed, later parsers skip it.
   app.use(/^\/api\/(v\d+\/)?bookings\/[^/]+\/memos/, express.json({ limit: '200mb', strict: false }));
+  // PDF bodies can carry pasted pictures and the route map inline, so save / live download allow more than 10mb.
+  app.use(/^\/api\/(v\d+\/)?(bookings|itineraries)\/[^/]+\/(pdf-content|pdf\/live)/, express.json({ limit: '50mb', strict: false }));
   app.use(express.json({ limit: '10mb', strict: false }));
   app.use(express.urlencoded({ limit: '10mb', extended: true }));
 

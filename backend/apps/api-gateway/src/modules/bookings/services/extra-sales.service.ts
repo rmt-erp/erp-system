@@ -13,6 +13,7 @@ import { Agent, GuideStaffMember } from '../../inventory/entities/inventory.enti
 import { BookingSupplierStatusService } from './booking-supplier-status.service';
 import { SupplierType, SupplierBookingStatusValue } from '../entities/booking-supplier-status.entity';
 import { paxNameFields } from '../utils/pax-name.util';
+import { sendTaskAssignmentEmails } from '../../shared/task-assignment-email';
 
 export interface ExtraSaleListQuery {
   search?: string;
@@ -509,6 +510,15 @@ export class ExtraSalesService {
 
       const link = `/extra-sales/new?verifyBooking=${sale.extraBookingId}`;
       const message = [sale.createdByName, sale.paxGroupName, fmtMoney(sale.totalAmount, sale.currency)].filter(Boolean).join(' · ');
+      sendTaskAssignmentEmails(this.notificationService, this.logger, {
+        assignees,
+        actorId: user?.id,
+        actorName: sale.createdByName,
+        subject: `Verification approval required for extra sale ${sale.exNumber}`,
+        taskTitle: task.title,
+        details: description,
+        link,
+      });
       await Promise.allSettled(
         admins.map((a) =>
           this.notificationService.notifyUser({
