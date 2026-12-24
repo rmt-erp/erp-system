@@ -11,12 +11,14 @@ import {
 import type { BookingTaskPriority, BookingTaskStatus } from '@/lib/api/bookingApi';
 import {
   bookingTasksApi,
+  isUnopenedTask,
   type BookingTaskItem,
   type TaskDepartmentOption,
 } from '@/lib/api/bookingTasksApi';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { useIsSuperAdmin } from '@/hooks/use-is-super-admin';
+import { MY_TASKS_SUMMARY_KEY } from '@/hooks/use-my-task-summary';
 import { extraSaleAmendHref, extraSaleVerifyHref, isExtraSaleAmendRequestTask, isExtraSaleAmendTask, isExtraSaleVerifyTask } from '@/lib/extra-sales-verification';
 import { Can } from '@/components/can';
 import { isTaskSection, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from '@/lib/task-sections';
@@ -77,6 +79,9 @@ export const PRIORITY_META: Record<BookingTaskPriority, { label: string; classNa
 };
 
 const isClosed = (s: BookingTaskStatus) => s === 'done' || s === 'cancelled';
+
+// The History tab lists resolved and cancelled tasks only.
+const CLOSED_STATUS_OPTIONS = HISTORY_TAB_STATUS_OPTIONS.filter((o) => ['all', 'resolved', 'cancelled'].includes(o.value));
 
 // ── Searchable multi-select (departments / users) ───────────────────────────
 
@@ -246,12 +251,23 @@ export function TaskThread({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const repliesKey = ['booking-task-replies', bookingId, task.id];
-  const { data: replies = [], isLoading } = useQuery({
+  const { data: replies = [], isLoading, isFetchedAfterMount, isSuccess } = useQuery({
     queryKey: repliesKey,
     queryFn: () => bookingTasksApi.listReplies(bookingId, task.id),
+    // Fetching the thread is what marks the task opened on the server, so never rely on a cached copy.
+    refetchOnMount: 'always',
     // Only mounted while the task is expanded, so this "live chat" poll is scoped to what's open.
     refetchInterval: 5000,
   });
+
+  // Opened: take it off the unopened counters straight away instead of waiting for the next list poll.
+  useEffect(() => {
+    if (!isFetchedAfterMount || !isSuccess || !task.unseen) return;
+    qc.setQueryData<BookingTaskItem[]>(['booking-tasks', bookingId], (list) =>
+      list?.map((t) => (t.id === task.id ? { ...t, unseen: false } : t)),
+    );
+    void qc.invalidateQueries({ queryKey: MY_TASKS_SUMMARY_KEY });
+  }, [isFetchedAfterMount, isSuccess, task.unseen, task.id, bookingId, qc]);
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -424,7 +440,7 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
   const [priority, setPriority] = useState<BookingTaskPriority>('medium');
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [posting, setPosting] = useState(false);
-  // Communication sub-tabs: "Tasks" = unresolved only, "History" = every task. Search applies to the open tab.
+  // Communication sub-tabs: "Tasks" = unresolved, "History" = resolved / cancelled. Search applies to the open tab.
   const [view, setView] = useState<'tasks' | 'history'>('tasks');
   const [search, setSearch] = useState('');
   // Filters (apply to whichever tab is open): status, and the date the task was created.
@@ -487,10 +503,10 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     const activity = (t: BookingTaskItem) => t.lastReplyAt ?? t.createdAt;
     const open = tasks.filter((t) => !isClosed(t.status)).sort((a, b) => activity(b).localeCompare(activity(a)));
     const closed = tasks.filter((t) => isClosed(t.status)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    // History: every task (unresolved and resolved / cancelled), most recently active first.
+    // History: resolved / cancelled tasks, most recently active first.
     const lastTouched = (t: BookingTaskItem) => (t.lastReplyAt && t.lastReplyAt > t.updatedAt ? t.lastReplyAt : t.updatedAt);
-    const history = [...tasks].sort((a, b) => lastTouched(b).localeCompare(lastTouched(a)));
-    return { open, closed, history, summary: { total: tasks.length, done: tasks.filter((t) => t.status === 'done').length } };
+    const history = [...closed].sort((a, b) => lastTouched(b).localeCompare(lastTouched(a)));
+    return { open, history, summary: { total: tasks.length, done: tasks.filter((t) => t.status === 'done').length } };
   }, [tasks]);
 
   // Search across what a task shows: departments, details, people, status, priority and section.
@@ -515,10 +531,12 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     setStatusFilter('all');
     setDateFilter(DEFAULT_TASK_DATE_FILTER);
   };
-  // The Tasks tab only lists unresolved tasks, so a Resolved / Cancelled / Unresolved filter can't carry over to it.
+  const unopenedCount = tasks.filter(isUnopenedTask).length;
+  // Each tab offers different statuses, so a filter the other tab doesn't have can't carry over to it.
   const changeView = (next: 'tasks' | 'history') => {
     setView(next);
-    if (next === 'tasks' && !isTasksTabStatusFilter(statusFilter)) setStatusFilter('all');
+    const offered = next === 'tasks' ? isTasksTabStatusFilter(statusFilter) : CLOSED_STATUS_OPTIONS.some((o) => o.value === statusFilter);
+    if (!offered) setStatusFilter('all');
   };
 
   // Notification deep link (?tab=communication&task=<id>): open that task's chat and scroll to it, once.
@@ -654,6 +672,9 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
                 {priorityMeta.label}
               </span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${meta.badge}`}>{meta.label}</span>
+              {isUnopenedTask(task) && (
+                <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-semibold text-white">New</span>
+              )}
             </div>
 
             {task.description && (
@@ -904,6 +925,11 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
                 >
                   {t.label}
                   <span className={`ml-1.5 text-[11px] ${view === t.key ? 'text-slate-500' : 'text-slate-400'}`}>{t.count}</span>
+                  {t.key === 'tasks' && unopenedCount > 0 && (
+                    <span title="Not opened yet" className="ml-1.5 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
+                      {unopenedCount}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -937,7 +963,7 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
               aria-label="Filter by status"
               className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-blue-300"
             >
-              {(view === 'tasks' ? TASKS_TAB_STATUS_OPTIONS : HISTORY_TAB_STATUS_OPTIONS).map((o) => (
+              {(view === 'tasks' ? TASKS_TAB_STATUS_OPTIONS : CLOSED_STATUS_OPTIONS).map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
@@ -995,7 +1021,9 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
             <>
               {shownHistory.length > 0 && <div className="space-y-2">{shownHistory.map(renderTask)}</div>}
               {shownHistory.length === 0 && (
-                <p className="py-4 text-center text-xs text-slate-400">No tasks match your search / filters.</p>
+                <p className="py-4 text-center text-xs text-slate-400">
+                  {history.length === 0 ? 'No resolved tasks yet.' : 'No resolved tasks match your search / filters.'}
+                </p>
               )}
             </>
           )}

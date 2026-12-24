@@ -25,7 +25,12 @@ export interface BookingTaskItem extends BookingTask {
   /** Number of chat messages (system lines not counted). */
   replyCount: number;
   lastReplyAt: string | null;
+  /** Someone else did something on this task since the current user last opened it. Sent by the task list only. */
+  unseen?: boolean;
 }
+
+/** What the Communication counters count: unresolved tasks the current user hasn't opened yet. */
+export const isUnopenedTask = (t: BookingTaskItem) => !!t.unseen && t.status !== 'done' && t.status !== 'cancelled';
 
 export interface BookingTaskReply {
   id: string;

@@ -13,6 +13,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, Maximize2, Minimize2 } from 'lucide-react';
+import { tidyDayByDayHtml } from '@/lib/tidyDayByDay';
 
 declare global {
   interface Window {
@@ -513,7 +514,7 @@ export function PagedPdfPreview({
         // a 404 here (wrong path, or the file missing from /public) makes
         // Paged.js fail to lay out pages with no obvious error otherwise.
         try {
-          const cssCheck = await fetch('/pdf-assets/pdf-body-print.css?v=20261218', { method: 'GET' });
+          const cssCheck = await fetch('/pdf-assets/pdf-body-print.css?v=20261224', { method: 'GET' });
           if (!cssCheck.ok) {
             throw new Error(`/pdf-assets/pdf-body-print.css returned ${cssCheck.status}`);
           }
@@ -526,7 +527,7 @@ export function PagedPdfPreview({
         // above withImageDimensions() for why this (not just cache-warming)
         // is what actually keeps trailing images from collapsing to
         // 0-height and getting dropped from the output.
-        const paginatedHtml = await withImageDimensions(html);
+        const paginatedHtml = await withImageDimensions(tidyDayByDayHtml(html));
         if (cancelled || !targetRef.current) return;
 
         // Every image src present in the SOURCE content being laid out this
@@ -639,8 +640,8 @@ export function PagedPdfPreview({
               ? passHtml
               : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
             headerLogosCss
-              ? ['/pdf-assets/pdf-body-print.css?v=20261218', { '/pdf-assets/header-logos-override.css': headerLogosCss }]
-              : ['/pdf-assets/pdf-body-print.css?v=20261218'],
+              ? ['/pdf-assets/pdf-body-print.css?v=20261224', { '/pdf-assets/header-logos-override.css': headerLogosCss }]
+              : ['/pdf-assets/pdf-body-print.css?v=20261224'],
             staging,
           );
 

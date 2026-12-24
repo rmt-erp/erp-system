@@ -11,6 +11,7 @@ import {
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import type { ItineraryDay } from "@/lib/api/itineraryApi";
 import { combineItinerariesForBooking } from "@/lib/booking-package-combine";
+import { overlapPackageIds, withBookingMarkup } from "@/lib/booking-markup";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment, BookingPackageInfo } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
@@ -469,7 +470,7 @@ function EditBookingPage() {
         // The itineraries the booking was ORIGINALLY made from (for the locked
         // Original sheet). Older bookings never changed them, so = current.
         const originalIds: string[] = isNewShape && Array.isArray(editor.originalItineraryIds) ? editor.originalItineraryIds : currentIds;
-        const allIds = Array.from(new Set([...currentIds, ...originalIds]));
+        const allIds = Array.from(new Set([...currentIds, ...originalIds, ...overlapPackageIds(bk.itinerarySnapshot as any[])]));
 
         const [rawSources, usdRate, allAgents, allRoomTypes, financialPolicy, vTypes, gRoles, rTypes] = await Promise.all([
           Promise.all(
@@ -498,7 +499,9 @@ function EditBookingPage() {
         // selectedAgentIds, currency…). Days are NOT taken from here.
         const flagsFor = (ids: string[]) => {
           const srcs = ids.map((id) => sourceCache.current[id]).filter(Boolean);
-          return srcs.length ? combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary : null;
+          if (!srcs.length) return null;
+          const combined = combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary;
+          return withBookingMarkup(combined, (id) => sourceCache.current[id], ids, bk.itinerarySnapshot as any[]);
         };
         const minimalMeta = {
           days: [],
@@ -639,14 +642,17 @@ function EditBookingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [days, packageIds, booking, cacheTick]);
 
+  const overlapKey = overlapPackageIds(days).join(",");
+
   // Pricing flags / agents come from whichever itineraries are on the booking now.
   const meta = useMemo(() => {
     if (!base) return null;
     const srcs = packageIds.map((id) => sourceCache.current[id]).filter(Boolean);
     if (!srcs.length) return base.fallbackMeta;
-    return combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary as any;
+    const combined = combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary as any;
+    return withBookingMarkup(combined, (id) => sourceCache.current[id], packageIds, days) as any;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, packageIds, cacheTick]);
+  }, [base, packageIds, overlapKey, cacheTick]);
 
   const agentNames = useMemo(() => {
     const ids: string[] = meta?.selectedAgentIds ?? [];

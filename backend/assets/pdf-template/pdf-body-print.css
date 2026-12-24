@@ -982,6 +982,8 @@ a { color: inherit; }
   text-align: left;
 }
 .chn-overview .chn-dd-body p:last-child { margin-bottom: 0; }
+/* Whatever is last in a day adds no space of its own, so every day is followed by the same 30px gap. */
+.chn-overview .chn-dd > :last-child { margin-bottom: 0; }
 
 /* ── "Why travel with us" page (see WHY_TRAVEL_WITH_US_HTML) ─────────────── */
 .chn-why {

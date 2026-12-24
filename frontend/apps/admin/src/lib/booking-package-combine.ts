@@ -71,6 +71,7 @@
 
 import type { Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { expandHotelPackageDays } from "@/lib/package-days";
+import { packageMarkupFields } from "@/lib/booking-markup";
 
 /** Display metadata for one selected package, mirroring the backend's BookingPackageInfo. */
 export interface CombinedPackageInfo {
@@ -124,8 +125,8 @@ export function dayHasAccommodation(day: ItineraryDay | null | undefined): boole
  * overlap/handover day — see below), the UI can still show which item came
  * from which original itinerary. Non-destructive: returns a new array.
  */
-function tagWithSource<T extends object>(list: T[] | undefined, title: string): (T & { _sourcePackageTitle: string })[] {
-  return (list ?? []).map((item) => ({ ...item, _sourcePackageTitle: title }));
+function tagWithSource<T extends object>(list: T[] | undefined, src: { id: string; title: string }): (T & { _sourcePackageId: string; _sourcePackageTitle: string })[] {
+  return (list ?? []).map((item) => ({ ...item, _sourcePackageId: src.id, _sourcePackageTitle: src.title }));
 }
 
 /**
@@ -191,7 +192,7 @@ function mergeOverlapDayInto(target: ItineraryDay, incomingDay: ItineraryDay, pr
       // Existing target-side entries were already tagged with their own
       // source package title when their day was first created below, so
       // only the freshly-folded-in list needs tagging here.
-      (target as any)[key] = [...((target as any)[key] ?? []), ...tagWithSource(incomingList, src.title)];
+      (target as any)[key] = [...((target as any)[key] ?? []), ...tagWithSource(incomingList, src)];
     }
   }
 
@@ -292,7 +293,7 @@ export function combineItinerariesForBooking(
       // pre-existing items already carrying this tag so the two packages'
       // items stay distinguishable once mixed on one combined day.
       for (const key of DAY_SELECTION_KEYS) {
-        if (clonedDay[key]?.length) clonedDay[key] = tagWithSource(clonedDay[key], src.title);
+        if (clonedDay[key]?.length) clonedDay[key] = tagWithSource(clonedDay[key], src);
       }
       days.push({
         ...clonedDay,
@@ -345,7 +346,8 @@ export function combineItinerariesForBooking(
   const hasGitFitPricing = sources.some((s) => s.hasGitFitPricing);
   const hasAgentPricing = sources.some((s) => s.hasAgentPricing);
   const hasTourLeader = sources.some((s) => s.hasTourLeader);
-  const hasMarkup = sources.some((s) => s.hasMarkup);
+  // Each itinerary's markup stays on its own items — see lib/booking-markup.ts.
+  const markup = packageMarkupFields(sources);
 
   const startDates = sources.map((s) => s.startDate).filter((d): d is string => !!d).sort();
   const endDates = sources.map((s) => s.endDate).filter((d): d is string => !!d).sort();
@@ -372,8 +374,7 @@ export function combineItinerariesForBooking(
       ? sources.reduce((sum, s) => sum + (s.hasTourLeader ? s.tourLeaderCount ?? 0 : 0), 0)
       : 0,
     tourLeaderRooms,
-    hasMarkup,
-    markupPercent: hasMarkup ? sources.find((s) => s.hasMarkup)?.markupPercent ?? null : null,
+    ...markup,
     startDate: startDates[0] ?? null,
     endDate: endDates[endDates.length - 1] ?? null,
     totalDays: numberOfDays,
