@@ -37,6 +37,17 @@ const imageFilter = (_req: any, file: Express.Multer.File, cb: any) => {
   cb(null, true);
 };
 
+/**
+ * HTTP headers only take plain characters: a title holding e.g. "–", "’" or Nepali text made setting the header
+ * throw, so the download failed. Send a plain fallback name plus the real one, percent-encoded (RFC 5987).
+ */
+function pdfContentDisposition(title: string): string {
+  const name = `${title}-itinerary.pdf`;
+  const plain = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const encoded = encodeURIComponent(Buffer.from(name, 'utf8').toString('utf8')); // round trip replaces broken surrogates
+  return `inline; filename="${plain}"; filename*=UTF-8''${encoded}`;
+}
+
 @Controller('itineraries')
 export class ItineraryController {
   constructor(private readonly itineraryService: ItineraryService) {}
@@ -424,7 +435,7 @@ export class ItineraryController {
     const buffer = await this.itineraryService.getPdfBuffer(id, undefined, user ?? undefined);
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="${itinerary.title}-itinerary.pdf"`,
+      'Content-Disposition': pdfContentDisposition(itinerary.title),
       'Content-Length': buffer.length,
     });
     res.end(buffer);
@@ -467,7 +478,7 @@ export class ItineraryController {
     const buffer = await this.itineraryService.getPdfBuffer(id, dto, user ?? undefined);
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="${itinerary.title}-itinerary.pdf"`,
+      'Content-Disposition': pdfContentDisposition(itinerary.title),
       'Content-Length': buffer.length,
     });
     res.end(buffer);
