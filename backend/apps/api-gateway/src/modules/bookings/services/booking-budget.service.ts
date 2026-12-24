@@ -109,6 +109,13 @@ export class BookingBudgetService {
 
   async save(id: string, kind: string, budget: Record<string, any> | null | undefined, currentUser?: RequestUser) {
     this.assertKind(kind);
+    // `model` is the finished budget document shown by "View budget". It is optional: drop it when it is not usable,
+    // or when it would push the budget over the size limit, so saving the budget itself never fails because of it.
+    if (budget && 'model' in budget) {
+      const { model, ...rest } = budget;
+      const usable = model?.kind === kind && !!model.header && !!model.sections && Array.isArray(model.days);
+      if (!usable || Buffer.byteLength(JSON.stringify(budget), 'utf8') > MAX_BUDGET_BYTES) budget = rest;
+    }
     if (budget && Buffer.byteLength(JSON.stringify(budget), 'utf8') > MAX_BUDGET_BYTES) {
       throw new BadRequestException('Budget is too large to save');
     }
@@ -141,9 +148,14 @@ export class BookingBudgetService {
         const header = isAdmin
           ? { ...budget.header, preparedBy: String(budget.header?.preparedBy ?? '').trim() || was?.preparedBy || userName }
           : keepLockedHeader(budget.header, was, userName);
+        const model = budget.model;
         next[kind] = {
           ...budget,
           header,
+          // The stored document shows the same preparer and receipt number as the saved budget.
+          ...(model
+            ? { model: { ...model, header: { ...model.header, preparedBy: header.preparedBy || model.header.preparedBy, receiptNo: header.receiptNo || model.header.receiptNo } } }
+            : {}),
           savedAt: new Date().toISOString(),
           savedBy: currentUser ? ((currentUser as any).name ?? (currentUser as any).email ?? (currentUser as any).id ?? null) : null,
         };
@@ -171,6 +183,8 @@ export class BookingBudgetService {
     // Budgets already saved show the same number.
     for (const kind of BUDGET_KINDS) {
       if (next[kind]) next[kind] = { ...next[kind], header: { ...next[kind].header, receiptNo: number } };
+      const model = next[kind]?.model;
+      if (model) next[kind].model = { ...model, header: { ...model.header, receiptNo: number } };
     }
     booking.budgetData = next;
     await this.bookingRepository.save(booking);

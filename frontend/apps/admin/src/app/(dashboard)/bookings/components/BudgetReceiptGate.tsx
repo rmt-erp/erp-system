@@ -1,12 +1,14 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Lock } from 'lucide-react';
 import type { Booking } from '@/lib/api/bookingApi';
 import { bookingBudgetApi } from '@/lib/api/bookingBudgetApi';
 import { useAuthStore } from '@/store/auth.store';
 import { BudgetBuilder } from './BudgetBuilder';
+import { SavedBudgetView } from './SavedBudgetView';
 
 /**
  * Stands in front of the budget builder: waits for the saved budget, and keeps the final budget closed until the
@@ -14,6 +16,7 @@ import { BudgetBuilder } from './BudgetBuilder';
  */
 export function BudgetReceiptGate({ booking, kind }: { booking: Booking; kind: 'preliminary' | 'final' }) {
   const authReady = useAuthStore((s) => s._hasHydrated);
+  const savedView = useSearchParams().get('view') === 'saved';
 
   const q = useQuery({
     queryKey: ['booking-budget', booking.id],
@@ -35,6 +38,9 @@ export function BudgetReceiptGate({ booking, kind }: { booking: Booking; kind: '
       </div>
     );
   }
+
+  // "View budget": the stored document, read-only.
+  if (savedView) return <SavedBudgetView booking={booking} kind={kind} data={q.data} />;
 
   // The final budget opens with the approval of the preliminary one (a final budget saved earlier stays open).
   if (kind === 'final' && q.data.prelimReview?.status !== 'approved' && !q.data.final) {
