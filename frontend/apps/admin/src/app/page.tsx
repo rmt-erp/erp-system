@@ -12,7 +12,7 @@ export default async function Home() {
     const raw = (await cookies()).get("auth-store")?.value;
     if (raw) {
       const { state } = JSON.parse(decodeURIComponent(raw));
-      landing = defaultLandingPath(state?.user?.roles, state?.user?.permissions);
+      landing = defaultLandingPath(state?.user?.roles, state?.user?.permissions, state?.user?.department);
     }
   } catch {
     /* unreadable cookie → default */

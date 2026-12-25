@@ -287,7 +287,7 @@ export default function UsersPage() {
             title="Delete User"
             description={
               deleteError ||
-              `Delete ${deleteTarget.firstName} ${deleteTarget.lastName} (${deleteTarget.email})? This cannot be undone.`
+              `Delete ${deleteTarget.firstName} ${deleteTarget.lastName} (${deleteTarget.email})? The user will be moved to Trash, where they can be restored.`
             }
             variant="danger"
             confirmLabel={isDeleting ? "Deleting…" : "Delete User"}

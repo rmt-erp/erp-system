@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { defaultLandingPath, isMainDashboardPath, DEPARTMENT_DASHBOARD_PATH } from "@/lib/route-permissions";
+import { defaultLandingPath, isMainDashboardPath, ACCOUNTS_DASHBOARD_PATH, canViewAccountsDashboard } from "@/lib/route-permissions";
 
 /**
  * Maps route prefixes to the permission required to access them.
@@ -65,12 +65,25 @@ export function proxy(request: NextRequest) {
       const authCookie = request.cookies.get("auth-store")?.value;
       if (authCookie) {
         const { state } = JSON.parse(decodeURIComponent(authCookie));
-        landing = defaultLandingPath(state?.user?.roles, state?.user?.permissions);
+        landing = defaultLandingPath(state?.user?.roles, state?.user?.permissions, state?.user?.department);
       }
     } catch {
       /* unreadable cookie → fall back to /dashboard; the guard below handles it */
     }
     return NextResponse.redirect(new URL(landing, request.url));
+  }
+
+  // ── Accounts dashboard: Super Admin / Admin / Accounts department only ──
+  if (token && pathname.startsWith(ACCOUNTS_DASHBOARD_PATH)) {
+    try {
+      const raw = request.cookies.get("auth-store")?.value;
+      const user = raw ? JSON.parse(decodeURIComponent(raw))?.state?.user : null;
+      if (user && !canViewAccountsDashboard(user.roles, user.department)) {
+        return NextResponse.redirect(new URL("/403", request.url));
+      }
+    } catch {
+      /* unreadable cookie → the page and the API still check */
+    }
   }
 
   // ── Permission check for protected modules ─────────────────────
@@ -96,7 +109,9 @@ export function proxy(request: NextRequest) {
 
         if (!permissions.includes(requiredPermission)) {
           // No main-dashboard access → department dashboard, not a 403 page.
-          const target = isMainDashboardPath(pathname) ? DEPARTMENT_DASHBOARD_PATH : "/403";
+          const target = isMainDashboardPath(pathname)
+            ? defaultLandingPath(roles, permissions, state?.user?.department)
+            : "/403";
           return NextResponse.redirect(new URL(target, request.url));
         }
       } catch {

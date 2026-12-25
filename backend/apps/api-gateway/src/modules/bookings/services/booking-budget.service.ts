@@ -149,8 +149,13 @@ export class BookingBudgetService {
           ? { ...budget.header, preparedBy: String(budget.header?.preparedBy ?? '').trim() || was?.preparedBy || userName }
           : keepLockedHeader(budget.header, was, userName);
         const model = budget.model;
+        // Set once, when the budget is first saved. Budgets saved before this have neither.
+        const created = next[kind]
+          ? { createdAt: next[kind].createdAt, createdByName: next[kind].createdByName }
+          : { createdAt: new Date().toISOString(), createdByName: userName };
         next[kind] = {
           ...budget,
+          ...created,
           header,
           // The stored document shows the same preparer and receipt number as the saved budget.
           ...(model
