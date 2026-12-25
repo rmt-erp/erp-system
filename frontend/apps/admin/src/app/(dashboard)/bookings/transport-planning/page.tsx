@@ -78,6 +78,20 @@ function lineInRange({ r, day }: SheetRow, from: string, to: string): boolean {
 const paxTotal = (list: SheetRow[]): number =>
   [...new Map(list.map((l) => [l.r.bookingId, l.r.paxSize || 0])).values()].reduce((a, b) => a + b, 0);
 
+/**
+ * Consecutive lines of the same booking, so Trip Code, QT Ref No, Agency and Sales Team can be printed once in a
+ * single merged cell instead of being repeated on every date.
+ */
+function bookingBlocks(list: SheetRow[]): SheetRow[][] {
+  const blocks: SheetRow[][] = [];
+  for (const line of list) {
+    const last = blocks[blocks.length - 1];
+    if (last && last[0].r.bookingId === line.r.bookingId) last.push(line);
+    else blocks.push([line]);
+  }
+  return blocks;
+}
+
 /** Last day of the month of a yyyy-MM-dd date, e.g. "2027-02-10" → "2027-02-28". */
 function endOfMonth(ymd: string): string {
   const [y, m] = ymd.split("-").map(Number);
@@ -537,13 +551,18 @@ export default function TransportPlanningPage() {
 
                 </tbody>
 
-                {list.map(({ r, day, key: lineKey }, i) => {
+                {bookingBlocks(list).map((block) => {
+                  const { r } = block[0];
                   // One table line per vehicle, so captain, vehicle, number and status stay side by side.
-                  const vehicles = day?.vehicles.length ? day.vehicles : [null];
-                  const span = vehicles.length;
+                  const lines = block.map((line) => ({
+                    ...line,
+                    vehicles: line.day?.vehicles.length ? line.day.vehicles : [null],
+                  }));
+                  // Height of the merged cells: every table line of every date of this booking.
+                  const bookingSpan = lines.reduce((sum, line) => sum + line.vehicles.length, 0);
                   return (
                     <tbody
-                      key={lineKey}
+                      key={block[0].key}
                       role="link"
                       tabIndex={0}
                       title="Open this booking's transport details"
@@ -557,31 +576,40 @@ export default function TransportPlanningPage() {
                         if (e.key === "Enter") openTransportSection(r.bookingId, e.metaKey || e.ctrlKey);
                       }}
                     >
-                      {vehicles.map((v, n) => (
-                        <tr key={n}>
-                          {n === 0 && (
-                            <>
-                              <td rowSpan={span} style={td}>{i + 1}</td>
-                              <td rowSpan={span} style={td}>{r.bookingFileName || "—"}</td>
-                              <td rowSpan={span} style={td}>{r.bookingNumber || ""}</td>
-                              <td rowSpan={span} style={td}>
-                                {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
+                      {lines.map((line, l) => {
+                        const { day, vehicles, key: lineKey } = line;
+                        const span = vehicles.length;
+                        const serial = list.findIndex((x) => x.key === lineKey) + 1;
+                        return vehicles.map((v, n) => (
+                          <tr key={`${lineKey}:${n}`}>
+                            {n === 0 && <td rowSpan={span} style={td}>{serial}</td>}
+                            {l === 0 && n === 0 && (
+                              <>
+                                <td rowSpan={bookingSpan} style={td}>{r.bookingFileName || "—"}</td>
+                                <td rowSpan={bookingSpan} style={td}>{r.bookingNumber || ""}</td>
+                                <td rowSpan={bookingSpan} style={td}>
+                                  {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
+                                </td>
+                              </>
+                            )}
+                            {n === 0 && (
+                              <>
+                                <td rowSpan={span} style={td}><DateCell day={day} /></td>
+                                <td rowSpan={span} style={td}>{r.paxSize || "—"}</td>
+                              </>
+                            )}
+                            <td style={td}>{v ? <ValueCell value={v.roadCaptain} emptyLabel="Not assigned" /> : "—"}</td>
+                            <td style={td}>{v ? <ValueCell value={v.vehicle} emptyLabel="Not set" /> : "—"}</td>
+                            <td style={td}>{v ? <ValueCell value={v.vehicleNumber} emptyLabel="Not assigned" /> : "—"}</td>
+                            {l === 0 && n === 0 && (
+                              <td rowSpan={bookingSpan} style={td}>
+                                {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
                               </td>
-                              <td rowSpan={span} style={td}><DateCell day={day} /></td>
-                              <td rowSpan={span} style={td}>{r.paxSize || "—"}</td>
-                            </>
-                          )}
-                          <td style={td}>{v ? <ValueCell value={v.roadCaptain} emptyLabel="Not assigned" /> : "—"}</td>
-                          <td style={td}>{v ? <ValueCell value={v.vehicle} emptyLabel="Not set" /> : "—"}</td>
-                          <td style={td}>{v ? <ValueCell value={v.vehicleNumber} emptyLabel="Not assigned" /> : "—"}</td>
-                          {n === 0 && (
-                            <td rowSpan={span} style={td}>
-                              {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
-                            </td>
-                          )}
-                          <td style={td}>{v ? <StatusPill status={v.status} /> : "—"}</td>
-                        </tr>
-                      ))}
+                            )}
+                            <td style={td}>{v ? <StatusPill status={v.status} /> : "—"}</td>
+                          </tr>
+                        ));
+                      })}
                     </tbody>
                   );
                 })}

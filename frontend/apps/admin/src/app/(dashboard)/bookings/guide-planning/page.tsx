@@ -78,6 +78,20 @@ function lineInRange({ r, day }: SheetRow, from: string, to: string): boolean {
 const paxTotal = (list: SheetRow[]): number =>
   [...new Map(list.map((l) => [l.r.bookingId, l.r.paxSize || 0])).values()].reduce((a, b) => a + b, 0);
 
+/**
+ * Consecutive lines of the same booking, so Trip Code, QT Ref No, Agency and Sales Team can be printed once in a
+ * single merged cell instead of being repeated on every date.
+ */
+function bookingBlocks(list: SheetRow[]): SheetRow[][] {
+  const blocks: SheetRow[][] = [];
+  for (const line of list) {
+    const last = blocks[blocks.length - 1];
+    if (last && last[0].r.bookingId === line.r.bookingId) last.push(line);
+    else blocks.push([line]);
+  }
+  return blocks;
+}
+
 /** Last day of the month of a yyyy-MM-dd date, e.g. "2027-02-10" → "2027-02-28". */
 function endOfMonth(ymd: string): string {
   const [y, m] = ymd.split("-").map(Number);
@@ -481,7 +495,7 @@ export default function GuidePlanningPage() {
                     <td colSpan={2} style={band(BLUE)} />
                   </tr>
 
-                  {list.map(({ r, day, key: lineKey }, i) => (
+                  {bookingBlocks(list).flatMap((block) => block.map((line, n) => ({ line, n, span: block.length }))).map(({ line: { r, day, key: lineKey }, n, span }, i) => (
                     <tr
                       key={lineKey}
                       role="link"
@@ -498,18 +512,24 @@ export default function GuidePlanningPage() {
                       }}
                     >
                       <td style={td}>{i + 1}</td>
-                      <td style={td}>{r.bookingFileName || "—"}</td>
-                      <td style={td}>{r.bookingNumber || ""}</td>
-                      <td style={td}>
-                        {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
-                      </td>
+                      {n === 0 && (
+                        <>
+                          <td rowSpan={span} style={td}>{r.bookingFileName || "—"}</td>
+                          <td rowSpan={span} style={td}>{r.bookingNumber || ""}</td>
+                          <td rowSpan={span} style={td}>
+                            {r.agencyName ? <span style={pillBase}>{r.agencyName}</span> : "—"}
+                          </td>
+                        </>
+                      )}
                       <td style={td}><DateCell day={day} /></td>
                       <td style={td}>{r.paxSize || "—"}</td>
                       <td style={td}><GuideCellView cell={day?.guide} /></td>
                       <td style={td}><GuideCellView cell={day?.assistantGuide} /></td>
-                      <td style={td}>
-                        {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
-                      </td>
+                      {n === 0 && (
+                        <td rowSpan={span} style={td}>
+                          {r.salesTeam ? <span style={pillBase}>{r.salesTeam}</span> : "—"}
+                        </td>
+                      )}
                       <td style={td}>
                         {r.invoiceStatus ? (
                           <span style={pillBase}>{INVOICE_LABEL[r.invoiceStatus] ?? r.invoiceStatus}</span>
