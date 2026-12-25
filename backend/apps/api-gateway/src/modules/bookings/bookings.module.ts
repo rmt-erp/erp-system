@@ -13,6 +13,7 @@ import { BookingTicketingController, TicketingOverviewController } from './contr
 import { BookingPermitFilesController } from './controllers/booking-permit-files.controller';
 import { BookingInvoiceTrackingController } from './controllers/booking-invoice-tracking.controller';
 import { BookingBudgetController } from './controllers/booking-budget.controller';
+import { AccountsDashboardController } from './controllers/accounts-dashboard.controller';
 import { BookingAgentEmailController } from './controllers/booking-agent-email.controller';
 import { BookingBlockWorkflowController } from './controllers/booking-block-workflow.controller';
 import { BookingMemosController } from './controllers/booking-memos.controller';
@@ -166,7 +167,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingPermitFilesController, BookingInvoiceTrackingController, BookingBudgetController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController, TransportPlanningController, ExtraSalesController, ExtraSaleAmendmentsController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingPermitFilesController, BookingInvoiceTrackingController, BookingBudgetController, AccountsDashboardController, BookingAgentEmailController, BookingBlockWorkflowController, BookingMemosController, BookingLegacyNightsController, GuidePlanningController, TransportPlanningController, ExtraSalesController, ExtraSaleAmendmentsController],
     providers: [
         BookingsService,
         PaymentsService,

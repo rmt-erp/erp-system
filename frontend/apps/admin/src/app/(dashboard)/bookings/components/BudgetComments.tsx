@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, MessageCircle, RotateCcw, Send, Trash2 } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -9,6 +9,11 @@ import type { BudgetKind } from '@/lib/booking-budget';
 import { useToast } from '@/hooks/use-toast';
 import { useIsAdmin } from '@/hooks/use-is-admin';
 import { useAuthStore } from '@/store/auth.store';
+
+/** Lets another screen (Accounts dashboard) send comments through its own routes. Default: the booking routes. */
+export const BudgetCommentApiContext = createContext<
+  Pick<typeof bookingBudgetApi, 'listComments' | 'addComment' | 'resolveComment' | 'deleteComment'>
+>(bookingBudgetApi);
 
 function timeAgo(iso: string) {
   const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -33,6 +38,7 @@ export function BudgetCommentButton({
 }) {
   const { toast } = useToast();
   const qc = useQueryClient();
+  const api = useContext(BudgetCommentApiContext);
   const isAdmin = useIsAdmin();
   const userId = useAuthStore((s) => s.user?.id);
   const [open, setOpen] = useState(false);
@@ -43,7 +49,7 @@ export function BudgetCommentButton({
   // One request shared by every bubble on the page.
   const { data: all = [], isError } = useQuery({
     queryKey,
-    queryFn: () => bookingBudgetApi.listComments(bookingId, kind),
+    queryFn: () => api.listComments(bookingId, kind),
     staleTime: 15_000,
     refetchInterval: 30_000,
   });
@@ -72,13 +78,13 @@ export function BudgetCommentButton({
     const value = text.trim();
     if (!value || busy) return;
     const name = label.slice(0, 300) || 'Budget row';
-    if (await run(() => bookingBudgetApi.addComment(bookingId, kind, { rowKey: rowKeys[0], label: name, text: value }))) setText('');
+    if (await run(() => api.addComment(bookingId, kind, { rowKey: rowKeys[0], label: name, text: value }))) setText('');
   };
   const toggleResolved = () =>
     run(async () => {
       const resolve = status === 'open';
       for (const t of threads) {
-        if ((t.status === 'open') === resolve) await bookingBudgetApi.resolveComment(bookingId, kind, t.id, resolve);
+        if ((t.status === 'open') === resolve) await api.resolveComment(bookingId, kind, t.id, resolve);
       }
     });
 
@@ -127,7 +133,7 @@ export function BudgetCommentButton({
                 {(isAdmin || m.authorId === userId) && (
                   <button
                     type="button" disabled={busy} title="Delete comment" aria-label="Delete comment"
-                    onClick={() => void run(() => bookingBudgetApi.deleteComment(bookingId, kind, m.threadId, m.id))}
+                    onClick={() => void run(() => api.deleteComment(bookingId, kind, m.threadId, m.id))}
                     className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

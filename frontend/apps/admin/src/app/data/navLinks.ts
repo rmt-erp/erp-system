@@ -13,6 +13,13 @@ export const navLinks: NavLink[] = [
     requiredPermission: "dashboard.view",
   },
 
+  // Super Admin / Admin / Accounts department only (filtered in use-filtered-nav).
+  {
+    id: "accounts-dashboard",
+    name: "Accounts",
+    href: "/accounts-dashboard",
+  },
+
   // ── PARTNER (dropdown) ───────────────────────────────────────────────────
   // Dropdown trigger only — no page of its own. Vendors keeps its own
   // sub-navigation (shown in the left section sidebar).
@@ -324,6 +331,8 @@ export const navLinks: NavLink[] = [
     name: "Others",
     href: "/finance/journal",
     children: [
+      // Shown to anyone who may delete vendors, services, itineraries or users (see use-filtered-nav).
+      { id: "trash", name: "Trash", href: "/trash" },
       // ── FINANCE ──
       // Double-entry accounting (Phase 1): chart of accounts, journal, reports.
       // The /finance route prefix itself is gated by "finance.view"

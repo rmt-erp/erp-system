@@ -6,7 +6,7 @@ import { useAuthStore } from "@/store/auth.store";
 import {
   requiredPermissionForPath,
   isMainDashboardPath,
-  DEPARTMENT_DASHBOARD_PATH,
+  defaultLandingPath,
 } from "@/lib/route-permissions";
 
 /**
@@ -35,7 +35,9 @@ export function RouteGuard() {
     if (required && !hasPermission(required)) {
       // No access to the main dashboard is not an "access denied" situation —
       // just send the user to their department dashboard.
-      router.replace(isMainDashboardPath(pathname) ? DEPARTMENT_DASHBOARD_PATH : "/403");
+      router.replace(
+        isMainDashboardPath(pathname) ? defaultLandingPath(user.roles, user.permissions, user.department) : "/403",
+      );
     }
   }, [hasHydrated, user, pathname, hasPermission, router]);
 
