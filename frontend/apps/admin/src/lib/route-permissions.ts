@@ -32,6 +32,20 @@ export const MAIN_DASHBOARD_PATH = "/dashboard";
 export const DEPARTMENT_DASHBOARD_PATH = "/department-dashboard";
 export const MAIN_DASHBOARD_PERMISSION = "dashboard.view";
 
+export const ACCOUNTS_DASHBOARD_PATH = "/accounts-dashboard";
+
+type DepartmentLike = { code?: string | null; name?: string | null } | null | undefined;
+const looseKey = (v: string | null | undefined) => (v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const isAdminRole = (roles: string[] | null | undefined) =>
+  (roles ?? []).some((r) => ["superadmin", "superadministrator", "admin", "administrator"].includes(looseKey(r)));
+/** "Account" / "Accounts" / "Accounting" / "Finance & Accounts". Mirrors accounts-dashboard.controller.ts. */
+const isAccountsDepartment = (d: DepartmentLike) => [d?.code, d?.name].some((v) => looseKey(v).includes("account"));
+
+/** Super Admin, Admin and the Accounts department. */
+export function canViewAccountsDashboard(roles: string[] | null | undefined, department: DepartmentLike): boolean {
+  return isAdminRole(roles) || isAccountsDepartment(department);
+}
+
 /** True for /dashboard and /dashboard/... (NOT /department-dashboard). */
 export function isMainDashboardPath(pathname: string): boolean {
   return pathname === MAIN_DASHBOARD_PATH || pathname.startsWith(MAIN_DASHBOARD_PATH + "/");
@@ -46,7 +60,10 @@ export function isMainDashboardPath(pathname: string): boolean {
 export function defaultLandingPath(
   roles: string[] | null | undefined,
   permissions: string[] | null | undefined,
+  department?: DepartmentLike,
 ): string {
+  // Accounts staff start on their own dashboard. Admins keep the main one.
+  if (!isAdminRole(roles) && isAccountsDepartment(department)) return ACCOUNTS_DASHBOARD_PATH;
   const isSuperAdmin = (roles ?? []).some(
     (r) => (r ?? "").toLowerCase().replace(/[^a-z0-9]/g, "") === "superadmin",
   );

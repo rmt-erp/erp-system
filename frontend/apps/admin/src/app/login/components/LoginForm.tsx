@@ -18,7 +18,7 @@ import { useAuthStore } from "@/store/auth.store";
 import {
   defaultLandingPath,
   isMainDashboardPath,
-  DEPARTMENT_DASHBOARD_PATH,
+  MAIN_DASHBOARD_PATH,
 } from "@/lib/route-permissions";
 
 import { MobileLogo } from "./MobileLogo";
@@ -47,9 +47,9 @@ export function LoginForm() {
       // setAuthCookies() has just loaded the profile (incl. permissions), so
       // the store can tell us whether this user may see the main dashboard.
       const user = useAuthStore.getState().user;
-      const landing = defaultLandingPath(user?.roles, user?.permissions);
+      const landing = defaultLandingPath(user?.roles, user?.permissions, user?.department);
       const target =
-        !callbackUrl || (isMainDashboardPath(callbackUrl) && landing === DEPARTMENT_DASHBOARD_PATH)
+        !callbackUrl || (isMainDashboardPath(callbackUrl) && landing !== MAIN_DASHBOARD_PATH)
           ? landing
           : callbackUrl;
       router.push(target);

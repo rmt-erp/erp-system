@@ -30,6 +30,7 @@ import { AiSettingsModule } from './modules/ai-settings/ai-settings.module';
 import { DepartmentsModule } from './modules/departments/departments.module';
 import { DepartmentDashboardModule } from './modules/department-dashboard/department-dashboard.module';
 import { NotificationsFeedModule } from './modules/notifications/notifications.module';
+import { TrashModule } from './modules/trash/trash.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { NotificationsFeedModule } from './modules/notifications/notifications.m
     DocumentsModule,
     SettingsModule,
     ItineraryModule,
+    TrashModule,
     AiSettingsModule,
     DepartmentsModule,
     DepartmentDashboardModule,

@@ -6,6 +6,7 @@ import { navLinks } from "@/app/data/navLinks";
 import type { NavLink } from "@/app/types/types";
 import { useIsReservation } from "@/hooks/use-is-reservation";
 import { sectionForDepartment } from "@/lib/task-sections";
+import { canViewAccountsDashboard } from "@/lib/route-permissions";
 
 // Reservation keeps the full Itinerary menu (itineraries, sent emails, email templates, ...).
 // Only creating new bookings is hidden — it is a Sales job. (The Itinerary tab on the booking
@@ -53,6 +54,7 @@ export function useFilteredNav() {
 
     const canSee = (nav: NavLink) =>
       (nav.id !== "transport-movement" || canViewTransportMovement(user)) &&
+      (nav.id !== "accounts-dashboard" || canViewAccountsDashboard(user?.roles, user?.department)) &&
       (!nav.requiredPermission || hasPermission(nav.requiredPermission));
 
     // Applies the permission / role filters to one item (and its sub-links).
